@@ -371,28 +371,38 @@ test("interaction · task drag, keyboard alternative and reduced-motion continui
   await page.screenshot({
     path: path.join(evidence, "motion-task-completed.png"),
   });
-  await page
-    .getByLabel(`移动任务 ${title}`, { exact: true })
-    .selectOption("doing");
+  const statusControl = page.getByLabel(`移动任务 ${title}`, { exact: true });
+  await statusControl.focus();
+  await statusControl.press("ArrowUp");
+  await expect(statusControl).toHaveValue("doing");
   await expect
     .poll(
       async () =>
         (await (await page.request.get(`/api/tasks/${task.id}`)).json()).status,
     )
     .toBe("doing");
+  const inProgress = page.locator(".kanban-column").filter({
+    has: page.locator(".kanban-head strong").filter({ hasText: "进行中" }),
+  });
+  await expect(
+    inProgress.getByRole("heading", { name: title, exact: true }),
+  ).toBeVisible();
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.reload();
   await page.getByRole("tab", { name: "全部任务", exact: true }).click();
   await page.getByRole("button", { name: "看板视图", exact: true }).click();
-  await page
-    .getByLabel(`移动任务 ${title}`, { exact: true })
-    .selectOption("done");
+  await statusControl.focus();
+  await statusControl.press("ArrowDown");
+  await expect(statusControl).toHaveValue("done");
   await expect
     .poll(
       async () =>
         (await (await page.request.get(`/api/tasks/${task.id}`)).json()).status,
     )
     .toBe("done");
+  await expect(
+    destination.getByRole("heading", { name: title, exact: true }),
+  ).toBeVisible();
   await page.screenshot({
     path: path.join(evidence, "motion-task-reduced.png"),
   });

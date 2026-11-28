@@ -2340,6 +2340,9 @@ mark {
   flex: 1;
   padding: 0 18px;
 }
+.responsive-category-filter {
+  display: none;
+}
 .content-results .list-toolbar {
   gap: 7px;
 }
@@ -3244,6 +3247,9 @@ mark {
   background: var(--surface-alt);
   border-radius: 6px;
   margin: 22px 0;
+}
+.practice-answer-toggle .button .muted {
+  color: inherit;
 }
 .practice-answer-toggle {
   margin: 25px 0;
@@ -4203,6 +4209,23 @@ mark {
   }
   .knowledge-tree {
     display: none;
+  }
+  .responsive-category-filter {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding-top: 16px;
+    font-size: 12px;
+  }
+  .responsive-category-filter > span {
+    flex-shrink: 0;
+    color: var(--text-muted);
+  }
+  .responsive-category-filter > select {
+    flex: 1;
+    min-width: 0;
+    width: auto;
+    font-size: 12px;
   }
   .question-detail {
     position: absolute;

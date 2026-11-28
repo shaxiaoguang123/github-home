@@ -34,6 +34,7 @@ import {
 } from "../components/ui";
 import { Reveal, TextReveal, Magnetic } from "../components/motion";
 import { Markdown } from "../components/markdown/Renderer";
+import { markdownExcerpt } from "../lib/markdownExcerpt";
 function PaperArt() {
   const reduced = useReducedMotion();
   const low = useUI((s) => s.motion) === "low";
@@ -267,7 +268,7 @@ export function HomePage() {
                     </div>
                     <div className="project-card-content">
                       <h3>{p.title}</h3>
-                      <p>{p.body.replace(/[#*`]/g, "").slice(0, 90)}</p>
+                      <p>{markdownExcerpt(p.body, 90)}</p>
                       <div className="tag-list">
                         {p.tags?.slice(0, 3).map((t) => (
                           <Badge key={t}>{t}</Badge>
@@ -347,7 +348,7 @@ export function HomePage() {
                           {dateLabel(n.created_at)}
                         </div>
                         <h3>{n.title}</h3>
-                        <p>{n.body.replace(/[#*`]/g, "").slice(0, 85)}</p>
+                        <p>{markdownExcerpt(n.body, 85)}</p>
                       </div>
                       <BookOpen size={19} />
                     </Link>
@@ -468,7 +469,7 @@ export function PublicList({ kind }: { kind: Kind }) {
                   </div>
                 )}
                 <h2>{item.title}</h2>
-                <p>{item.body.replace(/[#*`]/g, "").slice(0, 160)}</p>
+                <p>{markdownExcerpt(item.body, 160)}</p>
                 <div className="tag-list">
                   {item.tags?.map((t) => (
                     <Badge key={t}>{t}</Badge>

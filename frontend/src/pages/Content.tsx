@@ -226,6 +226,16 @@ export default function ContentList({
     setPage(1);
   }, [kind, filter, location.search]);
   const categoryItems = cats.data?.items || [];
+  const categoryOptions: { category: Category; depth: number }[] = [];
+  function appendCategoryOptions(parentId: number | null, depth = 0) {
+    for (const item of categoryItems.filter(
+      (categoryItem) => (categoryItem.parent_id ?? null) === parentId,
+    )) {
+      categoryOptions.push({ category: item, depth });
+      appendCategoryOptions(item.id, depth + 1);
+    }
+  }
+  appendCategoryOptions(null);
   const visibleCategoryIds = new Set<number>();
   for (const categoryItem of categoryItems) {
     if (
@@ -463,6 +473,24 @@ export default function ContentList({
           </p>
         </aside>
         <section className="content-results">
+          <label className="responsive-category-filter">
+            <span>分类筛选</span>
+            <select
+              aria-label="分类筛选"
+              value={category ?? ""}
+              onChange={(event) => {
+                setCategory(Number(event.target.value) || null);
+                setPage(1);
+              }}
+            >
+              <option value="">全部分类</option>
+              {categoryOptions.map(({ category: option, depth }) => (
+                <option key={option.id} value={option.id}>
+                  {`${"— ".repeat(depth)}${option.name}`}
+                </option>
+              ))}
+            </select>
+          </label>
           <div className="list-toolbar">
             {!tree && (
               <IconButton label="显示分类" onClick={() => setTree(true)}>

@@ -4,7 +4,7 @@ import * as Tooltip from "@radix-ui/react-tooltip";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ContentRelations } from "../components/ContentRelations";
-import { ContentEditor } from "../pages/Content";
+import ContentList, { ContentEditor } from "../pages/Content";
 import { TasksPage } from "../pages/Planning";
 const mocks = vi.hoisted(() => ({
   api: vi.fn(),
@@ -286,5 +286,59 @@ describe("persisted knowledge and task links", () => {
         }),
       ),
     );
+  });
+});
+
+describe("responsive content categories", () => {
+  it("offers hierarchical category selection on the initial list and resets pagination", async () => {
+    vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+    });
+    mocks.api.mockImplementation(async (path: string) => {
+      if (path === "/categories")
+        return {
+          items: [
+            { id: 10, name: "系统基础", parent_id: null },
+            { id: 11, name: "并发与线程", parent_id: 10 },
+          ],
+          total: 2,
+        };
+      if (path.startsWith("/content?")) {
+        const parameters = new URLSearchParams(path.split("?")[1]);
+        return {
+          items: [record({ kind: "question", title: "原创并发题" })],
+          total: parameters.has("category_id") ? 1 : 60,
+        };
+      }
+      return { items: [], total: 0 };
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <Tooltip.Provider>
+          <MemoryRouter initialEntries={["/workspace/content/question"]}>
+            <ContentList forcedKind="question" />
+          </MemoryRouter>
+        </Tooltip.Provider>
+      </QueryClientProvider>,
+    );
+    const selector = await screen.findByRole("combobox", { name: "分类筛选" });
+    await screen.findByRole("option", { name: "— 并发与线程" });
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "下一页" })).toBeEnabled(),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "下一页" }));
+    expect(await screen.findByText("第 2 页")).toBeInTheDocument();
+    fireEvent.change(selector, { target: { value: "11" } });
+    await waitFor(() =>
+      expect(mocks.api).toHaveBeenCalledWith(
+        expect.stringMatching(/category_id=11.*page=1(?:&|$)/),
+      ),
+    );
+    expect(selector).toHaveValue("11");
+    expect(screen.getByText("第 1 页")).toBeInTheDocument();
+    fireEvent.change(selector, { target: { value: "" } });
+    await waitFor(() => expect(selector).toHaveValue(""));
+    client.clear();
   });
 });
