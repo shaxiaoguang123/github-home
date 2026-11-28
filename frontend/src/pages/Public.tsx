@@ -505,11 +505,6 @@ export function PublicDetail() {
     queryKey: ["public-detail", id],
     queryFn: () => api(`/public/content/${id}`),
   });
-  const { data: related } = useQuery<PageResult<Content>>({
-    queryKey: ["public-related", query.data?.kind],
-    queryFn: () => api(`/public/content?kind=${query.data!.kind}&page_size=5`),
-    enabled: !!query.data,
-  });
   if (query.isLoading) return <Loading />;
   if (query.isError || !query.data)
     return (
@@ -604,29 +599,21 @@ export function PublicDetail() {
         </div>
       )}
       <div className="article-pagination">
-        {(() => {
-          const all = related?.items || [];
-          const index = all.findIndex((n) => n.id === c.id);
-          return (
-            <>
-              {index > 0 && (
-                <Link to={`/${publicPaths[c.kind]}/${all[index - 1].id}`}>
-                  上一篇 · {all[index - 1].title}
-                </Link>
-              )}
-              {index >= 0 && index < all.length - 1 && (
-                <Link to={`/${publicPaths[c.kind]}/${all[index + 1].id}`}>
-                  下一篇 · {all[index + 1].title}
-                </Link>
-              )}
-            </>
-          );
-        })()}
+        {c.previous && (
+          <Link to={`/${publicPaths[c.kind]}/${c.previous.id}`}>
+            上一篇 · {c.previous.title}
+          </Link>
+        )}
+        {c.next && (
+          <Link to={`/${publicPaths[c.kind]}/${c.next.id}`}>
+            下一篇 · {c.next.title}
+          </Link>
+        )}
       </div>
       <div className="related-articles">
         <span className="eyebrow">CONTINUE EXPLORING</span>
-        {related?.items
-          .filter((n) => n.id !== c.id)
+        {c.related
+          ?.filter((n) => n.id !== c.id)
           .slice(0, 3)
           .map((n) => (
             <Link key={n.id} to={`/${publicPaths[n.kind]}/${n.id}`}>

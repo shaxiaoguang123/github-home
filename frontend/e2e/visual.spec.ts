@@ -156,8 +156,7 @@ for (const size of sizes) {
         {
           key: "answer-revealed",
           url: `/workspace/practice?session=${practice.id}`,
-          action: (p) =>
-            p.getByRole("button", { name: /^显示答案/ }).click(),
+          action: (p) => p.getByRole("button", { name: /^显示答案/ }).click(),
         },
         { key: "reviews", url: "/workspace/reviews" },
         { key: "ocr-upload", url: "/workspace/import" },
@@ -197,6 +196,8 @@ for (const size of sizes) {
         path: string;
         overflow: number;
         title: string;
+        domContentLoadedMs: number;
+        transferBytes: number;
       }[] = [];
       for (const route of routes) {
         await page.goto(route.url);
@@ -205,13 +206,26 @@ for (const size of sizes) {
           await route.action(page);
           await settle(page);
         }
-        const metrics = await page.evaluate(() => ({
-          overflow: Math.max(
-            0,
-            document.documentElement.scrollWidth - window.innerWidth,
-          ),
-          title: document.title,
-        }));
+        const metrics = await page.evaluate(() => {
+          const navigation = performance.getEntriesByType(
+            "navigation",
+          )[0] as PerformanceNavigationTiming;
+          const resources = performance.getEntriesByType(
+            "resource",
+          ) as PerformanceResourceTiming[];
+          return {
+            overflow: Math.max(
+              0,
+              document.documentElement.scrollWidth - window.innerWidth,
+            ),
+            title: document.title,
+            domContentLoadedMs: Math.round(navigation.domContentLoadedEventEnd),
+            transferBytes: resources.reduce(
+              (total, resource) => total + resource.transferSize,
+              0,
+            ),
+          };
+        });
         const filename = `${route.key}-${size.width}x${size.height}-${theme}.png`;
         await page.screenshot({
           path: path.join(evidence, filename),
@@ -257,14 +271,39 @@ test("interaction · rapid menus, dialogs, keyboard tabs and reduced motion", as
   await expect(explore).toHaveAttribute("aria-expanded", "false");
   await explore.click();
   await expect(page.locator("#explore-menu")).toBeVisible();
+  await page.screenshot({ path: path.join(evidence, "motion-menu-open.png") });
+  const menuLinks = page.locator(".mega-links a");
+  for (let i = 0; i < Math.min(5, await menuLinks.count()); i++)
+    await menuLinks.nth(i).hover();
+  await expect(page.locator("#explore-menu")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.locator("#explore-menu")).toHaveCount(0);
+  const themeButton = page.getByRole("button", {
+    name: "切换深浅主题",
+    exact: true,
+  });
+  for (let i = 0; i < 4; i++) {
+    const before = await page.locator("html").getAttribute("data-theme");
+    await themeButton.click();
+    await expect(page.locator("html")).toHaveAttribute(
+      "data-theme",
+      before === "dark" ? "light" : "dark",
+    );
+  }
   for (let i = 0; i < 4; i++) {
     await page.keyboard.press("Control+k");
     await expect(page.getByRole("dialog")).toBeVisible();
     await page.keyboard.press("Escape");
   }
   await page.goto("/workspace/settings");
+  for (let i = 0; i < 3; i++) {
+    await page.getByRole("button", { name: "收起侧栏", exact: true }).click();
+    await expect(page.locator(".workspace")).toHaveClass(/sidebar-collapsed/);
+    await page.getByRole("button", { name: "展开侧栏", exact: true }).click();
+    await expect(page.locator(".workspace")).not.toHaveClass(
+      /sidebar-collapsed/,
+    );
+  }
   const tab = page.getByRole("tab", { name: "网站信息" });
   await tab.focus();
   await page.keyboard.press("ArrowRight");
@@ -281,6 +320,59 @@ test("interaction · rapid menus, dialogs, keyboard tabs and reduced motion", as
     path: path.join(evidence, "home-reduced-motion.png"),
   });
   expect(errors).toEqual([]);
+});
+
+test("interaction · task drag, keyboard alternative and reduced-motion continuity", async ({
+  page,
+}) => {
+  await login(page);
+  const title = `原创交互验收任务 ${Date.now()}`;
+  const task = await write(page, "/tasks", { title, status: "todo" });
+  await page.goto("/workspace/tasks");
+  await page.getByRole("button", { name: "看板视图", exact: true }).click();
+  const card = page
+    .locator(".kanban-card")
+    .filter({ has: page.getByRole("heading", { name: title, exact: true }) });
+  const destination = page.locator(".kanban-column").filter({
+    has: page.locator(".kanban-head strong").filter({ hasText: "已完成" }),
+  });
+  await card.dragTo(destination);
+  await expect
+    .poll(
+      async () =>
+        (await (await page.request.get(`/api/tasks/${task.id}`)).json()).status,
+    )
+    .toBe("done");
+  await expect(
+    destination.getByRole("heading", { name: title, exact: true }),
+  ).toBeVisible();
+  await page.screenshot({
+    path: path.join(evidence, "motion-task-completed.png"),
+  });
+  await page
+    .getByLabel(`移动任务 ${title}`, { exact: true })
+    .selectOption("doing");
+  await expect
+    .poll(
+      async () =>
+        (await (await page.request.get(`/api/tasks/${task.id}`)).json()).status,
+    )
+    .toBe("doing");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.reload();
+  await page.getByRole("button", { name: "看板视图", exact: true }).click();
+  await page
+    .getByLabel(`移动任务 ${title}`, { exact: true })
+    .selectOption("done");
+  await expect
+    .poll(
+      async () =>
+        (await (await page.request.get(`/api/tasks/${task.id}`)).json()).status,
+    )
+    .toBe("done");
+  await page.screenshot({
+    path: path.join(evidence, "motion-task-reduced.png"),
+  });
 });
 
 test("accessibility · core pages automated critical/serious checks", async ({

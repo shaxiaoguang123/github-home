@@ -50,6 +50,7 @@ import {
 } from "../components/ui";
 import { MarkdownEditor } from "../components/markdown/Editor";
 import { ConfigurationExtras } from "../components/ConfigurationExtras";
+import { DelimitedInput } from "../components/DelimitedInput";
 import "./Admin.css";
 
 type Dict = Record<string, any>;
@@ -466,17 +467,9 @@ export function SettingsPage() {
               />
               <div className="form-row">
                 <Field label="研究与学习方向 / 技能" hint="用逗号分隔">
-                  <input
-                    value={(draft.skills || []).join(", ")}
-                    onChange={(e) =>
-                      change(
-                        "skills",
-                        e.target.value
-                          .split(/[,，]/)
-                          .map((s) => s.trim())
-                          .filter(Boolean),
-                      )
-                    }
+                  <DelimitedInput
+                    value={draft.skills || []}
+                    onChange={(skills) => change("skills", skills)}
                   />
                 </Field>
                 <Field label="联系邮箱或联系方式">
@@ -1410,15 +1403,12 @@ export function CategoriesPage() {
           </>
         ) : (
           <Field label="标签别名" hint="多个别名用逗号分隔">
-            <input
-              value={(editing?.aliases || []).join(", ")}
-              onChange={(e) =>
+            <DelimitedInput
+              value={editing?.aliases || []}
+              onChange={(aliases) =>
                 setEditing((s) => ({
                   ...s!,
-                  aliases: e.target.value
-                    .split(/[,，]/)
-                    .map((t) => t.trim())
-                    .filter(Boolean),
+                  aliases,
                 }))
               }
             />

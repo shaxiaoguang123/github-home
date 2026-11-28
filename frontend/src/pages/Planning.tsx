@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { Link } from "react-router-dom";
+import { useState, useEffect, useRef } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { motion } from "motion/react";
 import {
@@ -503,9 +503,11 @@ export function PlansPage() {
   );
 }
 export function TasksPage() {
-  const initialPlan =
-    new URLSearchParams(window.location.search).get("plan") || "";
-  const [scope, setScope] = useState(initialPlan ? "all" : "today"),
+  const [searchParams, setSearchParams] = useSearchParams();
+  const initialPlan = searchParams.get("plan") || "";
+  const targetId = Number(searchParams.get("task")) || null;
+  const openedTarget = useRef<number | null>(null);
+  const [scope, setScope] = useState(initialPlan || targetId ? "all" : "today"),
     [view, setView] = useState("list"),
     [plan, setPlan] = useState(initialPlan),
     [edit, setEdit] = useState<any>(null),
@@ -523,6 +525,27 @@ export function TasksPage() {
     queryKey: ["categories"],
     queryFn: () => api("/categories"),
   });
+  const target = useQuery({
+    queryKey: ["task-detail", targetId],
+    queryFn: () => api(`/tasks/${targetId}`),
+    enabled: !!targetId,
+    retry: false,
+  });
+  useEffect(() => {
+    if (targetId && target.data && openedTarget.current !== targetId) {
+      setEdit(target.data);
+      openedTarget.current = targetId;
+    }
+    if (!targetId) openedTarget.current = null;
+  }, [targetId, target.data]);
+  function closeEditor() {
+    setEdit(null);
+    if (searchParams.has("task")) {
+      const next = new URLSearchParams(searchParams);
+      next.delete("task");
+      setSearchParams(next, { replace: true });
+    }
+  }
   const [dragId, setDragId] = useState<number | null>(null);
   const tasks = q.data?.items || [];
   function create() {
@@ -562,7 +585,7 @@ export function TasksPage() {
         keys.map((k) => [k, k === "due_date" && !edit[k] ? null : edit[k]]),
       );
       await (edit.id ? patch(`/tasks/${edit.id}`, data) : post("/tasks", data));
-      setEdit(null);
+      closeEditor();
       await refresh();
       toast("任务已保存");
     } catch (e) {
@@ -609,6 +632,9 @@ export function TasksPage() {
           </>
         }
       />
+      {target.isError && (
+        <ErrorState error={target.error} retry={() => void target.refetch()} />
+      )}
       <div className="task-views">
         <Tabs
           value={scope}
@@ -760,7 +786,7 @@ export function TasksPage() {
       )}
       <Modal
         open={!!edit}
-        onOpenChange={(v) => !v && setEdit(null)}
+        onOpenChange={(v) => !v && closeEditor()}
         title={edit?.id ? "编辑学习任务" : "新建学习任务"}
         wide
       >
@@ -888,6 +914,14 @@ export function TasksPage() {
                 }
               />
             </Field>
+            {!!edit.content_id && (
+              <Link
+                to={`/workspace/editor/${edit.content_id}`}
+                className="text-link"
+              >
+                打开关联内容 #{edit.content_id}
+              </Link>
+            )}
             <Field label="任务备注">
               <MarkdownEditor
                 compact
@@ -898,7 +932,7 @@ export function TasksPage() {
               />
             </Field>
             <div className="modal-actions">
-              <Button variant="secondary" onClick={() => setEdit(null)}>
+              <Button variant="secondary" onClick={closeEditor}>
                 取消
               </Button>
               <Button

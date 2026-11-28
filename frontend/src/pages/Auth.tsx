@@ -9,8 +9,8 @@ import { api, post, queryClient } from "../lib/api";
 import { Button, Field, ErrorState } from "../components/ui";
 import { Brand, ThemeToggle } from "../components/Layout";
 const schema = z.object({
-  username: z.string().min(3, "用户名至少 3 个字符").max(64),
-  password: z.string().min(10, "密码至少 10 个字符").max(128),
+  username: z.string().min(2, "用户名至少 2 个字符").max(80),
+  password: z.string().min(10, "密码至少 10 个字符").max(1024),
 });
 export default function Auth() {
   const q = useQuery({

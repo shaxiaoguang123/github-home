@@ -387,6 +387,7 @@ def test_interview_links_and_independent_public_summary(admin_client):
         title="模拟面试记录",
         extra={"company": "PRIVATE_COMPANY", "questions": "RAII", "weaknesses": "并发"},
     )
+    assert c["is_published_summary"] is False
     assert (
         admin_client.patch(
             f"/api/content/{c['id']}", json={"visibility": "public", "status": "published"}
@@ -406,11 +407,17 @@ def test_interview_links_and_independent_public_summary(admin_client):
         f"/api/interviews/{c['id']}/publish-summary", json={"title": "公开复盘", "body": "经整理的经验"}
     )
     assert public.status_code == 201
+    assert public.json()["is_published_summary"] is True
     admin_client.patch("/api/settings", json={"modules": {"interviews": True}})
     anonymous = TestClient(admin_client.app)
     published = anonymous.get(f"/api/public/content/{public.json()['id']}")
     assert published.status_code == 200
     assert "PRIVATE_COMPANY" not in published.text
+    assert "is_published_summary" not in published.json()
+    assert "_published_summary" not in published.text
+    assert (
+        admin_client.patch(f"/api/content/{c['id']}", json={"is_published_summary": True}).status_code == 422
+    )
     assert anonymous.get("/api/public/content", params={"kind": "interview"}).json()["total"] == 1
     admin_client.patch(f"/api/content/{c['id']}", json={"extra": {"_published_summary": True}})
     assert admin_client.patch(f"/api/content/{c['id']}", json={"visibility": "public"}).status_code == 422

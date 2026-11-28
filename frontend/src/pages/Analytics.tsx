@@ -126,7 +126,7 @@ export function AnalyticsPage() {
         itemStyle: { borderRadius: [3, 3, 0, 0] },
       },
       {
-        name: "忘记次数",
+        name: "困难或忘记次数",
         type: "line",
         data: trend.map((x: any) => x.wrong),
         smooth: 0.2,
@@ -268,7 +268,7 @@ export function AnalyticsPage() {
             <span className="muted">按实际评价记录</span>
           </div>
           <Suspense fallback={<Loading />}>
-            <Chart option={reviews} label="复习次数与忘记次数趋势" />
+            <Chart option={reviews} label="复习次数与困难或忘记次数趋势" />
           </Suspense>
         </section>
         <section className="panel">
@@ -385,7 +385,7 @@ export function AnalyticsPage() {
         <p>
           学习事件：笔记、任务与复习等已记录行为；学习时长：专注会话累计秒数，不等同于页面停留时间。复习次数按评价日志计数，独立学习题目按题目
           ID 去重。熟练度是个人掌握评价，FSRS
-          卡片状态用于安排复习，二者分别记录。忘记趋势统计「完全忘记」的评价次数。任务完成率由已完成任务
+          卡片状态用于安排复习，二者分别记录。困难或忘记趋势统计「完全忘记」与「回答困难」的评价次数。任务完成率由已完成任务
           / 当前任务总数计算。
         </p>
         <Button

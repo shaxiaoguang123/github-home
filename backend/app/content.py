@@ -229,6 +229,7 @@ def content_view(db, c, public=False):
             "private_note": state.notes if state else "",
             "review_due": serialize(card)["due"] if card else None,
             "review_suspended": card.suspended if card else False,
+            "is_published_summary": bool((c.extra or {}).get("_published_summary")),
             "attachment_ids": list((c.extra or {}).get("_explicit_attachment_ids", [])),
             "category_name": db.get(Category, c.category_id).name
             if c.category_id and db.get(Category, c.category_id)

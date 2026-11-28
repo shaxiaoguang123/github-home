@@ -409,13 +409,9 @@ test("E · active recall, self rating, session resume and FSRS due date", async 
   });
   await page.goto(`/workspace/practice?question=${q.id}`);
   await page.getByRole("button", { name: "创建练习", exact: true }).click();
-  await expect(
-    page.getByRole("button", { name: /^显示答案/ }),
-  ).toBeVisible();
+  await expect(page.getByRole("button", { name: /^显示答案/ })).toBeVisible();
   await page.getByRole("button", { name: /^显示答案/ }).click();
-  await expect(
-    page.getByRole("button", { name: /^完全忘记/ }),
-  ).toBeVisible();
+  await expect(page.getByRole("button", { name: /^完全忘记/ })).toBeVisible();
   await page.getByRole("button", { name: /^完全忘记/ }).click();
   await page.reload();
   const sessions = await (await page.request.get("/api/practice")).json();
@@ -706,7 +702,7 @@ test("J · settings persist and propagate to anonymous public appearance", async
   const anon = await browser.newContext();
   const visitor = await anon.newPage();
   await visitor.goto(new URL(page.url()).origin + "/");
-  await expect(visitor.getByText(name, { exact: true }).first()).toBeVisible();
+  await expect(visitor.locator(".brand").first()).toContainText(name);
   await anon.close();
   await mutate(page, "/settings", "PATCH", { site_name: "Margin" });
 });
@@ -845,13 +841,11 @@ test("K · browser backup, integrity validation, actual restore and reauthentica
     title: unique("备份后新建内容"),
   });
 
-  await page
-    .getByLabel("备份 ZIP 文件", { exact: true })
-    .setInputFiles({
-      name: backup.filename,
-      mimeType: "application/zip",
-      buffer: archive,
-    });
+  await page.getByLabel("备份 ZIP 文件", { exact: true }).setInputFiles({
+    name: backup.filename,
+    mimeType: "application/zip",
+    buffer: archive,
+  });
   const validated = page.waitForResponse(
     (r) =>
       r.url().endsWith("/api/backup/validate") &&

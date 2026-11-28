@@ -40,6 +40,10 @@ export interface Content {
   created_at: string;
   updated_at: string;
   deleted_at?: string | null;
+  is_published_summary?: boolean;
+  previous?: { id: number; title: string } | null;
+  next?: { id: number; title: string } | null;
+  related?: { id: number; kind: Kind; title: string }[];
 }
 export interface Category {
   id: number;

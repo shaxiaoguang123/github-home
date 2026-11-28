@@ -66,6 +66,8 @@ import {
 } from "../components/ui";
 import { Markdown } from "../components/markdown/Renderer";
 import { MarkdownEditor } from "../components/markdown/Editor";
+import { ContentRelations } from "../components/ContentRelations";
+import { DelimitedInput } from "../components/DelimitedInput";
 const kindDescriptions: Record<Kind, string> = {
   question: "把知识串成体系，把答案变成自己的表达。",
   note: "记录值得留下的理解，连接每一次新的发现。",
@@ -789,6 +791,7 @@ export default function ContentList({
                 "*这部分还没有记录，点击编辑逐步完善。*"
               }
             />
+            <ContentRelations extra={detail.extra || {}} />
             <div className="question-detail-foot">
               <small>掌握程度</small>
               <select
@@ -1011,6 +1014,7 @@ export function ContentEditor() {
       if (!auto) toast("内容已保存");
       await refresh();
       if (!id) nav(`/workspace/editor/${data.id}`, { replace: true });
+      return data;
     } catch (e) {
       errorToast(e);
     } finally {
@@ -1067,7 +1071,9 @@ export function ContentEditor() {
     }
   }
   async function convertAction() {
-    if (!id) return;
+    if (!id || busy) return;
+    if (dirty && !(await save())) return;
+    setBusy(true);
     try {
       const path =
         convert === "question"
@@ -1080,12 +1086,17 @@ export function ContentEditor() {
         body: convertBody,
         category_id: draft.category_id,
       });
+      const current = await api<Content>(`/content/${id}`);
+      setDraft(current);
+      setDirty(false);
       await refresh();
       toast("已创建并建立关联");
       setConvert(null);
       if (convert !== "task") nav(`/workspace/editor/${result.id}`);
     } catch (e) {
       errorToast(e);
+    } finally {
+      setBusy(false);
     }
   }
   if (id && query.isLoading) return <Loading />;
@@ -1326,7 +1337,7 @@ export function ContentEditor() {
               ))}
             </section>
           )}
-          {kind === "interview" && (
+          {kind === "interview" && !draft.is_published_summary && (
             <section className="rich-module-fields">
               <div className="panel-head">
                 <h2>面试复盘</h2>
@@ -1393,6 +1404,10 @@ export function ContentEditor() {
               </p>
             </section>
           )}
+          <ContentRelations
+            extra={draft.extra || {}}
+            allowReview={kind === "interview" && !draft.is_published_summary}
+          />
         </section>
         <aside className="editor-properties">
           <h3>内容设置</h3>
@@ -1409,7 +1424,7 @@ export function ContentEditor() {
           <Field label="公开权限">
             <select
               value={draft.visibility}
-              disabled={kind === "interview"}
+              disabled={kind === "interview" && !draft.is_published_summary}
               onChange={(e) => change("visibility", e.target.value)}
             >
               <option value="private">私有</option>
@@ -1435,17 +1450,9 @@ export function ContentEditor() {
             </select>
           </Field>
           <Field label="标签" hint="多个标签用逗号分隔">
-            <input
-              value={draft.tags?.join(", ")}
-              onChange={(e) =>
-                change(
-                  "tags",
-                  e.target.value
-                    .split(/[,，]/)
-                    .map((t) => t.trim())
-                    .filter(Boolean),
-                )
-              }
+            <DelimitedInput
+              value={draft.tags || []}
+              onChange={(tags) => change("tags", tags)}
             />
           </Field>
           {["question", "algorithm"].includes(kind) && (
@@ -1487,14 +1494,10 @@ export function ContentEditor() {
                 />
               </Field>
               <Field label="关联知识 ID" hint="多个题目或笔记 ID 用逗号分隔">
-                <input
-                  value={(draft.extra.related_ids || []).join(",")}
-                  onChange={(e) =>
-                    extra(
-                      "related_ids",
-                      e.target.value.split(",").map(Number).filter(Boolean),
-                    )
-                  }
+                <DelimitedInput
+                  numeric
+                  value={draft.extra.related_ids || []}
+                  onChange={(ids) => extra("related_ids", ids)}
                 />
               </Field>
             </>
@@ -1515,21 +1518,17 @@ export function ContentEditor() {
               ["tech_stack", "技术栈"],
             ].map(([k, l]) => (
               <Field label={l} key={k}>
-                <input
-                  value={
-                    k === "tech_stack"
-                      ? (draft.extra[k] || []).join(",")
-                      : draft.extra[k] || ""
-                  }
-                  onChange={(e) =>
-                    extra(
-                      k,
-                      k === "tech_stack"
-                        ? e.target.value.split(",")
-                        : e.target.value,
-                    )
-                  }
-                />
+                {k === "tech_stack" ? (
+                  <DelimitedInput
+                    value={draft.extra[k] || []}
+                    onChange={(items) => extra(k, items)}
+                  />
+                ) : (
+                  <input
+                    value={draft.extra[k] || ""}
+                    onChange={(e) => extra(k, e.target.value)}
+                  />
+                )}
               </Field>
             ))}
           {kind === "project" && (
@@ -1556,6 +1555,7 @@ export function ContentEditor() {
               </Field>
             ))}
           {kind === "interview" &&
+            !draft.is_published_summary &&
             [
               ["company", "公司名称"],
               ["position", "应聘岗位"],
@@ -1746,7 +1746,7 @@ export function ContentEditor() {
       </Modal>
       <Modal
         open={!!convert}
-        onOpenChange={(v) => !v && setConvert(null)}
+        onOpenChange={(v) => !v && !busy && setConvert(null)}
         title={
           convert === "question"
             ? "转换为八股题目"
@@ -1764,7 +1764,11 @@ export function ContentEditor() {
         </Field>
         <MarkdownEditor value={convertBody} onChange={setConvertBody} compact />
         <Button
-          disabled={!convertTitle.trim()}
+          busy={busy}
+          disabled={
+            !convertTitle.trim() ||
+            (convert === "summary" && !convertBody.trim())
+          }
           onClick={() => void convertAction()}
         >
           确认创建

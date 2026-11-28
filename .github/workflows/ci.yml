@@ -10,6 +10,10 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [flows, visual]
     env:
       WORKSPACE_DATA_DIR: ${{ github.workspace }}/data/ci
       OCR_WORKER_ENABLED: '0'
@@ -36,7 +40,7 @@ jobs:
       - name: Backend lint and tests
         run: |
           .venv/bin/ruff check backend
-          .venv/bin/pytest backend/tests -m 'not ocr' -q --junitxml=backend-results.xml
+          .venv/bin/pytest backend/tests -q --junitxml=backend-results.xml
       - name: Frontend lint, types, unit tests and production build
         run: |
           pnpm --dir frontend typecheck
@@ -57,12 +61,18 @@ jobs:
       - name: Real browser core workflows
         env:
           E2E_BASE_URL: http://127.0.0.1:8000
-        run: pnpm --dir frontend exec playwright test
+          E2E_SUITE: ${{ matrix.suite }}
+        run: |
+          if [ "$E2E_SUITE" = "visual" ]; then
+            pnpm --dir frontend exec playwright test e2e/visual.spec.ts
+          else
+            pnpm --dir frontend exec playwright test e2e/workspace.spec.ts e2e/core_ui.spec.ts e2e/advanced.spec.ts
+          fi
       - name: Preserve test evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: verification-evidence
+          name: verification-evidence-${{ matrix.suite }}
           path: |
             backend-results.xml
             docs/testing/playwright-results.json

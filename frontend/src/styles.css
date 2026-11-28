@@ -10,7 +10,7 @@
   --surface: #fff;
   --surface-alt: #f4f3ef;
   --text: #252822;
-  --text-muted: #73756b;
+  --text-muted: #64685d;
   --border: #e6e6df;
   --accent: var(--custom-accent-light, #2f7a63);
   --button-ink: var(--button-ink-light, #fff);
@@ -5835,4 +5835,69 @@ html[data-font="serif"] .prose {
 .submitted-answer h3 {
   font-size: 14px;
   margin-bottom: 12px;
+}
+
+.content-relations {
+  border-top: 1px solid var(--border);
+  margin-top: 26px;
+  padding-top: 20px;
+}
+.content-relations > h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  margin: 0 0 12px;
+}
+.content-relation-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--border);
+}
+.content-relation-row > div {
+  min-width: 0;
+  flex: 1;
+}
+.content-relation-row a {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  line-height: 1.6;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.content-relation-row a:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
+.content-relation-row small {
+  display: block;
+  color: var(--muted);
+  font-size: 11px;
+  margin-top: 3px;
+}
+.content-relation-row > .button,
+.content-relation-row > .badge {
+  flex-shrink: 0;
+}
+.content-relations > .text-link {
+  margin-top: 14px;
+}
+.question-detail .content-relation-row {
+  align-items: flex-start;
+}
+@media (max-width: 600px) {
+  .content-relation-row {
+    flex-wrap: wrap;
+  }
+  .content-relation-row > div {
+    flex-basis: 100%;
+  }
+  .content-relation-row > .button,
+  .content-relation-row > .badge {
+    margin-left: 0;
+  }
 }
