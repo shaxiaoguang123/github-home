@@ -8,7 +8,7 @@ import zipfile
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
 from pydantic import ValidationError
-from sqlalchemy import String, cast, func, or_, select, text
+from sqlalchemy import String, case, cast, func, or_, select, text
 from sqlalchemy.orm import Session
 
 from .auth import require_admin
@@ -239,6 +239,42 @@ def content_view(db, c, public=False):
     return values
 
 
+def retire_content_links(db, content_id):
+    """Keep unfinished queues and goal links usable while preserving past review logs."""
+    from .models import Plan, PracticeSession
+
+    for plan in db.scalars(select(Plan)):
+        extra = dict(plan.extra or {})
+        changed = False
+        for key in ("related_question_ids", "related_note_ids", "related_content_ids"):
+            if content_id in extra.get(key, []):
+                extra[key] = [id for id in extra[key] if id != content_id]
+                changed = True
+        if changed:
+            plan.extra = extra
+    for session in db.scalars(
+        select(PracticeSession).where(PracticeSession.status.in_(["active", "paused"]))
+    ):
+        if content_id not in session.question_ids:
+            continue
+        old_ids = list(session.question_ids)
+        index = old_ids.index(content_id)
+        kept = [id for id in old_ids if id != content_id]
+        session.filters = {
+            **session.filters,
+            "removed_question_ids": list(
+                dict.fromkeys([*session.filters.get("removed_question_ids", []), content_id])
+            ),
+        }
+        session.question_ids = kept
+        session.position = max(
+            0, min(session.position - (1 if index < session.position else 0), len(kept) - 1)
+        )
+        if not kept:
+            session.status = "completed"
+            session.finished_at = utcnow()
+
+
 def create_content(db, payload, reason="create"):
     if not isinstance(payload, ContentIn):
         payload = ContentIn.model_validate(payload)
@@ -314,6 +350,8 @@ def content_statement(
     visibility=None,
     deleted=False,
     public=False,
+    mastery=None,
+    frequency=None,
 ):
     stmt = select(Content).where(Content.deleted_at.is_not(None) if deleted else Content.deleted_at.is_(None))
     if kind:
@@ -337,12 +375,16 @@ def content_statement(
         stmt = stmt.where(tag_condition(db, tag, exact=True))
     if difficulty:
         stmt = stmt.where(Content.difficulty == difficulty)
-    if favorite is not None or wrong is not None:
+    if frequency is not None:
+        stmt = stmt.where(Content.frequency == frequency)
+    if not public and (favorite is not None or wrong is not None or mastery is not None):
         stmt = stmt.outerjoin(PersonalState, Content.id == PersonalState.content_id)
         if favorite is not None:
-            stmt = stmt.where(PersonalState.favorite.is_(favorite))
+            stmt = stmt.where(func.coalesce(PersonalState.favorite, False).is_(favorite))
         if wrong is not None:
-            stmt = stmt.where(PersonalState.wrong.is_(wrong))
+            stmt = stmt.where(func.coalesce(PersonalState.wrong, False).is_(wrong))
+        if mastery is not None:
+            stmt = stmt.where(func.coalesce(PersonalState.mastery, 0) == mastery)
     if status:
         stmt = stmt.where(Content.status == status)
     if visibility:
@@ -378,17 +420,43 @@ def list_content_data(
     page_size=30,
     sort="updated_at",
     public=False,
+    mastery=None,
+    frequency=None,
 ):
     stmt = content_statement(
-        db, kind, q, category_id, tag, difficulty, favorite, wrong, status, visibility, deleted, public
+        db,
+        kind,
+        q,
+        category_id,
+        tag,
+        difficulty,
+        favorite,
+        wrong,
+        status,
+        visibility,
+        deleted,
+        public,
+        mastery=mastery,
+        frequency=frequency,
     )
     total = db.scalar(select(func.count()).select_from(stmt.subquery()))
     order = {
         "created_at": Content.created_at.desc(),
         "title": Content.title.asc(),
         "sort_order": Content.sort_order.asc(),
-        "difficulty": Content.difficulty.asc(),
+        "difficulty": case(
+            (Content.difficulty == "easy", 0), (Content.difficulty == "medium", 1), else_=2
+        ).asc(),
+        "frequency": Content.frequency.desc(),
     }.get(sort, Content.updated_at.desc())
+    if sort == "mastery" and not public:
+        personal_mastery = (
+            select(PersonalState.mastery)
+            .where(PersonalState.content_id == Content.id)
+            .correlate(Content)
+            .scalar_subquery()
+        )
+        order = func.coalesce(personal_mastery, 0).asc()
     rows = db.scalars(
         stmt.order_by(Content.pinned.desc(), order, Content.id.desc())
         .offset((page - 1) * page_size)
@@ -412,6 +480,8 @@ def list_contents(
     page: int = Query(1, ge=1),
     page_size: int = Query(30, ge=1, le=200),
     sort: str = "updated_at",
+    mastery: int | None = Query(None, ge=0, le=3),
+    frequency: int | None = Query(None, ge=1, le=5),
     db: Session = Depends(get_db),
 ):
     return list_content_data(
@@ -429,6 +499,8 @@ def list_contents(
         page,
         page_size,
         sort,
+        mastery=mastery,
+        frequency=frequency,
     )
 
 
@@ -514,6 +586,7 @@ def batch_contents(payload: BatchContent, db: Session = Depends(get_db)):
     for c in rows:
         if payload.action == "delete":
             c.deleted_at = utcnow()
+            retire_content_links(db, c.id)
             index_content(db, c)
         elif payload.action == "restore":
             c.deleted_at = None
@@ -623,6 +696,7 @@ def patch_content(id: int, payload: ContentPatch, db: Session = Depends(get_db))
 def delete_content(id: int, db: Session = Depends(get_db)):
     c = require_item(db, Content, id)
     c.deleted_at = utcnow()
+    retire_content_links(db, c.id)
     index_content(db, c)
     audit(db, "content.delete", c.kind, id)
     db.commit()

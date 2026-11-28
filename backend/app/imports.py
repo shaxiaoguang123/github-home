@@ -30,6 +30,7 @@ class SplitIn(BaseModel):
     mode: Literal["heading", "numbered", "number", "qa", "regex", "manual", "note"] = "numbered"
     pattern: str | None = Field(default=None, max_length=500)
     text: str | None = Field(default=None, max_length=2_000_000)
+    source_page: int | None = Field(default=None, ge=1, le=MAX_PDF_PAGES)
 
 
 class DraftIn(BaseModel):
@@ -74,7 +75,8 @@ def _editable(job: ImportJob):
 
 
 def _normalized(text: str) -> str:
-    return re.sub(r"[\W_]+", "", unicodedata.normalize("NFKC", text)).casefold()
+    # C, C++ and C# are different subjects, even when their prose matches.
+    return re.sub(r"[^\w+#]+|_", "", unicodedata.normalize("NFKC", text)).casefold()
 
 
 def _duplicates(db: Session) -> dict[str, int]:
@@ -286,6 +288,10 @@ def split_import(job_id: int, data: SplitIn, db: Session = Depends(get_db)):
         raise HTTPException(422, str(exc)) from exc
     duplicate_titles = _duplicates(db)
     for draft in drafts:
+        if data.mode == "manual" and data.source_page is not None:
+            if job.pages and data.source_page not in {page["number"] for page in job.pages}:
+                raise HTTPException(422, "选择的来源页面不存在")
+            draft["source_page"] = data.source_page
         draft["duplicate_id"] = duplicate_titles.get(_normalized(draft["title"]))
     job.drafts = drafts
     job.options = {**job.options, "split_mode": data.mode, "split_pattern": data.pattern}

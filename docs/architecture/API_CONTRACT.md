@@ -12,14 +12,17 @@ All routes below are prefixed `/api`. JSON times are ISO-8601 UTC; dates are `YY
 
 ## Configuration / public
 
-- GET/PATCH `/settings`: flat JSON; PATCH merges supplied fields. Key fields: `site_name,description,nickname,bio,about,hero_title,hero_subtitle,avatar,logo,favicon,github,contact,social_links,skills,education,footer,theme,accent_color,font,density,motion,timezone,modules,home_modules,nav_order,dashboard_modules,review_retention,review_daily_limit`.
+- GET/PATCH `/settings`: flat JSON; PATCH merges supplied fields. Key fields: `site_name,description,nickname,bio,about,hero_title,hero_subtitle,avatar,logo,favicon,github,contact,social_links,skills,education,footer,theme,accent_color,font,density,motion,timezone,modules,home_modules,nav_order,dashboard_modules,review_retention,review_daily_limit,navigation,page_titles,dashboard_sizes,dashboard_range`.
+- `navigation` is an array of `{key,label?,url?,icon?,description?,module?,enabled?}`; keys are unique, links must use HTTP(S) or a root-relative path, and module names must exist. `page_titles` maps page keys to titles. `dashboard_sizes` maps dashboard module keys to `normal|wide`; `dashboard_range` is 1–365 days. `education` accepts Markdown text or structured entries. `motion` is `standard|enhanced|low` (`reduced` is accepted as an alias for `low`).
 - GET `/public/settings`: presentation-only config; excludes review/dashboard settings.
 - GET `/public/content` and `/public/content/{id}`: safe content; module must be open and item published+public.
 - GET `/public/categories`, `/public/search?q=`; optional GET `/public/plans`, `/public/analytics` requires module enabled.
 
 ## Content
 
-GET `/content?kind=question|note|article|project|algorithm|interview|page&q=&category_id=&tag=&difficulty=&favorite=&wrong=&status=&visibility=&deleted=false&page=1&page_size=30&sort=updated_at`.
+GET `/content?kind=question|note|article|project|algorithm|interview|page&q=&category_id=&tag=&difficulty=&mastery=&frequency=&favorite=&wrong=&status=&visibility=&deleted=false&page=1&page_size=30&sort=updated_at`.
+
+`mastery` is 0–3; 0 includes contents with no personal state yet. `frequency` is 1–5. Sort options include `updated_at,created_at,title,sort_order,difficulty,frequency,mastery`; difficulty sorts easy → medium → hard, frequency high → low, mastery low → high. Pinned items remain first. Public endpoints do not support personal mastery filtering or ordering. Domain aliases `/questions`, `/notes`, `/algorithms`, `/interviews` support the same private list filters and CRUD while enforcing their content type.
 
 POST `/content` fields:
 
@@ -60,19 +63,20 @@ Responses include content fields plus `id,created_at,updated_at,version,deleted_
 
 - POST `/practice`: `{mode:random|sequential|recall|focus|selftest,limit:20,question_ids:[],category_ids:[],difficulty?,frequency?,tags:[],favorite:false,wrong:false,new_only:false,due_only:false}`.
 - GET `/practice`: sessions newest first; GET `/practice/{id}`: session fields + `questions:Content[],answers:PracticeAnswer[]`.
+- Explicit `question_ids` are intersected with valid active questions and the remaining filters. Deleting a question removes it from unfinished queues while retaining past answers/review logs. `completed_count` counts the current queue; `historical_completed_count` preserves the count of recorded answers.
 - PATCH `/practice/{id}`: `{position?,status?:active|completed|paused}`.
 - POST `/practice/{id}/answer`: `{content_id,answer,rating?:1..4,duration_seconds?:0}`. Optional rating runs FSRS idempotently per session/question.
-- GET `/reviews?scope=due|overdue|new|all|difficult&page=1&page_size=50` -> list of question content + due/card metadata.
+- GET `/reviews?scope=due|overdue|new|all|difficult|suspended&page=1&page_size=50` -> list of question content + due/card metadata. The `all` scope includes suspended cards so they can be resumed; due queues exclude them.
 - POST `/reviews/{content_id}`: `{rating:1..4,answer?,duration_seconds?,request_id?}` -> `{content_id,due,mastery,wrong,card}`.
 - GET `/reviews/{content_id}/history`; PATCH `/reviews/{content_id}` `{suspended?,due?,reset?:true,confirm?:true}`.
 
 ## Planning / tasks / time
 
-- GET/POST `/plans`: `{title,kind:long|short,body?,reflection?,parent_id?,category_id?,start_date?,end_date?,priority:low|medium|high,status:active|completed|archived,visibility:private|public,extra:{}}`; GET/PATCH/DELETE `/plans/{id}`. GET response includes `progress,total_tasks,completed_tasks` calculated from tasks including child plans.
+- GET/POST `/plans`: `{title,kind:long|short,body?,reflection?,parent_id?,category_id?,start_date?,end_date?,priority:low|medium|high,status:active|completed|archived,visibility:private|public,extra:{}}`; GET/PATCH/DELETE `/plans/{id}`. `extra.related_question_ids` and `extra.related_note_ids` validate active contents of the stated kind. Legacy `related_content_ids` are validated and note/question entries are also normalized into typed lists. `extra.milestones` is `[{id,title,completed}]` (legacy multiline text is converted). GET includes `progress,total_tasks,completed_tasks,milestone_total,milestone_completed`: progress uses all tasks including child plans when present, otherwise explicit milestones, otherwise the plan's completion state. Public plan responses omit private reflections and all extra linkage metadata.
 - GET `/tasks?status=&plan_id=&scope=today|upcoming|overdue|all`; POST `/tasks`: `{title,body?,plan_id?,parent_id?,content_id?,category_id?,status:todo|doing|done,priority:low|medium|high,due_date?,estimated_minutes:25,recurrence:null|daily|weekly,sort_order:0}`; PATCH/DELETE `/tasks/{id}`. Complete via `status:done`, generates next repeat only once.
 - POST `/tasks/reorder`: `{ids}`.
 - GET `/study`: session list; GET `/study/active`: session or null.
-- POST `/study/start`: `{title?,category_id?,task_id?,content_id?}`; POST `/study/{id}/pause`, `/resume`, `/stop`; PATCH `/study/{id}` `{elapsed_seconds?,note?,title?,started_at?}` (manual corrections only ended sessions).
+- POST `/study/start`: `{title?,category_id?,task_id?,content_id?}`; POST `/study/{id}/pause`, `/resume`, `/stop`; PATCH `/study/{id}` `{elapsed_seconds?,note?,title?,started_at?}` (manual corrections only ended sessions). A corrected start plus duration must not extend into the future; elapsed duration is bounded at eight hours.
 - GET `/study/reflections?start=&end=`; PUT `/study/reflections/{date}`: `{body}`.
 - GET `/study/export`: CSV download.
 - GET `/analytics?days=365&category_id=`: true DB-derived aggregate. Fields: `summary:{questions,notes,algorithms,interviews,mastered,favorites,wrong,due,overdue,tasks_done,tasks_total,today_seconds,week_seconds,streak,review_count,unique_reviewed,practice_count}`, `heatmap:[{date,count,seconds,reviews,tasks}]`, `trend:[{date,seconds,reviews,questions,wrong}]`, `categories:[{id,name,total,mastered,seconds,reviews}]`, `mastery:[{name,value}]`, `goals:Plan[]`, `recent:LearningEvent[]`, `tasks:Task[]`, `review_completion:{done,due,ratio}`, `task_completion:{done,total,ratio}`.
@@ -81,7 +85,10 @@ Responses include content fields plus `id,created_at,updated_at,version,deleted_
 
 - GET `/files?q=&orphaned=false`; POST `/files` multipart `file`; response `{id,name,mime_type,size,sha256,is_public,url,duplicate}`.
 - GET `/files/{id}` metadata incl references; GET `/files/{id}/download` access-controlled; PATCH `/files/{id}` `{name?,is_public?}`; DELETE `/files/{id}?confirm=true` only if unreferenced; POST `/files/batch-delete` `{ids}`.
-- OCR `/import` contract is documented by OCR module author; files are private by default.
+- GET `/import?limit=50&offset=0`; POST `/import` multipart `file` stores the private source and queues extraction/OCR. Identical file bytes return the existing job with `duplicate:true`. GET `/import/{id}` includes `status,progress,error,pages,raw_text,corrected_text,drafts,result_ids` and source metadata. States are `queued|processing|ready|failed|cancelled|imported`.
+- GET `/import/{id}/pages/{number}` returns the authenticated page image; PATCH `/import/{id}` accepts `{corrected_text?,pages?:[{number,corrected_text}]}` and retains correction history. Failed jobs can be corrected manually.
+- POST `/import/{id}/split` accepts `{mode:heading|numbered|qa|regex|manual|note,pattern?,text?,source_page?}` and creates editable draft previews. Manual selection can preserve a validated original page number. PATCH `/import/{id}/drafts` accepts `{drafts:[{title,body,answer,category_id,tags,difficulty,source_page,duplicate_id,action:new|skip|update,visibility,kind:question|note}]}`.
+- POST `/import/{id}/confirm` accepts `{category_id?,tags:[],skip_duplicates:true,kind:question|note}` and commits the reviewed drafts in one transaction, preserving explicit original attachment references. Repeated confirmation is idempotent. POST `/import/{id}/cancel`; POST `/import/{id}/retry` accepts `{pages?:int[]}`. The worker recovers persisted processing claims after a restart and cannot overwrite a later cancellation with a stale checkpoint.
 - GET `/search?q=&kind=&limit=30` global private search; GET `/public/search` filtered safe results. Return `{items,total,query}` results `{id,kind,title,excerpt,match_ranges,url}`. Highlight ranges are text offsets, never untrusted HTML.
 - GET `/admin/audit?page=1&page_size=50`; POST `/admin/seed-demo` only explicitly on demand; GET `/health`.
 - POST `/backup`: create full zip, returns `{filename,size,created_at,url}`; GET `/backup` list; GET `/backup/{filename}` download.

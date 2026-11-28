@@ -20,6 +20,9 @@ const Home = lazy(() => publicPages().then((m) => ({ default: m.HomePage }))),
   PublicPlans = lazy(() =>
     publicPages().then((m) => ({ default: m.PublicPlans })),
   ),
+  PublicAnalytics = lazy(() =>
+    publicPages().then((m) => ({ default: m.PublicAnalytics })),
+  ),
   NotFound = lazy(() => publicPages().then((m) => ({ default: m.NotFound })));
 const Auth = lazy(() => import("./pages/Auth")),
   Dashboard = lazy(() => import("./pages/Dashboard")),
@@ -112,6 +115,7 @@ function App() {
                   <Route path="about" element={<About />} />
                   <Route path="content/:id" element={<Detail />} />
                   <Route path="plans" element={<PublicPlans />} />
+                  <Route path="analytics" element={<PublicAnalytics />} />
                   {(
                     [
                       ["projects", "project"],

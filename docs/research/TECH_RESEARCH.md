@@ -39,7 +39,7 @@ PaddleOCR 3.x 的 [pipeline 源码](https://github.com/PaddlePaddle/PaddleOCR/bl
 
 任务由数据库记录状态与每页 checkpoint；一个进程使用文件锁保证单并发；启动时把意外中断的 processing 状态重新排队。取消在页边界和 checkpoint 检查，已经进入一次 ONNX 推理的页面不会被半途破坏。原始附件与识别结果受管理员权限保护，即使题目以后公开，原始资料仍默认私有。
 
-实际验收材料由 `tests/fixtures/make_ocr_fixtures.py` 生成，覆盖原生 PDF、扫描 PDF、混合两页 PDF、中文、混合技术文字、低质量 JPEG、180°图片、Markdown。原始结果、耗时、框和置信度见 `docs/testing/OCR_ACCEPTANCE_RESULTS.json`。单次测量来自本环境，不外推为用户 5600H 笔记本的保证值。
+实际验收材料由 `tests/fixtures/make_ocr_fixtures.py` 生成，覆盖原生 PDF、扫描 PDF、混合两页 PDF、中文、混合技术文字、PNG/WebP、低质量 JPEG、180°图片、Markdown、损坏对象图和损坏内容流；TXT 在测试中直接生成。原始结果、耗时、框和置信度见 `docs/testing/OCR_ACCEPTANCE_RESULTS.json`；后来增加的格式与失败恢复用例见 OCR 验收报告。单次测量来自本环境，不外推为用户 5600H 笔记本的保证值。
 
 ## 搜索
 

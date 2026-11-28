@@ -15,13 +15,14 @@ os.environ["OCR_WORKER_ENABLED"] = "0"
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import text
+
 from app.bootstrap import seed_defaults
 from app.config import BACKUP_DIR, UPLOAD_DIR
 from app.content import setup_fts
 from app.db import Base, SessionLocal, engine
 from app.main import app
-from fastapi.testclient import TestClient
-from sqlalchemy import text
 
 
 @pytest.fixture(autouse=True)

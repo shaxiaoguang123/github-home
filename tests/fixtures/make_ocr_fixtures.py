@@ -2,6 +2,8 @@
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont
+from pypdf import PdfReader, PdfWriter
+from pypdf.generic import DecodedStreamObject, NameObject
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen import canvas
 
@@ -30,6 +32,7 @@ def generate(destination: Path):
     for index, text in enumerate(lines):
         draw.text((80, 65 + index * 115), text, fill='#111111', font=font)
     mixed.save(destination / 'mixed-questions.png')
+    mixed.save(destination / 'mixed-questions.webp', quality=85)
     chinese = Image.new('RGB', (1400, 400), 'white')
     draw = ImageDraw.Draw(chinese)
     draw.text((70, 70), '什么是操作系统中的虚拟内存？', fill='black', font=font)
@@ -39,15 +42,25 @@ def generate(destination: Path):
     blurred.save(destination / 'low-quality.jpg', quality=38)
     rotated = mixed.rotate(180)
     rotated.save(destination / 'rotated.png')
-    native = canvas.Canvas(str(destination / 'native.pdf'), pagesize=(650, 600))
+    native = canvas.Canvas(str(destination / 'native.pdf'), pagesize=(650, 600), invariant=1)
     native.setFont('Helvetica', 18)
     for i, text in enumerate(['1. What is RAII?', 'Answer: Resource Acquisition Is Initialization.', '2. How does TCP provide reliability?', 'Answer: Sequence numbers, acknowledgements and retransmission.']):
         native.drawString(40, 530 - i * 70, text)
     native.save()
-    scanned = canvas.Canvas(str(destination / 'scan.pdf'), pagesize=(750, 425))
+    # The object graph is readable, but this deliberately truncated content
+    # stream fails during text extraction. It exercises real worker failure,
+    # retry, and manual recovery without a fake error endpoint.
+    damaged = PdfWriter()
+    damaged.add_page(PdfReader(destination / 'native.pdf').pages[0])
+    truncated = DecodedStreamObject()
+    truncated.set_data(b'BT /F1 12 Tf 10 10 Td (deliberately truncated original')
+    damaged.pages[0][NameObject('/Contents')] = damaged._add_object(truncated)
+    with (destination / 'damaged-content.pdf').open('wb') as output:
+        damaged.write(output)
+    scanned = canvas.Canvas(str(destination / 'scan.pdf'), pagesize=(750, 425), invariant=1)
     scanned.drawImage(ImageReader(mixed), 0, 0, 750, 425)
     scanned.save()
-    multi = canvas.Canvas(str(destination / 'multi-page.pdf'), pagesize=(750, 425))
+    multi = canvas.Canvas(str(destination / 'multi-page.pdf'), pagesize=(750, 425), invariant=1)
     multi.setFont('Helvetica', 18)
     multi.drawString(40, 350, '1. Explain a mutex.')
     multi.drawString(40, 290, 'Answer: A mutex provides mutual exclusion.')

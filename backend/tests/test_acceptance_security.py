@@ -6,8 +6,9 @@ import sqlite3
 import zipfile
 
 import pytest
-from app import backup
 from fastapi import HTTPException
+
+from app import backup
 
 
 def valid_backup_bytes():
@@ -110,8 +111,9 @@ def test_pdf_render_scale_is_bounded_for_extreme_media_boxes():
 
 @pytest.mark.ocr
 def test_actual_extreme_pdf_page_is_rendered_with_pixel_bound(admin_client):
-    from app.ocr_worker import process_job
     from pypdf import PdfWriter
+
+    from app.ocr_worker import process_job
     writer = PdfWriter()
     writer.add_blank_page(width=10_000_000, height=10_000_000)
     data = io.BytesIO()

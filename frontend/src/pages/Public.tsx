@@ -17,6 +17,7 @@ import { api, params } from "../lib/api";
 import { useDebounce, dateLabel, safeUrl } from "../lib/hooks";
 import {
   kindLabels,
+  kindModules,
   publicPaths,
   type Kind,
   type Content,
@@ -380,6 +381,10 @@ export function HomePage() {
   );
 }
 export function PublicList({ kind }: { kind: Kind }) {
+  const { data: settings } = useQuery<Settings>({
+    queryKey: ["public-settings"],
+    queryFn: () => api("/public/settings"),
+  });
   const [q, setQ] = useState(""),
     [page, setPage] = useState(1);
   const debounced = useDebounce(q);
@@ -390,11 +395,17 @@ export function PublicList({ kind }: { kind: Kind }) {
         `/public/content?${params({ kind, q: debounced, page, page_size: 12 })}`,
       ),
   });
+  if (settings?.modules?.[kindModules[kind]] === false)
+    return (
+      <div className="public-container">
+        <Empty title="这个栏目暂未公开" />
+      </div>
+    );
   return (
     <div className="public-container">
       <PageHead
         eyebrow="THE DIGITAL GARDEN"
-        title={kindLabels[kind]}
+        title={settings?.page_titles?.[kindModules[kind]] || kindLabels[kind]}
         description={
           {
             article: "在表达中理解，在记录中生长。",
@@ -641,9 +652,13 @@ export function AboutPage() {
     <div className="public-container about-page">
       <div className="eyebrow">A NOTE ABOUT ME</div>
       <h1>
-        你好，
-        <br />
-        很高兴在这里遇见你。
+        {s.page_titles?.about || (
+          <>
+            你好，
+            <br />
+            很高兴在这里遇见你。
+          </>
+        )}
       </h1>
       <div className="about-divider" />
       <div className="about-content">
@@ -718,6 +733,10 @@ export function AboutPage() {
   );
 }
 export function PublicPlans() {
+  const { data: settings } = useQuery<Settings>({
+    queryKey: ["public-settings"],
+    queryFn: () => api("/public/settings"),
+  });
   const q = useQuery({
     queryKey: ["public-plans"],
     queryFn: () => api("/public/plans"),
@@ -725,7 +744,7 @@ export function PublicPlans() {
   return (
     <div className="public-container">
       <PageHead
-        title="学习路线"
+        title={settings?.page_titles?.plans || "学习路线"}
         eyebrow="LEARNING PATHS"
         description="把远处的目标，拆成今天可以迈出的步子。"
       />
@@ -746,6 +765,50 @@ export function PublicPlans() {
         ))
       ) : (
         <Empty title="还没有公开的学习路线" />
+      )}
+    </div>
+  );
+}
+export function PublicAnalytics() {
+  const { data: settings } = useQuery<Settings>({
+    queryKey: ["public-settings"],
+    queryFn: () => api("/public/settings"),
+  });
+  const q = useQuery({
+    queryKey: ["public-analytics"],
+    queryFn: () => api("/public/analytics"),
+  });
+  return (
+    <div className="public-container">
+      <PageHead
+        eyebrow="A GROWING COLLECTION"
+        title={settings?.page_titles?.analytics || "公开的积累"}
+        description="已经整理并公开分享的知识与作品。"
+      />
+      {q.isLoading ? (
+        <Loading />
+      ) : q.isError ? (
+        <Empty title="学习统计暂未公开" />
+      ) : (
+        <>
+          <div className="public-stat-total">
+            <strong>{q.data.published_contents}</strong>
+            <span>篇公开记录</span>
+          </div>
+          <div className="public-collection-stats">
+            {Object.entries(q.data.by_kind || {})
+              .filter(
+                ([kind]) =>
+                  settings?.modules?.[kindModules[kind as Kind]] !== false,
+              )
+              .map(([kind, count]) => (
+                <Link key={kind} to={`/${publicPaths[kind as Kind]}`}>
+                  <span>{kindLabels[kind as Kind]}</span>
+                  <strong>{Number(count)}</strong>
+                </Link>
+              ))}
+          </div>
+        </>
       )}
     </div>
   );

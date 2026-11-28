@@ -6,7 +6,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { Feather, LockKeyhole } from "lucide-react";
 import { api, post, queryClient } from "../lib/api";
-import { Button, Field } from "../components/ui";
+import { Button, Field, ErrorState } from "../components/ui";
 import { Brand, ThemeToggle } from "../components/Layout";
 const schema = z.object({
   username: z.string().min(3, "用户名至少 3 个字符").max(64),
@@ -28,6 +28,7 @@ export default function Auth() {
     formState: { errors },
   } = useForm<z.infer<typeof schema>>({ resolver: zodResolver(schema) });
   async function submit(values: z.infer<typeof schema>) {
+    if (!q.data || busy) return;
     setBusy(true);
     setServerError("");
     try {
@@ -72,12 +73,21 @@ export default function Auth() {
           <div className="auth-lock">
             <LockKeyhole size={23} />
           </div>
-          <h2>{setup ? "开启你的学习空间" : "欢迎回来"}</h2>
+          <h2>
+            {q.isLoading
+              ? "正在连接学习空间"
+              : setup
+                ? "开启你的学习空间"
+                : "欢迎回来"}
+          </h2>
           <p>
             {setup
               ? "创建唯一的管理员账号，开始记录与学习。"
               : "登录后，继续今天的探索。"}
           </p>
+          {q.isError && (
+            <ErrorState error={q.error} retry={() => void q.refetch()} />
+          )}
           <form onSubmit={handleSubmit(submit)}>
             <Field label="用户名">
               <input
@@ -112,7 +122,7 @@ export default function Auth() {
               type="submit"
               busy={busy}
               className="full-width"
-              disabled={q.isLoading}
+              disabled={!q.data || q.isLoading || q.isError}
             >
               {setup ? "创建我的空间" : "登录"}
             </Button>

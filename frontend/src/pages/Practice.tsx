@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "motion/react";
@@ -57,9 +57,23 @@ export function PracticePage() {
     [busy, setBusy] = useState(false),
     [revealed, setRevealed] = useState(false),
     [ownAnswer, setOwnAnswer] = useState(""),
+    [answerStatus, setAnswerStatus] = useState("已保存"),
     [feedback, setFeedback] = useState<any>(null);
   const start = useRef(Date.now()),
-    loadedQuestion = useRef<number | null>(null);
+    loadedQuestion = useRef<string | null>(null),
+    lastSavedAnswer = useRef(""),
+    baseDuration = useRef(0),
+    saveQueue = useRef<Promise<unknown>>(Promise.resolve());
+  const persistAnswer = useCallback(
+    (session: string, payload: Record<string, unknown>) => {
+      const request = saveQueue.current
+        .catch(() => undefined)
+        .then(() => post(`/practice/${session}/answer`, payload));
+      saveQueue.current = request;
+      return request;
+    },
+    [],
+  );
   const cats = useQuery<PageResult<Category>>({
     queryKey: ["categories"],
     queryFn: () => api("/categories"),
@@ -80,9 +94,12 @@ export function PracticePage() {
     question = questions[position];
   const existing = s?.answers?.find((a: any) => a.content_id === question?.id);
   useEffect(() => {
-    if (question && loadedQuestion.current !== question.id) {
-      loadedQuestion.current = question.id;
+    if (question && loadedQuestion.current !== `${sessionId}:${question.id}`) {
+      loadedQuestion.current = `${sessionId}:${question.id}`;
+      lastSavedAnswer.current = existing?.answer || "";
+      baseDuration.current = existing?.duration_seconds || 0;
       setOwnAnswer(existing?.answer || "");
+      setAnswerStatus("已保存");
       setRevealed(false);
       setFeedback(
         existing?.rating
@@ -91,10 +108,119 @@ export function PracticePage() {
       );
       start.current = Date.now();
     }
-  }, [question, existing]);
+  }, [question, existing, sessionId]);
+  const latestDraft = useRef({
+    sessionId,
+    questionId: question?.id,
+    ownAnswer,
+    rated: !!feedback,
+    completed: s?.status === "completed",
+  });
+  latestDraft.current = {
+    sessionId,
+    questionId: question?.id,
+    ownAnswer,
+    rated: !!feedback,
+    completed: s?.status === "completed",
+  };
+  const elapsed = () =>
+    Math.min(
+      14400,
+      baseDuration.current + Math.floor((Date.now() - start.current) / 1000),
+    );
+  useEffect(() => {
+    if (
+      !sessionId ||
+      !question ||
+      busy ||
+      feedback ||
+      s?.status === "completed" ||
+      ownAnswer === lastSavedAnswer.current
+    )
+      return;
+    setAnswerStatus("尚未保存");
+    const questionId = question.id,
+      key = `${sessionId}:${questionId}`;
+    const timer = window.setTimeout(() => {
+      setAnswerStatus("正在保存…");
+      void persistAnswer(sessionId, {
+        content_id: questionId,
+        answer: ownAnswer,
+        duration_seconds: Math.min(
+          14400,
+          baseDuration.current +
+            Math.floor((Date.now() - start.current) / 1000),
+        ),
+      })
+        .then(() => {
+          if (loadedQuestion.current === key) {
+            lastSavedAnswer.current = ownAnswer;
+            setAnswerStatus(
+              latestDraft.current.ownAnswer === ownAnswer
+                ? "已自动保存"
+                : "尚未保存",
+            );
+          }
+        })
+        .catch((error) => {
+          if (loadedQuestion.current === key)
+            setAnswerStatus("保存失败，请手动重试");
+          errorToast(error);
+        });
+    }, 800);
+    return () => window.clearTimeout(timer);
+  }, [
+    sessionId,
+    question,
+    ownAnswer,
+    busy,
+    feedback,
+    s?.status,
+    persistAnswer,
+  ]);
+  useEffect(() => {
+    const guard = (event: BeforeUnloadEvent) => {
+      const draft = latestDraft.current;
+      if (
+        draft.sessionId &&
+        draft.questionId &&
+        !draft.rated &&
+        !draft.completed &&
+        draft.ownAnswer !== lastSavedAnswer.current
+      ) {
+        event.preventDefault();
+        event.returnValue = "";
+      }
+    };
+    window.addEventListener("beforeunload", guard);
+    return () => {
+      window.removeEventListener("beforeunload", guard);
+      const draft = latestDraft.current;
+      if (
+        draft.sessionId &&
+        draft.questionId &&
+        !draft.rated &&
+        !draft.completed &&
+        draft.ownAnswer !== lastSavedAnswer.current
+      )
+        void persistAnswer(draft.sessionId, {
+          content_id: draft.questionId,
+          answer: draft.ownAnswer,
+          duration_seconds: Math.min(
+            14400,
+            baseDuration.current +
+              Math.floor((Date.now() - start.current) / 1000),
+          ),
+        }).catch(errorToast);
+    };
+  }, [persistAnswer]);
   useEffect(() => {
     return () => setFocus(false);
   }, [setFocus]);
+  useEffect(() => {
+    if (sessionId && s?.mode === "focus" && s?.status === "active")
+      setFocus(true);
+  }, [sessionId, s?.mode, s?.status, setFocus]);
   async function create() {
     setBusy(true);
     try {
@@ -122,44 +248,46 @@ export function PracticePage() {
     }
   }
   async function answer(rating?: number) {
-    if (!question || busy) return;
+    if (!question || !sessionId || busy) return false;
     setBusy(true);
     try {
-      const result = await post(`/practice/${sessionId}/answer`, {
+      const result = await persistAnswer(sessionId, {
         content_id: question.id,
         answer: ownAnswer,
         ...(rating ? { rating } : {}),
-        duration_seconds: Math.min(
-          14400,
-          Math.floor((Date.now() - start.current) / 1000),
-        ),
+        duration_seconds: elapsed(),
       });
+      lastSavedAnswer.current = ownAnswer;
+      setAnswerStatus("已保存");
       if (rating) {
         setFeedback({ ...result, rating });
         toast("复习反馈已保存");
         await refresh();
       }
+      return true;
     } catch (e) {
       errorToast(e);
+      setAnswerStatus("保存失败，请手动重试");
+      return false;
     } finally {
       setBusy(false);
     }
   }
   async function move(delta: number) {
-    if (!sessionId) return;
+    if (!sessionId || busy) return;
     setBusy(true);
     try {
       if (question && !feedback)
-        await post(`/practice/${sessionId}/answer`, {
+        await persistAnswer(sessionId, {
           content_id: question.id,
           answer: ownAnswer,
-          duration_seconds: Math.floor((Date.now() - start.current) / 1000),
+          duration_seconds: elapsed(),
         });
+      lastSavedAnswer.current = ownAnswer;
       const next = position + delta;
       if (next >= questions.length) {
         await patch(`/practice/${sessionId}`, {
           status: "completed",
-          position: questions.length,
         });
         setFocus(false);
       } else
@@ -266,12 +394,17 @@ export function PracticePage() {
           <Button
             variant="ghost"
             size="sm"
+            disabled={busy}
             onClick={async () => {
-              await answer();
-              await patch(`/practice/${sessionId}`, { status: "paused" });
-              setSearch({});
-              setFocus(false);
-              await refresh();
+              try {
+                if (!(await answer())) return;
+                await patch(`/practice/${sessionId}`, { status: "paused" });
+                setSearch({});
+                setFocus(false);
+                await refresh();
+              } catch (error) {
+                errorToast(error);
+              }
             }}
           >
             <Pause size={14} />
@@ -303,16 +436,35 @@ export function PracticePage() {
             <div className="recall-hint">
               试着用自己的话解释。先回忆核心原理，再补充例子与边界条件。
             </div>
-            <Field label="我的回答">
-              <MarkdownEditor
-                compact
-                value={ownAnswer}
-                onChange={setOwnAnswer}
-                label="我的回答"
-                minHeight="150px"
-                onSave={() => void answer()}
-              />
-            </Field>
+            {feedback ? (
+              <section className="submitted-answer">
+                <h3>本轮回答</h3>
+                <Markdown
+                  content={
+                    ownAnswer || "*这次使用了口头回忆，没有记录文字回答。*"
+                  }
+                />
+                <p className="field-hint">
+                  评价已提交。重新作答时可以创建新的练习。
+                </p>
+              </section>
+            ) : (
+              <Field label="我的回答">
+                <MarkdownEditor
+                  compact
+                  value={ownAnswer}
+                  onChange={setOwnAnswer}
+                  label="我的回答"
+                  minHeight="150px"
+                  onSave={() => void answer()}
+                />
+              </Field>
+            )}
+            {!feedback && (
+              <p className="field-hint" role="status">
+                {answerStatus} · 回答在停止输入后自动保存
+              </p>
+            )}
             <div className="practice-answer-toggle">
               <Button
                 variant={revealed ? "secondary" : "default"}
@@ -394,7 +546,12 @@ export function PracticePage() {
           >
             上一题
           </Button>
-          <Button variant="ghost" busy={busy} onClick={() => void answer()}>
+          <Button
+            variant="ghost"
+            busy={busy}
+            disabled={!!feedback}
+            onClick={() => void answer()}
+          >
             保存回答
           </Button>
           <Button disabled={busy} onClick={() => void move(1)}>

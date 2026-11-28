@@ -31,6 +31,12 @@ import {
 } from "../components/ui";
 import { MarkdownEditor } from "../components/markdown/Editor";
 import { Markdown } from "../components/markdown/Renderer";
+import {
+  MilestoneEditor,
+  normalizeMilestones,
+  RelatedContentPicker,
+  RelatedContentLinks,
+} from "../components/PlanDetails";
 const priorityLabels: Record<string, string> = {
   low: "低优先级",
   medium: "常规优先级",
@@ -45,6 +51,7 @@ export function PlansPage() {
   const [kind, setKind] = useState("long"),
     [edit, setEdit] = useState<any>(null),
     [busy, setBusy] = useState(false),
+    [milestoneBusy, setMilestoneBusy] = useState<number | null>(null),
     [remove, setRemove] = useState<number | null>(null);
   const q = useQuery({ queryKey: ["plans"], queryFn: () => api("/plans") });
   const cats = useQuery({
@@ -90,6 +97,15 @@ export function PlansPage() {
           ["start_date", "end_date"].includes(k) && !edit[k] ? null : edit[k],
         ]),
       );
+      data.extra = {
+        ...edit.extra,
+        milestones: normalizeMilestones(edit.extra?.milestones)
+          .filter((milestone) => milestone.title.trim())
+          .map((milestone) => ({
+            ...milestone,
+            title: milestone.title.trim(),
+          })),
+      };
       await (edit.id ? patch(`/plans/${edit.id}`, data) : post("/plans", data));
       setEdit(null);
       await refresh();
@@ -104,6 +120,26 @@ export function PlansPage() {
   const filtered = plans.filter((p: any) => p.kind === kind);
   function change(k: string, v: any) {
     setEdit((d: any) => ({ ...d, [k]: v }));
+  }
+  async function toggleMilestone(plan: any, id: string, completed: boolean) {
+    if (milestoneBusy !== null) return;
+    setMilestoneBusy(plan.id);
+    try {
+      await patch(`/plans/${plan.id}`, {
+        extra: {
+          ...plan.extra,
+          milestones: normalizeMilestones(plan.extra?.milestones).map((item) =>
+            item.id === id ? { ...item, completed } : item,
+          ),
+        },
+      });
+      await refresh();
+      toast(completed ? "里程碑已完成" : "里程碑已重新打开");
+    } catch (error) {
+      errorToast(error);
+    } finally {
+      setMilestoneBusy(null);
+    }
   }
   return (
     <>
@@ -183,13 +219,56 @@ export function PlansPage() {
               )}
               <div className="plan-card-progress">
                 <span>
-                  {p.completed_tasks} / {p.total_tasks} 项任务
+                  {p.total_tasks
+                    ? `${p.completed_tasks} / ${p.total_tasks} 项任务`
+                    : `${p.milestone_completed || 0} / ${p.milestone_total || 0} 个里程碑`}
                 </span>
                 <strong>{Math.round(p.progress || 0)}%</strong>
               </div>
               <div className="progress-track">
                 <span style={{ width: `${p.progress || 0}%` }} />
               </div>
+              {normalizeMilestones(p.extra?.milestones).length > 0 && (
+                <ul className="milestone-list">
+                  {normalizeMilestones(p.extra?.milestones).map((item) => (
+                    <li
+                      key={item.id}
+                      className={item.completed ? "completed" : ""}
+                    >
+                      <label>
+                        <input
+                          type="checkbox"
+                          checked={item.completed}
+                          disabled={milestoneBusy === p.id}
+                          onChange={(event) =>
+                            void toggleMilestone(
+                              p,
+                              item.id,
+                              event.target.checked,
+                            )
+                          }
+                        />
+                        <span>{item.title}</span>
+                      </label>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <RelatedContentLinks
+                ids={[
+                  ...new Set<number>([
+                    ...(p.extra?.related_note_ids || []),
+                    ...(p.extra?.related_question_ids || []),
+                    ...(p.extra?.related_content_ids || []),
+                  ]),
+                ]}
+              />
+              {p.reflection && (
+                <details className="plan-reflection">
+                  <summary>阅读阶段复盘</summary>
+                  <Markdown content={p.reflection} />
+                </details>
+              )}
               <div className="plan-card-meta">
                 <Badge>{priorityLabels[p.priority]}</Badge>
                 <Badge>
@@ -335,29 +414,28 @@ export function PlansPage() {
                 minHeight="110px"
               />
             </Field>
-            <Field label="里程碑（每行一项，支持 Markdown）">
-              <textarea
-                rows={3}
-                value={edit.extra?.milestones || ""}
-                onChange={(e) =>
-                  change("extra", { ...edit.extra, milestones: e.target.value })
+            <MilestoneEditor
+              value={edit.extra?.milestones}
+              onChange={(milestones) =>
+                change("extra", { ...edit.extra, milestones })
+              }
+            />
+            <div className="form-row related-pickers">
+              <RelatedContentPicker
+                kind="note"
+                ids={edit.extra?.related_note_ids || []}
+                onChange={(ids) =>
+                  change("extra", { ...edit.extra, related_note_ids: ids })
                 }
               />
-            </Field>
-            <Field label="关联笔记与题目 ID（逗号分隔）">
-              <input
-                value={(edit.extra?.related_content_ids || []).join(",")}
-                onChange={(e) =>
-                  change("extra", {
-                    ...edit.extra,
-                    related_content_ids: e.target.value
-                      .split(",")
-                      .map(Number)
-                      .filter(Boolean),
-                  })
+              <RelatedContentPicker
+                kind="question"
+                ids={edit.extra?.related_question_ids || []}
+                onChange={(ids) =>
+                  change("extra", { ...edit.extra, related_question_ids: ids })
                 }
               />
-            </Field>
+            </div>
             <div className="form-row">
               <Field label="计划状态">
                 <select

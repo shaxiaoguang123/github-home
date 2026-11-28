@@ -30,4 +30,5 @@ jobs:
           name: real-ocr-evidence
           path: |
             ocr-results.xml
-            docs/testing/OCR_TEST_REPORT.md
+            docs/testing/OCR_ACCEPTANCE_REPORT.md
+            docs/testing/OCR_ACCEPTANCE_RESULTS.json

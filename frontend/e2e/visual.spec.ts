@@ -117,10 +117,10 @@ for (const size of sizes) {
         headers: { "X-CSRF-Token": me.csrf_token },
         multipart: {
           file: {
-            name: `visual-${size.width}-${theme}.md`,
-            mimeType: "text/markdown",
-            buffer: Buffer.from(
-              `# 原创视觉验收 ${size.width} ${theme}\n\n1. 什么是 RAII？\n答：让资源的生命周期跟随对象。\n\n2. TCP 为什么需要确认？\n答：确认接收进度，支持可靠传输。`,
+            name: "mixed-questions.png",
+            mimeType: "image/png",
+            buffer: fs.readFileSync(
+              path.resolve("../tests/fixtures/generated/mixed-questions.png"),
             ),
           },
         },
@@ -157,7 +157,7 @@ for (const size of sizes) {
           key: "answer-revealed",
           url: `/workspace/practice?session=${practice.id}`,
           action: (p) =>
-            p.getByRole("button", { name: "显示答案", exact: true }).click(),
+            p.getByRole("button", { name: /^显示答案/ }).click(),
         },
         { key: "reviews", url: "/workspace/reviews" },
         { key: "ocr-upload", url: "/workspace/import" },

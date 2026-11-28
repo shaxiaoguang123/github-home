@@ -50,6 +50,7 @@ export interface Category {
   sort_order: number;
   count?: number;
   question_count?: number;
+  mastered?: number;
 }
 export interface PageResult<T> {
   items: T[];
@@ -57,7 +58,7 @@ export interface PageResult<T> {
 }
 export interface Settings {
   site_name?: string;
-  site_description?: string;
+  description?: string;
   nickname?: string;
   name?: string;
   hero_title?: string;
@@ -76,10 +77,34 @@ export interface Settings {
   nav_order?: string[];
   theme?: string;
   accent_color?: string;
-  motion_intensity?: string;
+  motion?: "low" | "standard" | "enhanced";
+  density?: string;
+  font?: string;
+  navigation?: {
+    key: string;
+    label: string;
+    url: string;
+    description?: string;
+    icon?: string;
+    module?: string;
+    enabled?: boolean;
+  }[];
+  page_titles?: Record<string, string>;
+  dashboard_modules?: string[];
+  dashboard_sizes?: Record<string, "normal" | "wide">;
+  dashboard_range?: number;
   timezone?: string;
   [key: string]: any;
 }
+export const kindModules: Record<Kind, string> = {
+  article: "articles",
+  note: "notes",
+  project: "projects",
+  question: "questions",
+  algorithm: "algorithms",
+  interview: "interviews",
+  page: "pages",
+};
 export const kindLabels: Record<Kind, string> = {
   article: "博客文章",
   note: "技术笔记",

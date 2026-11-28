@@ -1,6 +1,7 @@
 """Meaningful integration checks against real transactions, files and FSRS."""
 
 import io
+import json
 import os
 import secrets
 import sqlite3
@@ -10,6 +11,10 @@ import zipfile
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from fastapi.testclient import TestClient
+from PIL import Image
+from sqlalchemy import func, select
+
 from app.config import BACKUP_DIR, ROOT, UPLOAD_DIR
 from app.db import SessionLocal, engine
 from app.models import (
@@ -20,9 +25,6 @@ from app.models import (
     ReviewLog,
     StudySession,
 )
-from fastapi.testclient import TestClient
-from PIL import Image
-from sqlalchemy import func, select
 
 
 def create(client, kind="question", title="C++ 内存管理", **kwargs):
@@ -282,6 +284,10 @@ def test_practice_resume_fsrs_feedback_wrongbook_and_idempotency(admin_client, d
     assert admin_client.patch(f"/api/reviews/{qid}", json={"reset": True}).status_code == 409
     assert admin_client.patch(f"/api/reviews/{qid}", json={"suspended": True}).status_code == 200
     assert admin_client.get("/api/analytics").json()["summary"]["new_questions"] == 1
+    assert any(
+        item["id"] == qid and item["review_suspended"]
+        for item in admin_client.get("/api/reviews", params={"scope": "all"}).json()["items"]
+    )
     assert (
         admin_client.patch(
             f"/api/reviews/{qid}", json={"reset": True, "confirm": True, "suspended": False}
@@ -456,18 +462,37 @@ def test_settings_are_persistent_and_validate_safe_values(admin_client):
             "education": "## 教育经历",
             "modules": {"notes": False},
             "nav_order": ["notes", "articles", "home"],
+            "navigation": [
+                {"key": "home", "label": "开始", "url": "/", "enabled": True},
+                {"key": "docs", "label": "资料", "url": "https://example.com/docs"},
+            ],
+            "page_titles": {"articles": "思考"},
+            "dashboard_sizes": {"heatmap": "wide", "goals": "normal"},
+            "dashboard_range": 30,
         },
     )
     assert response.status_code == 200, response.text
     saved = admin_client.get("/api/settings").json()
     assert saved["site_name"] == "My Margin" and saved["motion"] == "low"
+    assert saved["dashboard_range"] == 30 and saved["navigation"][0]["label"] == "开始"
     anonymous = TestClient(admin_client.app)
     assert anonymous.get("/api/public/settings").json()["nav_order"] == ["articles", "home"]
     for payload in [
         {"avatar": "javascript:alert(1)"},
         {"accent_color": "red; background:url(x)"},
         {"timezone": "NOPE"},
+        {"timezone": "../etc"},
+        {"accent_color": 123},
         {"review_retention": 3},
+        {"review_daily_limit": True},
+        {"dashboard_range": 0},
+        {"dashboard_sizes": {"heatmap": "huge"}},
+        {"navigation": [{"key": "unsafe", "url": "javascript:alert(1)"}]},
+        {"navigation": [{"key": "unsafe", "url": "//example.com"}]},
+        {"navigation": [{"key": "unsafe", "url": "/\\example.com"}]},
+        {"navigation": [{"key": "unsafe", "url": "http://["}]},
+        {"navigation": [{"key": "unsafe", "module": ["articles"]}]},
+        {"navigation": [{"key": "same"}, {"key": "same"}]},
     ]:
         assert admin_client.patch("/api/settings", json=payload).status_code == 422
 
@@ -649,3 +674,109 @@ def test_cli_admin_creation_reset_and_revoked_sessions(client, db, monkeypatch, 
         client.post("/api/auth/login", json={"username": "cli-owner", "password": changed}).status_code == 200
     )
     assert password not in capsys.readouterr().out
+
+
+def test_plan_links_milestones_privacy_and_retired_practice_questions(admin_client, db):
+    q = create(admin_client, title="Private linked question")
+    q2 = create(admin_client, title="Remaining question")
+    note = create(admin_client, kind="note", title="Private linked note")
+    payload = {
+        "title": "Goal",
+        "visibility": "public",
+        "extra": {
+            "related_content_ids": [q["id"], note["id"], q["id"]],
+            "milestones": [
+                {"id": "m1", "title": "Read notes", "completed": True},
+                {"id": "m2", "title": "Practice", "completed": False},
+            ],
+        },
+    }
+    plan = admin_client.post("/api/plans", json=payload)
+    assert plan.status_code == 201, plan.text
+    assert plan.json()["progress"] == 50 and plan.json()["milestone_completed"] == 1
+    assert plan.json()["extra"]["related_question_ids"] == [q["id"]]
+    assert plan.json()["extra"]["related_note_ids"] == [note["id"]]
+    assert plan.json()["extra"]["related_content_ids"] == [q["id"], note["id"]]
+    bad = {**payload, "extra": {"related_question_ids": [note["id"]]}}
+    assert admin_client.post("/api/plans", json=bad).status_code == 422
+    assert (
+        admin_client.post(
+            "/api/plans", json={**payload, "extra": {"related_content_ids": [999999]}}
+        ).status_code
+        == 422
+    )
+    assert (
+        admin_client.patch(
+            f"/api/plans/{plan.json()['id']}", json={"extra": {"related_note_ids": [999999]}}
+        ).status_code
+        == 422
+    )
+    admin_client.patch("/api/settings", json={"modules": {"plans": True}})
+    visitor = TestClient(admin_client.app)
+    public = visitor.get("/api/public/plans").json()["items"][0]
+    assert "extra" not in public and "Private linked" not in json.dumps(public)
+    practice = admin_client.post(
+        "/api/practice", json={"mode": "sequential", "question_ids": [q["id"], q2["id"]]}
+    ).json()
+    assert (
+        admin_client.post(
+            f"/api/practice/{practice['id']}/answer", json={"content_id": q["id"], "rating": 3}
+        ).status_code
+        == 200
+    )
+    assert admin_client.delete(f"/api/content/{q['id']}").status_code == 200
+    active = admin_client.get(f"/api/practice/{practice['id']}").json()
+    assert active["question_ids"] == [q2["id"]] and active["position"] == 0
+    assert q["id"] in active["filters"]["removed_question_ids"]
+    assert admin_client.get(f"/api/plans/{plan.json()['id']}").json()["extra"]["related_question_ids"] == []
+    assert admin_client.get(f"/api/plans/{plan.json()['id']}").json()["extra"]["related_content_ids"] == [
+        note["id"]
+    ]
+    assert admin_client.delete(f"/api/content/{q['id']}/purge", params={"confirm": "true"}).status_code == 200
+    db.expire_all()
+    assert db.scalar(select(func.count()).select_from(ReviewLog)) == 1
+    assert db.scalar(select(ReviewLog)).content_id is None
+
+
+def test_content_mastery_frequency_filters_and_public_sort_privacy(admin_client):
+    easy = create(
+        admin_client,
+        title="New easy",
+        difficulty="easy",
+        frequency=2,
+        visibility="public",
+        status="published",
+    )
+    hard = create(
+        admin_client,
+        title="Mastered hard",
+        difficulty="hard",
+        frequency=5,
+        visibility="public",
+        status="published",
+    )
+    medium = create(
+        admin_client,
+        title="Learning medium",
+        difficulty="medium",
+        frequency=5,
+        visibility="public",
+        status="published",
+    )
+    assert admin_client.patch(f"/api/content/{hard['id']}/personal", json={"mastery": 3}).status_code == 200
+    assert admin_client.patch(f"/api/content/{medium['id']}/personal", json={"mastery": 1}).status_code == 200
+    new = admin_client.get("/api/content", params={"mastery": 0}).json()
+    assert [item["id"] for item in new["items"]] == [easy["id"]]
+    filtered = admin_client.get("/api/questions", params={"mastery": 3, "frequency": 5}).json()
+    assert filtered["total"] == 1 and filtered["items"][0]["id"] == hard["id"]
+    for sort in ("difficulty", "mastery"):
+        rows = admin_client.get("/api/content", params={"sort": sort}).json()["items"]
+        assert [item["id"] for item in rows] == [easy["id"], medium["id"], hard["id"]]
+    assert admin_client.get("/api/content?favorite=false").json()["total"] == 3
+    assert admin_client.get("/api/content?mastery=4").status_code == 422
+    assert admin_client.get("/api/questions?frequency=0").status_code == 422
+    admin_client.patch("/api/settings", json={"modules": {"questions": True}})
+    visitor = TestClient(admin_client.app)
+    public = visitor.get("/api/public/content").json()
+    assert visitor.get("/api/public/content?sort=mastery&mastery=3").json() == public
+    assert all("mastery" not in item for item in public["items"])

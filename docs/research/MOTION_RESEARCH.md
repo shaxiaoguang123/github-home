@@ -16,6 +16,8 @@
 | [AnimatedNumber](https://github.com/ibelick/motion-primitives/blob/120f64f6ca60348e251f929e9c81f11ccbe45eda/components/core/animated-number.tsx) | 数值 spring + transform 格式化，目标变化时更新 spring | 只对真实后端指标作显示插值；初始为空值时显示加载状态而非虚构数字 |
 | [ScrollProgress](https://github.com/ibelick/motion-primitives/blob/120f64f6ca60348e251f929e9c81f11ccbe45eda/components/core/scroll-progress.tsx) | useScroll + useSpring，左侧为 transform origin | 阅读页使用连续进度；尊重容器、路由销毁和 reduced-motion |
 | [MotionConfig](https://github.com/motiondivision/motion/blob/main/packages/framer-motion/src/components/MotionConfig/index.tsx) | 继承父级配置、合并 transition；提供统一上下文 | 动效风格全局集中，避免每个页面任意设置弹簧与速度 |
+| [AnimatedTabs 示例](https://github.com/ibelick/motion-primitives/blob/120f64f6ca60348e251f929e9c81f11ccbe45eda/app/docs/animated-background/animated-tabs.tsx) | 稳定 data-id 驱动共享背景；spring bounce 0.2 / duration 0.3；按钮始终保留点击目标 | 动画跟随实际选中项；在自己的 Tabs 中另补 tablist/aria-selected 与键盘交互，不把动效示例视作完整无障碍契约 |
+| [Tooltip](https://github.com/ibelick/motion-primitives/blob/120f64f6ca60348e251f929e9c81f11ccbe45eda/components/ui/tooltip.tsx) | Radix Portal/Trigger/Content 处理浮层；CSS fade、95% zoom、按 side 小幅 slide；受 state 控制进入退出 | Tooltip 只解释功能，不能承载唯一操作入口；图标按钮本身必须有可访问名称，减少动态模式关闭位移 |
 
 ## 状态原则
 

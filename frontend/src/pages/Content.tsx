@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import {
   useReactTable,
@@ -112,6 +112,18 @@ function CategoryNode({
         )}
         <button className="category-name" onClick={() => onSelect(cat.id)}>
           {cat.name}
+          {!!cat.count && (
+            <span
+              className="category-mastery-track"
+              title={`已标记掌握 ${cat.mastered || 0} / ${cat.count} 条内容`}
+            >
+              <span
+                style={{
+                  width: `${Math.min(100, ((cat.mastered || 0) / cat.count) * 100)}%`,
+                }}
+              />
+            </span>
+          )}
         </button>
         <small>{cat.count ?? cat.question_count ?? ""}</small>
       </div>
@@ -146,10 +158,15 @@ export default function ContentList({
   filter?: "favorite" | "wrong";
 }) {
   const { kind: routeKind } = useParams();
+  const location = useLocation();
   const kind = (forcedKind || routeKind || "note") as Kind;
   const [q, setQ] = useState(""),
     [category, setCategory] = useState<number | null>(null),
     [difficulty, setDifficulty] = useState(""),
+    [mastery, setMastery] = useState(""),
+    [frequency, setFrequency] = useState(""),
+    [tag, setTag] = useState(""),
+    [categorySearch, setCategorySearch] = useState(""),
     [status, setStatus] = useState(""),
     [visibility, setVisibility] = useState(""),
     [sort, setSort] = useState("updated_at"),
@@ -173,6 +190,9 @@ export default function ContentList({
       search,
       category,
       difficulty,
+      mastery,
+      frequency,
+      tag,
       status,
       visibility,
       sort,
@@ -182,13 +202,48 @@ export default function ContentList({
     ],
     queryFn: () =>
       api(
-        `/content?${params({ kind, q: search, category_id: category, difficulty, status, visibility, sort, page, page_size: 30, favorite: filter === "favorite" ? true : undefined, wrong: filter === "wrong" ? true : undefined, deleted: trash })}`,
+        `/content?${params({ kind, q: search, category_id: category, difficulty, mastery, frequency, tag, status, visibility, sort, page, page_size: 30, favorite: filter === "favorite" ? true : undefined, wrong: filter === "wrong" ? true : undefined, deleted: trash })}`,
       ),
   });
   const cats = useQuery<PageResult<Category>>({
     queryKey: ["categories"],
     queryFn: () => api("/categories"),
   });
+  const tags = useQuery({ queryKey: ["tags"], queryFn: () => api("/tags") });
+  useEffect(() => {
+    const deep = new URLSearchParams(location.search);
+    setCategory(Number(deep.get("category_id")) || null);
+    setMastery(deep.get("mastery") || "");
+    setFrequency(deep.get("frequency") || "");
+    setTag(deep.get("tag") || "");
+    setDifficulty(deep.get("difficulty") || "");
+    setStatus("");
+    setVisibility("");
+    setTrash(false);
+    setQ("");
+    setPage(1);
+  }, [kind, filter, location.search]);
+  const categoryItems = cats.data?.items || [];
+  const visibleCategoryIds = new Set<number>();
+  for (const categoryItem of categoryItems) {
+    if (
+      !categorySearch ||
+      categoryItem.name
+        .toLocaleLowerCase()
+        .includes(categorySearch.toLocaleLowerCase())
+    ) {
+      let current: Category | undefined = categoryItem;
+      while (current && !visibleCategoryIds.has(current.id)) {
+        visibleCategoryIds.add(current.id);
+        current = categoryItems.find(
+          (candidate) => candidate.id === current?.parent_id,
+        );
+      }
+    }
+  }
+  const visibleCategories = categoryItems.filter((categoryItem) =>
+    visibleCategoryIds.has(categoryItem.id),
+  );
   useEffect(() => {
     setSelected([]);
     setDetail(null);
@@ -364,6 +419,15 @@ export default function ContentList({
               <PanelLeftClose size={15} />
             </IconButton>
           </div>
+          <div className="search-field category-search">
+            <Search size={14} />
+            <input
+              aria-label="搜索知识分类"
+              placeholder="查找知识分类…"
+              value={categorySearch}
+              onChange={(event) => setCategorySearch(event.target.value)}
+            />
+          </div>
           <button
             className={cn("category-all", category === null && "active")}
             onClick={() => {
@@ -374,13 +438,13 @@ export default function ContentList({
             <BookOpen size={16} />
             全部内容
           </button>
-          {cats.data?.items
-            ?.filter((c) => !c.parent_id)
+          {visibleCategories
+            .filter((c) => !c.parent_id)
             .map((c) => (
               <CategoryNode
                 key={c.id}
                 cat={c}
-                all={cats.data.items}
+                all={visibleCategories}
                 selected={category}
                 onSelect={(id) => {
                   setCategory(id);
@@ -392,6 +456,9 @@ export default function ContentList({
             <Plus size={14} />
             管理分类与标签
           </Link>
+          <p className="category-progress-caption">
+            细线表示已标记掌握内容的比例。
+          </p>
         </aside>
         <section className="content-center">
           <div className="list-toolbar">
@@ -421,9 +488,63 @@ export default function ContentList({
               <option value="created_at">创建时间</option>
               <option value="title">标题排序</option>
               <option value="sort_order">自定义排序</option>
+              <option value="difficulty">按难度递增</option>
+              <option value="mastery">按熟练度递增</option>
+              {kind === "question" && (
+                <option value="frequency">按面试频率</option>
+              )}
             </select>
           </div>
           <div className="filter-row">
+            {["question", "algorithm"].includes(kind) && (
+              <select
+                aria-label="熟练度筛选"
+                value={mastery}
+                onChange={(event) => {
+                  setMastery(event.target.value);
+                  setPage(1);
+                }}
+              >
+                <option value="">所有熟练度</option>
+                {masteryLabels.map((label, index) => (
+                  <option key={index} value={index}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            )}
+            {kind === "question" && (
+              <select
+                aria-label="面试频率筛选"
+                value={frequency}
+                onChange={(event) => {
+                  setFrequency(event.target.value);
+                  setPage(1);
+                }}
+              >
+                <option value="">所有面试频率</option>
+                {[1, 2, 3, 4, 5].map((value) => (
+                  <option key={value} value={value}>
+                    频率 {value}
+                  </option>
+                ))}
+              </select>
+            )}
+            <select
+              aria-label="标签筛选"
+              value={tag}
+              onChange={(event) => {
+                setTag(event.target.value);
+                setPage(1);
+              }}
+            >
+              <option value="">所有标签</option>
+              {tags.data?.items?.map((item: any) => (
+                <option key={item.id} value={item.name}>
+                  {item.name}
+                </option>
+              ))}
+            </select>
             <select
               aria-label="难度筛选"
               value={difficulty}

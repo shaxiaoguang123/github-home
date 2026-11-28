@@ -137,7 +137,10 @@ def reviews(
             Content.status != "archived",
         )
     )
-    stmt = stmt.where((ReviewCard.suspended.is_(False)) | (ReviewCard.content_id.is_(None)))
+    if scope == "suspended":
+        stmt = stmt.where(ReviewCard.suspended.is_(True))
+    elif scope != "all":
+        stmt = stmt.where((ReviewCard.suspended.is_(False)) | (ReviewCard.content_id.is_(None)))
     if category_id is not None:
         stmt = stmt.where(Content.category_id.in_(descendants(db, Category, category_id)))
     if scope == "new":
@@ -217,7 +220,10 @@ def practice_view(db, session):
     data["missing_ids"] = missing
     answers = db.scalars(select(PracticeAnswer).where(PracticeAnswer.session_id == session.id)).all()
     data["answers"] = [serialize(a) for a in answers]
-    data["completed_count"] = sum(a.rating is not None for a in answers)
+    data["completed_count"] = sum(
+        a.rating is not None and a.content_id in session.question_ids for a in answers
+    )
+    data["historical_completed_count"] = sum(a.rating is not None for a in answers)
     return data
 
 
@@ -341,7 +347,11 @@ def answer_practice(id: int, payload: AnswerIn, db: Session = Depends(get_db)):
     rated = db.scalar(
         select(func.count())
         .select_from(PracticeAnswer)
-        .where(PracticeAnswer.session_id == id, PracticeAnswer.rating.is_not(None))
+        .where(
+            PracticeAnswer.session_id == id,
+            PracticeAnswer.rating.is_not(None),
+            PracticeAnswer.content_id.in_(session.question_ids),
+        )
     )
     if rated >= len(session.question_ids):
         session.status = "completed"

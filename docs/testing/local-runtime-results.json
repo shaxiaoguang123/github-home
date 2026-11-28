@@ -1,0 +1,18 @@
+{
+  "transport": "real HTTP over loopback",
+  "command": "bash scripts/start.sh",
+  "isolated_data": true,
+  "static_routes": {
+    "/": 200,
+    "/workspace": 200,
+    "/login": 200,
+    "/projects": 200
+  },
+  "health": {
+    "status": "ok",
+    "version": "1.0.0",
+    "database": "ready"
+  },
+  "first_run_uninitialized": true,
+  "result": "passed"
+}

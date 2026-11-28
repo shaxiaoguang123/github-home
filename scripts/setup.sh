@@ -12,5 +12,5 @@ else
   .venv/bin/python -m pip install -r backend/requirements.lock
 fi
 pnpm --dir frontend install --frozen-lockfile
-.venv/bin/alembic -c backend/alembic.ini upgrade head
+python3 scripts/cli.py init-db
 printf '\nSetup complete. Run scripts/dev.sh or scripts/build.sh followed by scripts/start.sh.\nCreate your administrator in the first-run page; no default password is configured.\n'

@@ -87,6 +87,7 @@ function mount(job = sample()) {
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.patch.mockResolvedValue({});
+  mocks.post.mockResolvedValue({ drafts: [] });
   mocks.refresh.mockResolvedValue(undefined);
   mocks.api.mockImplementation(async (path: string) =>
     path === "/categories"
@@ -97,6 +98,56 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("OCR correction state", () => {
+  it("keeps the current source page when manually creating a question", async () => {
+    mount();
+    fireEvent.change(await screen.findByLabelText("原始资料页码"), {
+      target: { value: "1" },
+    });
+    fireEvent.change(screen.getByLabelText("拆分方式"), {
+      target: { value: "manual" },
+    });
+    fireEvent.change(screen.getByLabelText("选择需要建立题目的文本"), {
+      target: { value: "A question selected from page two" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "拆分预览" }));
+    await waitFor(() =>
+      expect(mocks.post).toHaveBeenCalledWith("/import/1/split", {
+        mode: "manual",
+        pattern: undefined,
+        text: "A question selected from page two",
+        source_page: 2,
+      }),
+    );
+  });
+
+  it("retains manual recovery text when a failed document has no completed pages", async () => {
+    mount({
+      ...sample(),
+      status: "failed",
+      pages: [],
+      error: "Document parse failure",
+    });
+    const input = await screen.findByLabelText("校对文本");
+    fireEvent.change(input, {
+      target: { value: "Recovered manually from the original source" },
+    });
+    expect((input as HTMLTextAreaElement).value).toBe(
+      "Recovered manually from the original source",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "保存校对" }));
+    await waitFor(() =>
+      expect(mocks.patch).toHaveBeenCalledWith("/import/1", {
+        pages: [
+          {
+            number: 1,
+            corrected_text: "Recovered manually from the original source",
+          },
+        ],
+        corrected_text: "Recovered manually from the original source",
+      }),
+    );
+  });
+
   it("saves corrected source text as well as page corrections", async () => {
     mount();
     const input = await screen.findByLabelText("校对文本");

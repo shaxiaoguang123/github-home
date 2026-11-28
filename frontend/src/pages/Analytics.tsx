@@ -212,7 +212,11 @@ export function AnalyticsPage() {
           <h2>学习热力图</h2>
           <span className="muted">事件数与学习时长分别统计</span>
         </div>
-        <Heatmap data={d.heatmap} weeks={Math.max(8, Math.ceil(days / 7))} />
+        <Heatmap
+          data={d.heatmap}
+          weeks={Math.ceil(days / 7) + 1}
+          rangeDays={days}
+        />
       </section>
       <Tabs
         value={period}
@@ -318,7 +322,7 @@ export function AnalyticsPage() {
               categoryItems.map((c: any) => (
                 <Link
                   key={c.id}
-                  to="/workspace/content/question"
+                  to={`/workspace/content/question?category_id=${c.id}`}
                   className="goal-row"
                   style={{ padding: "12px 0" }}
                 >

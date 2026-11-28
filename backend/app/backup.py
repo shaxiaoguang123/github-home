@@ -276,10 +276,6 @@ def validate_backup(raw):
             path.write_bytes(archive.read("database.sqlite3"))
             conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
             try:
-                if conn.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
-                    raise ValueError("数据库完整性检查失败")
-                if conn.execute("PRAGMA foreign_key_check").fetchall():
-                    raise ValueError("数据库包含无效关联")
                 names_db = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
                 required = set(Base.metadata.tables)
                 if not required.issubset(names_db):
@@ -303,6 +299,11 @@ def validate_backup(raw):
                     if columns != set(table.columns.keys()):
                         raise ValueError("数据库字段版本不匹配")
                 validate_database_schema(conn)
+                # Structural validation happens before evaluating CHECK expressions.
+                if conn.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                    raise ValueError("数据库完整性检查失败")
+                if conn.execute("PRAGMA foreign_key_check").fetchall():
+                    raise ValueError("数据库包含无效关联")
                 version = conn.execute("SELECT version_num FROM alembic_version").fetchone()
                 if not version or version[0] != SCHEMA_VERSION:
                     raise ValueError("数据库迁移版本不兼容")

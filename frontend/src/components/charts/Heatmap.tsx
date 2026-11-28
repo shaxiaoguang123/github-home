@@ -3,21 +3,31 @@ import { Tooltip } from "../ui";
 import { todayISO } from "../../lib/hooks";
 export default function Heatmap({
   data = [],
-  weeks = 52,
+  weeks = 53,
+  rangeDays,
 }: {
   data?: { date: string; count: number; seconds: number }[];
   weeks?: number;
+  rangeDays?: number;
 }) {
   const map = new Map(data.map((d) => [d.date, d]));
-  const end = new Date(todayISO() + "T12:00:00");
+  const today = todayISO();
+  const end = new Date(today + "T12:00:00Z");
+  end.setUTCDate(end.getUTCDate() + (6 - end.getUTCDay()));
   const start = new Date(end);
-  start.setDate(start.getDate() - weeks * 7 + 1);
-  start.setDate(start.getDate() - start.getDay());
+  start.setUTCDate(start.getUTCDate() - weeks * 7 + 1);
+  const earliest = new Date(today + "T12:00:00Z");
+  earliest.setUTCDate(earliest.getUTCDate() - (rangeDays || weeks * 7) + 1);
+  const rangeStart = earliest.toISOString().slice(0, 10);
   const days = Array.from({ length: weeks * 7 }, (_, i) => {
-    const d = new Date(start);
-    d.setDate(start.getDate() + i);
-    const iso = d.toLocaleDateString("sv-SE");
-    return { date: iso, ...map.get(iso) };
+    const day = new Date(start);
+    day.setUTCDate(start.getUTCDate() + i);
+    const iso = day.toISOString().slice(0, 10);
+    return {
+      date: iso,
+      ...map.get(iso),
+      hidden: iso > today || iso < rangeStart,
+    };
   });
   return (
     <div className="heatmap-wrap">
@@ -28,7 +38,11 @@ export default function Heatmap({
       </div>
       <div
         className="heatmap-grid"
-        style={{ gridTemplateColumns: `repeat(${weeks}, minmax(6px,1fr))` }}
+        style={{
+          gridTemplateColumns: `repeat(${weeks}, minmax(6px,1fr))`,
+          minWidth: Math.min(700, weeks * 13),
+          maxWidth: weeks < 20 ? weeks * 17 : undefined,
+        }}
       >
         {days.map((d, i) => {
           const count = d.count || 0;
@@ -50,7 +64,9 @@ export default function Heatmap({
               <motion.button
                 type="button"
                 aria-label={`${d.date} ${count} 次学习事件`}
-                className={`heat-cell heat-${level}`}
+                className={`heat-cell heat-${level} ${d.hidden ? "heat-future" : ""}`}
+                disabled={d.hidden}
+                aria-hidden={d.hidden || undefined}
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
                 transition={{ delay: Math.min(i * 0.0015, 0.4) }}

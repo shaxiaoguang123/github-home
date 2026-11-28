@@ -21,12 +21,15 @@ def collection_router(path, kind):
         category_id: int | None = None,
         tag: str | None = None,
         difficulty: str | None = None,
+        mastery: int | None = Query(None, ge=0, le=3),
+        frequency: int | None = Query(None, ge=1, le=5),
         favorite: bool | None = None,
         wrong: bool | None = None,
         status: str | None = None,
         visibility: str | None = None,
         page: int = Query(1, ge=1),
         page_size: int = Query(30, ge=1, le=200),
+        sort: str = "updated_at",
         db: Session = Depends(get_db),
     ):
         return list_content_data(
@@ -42,6 +45,9 @@ def collection_router(path, kind):
             visibility=visibility,
             page=page,
             page_size=page_size,
+            mastery=mastery,
+            frequency=frequency,
+            sort=sort,
         )
 
     @router.post("", status_code=201)

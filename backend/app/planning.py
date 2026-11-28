@@ -2,6 +2,8 @@
 
 import csv
 import io
+import json
+import uuid
 from datetime import date, timedelta
 from zoneinfo import ZoneInfo
 
@@ -38,14 +40,97 @@ def plan_view(db, p):
     tasks = db.scalars(select(Task).where(Task.plan_id.in_(ids))).all()
     total = len(tasks)
     done = sum(t.status == "done" for t in tasks)
+    milestones = (p.extra or {}).get("milestones", [])
+    if not isinstance(milestones, list):
+        milestones = []
+    milestone_done = sum(item.get("completed") is True for item in milestones if isinstance(item, dict))
+    progress = (
+        round(done / total * 100)
+        if total
+        else (
+            round(milestone_done / len(milestones) * 100)
+            if milestones
+            else (100 if p.status == "completed" else 0)
+        )
+    )
     data.update(
         {
             "total_tasks": total,
             "completed_tasks": done,
-            "progress": round(done / total * 100) if total else (100 if p.status == "completed" else 0),
+            "progress": progress,
+            "milestone_total": len(milestones),
+            "milestone_completed": milestone_done,
         }
     )
     return data
+
+
+def validate_plan_extra(db, extra):
+    if not isinstance(extra, dict) or len(json.dumps(extra, ensure_ascii=False)) > 500_000:
+        raise HTTPException(422, "计划扩展字段无效或过大")
+    extra = dict(extra)
+    if "related_content_ids" in extra:
+        legacy = extra["related_content_ids"]
+        if (
+            not isinstance(legacy, list)
+            or len(legacy) > 500
+            or any(type(id) is not int or id <= 0 for id in legacy)
+        ):
+            raise HTTPException(422, "关联内容须为有效ID列表")
+        normalized = {"question": [], "note": []}
+        for id in dict.fromkeys(legacy):
+            c = db.get(Content, id)
+            if not c or c.deleted_at is not None:
+                raise HTTPException(422, "关联内容不存在或已删除")
+            if c.kind in normalized:
+                normalized[c.kind].append(id)
+        extra["related_content_ids"] = list(dict.fromkeys(legacy))
+        for kind, ids in normalized.items():
+            key = f"related_{kind}_ids"
+            existing = extra.get(key, [])
+            if not isinstance(existing, list) or any(type(id) is not int or id <= 0 for id in existing):
+                raise HTTPException(422, "关联内容须为有效ID列表")
+            if ids:
+                extra[key] = list(dict.fromkeys([*existing, *ids]))
+    for key, kind in (("related_question_ids", "question"), ("related_note_ids", "note")):
+        ids = extra.get(key, [])
+        if not isinstance(ids, list) or len(ids) > 500 or any(type(id) is not int or id <= 0 for id in ids):
+            raise HTTPException(422, "关联内容须为有效ID列表")
+        for id in ids:
+            c = db.get(Content, id)
+            if not c or c.deleted_at is not None or c.kind != kind:
+                raise HTTPException(422, "关联内容不存在、已删除或类型不符")
+        if key in extra:
+            extra[key] = list(dict.fromkeys(ids))
+    if "milestones" in extra:
+        milestones = extra["milestones"]
+        if isinstance(milestones, str):
+            milestones = [
+                {"id": uuid.uuid4().hex, "title": line.strip(), "completed": False}
+                for line in milestones.splitlines()
+                if line.strip()
+            ]
+        if not isinstance(milestones, list) or len(milestones) > 200:
+            raise HTTPException(422, "里程碑最多200项")
+        seen = set()
+        for item in milestones:
+            if (
+                not isinstance(item, dict)
+                or not isinstance(item.get("title"), str)
+                or not item["title"].strip()
+                or len(item["title"]) > 500
+            ):
+                raise HTTPException(422, "里程碑标题无效")
+            if (
+                not isinstance(item.get("id"), str)
+                or not 1 <= len(item["id"]) <= 100
+                or item["id"] in seen
+                or type(item.get("completed", False)) is not bool
+            ):
+                raise HTTPException(422, "里程碑ID或完成状态无效")
+            seen.add(item["id"])
+        extra["milestones"] = milestones
+    return extra
 
 
 def check_dates(start, end):
@@ -69,6 +154,7 @@ def create_plan(payload: PlanIn, db: Session = Depends(get_db)):
     prevent_cycle(db, Plan, None, payload.parent_id)
     ensure_foreign(db, Category, payload.category_id)
     values = payload.model_dump(mode="json")
+    values["extra"] = validate_plan_extra(db, values["extra"])
     check_dates(values["start_date"], values["end_date"])
     p = Plan(**values)
     db.add(p)
@@ -91,6 +177,8 @@ def patch_plan(id: int, payload: PlanPatch, db: Session = Depends(get_db)):
         prevent_cycle(db, Plan, id, values["parent_id"])
     if "category_id" in values:
         ensure_foreign(db, Category, values["category_id"])
+    if "extra" in values:
+        values["extra"] = validate_plan_extra(db, values["extra"])
     check_dates(values.get("start_date", p.start_date), values.get("end_date", p.end_date))
     for k, v in values.items():
         setattr(p, k, v)

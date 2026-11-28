@@ -208,8 +208,30 @@ export function SettingsPage() {
         event.returnValue = "";
       }
     };
+    const navigateAway = (event: MouseEvent) => {
+      const anchor = (event.target as HTMLElement).closest("a");
+      if (
+        !dirty ||
+        !anchor ||
+        anchor.target === "_blank" ||
+        anchor.getAttribute("href")?.startsWith("#")
+      )
+        return;
+      const target = new URL(anchor.href, window.location.href);
+      if (
+        target.pathname !== window.location.pathname &&
+        !window.confirm("设置尚未保存，确定离开？")
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    };
     window.addEventListener("beforeunload", handler);
-    return () => window.removeEventListener("beforeunload", handler);
+    document.addEventListener("click", navigateAway, true);
+    return () => {
+      window.removeEventListener("beforeunload", handler);
+      document.removeEventListener("click", navigateAway, true);
+    };
   }, [dirty]);
   function change(key: string, value: any) {
     setDraft((s) => ({ ...s, [key]: value }));

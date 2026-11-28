@@ -39,6 +39,8 @@ import {
   Files,
   Timer,
   Command,
+  UserRound,
+  Link2,
 } from "lucide-react";
 import { api, post, queryClient } from "../lib/api";
 import { useAuth } from "../lib/hooks";
@@ -46,6 +48,20 @@ import { useUI, errorToast } from "../lib/store";
 import type { Settings as SiteSettings } from "../lib/types";
 import { Button, IconButton, Loading, cn } from "./ui";
 import { ScrollProgress } from "./motion";
+import { resolvedNavigation } from "../lib/navigation";
+function NavigationIcon({ name }: { name?: string }) {
+  const icons: Record<string, typeof BookOpen> = {
+    book: BookOpen,
+    code: Code2,
+    folder: FolderOpen,
+    user: UserRound,
+    link: Link2,
+  };
+  const Icon = icons[name || ""];
+  return Icon ? (
+    <Icon className="navigation-icon" size={15} aria-hidden="true" />
+  ) : null;
+}
 export function Brand() {
   const { data } = useQuery<SiteSettings>({
     queryKey: ["public-settings"],
@@ -98,6 +114,25 @@ export function PublicLayout() {
   });
   useEffect(() => setMenu(false), [loc.pathname]);
   useEffect(() => {
+    if (!menu) return;
+    const key = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMenu(false);
+    };
+    const outside = (event: PointerEvent) => {
+      if (
+        event.target instanceof Element &&
+        !event.target.closest(".mega-menu, .public-header")
+      )
+        setMenu(false);
+    };
+    document.addEventListener("keydown", key);
+    document.addEventListener("pointerdown", outside);
+    return () => {
+      document.removeEventListener("keydown", key);
+      document.removeEventListener("pointerdown", outside);
+    };
+  }, [menu]);
+  useEffect(() => {
     if (settings?.motion) setMotion(settings.motion);
     if (settings?.timezone) useUI.getState().setTimezone(settings.timezone);
     if (settings?.accent_color)
@@ -140,18 +175,9 @@ export function PublicLayout() {
     if (meta && settings?.description)
       meta.setAttribute("content", settings.description);
   }, [settings, setMotion]);
-  const links = [
-    { name: "项目", path: "/projects", key: "projects" },
-    { name: "博客", path: "/blog", key: "articles" },
-    { name: "知识库", path: "/notes", key: "notes" },
-    { name: "关于", path: "/about", key: "about" },
-  ]
-    .filter((l) => settings?.modules?.[l.key] !== false)
-    .sort(
-      (a, b) =>
-        (settings?.nav_order?.indexOf(a.key) ?? 0) -
-        (settings?.nav_order?.indexOf(b.key) ?? 0),
-    );
+  const links = resolvedNavigation(settings).filter(
+    (entry) => entry.key !== "home",
+  );
   return (
     <div className="public-shell">
       <ScrollProgress />
@@ -163,11 +189,24 @@ export function PublicLayout() {
           <Brand />
         </Link>
         <nav className="public-nav">
-          {links.map((l) => (
-            <NavLink key={l.key} to={l.path}>
-              {l.name}
-            </NavLink>
-          ))}
+          {links.slice(0, 4).map((l) =>
+            /^https?:/.test(l.url) ? (
+              <a
+                key={l.key}
+                href={l.url}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <NavigationIcon name={l.icon} />
+                {l.label}
+              </a>
+            ) : (
+              <NavLink key={l.key} to={l.url}>
+                <NavigationIcon name={l.icon} />
+                {l.label}
+              </NavLink>
+            ),
+          )}
           <button
             onClick={() => setMenu(!menu)}
             aria-expanded={menu}
@@ -192,6 +231,8 @@ export function PublicLayout() {
           <IconButton
             label={menu ? "关闭菜单" : "展开菜单"}
             className="mobile-menu-button"
+            aria-expanded={menu}
+            aria-controls="explore-menu"
             onClick={() => setMenu(!menu)}
           >
             {menu ? <X size={20} /> : <Menu size={20} />}
@@ -217,61 +258,24 @@ export function PublicLayout() {
               </p>
             </div>
             <div className="mega-links">
-              {[
-                {
-                  name: "笔记与思考",
-                  path: "/notes",
-                  key: "notes",
-                  description: "把零散的想法，整理成自己的知识。",
-                },
-                {
-                  name: "面试知识",
-                  path: "/knowledge",
-                  key: "questions",
-                  description: "从理解原理，到清楚地表达。",
-                },
-                {
-                  name: "算法笔记",
-                  path: "/algorithms",
-                  key: "algorithms",
-                  description: "记录解题思路、边界与感悟。",
-                },
-                {
-                  name: "面试总结",
-                  path: "/interviews",
-                  key: "interviews",
-                  description: "回看每一场对话中的收获。",
-                },
-                {
-                  name: "学习路线",
-                  path: "/plans",
-                  key: "plans",
-                  description: "从长期方向，走到每天的小步骤。",
-                },
-                {
-                  name: "关于我",
-                  path: "/about",
-                  key: "about",
-                  description: "正在学习的事，与持续好奇的方向。",
-                },
-              ]
-                .filter((l) => settings?.modules?.[l.key] !== false)
-                .sort(
-                  (a, b) =>
-                    (settings?.nav_order?.indexOf(a.key) ?? 0) -
-                    (settings?.nav_order?.indexOf(b.key) ?? 0),
-                )
-                .map((l) => (
-                  <Link
-                    key={l.path}
-                    to={l.path}
-                    onMouseEnter={() => setHover(l.name)}
-                    onFocus={() => setHover(l.name)}
-                  >
-                    <span>{l.name}</span>
-                    <small>{l.description}</small>
-                  </Link>
-                ))}
+              {links.map((l) => (
+                <Link
+                  key={l.key}
+                  to={l.url}
+                  target={/^https?:/.test(l.url) ? "_blank" : undefined}
+                  rel={
+                    /^https?:/.test(l.url) ? "noopener noreferrer" : undefined
+                  }
+                  onMouseEnter={() => setHover(l.label)}
+                  onFocus={() => setHover(l.label)}
+                >
+                  <span>
+                    <NavigationIcon name={l.icon} />
+                    {l.label}
+                  </span>
+                  <small>{l.description}</small>
+                </Link>
+              ))}
             </div>
           </motion.div>
         )}
@@ -339,6 +343,7 @@ const navigation = [
       { to: "/workspace/import", label: "资料导入", icon: Upload },
       { to: "/workspace/content/article", label: "博客文章", icon: Files },
       { to: "/workspace/content/project", label: "项目展示", icon: FolderOpen },
+      { to: "/workspace/content/page", label: "自定义页面", icon: Files },
       { to: "/workspace/categories", label: "分类与标签", icon: Layers },
       { to: "/workspace/files", label: "文件与附件", icon: Files },
       { to: "/workspace/settings", label: "设置与管理", icon: Settings },

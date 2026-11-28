@@ -33,7 +33,7 @@
 
 ## 导入链路关联证据
 
-导入集成测试 `backend/tests/test_imports.py` 的 16 个真实测试验证了以下行为，详细结果与 OCR 原文见 [OCR_ACCEPTANCE_REPORT.md](OCR_ACCEPTANCE_REPORT.md) 和 [OCR_ACCEPTANCE_RESULTS.json](OCR_ACCEPTANCE_RESULTS.json)：
+导入集成测试 `backend/tests/test_imports.py` 的 19 个真实测试验证了以下行为，详细结果与 OCR 原文见 [OCR_ACCEPTANCE_REPORT.md](OCR_ACCEPTANCE_REPORT.md) 和 [OCR_ACCEPTANCE_RESULTS.json](OCR_ACCEPTANCE_RESULTS.json)：
 
 - 匿名访问导入任务和预览被拒绝；附件与页图由带权限的 API 返回。
 - 上传文件校验类型与文件内容；损坏 PDF 保留失败状态，允许重试。

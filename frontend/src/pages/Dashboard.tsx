@@ -28,13 +28,24 @@ import Heatmap from "../components/charts/Heatmap";
 import { AnimatedNumber, Reveal } from "../components/motion";
 import { dateLabel } from "../lib/hooks";
 export default function Dashboard() {
-  const q = useQuery({
-    queryKey: ["analytics", 365],
-    queryFn: () => api("/analytics?days=365"),
-  });
   const { data: settings } = useQuery({
     queryKey: ["settings"],
     queryFn: () => api("/settings"),
+  });
+  const range = Math.max(
+    1,
+    Math.min(365, Number(settings?.dashboard_range) || 365),
+  );
+  const q = useQuery({
+    queryKey: ["analytics", range],
+    queryFn: () => api(`/analytics?days=${range}`),
+  });
+  const interviews = useQuery({
+    queryKey: ["dashboard-interviews"],
+    queryFn: () => api("/content?kind=interview&page_size=3"),
+    enabled:
+      !settings?.dashboard_modules ||
+      settings.dashboard_modules.includes("recent"),
   });
   const [seeding, setSeeding] = useState(false);
   async function seed() {
@@ -61,7 +72,14 @@ export default function Dashboard() {
     "recent",
   ];
   const show = (key: string) => modules.includes(key);
-  const order = (key: string) => ({ order: modules.indexOf(key) });
+  const order = (key: string) => ({
+    order: modules.indexOf(key),
+    gridColumn:
+      (settings?.dashboard_sizes?.[key] ||
+        (key === "heatmap" ? "wide" : "normal")) === "wide"
+        ? "1 / -1"
+        : undefined,
+  });
   const today = new Intl.DateTimeFormat("zh-CN", {
     month: "long",
     day: "numeric",
@@ -86,6 +104,12 @@ export default function Dashboard() {
               <Link to="/workspace/new/note">
                 <Plus size={16} />
                 记一笔
+              </Link>
+            </Button>
+            <Button variant="secondary" asChild>
+              <Link to="/workspace/new/question">
+                <BookOpen size={16} />
+                新建题目
               </Link>
             </Button>
           </>
@@ -156,16 +180,8 @@ export default function Dashboard() {
             </div>
             <div className="task-summary">
               <span>
-                {d.tasks?.filter((t: any) => t.status === "done").length || 0} /{" "}
-                {d.tasks?.length || 0} 已完成
+                {d.tasks?.length || 0} 项待办 · 包含到期与尚未安排日期的任务
               </span>
-              <div className="progress-track">
-                <span
-                  style={{
-                    width: `${d.tasks?.length ? (d.tasks.filter((t: any) => t.status === "done").length / d.tasks.length) * 100 : 0}%`,
-                  }}
-                />
-              </div>
             </div>
             {d.tasks?.length ? (
               <div className="task-list">
@@ -253,18 +269,21 @@ export default function Dashboard() {
           </section>
         )}
         {show("heatmap") && (
-          <section
-            className="panel activity-panel dashboard-wide"
-            style={order("heatmap")}
-          >
+          <section className="panel activity-panel" style={order("heatmap")}>
             <div className="panel-head">
               <div>
                 <h2>学习的痕迹</h2>
                 <p>每一个方格，都是与知识相处的一天。</p>
               </div>
-              <span className="muted">最近一年</span>
+              <span className="muted">
+                {range === 365 ? "最近一年" : `最近 ${range} 天`}
+              </span>
             </div>
-            <Heatmap data={d.heatmap} />
+            <Heatmap
+              data={d.heatmap}
+              weeks={Math.ceil(range / 7) + 1}
+              rangeDays={range}
+            />
             <div className="heatmap-summary">
               <span>
                 累计 {d.heatmap?.filter((v: any) => v.count > 0).length || 0}{" "}
@@ -285,7 +304,14 @@ export default function Dashboard() {
               </Link>
             </div>
             {d.goals?.length ? (
-              d.goals.slice(0, 3).map((g: any) => (
+              [
+                ...d.goals
+                  .filter((goal: any) => goal.kind === "long")
+                  .slice(0, 2),
+                ...d.goals
+                  .filter((goal: any) => goal.kind === "short")
+                  .slice(0, 2),
+              ].map((g: any) => (
                 <Link to="/workspace/plans" className="goal-row" key={g.id}>
                   <div>
                     <Target size={18} />
@@ -296,7 +322,10 @@ export default function Dashboard() {
                     <span style={{ width: `${g.progress || 0}%` }} />
                   </div>
                   <small>
-                    {g.completed_tasks} / {g.total_tasks} 项任务
+                    {g.kind === "long" ? "长期目标" : "短期计划"} ·{" "}
+                    {g.total_tasks
+                      ? `${g.completed_tasks} / ${g.total_tasks} 项任务`
+                      : `${g.milestone_completed || 0} / ${g.milestone_total || 0} 个里程碑`}
                   </small>
                 </Link>
               ))
@@ -325,7 +354,20 @@ export default function Dashboard() {
                     <span className="activity-dot" />
                     <div>
                       <strong>
-                        {e.title || e.description || e.event_type || e.type}
+                        {e.data?.title ||
+                          e.title ||
+                          e.description ||
+                          (
+                            {
+                              review: "完成一次复习",
+                              practice: "完成一次练习",
+                              task_completed: "完成一项任务",
+                              content_created: "创建知识记录",
+                              content_updated: "更新知识记录",
+                              study: "完成专注学习",
+                            } as Record<string, string>
+                          )[e.kind] ||
+                          "记录了一次学习活动"}
                       </strong>
                       <small>{dateLabel(e.created_at, true)}</small>
                     </div>
@@ -337,6 +379,17 @@ export default function Dashboard() {
                 title="你的记录会出现在这里"
                 description="创建笔记、完成任务或开始一次复习。"
               />
+            )}
+            {interviews.data?.items?.length > 0 && (
+              <div className="dashboard-interviews">
+                <h3>最近面试总结</h3>
+                {interviews.data.items.map((item: any) => (
+                  <Link key={item.id} to={`/workspace/editor/${item.id}`}>
+                    <span>{item.title}</span>
+                    <small>{dateLabel(item.updated_at)}</small>
+                  </Link>
+                ))}
+              </div>
             )}
           </section>
         )}

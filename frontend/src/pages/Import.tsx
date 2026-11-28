@@ -51,6 +51,7 @@ export default function ImportPage() {
   const fileRef = useRef<HTMLInputElement>(null);
   const [progress, setProgress] = useState(0),
     [uploading, setUploading] = useState(""),
+    [historyPage, setHistoryPage] = useState(1),
     [drag, setDrag] = useState(false),
     [pageIndex, setPageIndex] = useState(0),
     [zoom, setZoom] = useState(100),
@@ -70,8 +71,8 @@ export default function ImportPage() {
   const loaded = useRef("");
   const uploadLock = useRef(false);
   const jobs = useQuery({
-    queryKey: ["imports"],
-    queryFn: () => api("/import"),
+    queryKey: ["imports", historyPage],
+    queryFn: () => api(`/import?limit=20&offset=${(historyPage - 1) * 20}`),
     refetchInterval: 3000,
     enabled: !id,
   });
@@ -126,6 +127,7 @@ export default function ImportPage() {
   async function uploadFiles(files: FileList | File[]) {
     if (uploadLock.current) return;
     uploadLock.current = true;
+    setHistoryPage(1);
     try {
       for (const f of Array.from(files)) {
         if (f.size > 50 * 1024 * 1024) {
@@ -212,6 +214,10 @@ export default function ImportPage() {
         mode,
         pattern: mode === "regex" ? pattern : undefined,
         text: mode === "manual" ? manual : undefined,
+        source_page:
+          mode === "manual"
+            ? job.data?.pages?.[pageIndex]?.number || 1
+            : undefined,
       });
       setDrafts(result.drafts || result.items || []);
       setStep("preview");
@@ -421,6 +427,27 @@ export default function ImportPage() {
               description="从一份笔记、一张截图或一份面试 PDF 开始。"
             />
           )}
+          {(jobs.data?.total || 0) > 20 && (
+            <div className="pagination">
+              <Button
+                variant="ghost"
+                disabled={historyPage === 1}
+                onClick={() => setHistoryPage((value) => value - 1)}
+              >
+                上一页
+              </Button>
+              <span>
+                第 {historyPage} / {Math.ceil(jobs.data.total / 20)} 页
+              </span>
+              <Button
+                variant="ghost"
+                disabled={historyPage * 20 >= jobs.data.total}
+                onClick={() => setHistoryPage((value) => value + 1)}
+              >
+                下一页
+              </Button>
+            </div>
+          )}
         </section>
       </>
     );
@@ -428,6 +455,7 @@ export default function ImportPage() {
   if (job.isError) return <ErrorState error={job.error} />;
   const j = job.data,
     page = j.pages?.[pageIndex],
+    pageNumber = page?.number || 1,
     editable = ["ready", "failed", "cancelled"].includes(j.status);
   return (
     <>
@@ -605,9 +633,9 @@ export default function ImportPage() {
                     </Badge>
                   </div>
                   <MarkdownEditor
-                    value={texts[page?.number] ?? j.corrected_text ?? ""}
+                    value={texts[pageNumber] ?? j.corrected_text ?? ""}
                     onChange={(v) =>
-                      setTexts((t) => ({ ...t, [page?.number || 1]: v }))
+                      setTexts((t) => ({ ...t, [pageNumber]: v }))
                     }
                     label="校对文本"
                     minHeight="350px"
@@ -618,10 +646,10 @@ export default function ImportPage() {
                       variant="secondary"
                       size="sm"
                       onClick={() => {
-                        const text = texts[page?.number] || "";
+                        const text = texts[pageNumber] || "";
                         setTexts((t) => ({
                           ...t,
-                          [page?.number || 1]: text.replace(
+                          [pageNumber]: text.replace(
                             /([^\n])\n([^\n#\d])/g,
                             "$1 $2",
                           ),
@@ -635,7 +663,7 @@ export default function ImportPage() {
                       size="sm"
                       onClick={() =>
                         navigator.clipboard
-                          .writeText(texts[page?.number] || "")
+                          .writeText(texts[pageNumber] || "")
                           .then(() => toast("校对文本已复制"))
                           .catch(errorToast)
                       }
@@ -659,7 +687,7 @@ export default function ImportPage() {
                         variant="ghost"
                         size="sm"
                         onClick={() =>
-                          void action("retry", { pages: [page?.number || 1] })
+                          void action("retry", { pages: [pageNumber] })
                         }
                       >
                         重新识别本页
@@ -686,7 +714,7 @@ export default function ImportPage() {
                       onClick={() =>
                         setTexts((t) => ({
                           ...t,
-                          [page?.number || 1]: (t[page?.number || 1] || "")
+                          [pageNumber]: (t[pageNumber] || "")
                             .split(findText)
                             .join(replaceText),
                         }))
