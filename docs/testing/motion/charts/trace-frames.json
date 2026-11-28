@@ -1,0 +1,50 @@
+{
+  "trace_sha256": "aa644fbf75542d5947beb12fb17421a9336c133b57b1694e2f220b24a02c80ee",
+  "frames": [
+    {
+      "filename": "normal-number-trace-00.jpeg",
+      "trace_timestamp_ms": 12123.343,
+      "after_reload_started_ms": 835.883,
+      "trace_resource": "screencast/page@64be7eb819443e2dc2d13994b3bd6acc-1795877113864.jpeg",
+      "sha256": "3f9e2b91b42927c1632a5adec3ef7f163ee2867e3c2e0c0527e8558df449f1dd",
+      "bytes": 40358,
+      "transform": "None: original JPEG bytes extracted unchanged from successful real Playwright trace."
+    },
+    {
+      "filename": "normal-number-trace-01.jpeg",
+      "trace_timestamp_ms": 12224.138,
+      "after_reload_started_ms": 936.678,
+      "trace_resource": "screencast/page@64be7eb819443e2dc2d13994b3bd6acc-1795877113965.jpeg",
+      "sha256": "e9764b7df354722df220d1ebbb2dbb4cb5bfee6a9f9d255b21709f09e6797e1a",
+      "bytes": 41174,
+      "transform": "None: original JPEG bytes extracted unchanged from successful real Playwright trace."
+    },
+    {
+      "filename": "normal-number-trace-02.jpeg",
+      "trace_timestamp_ms": 12275.093,
+      "after_reload_started_ms": 987.633,
+      "trace_resource": "screencast/page@64be7eb819443e2dc2d13994b3bd6acc-1795877114016.jpeg",
+      "sha256": "9113d3e5270ead84f0d31b1ac39dc567e667c2d63b398a59ad88cfed3c6b9c23",
+      "bytes": 41351,
+      "transform": "None: original JPEG bytes extracted unchanged from successful real Playwright trace."
+    },
+    {
+      "filename": "reduced-number-trace-00.jpeg",
+      "trace_timestamp_ms": 21111.052,
+      "after_reload_started_ms": 798.008,
+      "trace_resource": "screencast/page@64be7eb819443e2dc2d13994b3bd6acc-1795877122852.jpeg",
+      "sha256": "7d82bc7ac9b3716c192bc427b559d0827fc4efc8c07340dfb92b0b7e71610740",
+      "bytes": 41043,
+      "transform": "None: original JPEG bytes extracted unchanged from successful real Playwright trace."
+    },
+    {
+      "filename": "reduced-number-trace-01.jpeg",
+      "trace_timestamp_ms": 21433.494,
+      "after_reload_started_ms": 1120.45,
+      "trace_resource": "screencast/page@64be7eb819443e2dc2d13994b3bd6acc-1795877123174.jpeg",
+      "sha256": "722287046e6e024f9cb4960b27e8e3f1e15e1aed3b423f7a4fd1fe77080ea05d",
+      "bytes": 41469,
+      "transform": "None: original JPEG bytes extracted unchanged from successful real Playwright trace."
+    }
+  ]
+}

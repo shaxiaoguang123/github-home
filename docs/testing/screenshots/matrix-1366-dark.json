@@ -1,0 +1,247 @@
+{
+  "viewport": {
+    "width": 1366,
+    "height": 768
+  },
+  "theme": "dark",
+  "observations": [
+    {
+      "page": "home",
+      "path": "home-1366x768-dark.png",
+      "overflow": 0,
+      "title": "Margin · 知识与成长",
+      "domContentLoadedMs": 66,
+      "transferBytes": 59026
+    },
+    {
+      "page": "projects",
+      "path": "projects-1366x768-dark.png",
+      "overflow": 0,
+      "title": "Margin · 知识与成长",
+      "domContentLoadedMs": 35,
+      "transferBytes": 2729
+    },
+    {
+      "page": "project-detail",
+      "path": "project-detail-1366x768-dark.png",
+      "overflow": 0,
+      "title": "Margin · 知识与成长",
+      "domContentLoadedMs": 28,
+      "transferBytes": 2748
+    },
+    {
+      "page": "blog",
+      "path": "blog-1366x768-dark.png",
+      "viewport": {
+        "width": 1366,
+        "height": 768
+      },
+      "theme": "dark",
+      "overflow": 0,
+      "title": "Margin · 知识与成长",
+      "domContentLoadedMs": 399,
+      "transferBytes": 5992,
+      "sha256": "36a890546e16a9543298177284af220d7a999821a720d04c1b1d5706f57fb481",
+      "captureBatch": "responsive-excerpt-shortcut-refinement",
+      "distIndexSha256": "77659d5db8734aaed50539083dd8e4433ac3dad81e3dbcdd9e62b5264c6f10e1"
+    },
+    {
+      "page": "article-detail",
+      "path": "article-detail-1366x768-dark.png",
+      "overflow": 0,
+      "title": "Margin · 知识与成长",
+      "domContentLoadedMs": 163,
+      "transferBytes": 796648
+    },
+    {
+      "page": "markdown-editor",
+      "path": "markdown-editor-1366x768-dark.png",
+      "overflow": 0,
+      "title": "页间 · Margin",
+      "domContentLoadedMs": 23,
+      "transferBytes": 758099
+    },
+    {
+      "page": "dashboard",
+      "path": "dashboard-1366x768-dark.png",
+      "overflow": 0,
+      "title": "页间 · Margin",
+      "domContentLoadedMs": 51,
+      "transferBytes": 100633
+    },
+    {
+      "page": "knowledge",
+      "path": "knowledge-1366x768-dark.png",
+      "overflow": 0,
+      "title": "页间 · Margin",
+      "domContentLoadedMs": 34,
+      "transferBytes": 31778
+    },
+    {
+      "page": "active-recall",
+      "path": "active-recall-1366x768-dark.png",
+      "viewport": {
+        "width": 1366,
+        "height": 768
+      },
+      "theme": "dark",
+      "overflow": 0,
+      "title": "页间 · Margin",
+      "domContentLoadedMs": 25,
+      "transferBytes": 29451,
+      "sha256": "06872372b0783c338288b8c149cbd315c1b1caa87c105338516bd7b33f9b57ba",
+      "captureBatch": "responsive-excerpt-shortcut-refinement",
+      "distIndexSha256": "77659d5db8734aaed50539083dd8e4433ac3dad81e3dbcdd9e62b5264c6f10e1"
+    },
+    {
+      "page": "answer-revealed",
+      "path": "answer-revealed-1366x768-dark.png",
+      "viewport": {
+        "width": 1366,
+        "height": 768
+      },
+      "theme": "dark",
+      "overflow": 0,
+      "title": "页间 · Margin",
+      "domContentLoadedMs": 41,
+      "transferBytes": 27951,
+      "sha256": "1523106e21e7e5641a3f8a675541f4c428f84243ab0fd8da252d5af47dfb943c",
+      "captureBatch": "responsive-excerpt-shortcut-refinement",
+      "distIndexSha256": "77659d5db8734aaed50539083dd8e4433ac3dad81e3dbcdd9e62b5264c6f10e1"
+    },
+    {
+      "page": "reviews",
+      "path": "reviews-1366x768-dark.png",
+      "overflow": 0,
+      "title": "页间 · Margin",
+      "domContentLoadedMs": 48,
+      "transferBytes": 3279
+    },
+    {
+      "page": "ocr-upload",
+      "path": "ocr-upload-1366x768-dark.png",
+      "overflow": 0,
+      "title": "页间 · Margin",
+      "domContentLoadedMs": 45,
+      "transferBytes": 50910
+    },
+    {
+      "page": "ocr-correction",
+      "path": "ocr-correction-1366x768-dark.png",
+      "overflow": 0,
+      "title": "页间 · Margin",
+      "domContentLoadedMs": 46,
+      "transferBytes": 102070
+    },
+    {
+      "page": "import-preview",
+      "path": "import-preview-1366x768-dark.png",
+      "overflow": 0,
+      "title": "页间 · Margin",
+      "domContentLoadedMs": 27,
+      "transferBytes": 102070
+    },
+    {
+      "page": "algorithms",
+      "path": "algorithms-1366x768-dark.png",
+      "overflow": 0,
+      "title": "页间 · Margin",
+      "domContentLoadedMs": 64,
+      "transferBytes": 30044
+    },
+    {
+      "page": "interviews",
+      "path": "interviews-1366x768-dark.png",
+      "overflow": 0,
+      "title": "页间 · Margin",
+      "domContentLoadedMs": 29,
+      "transferBytes": 28804
+    },
+    {
+      "page": "long-plans",
+      "path": "long-plans-1366x768-dark.png",
+      "overflow": 0,
+      "title": "页间 · Margin",
+      "domContentLoadedMs": 27,
+      "transferBytes": 53213
+    },
+    {
+      "page": "short-plans",
+      "path": "short-plans-1366x768-dark.png",
+      "overflow": 0,
+      "title": "页间 · Margin",
+      "domContentLoadedMs": 57,
+      "transferBytes": 27140
+    },
+    {
+      "page": "tasks",
+      "path": "tasks-1366x768-dark.png",
+      "overflow": 0,
+      "title": "页间 · Margin",
+      "domContentLoadedMs": 25,
+      "transferBytes": 28356
+    },
+    {
+      "page": "calendar",
+      "path": "calendar-1366x768-dark.png",
+      "overflow": 0,
+      "title": "页间 · Margin",
+      "domContentLoadedMs": 44,
+      "transferBytes": 101849
+    },
+    {
+      "page": "analytics",
+      "path": "analytics-1366x768-dark.png",
+      "overflow": 0,
+      "title": "页间 · Margin",
+      "domContentLoadedMs": 48,
+      "transferBytes": 642660
+    },
+    {
+      "page": "admin",
+      "path": "admin-1366x768-dark.png",
+      "overflow": 0,
+      "title": "页间 · Margin",
+      "domContentLoadedMs": 56,
+      "transferBytes": 50757
+    },
+    {
+      "page": "privacy",
+      "path": "privacy-1366x768-dark.png",
+      "overflow": 0,
+      "title": "页间 · Margin",
+      "domContentLoadedMs": 31,
+      "transferBytes": 2957
+    },
+    {
+      "page": "files",
+      "path": "files-1366x768-dark.png",
+      "overflow": 0,
+      "title": "页间 · Margin",
+      "domContentLoadedMs": 54,
+      "transferBytes": 3606
+    },
+    {
+      "page": "login",
+      "path": "login-1366x768-dark.png",
+      "overflow": 0,
+      "title": "页间 · Margin",
+      "domContentLoadedMs": 29,
+      "transferBytes": 2545
+    },
+    {
+      "page": "command-search",
+      "path": "command-search-1366x768-dark.png",
+      "overflow": 0,
+      "title": "页间 · Margin",
+      "domContentLoadedMs": 21,
+      "transferBytes": 100933
+    }
+  ],
+  "pageErrors": [],
+  "refinement": {
+    "capturedAt": "2026-11-28T14:43:59.222Z",
+    "distIndexSha256": "77659d5db8734aaed50539083dd8e4433ac3dad81e3dbcdd9e62b5264c6f10e1",
+    "description": "Only affected category, excerpt and shortcut pages recaptured; unchanged pages retain original capture."
+  }
+}

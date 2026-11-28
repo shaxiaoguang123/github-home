@@ -1,0 +1,33 @@
+{
+  "source": "Native Playwright JSON reporter; stripped config/env and attachment transport details",
+  "stats": {
+    "startTime": "2026-11-28T14:44:28.026Z",
+    "duration": 9666.168000000001,
+    "expected": 1,
+    "skipped": 0,
+    "unexpected": 0,
+    "flaky": 0
+  },
+  "browser": "Google Chrome for Testing159.0.8154.6",
+  "dist_index_sha256": "77659d5db8734aaed50539083dd8e4433ac3dad81e3dbcdd9e62b5264c6f10e1",
+  "results": [
+    {
+      "title": "responsive categories · reachable hierarchy, real filtering and pagination reset",
+      "file": "responsive.spec.ts",
+      "project": "chromium",
+      "status": "passed",
+      "duration_ms": 8710,
+      "errors": []
+    }
+  ],
+  "trace_sha256": "98fcb7b73bce87b16ad3cae727538619ad46648115c8ef0eda6ae000a8104ed5",
+  "trace_local_path": "/workspace/scratch/a45c91f08e96/responsive-final-traces/responsive-responsive-cate-12fe2-tering-and-pagination-reset-chromium/trace.zip",
+  "coverage": [
+    "390x844",
+    "768x1024",
+    "parent32/child31",
+    "page2-to-page1",
+    "restore-all",
+    "algorithm/interview selector visible"
+  ]
+}

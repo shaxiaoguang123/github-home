@@ -1,0 +1,43 @@
+{
+  "trace_sha256": "2f285ee7a30b82e236f3f60f710e3806f40ddd95f7892a7c115055fb554cf1fe",
+  "source_frames": 151,
+  "result": "1 passed in7.9s; UI test3.9s",
+  "selected": [
+    {
+      "index": 106,
+      "timestamp_ms": 6769.07,
+      "contact_sheet": "task-keyboard-01.jpg",
+      "position": 0
+    },
+    {
+      "index": 113,
+      "timestamp_ms": 6880.795,
+      "contact_sheet": "task-keyboard-01.jpg",
+      "position": 1
+    },
+    {
+      "index": 124,
+      "timestamp_ms": 7112.401,
+      "contact_sheet": "task-keyboard-01.jpg",
+      "position": 2
+    },
+    {
+      "index": 136,
+      "timestamp_ms": 7640.213,
+      "contact_sheet": "task-keyboard-01.jpg",
+      "position": 3
+    },
+    {
+      "index": 139,
+      "timestamp_ms": 7687.179,
+      "contact_sheet": "task-keyboard-02.jpg",
+      "position": 0
+    },
+    {
+      "index": 150,
+      "timestamp_ms": 7990.167,
+      "contact_sheet": "task-keyboard-02.jpg",
+      "position": 1
+    }
+  ]
+}

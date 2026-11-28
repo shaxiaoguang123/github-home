@@ -1,0 +1,128 @@
+{
+  "generated_at": "2026-11-28T14:58:13.598Z",
+  "classification": "Independent real UI acceptance script; does not add a CI test item",
+  "status": "passed",
+  "environment": {
+    "node": "v24.22.3",
+    "playwright": "1.65.1",
+    "base_url": "http://127.0.0.1:8146",
+    "viewport": {
+      "width": 1440,
+      "height": 900
+    },
+    "database": "New isolated temporary SQLite, initialized by Alembic",
+    "browser": "159.0.8154.6",
+    "python": "3.12.14",
+    "operating_system": "Linux-6.18.57-x86_64-with-glibc2.41"
+  },
+  "fingerprint": {
+    "local_git_commit": "dd51ba0e04e2c5f8e85069dab1d34cbbe14e8452",
+    "script_sha256": "81c2f85466f6de01dffc08ff85ea290e4bac04e86b2c714503f3b16e037f65b6",
+    "build_before": {
+      "index_sha256": "77659d5db8734aaed50539083dd8e4433ac3dad81e3dbcdd9e62b5264c6f10e1",
+      "entry_assets": [
+        {
+          "path": "/assets/index-B1QyuIcG.js",
+          "sha256": "4b7b048aba2cc9ab183fdccf8be2aa452625e6955b7e31e37a0ba00baf5e7c12"
+        },
+        {
+          "path": "/assets/react-BN6zTt0b.js",
+          "sha256": "15c0a5f4c7fea6e00d7ab09834ebb7703f1ba7d22b98669ab45d5df90a38ce1b"
+        },
+        {
+          "path": "/assets/markdown-B23mb7JI.js",
+          "sha256": "7fdace35c9bc608bbdf0f19061ba55b1708370ad25354d5c743ea73cd51c04c7"
+        },
+        {
+          "path": "/assets/motion-aCL9J8St.js",
+          "sha256": "6fdb79c171949f5115c2c6c67566e30a3f3ecbd05f902903cbdd2139087adc1d"
+        },
+        {
+          "path": "/assets/index-D2pwgUvb.css",
+          "sha256": "51af77230ce1ae74a92180106e2fa3d573b4de4d129b3ffcc6781366085ab7aa"
+        }
+      ]
+    },
+    "build_unchanged": true
+  },
+  "checks": [
+    {
+      "name": "Fresh database displays real first-run account setup",
+      "status": "passed",
+      "http_status": 200
+    },
+    {
+      "name": "UI account creation establishes an authenticated workspace session",
+      "status": "passed",
+      "setup_http_status": 201,
+      "identity_http_status": 200,
+      "route": "/workspace"
+    },
+    {
+      "name": "Browser reload preserves the authenticated session and private access",
+      "status": "passed",
+      "identity_http_status": 200,
+      "private_read_http_status": 200
+    },
+    {
+      "name": "Actual logout button submits logout and returns to the login UI",
+      "status": "passed",
+      "selector": "button[accessible name=\"退出登录\"]",
+      "triggered_method": "POST",
+      "triggered_path": "/api/auth/logout",
+      "http_status": 200,
+      "route": "/login",
+      "session_cookie_removed": true
+    },
+    {
+      "name": "Current browser context cannot read private data after UI logout",
+      "status": "passed",
+      "private_read_http_status": 401,
+      "identity_http_status": 401
+    },
+    {
+      "name": "Server rejects the previously valid session cookie after UI logout",
+      "status": "passed",
+      "original_session_replay_private_status": 401,
+      "original_session_replay_identity_status": 401,
+      "read_only_requests": true
+    },
+    {
+      "name": "Direct workspace navigation after logout is guarded by the login page",
+      "status": "passed",
+      "requested_route": "/workspace",
+      "resulting_route": "/login"
+    },
+    {
+      "name": "Real login UI establishes a new valid session after logout",
+      "status": "passed",
+      "login_http_status": 200,
+      "identity_http_status": 200,
+      "private_read_http_status": 200,
+      "route": "/workspace"
+    },
+    {
+      "name": "No page JavaScript error and production build fingerprints unchanged",
+      "status": "passed"
+    }
+  ],
+  "page_errors": [],
+  "screenshots_created": 0,
+  "mocked_routes": 0,
+  "logout_implementation": "Actual getByRole(button, name=退出登录, exact=true).click(); no direct POST logout invocation",
+  "credential_handling": "Random synthetic username/password; session cookie retained only in memory for read-only revocation verification; no credential values recorded",
+  "trace": "Private scratch trace; screenshots=false, snapshots=true, sources=false; not included in repository or visual archive",
+  "duration_ms": 3231.6708529999996,
+  "completed_at": "2026-11-28T14:58:16.822Z",
+  "execution_command": ".venv/bin/python ../auth-ui-runner.py",
+  "cleanup": {
+    "browser_closed": true,
+    "service_stopped": true,
+    "temporary_database_removed": true
+  },
+  "trace_metadata": {
+    "sha256": "a80be6c96449c40a065e57812ccd3f655194574a9fe19eb718765a7359065625",
+    "screencast_frames": 0,
+    "publicly_included": false
+  }
+}

@@ -1,0 +1,682 @@
+{
+  "reviewed_at_utc": "2026-11-28",
+  "browser": "Local headless Chromium 158.0.8127.0, Playwright 1.65.1",
+  "viewport_css_pixels": [
+    1440,
+    900
+  ],
+  "encoded_screencast_pixels": [
+    800,
+    500
+  ],
+  "main_sheet_display_pixels": [
+    720,
+    450
+  ],
+  "source_frame_count": 1981,
+  "main_sheet_sample_count": 56,
+  "dense_sheet_sample_count_including_duplicates": 33,
+  "scope": "Selected rendered frames visually reviewed; not every source frame; monotonic timestamps do not establish FPS or complete animation duration.",
+  "sources": [
+    {
+      "key": "b-markdown",
+      "trace_path": "/workspace/scratch/a45c91f08e96/backend-local-traces/workspace-B-·-Markdown-cre-e32f9-refresh-revision-and-export-chromium/trace.zip",
+      "trace_sha256": "4136e8deb81f1e2d73d35de41702a479cd25dd47e9685a67000a91915a9650bc",
+      "total_frame_count": 169,
+      "first_frame_ms": 3413.345,
+      "last_frame_ms": 7397.533,
+      "selected_frame_count": 6,
+      "sheet": "motion/workflows/b-markdown.jpg",
+      "selections": [
+        {
+          "label": "Live table and formula preview",
+          "requested_ms": 5412.518,
+          "timestamp_ms": 5412.518,
+          "relative_ms": 1999.173,
+          "frame_index": 92,
+          "page_id": "page@5bf0f3d2d720ac9219164e88f4b9bc27",
+          "frame_file": "screencast/page@5bf0f3d2d720ac9219164e88f4b9bc27-1795875021245.jpeg"
+        },
+        {
+          "label": "Reloaded source and preview",
+          "requested_ms": 6384.467,
+          "timestamp_ms": 6384.467,
+          "relative_ms": 2971.122,
+          "frame_index": 138,
+          "page_id": "page@5bf0f3d2d720ac9219164e88f4b9bc27",
+          "frame_file": "screencast/page@5bf0f3d2d720ac9219164e88f4b9bc27-1795875022217.jpeg"
+        },
+        {
+          "label": "Save in progress",
+          "requested_ms": 6681.504,
+          "timestamp_ms": 6681.504,
+          "relative_ms": 3268.159,
+          "frame_index": 146,
+          "page_id": "page@5bf0f3d2d720ac9219164e88f4b9bc27",
+          "frame_file": "screencast/page@5bf0f3d2d720ac9219164e88f4b9bc27-1795875022514.jpeg"
+        },
+        {
+          "label": "History opening transition",
+          "requested_ms": 7055.224,
+          "timestamp_ms": 7055.224,
+          "relative_ms": 3641.879,
+          "frame_index": 163,
+          "page_id": "page@5bf0f3d2d720ac9219164e88f4b9bc27",
+          "frame_file": "screencast/page@5bf0f3d2d720ac9219164e88f4b9bc27-1795875022887.jpeg"
+        },
+        {
+          "label": "Revision dialog visible",
+          "requested_ms": 7264.313,
+          "timestamp_ms": 7264.313,
+          "relative_ms": 3850.968,
+          "frame_index": 166,
+          "page_id": "page@5bf0f3d2d720ac9219164e88f4b9bc27",
+          "frame_file": "screencast/page@5bf0f3d2d720ac9219164e88f4b9bc27-1795875023096.jpeg"
+        },
+        {
+          "label": "Revision list after restore action",
+          "requested_ms": 7397.533,
+          "timestamp_ms": 7397.533,
+          "relative_ms": 3984.188,
+          "frame_index": 168,
+          "page_id": "page@5bf0f3d2d720ac9219164e88f4b9bc27",
+          "frame_file": "screencast/page@5bf0f3d2d720ac9219164e88f4b9bc27-1795875023230.jpeg"
+        }
+      ]
+    },
+    {
+      "key": "c-core-tabs",
+      "trace_path": "/workspace/scratch/a45c91f08e96/workflow-motion-review/core-ui-traces/core_ui-C-UI-·-detailed-qu-81bc0-rch-and-batch-category-move-chromium/trace.zip",
+      "trace_sha256": "688a0381d52b0217a32070497cd706802811b2406bb7c301be1ea32bd019b0a3",
+      "total_frame_count": 363,
+      "first_frame_ms": 4796.265,
+      "last_frame_ms": 15606.688,
+      "selected_frame_count": 8,
+      "sheet": "motion/workflows/c-core-tabs.jpg",
+      "selections": [
+        {
+          "label": "Question body and live preview",
+          "requested_ms": 10149.773,
+          "timestamp_ms": 10149.773,
+          "relative_ms": 5353.508,
+          "frame_index": 170,
+          "page_id": "page@5bca9ad2adf1863c995340fecaa68d2d",
+          "frame_file": "screencast/page@5bca9ad2adf1863c995340fecaa68d2d-1795874996688.jpeg"
+        },
+        {
+          "label": "Standard answer text",
+          "requested_ms": 10361.009,
+          "timestamp_ms": 10361.009,
+          "relative_ms": 5564.744,
+          "frame_index": 180,
+          "page_id": "page@5bca9ad2adf1863c995340fecaa68d2d",
+          "frame_file": "screencast/page@5bca9ad2adf1863c995340fecaa68d2d-1795874996899.jpeg"
+        },
+        {
+          "label": "Oral answer text",
+          "requested_ms": 10495.778,
+          "timestamp_ms": 10495.778,
+          "relative_ms": 5699.513,
+          "frame_index": 188,
+          "page_id": "page@5bca9ad2adf1863c995340fecaa68d2d",
+          "frame_file": "screencast/page@5bca9ad2adf1863c995340fecaa68d2d-1795874997034.jpeg"
+        },
+        {
+          "label": "Follow-up question text",
+          "requested_ms": 10708.421,
+          "timestamp_ms": 10708.421,
+          "relative_ms": 5912.156,
+          "frame_index": 201,
+          "page_id": "page@5bca9ad2adf1863c995340fecaa68d2d",
+          "frame_file": "screencast/page@5bca9ad2adf1863c995340fecaa68d2d-1795874997247.jpeg"
+        },
+        {
+          "label": "Natural C++, RAII input",
+          "requested_ms": 10999.836,
+          "timestamp_ms": 10999.836,
+          "relative_ms": 6203.571,
+          "frame_index": 210,
+          "page_id": "page@5bca9ad2adf1863c995340fecaa68d2d",
+          "frame_file": "screencast/page@5bca9ad2adf1863c995340fecaa68d2d-1795874997538.jpeg"
+        },
+        {
+          "label": "Save transition and toast",
+          "requested_ms": 11358.276,
+          "timestamp_ms": 11358.276,
+          "relative_ms": 6562.011,
+          "frame_index": 227,
+          "page_id": "page@5bca9ad2adf1863c995340fecaa68d2d",
+          "frame_file": "screencast/page@5bca9ad2adf1863c995340fecaa68d2d-1795874997897.jpeg"
+        },
+        {
+          "label": "Batch controls opening",
+          "requested_ms": 14380,
+          "timestamp_ms": 14400.51,
+          "relative_ms": 9604.245,
+          "frame_index": 325,
+          "page_id": "page@5bca9ad2adf1863c995340fecaa68d2d",
+          "frame_file": "screencast/page@5bca9ad2adf1863c995340fecaa68d2d-1795875000939.jpeg"
+        },
+        {
+          "label": "Listing after reload and search",
+          "requested_ms": 15606.688,
+          "timestamp_ms": 15606.688,
+          "relative_ms": 10810.423,
+          "frame_index": 362,
+          "page_id": "page@5bca9ad2adf1863c995340fecaa68d2d",
+          "frame_file": "screencast/page@5bca9ad2adf1863c995340fecaa68d2d-1795875002145.jpeg"
+        }
+      ]
+    },
+    {
+      "key": "e-core-recall",
+      "trace_path": "/workspace/scratch/a45c91f08e96/workflow-motion-review/core-ui-traces/core_ui-E-UI-·-category-ra-c106b-e-wrong-book-and-statistics-chromium/trace.zip",
+      "trace_sha256": "4980ddaf80ec854572f4b0d278e474b7ceac25db39752d2127de24bfd40a91ef",
+      "total_frame_count": 257,
+      "first_frame_ms": 16642.62,
+      "last_frame_ms": 22313.732,
+      "selected_frame_count": 8,
+      "sheet": "motion/workflows/e-core-recall.jpg",
+      "selections": [
+        {
+          "label": "Own draft, answer hidden",
+          "requested_ms": 19272.737,
+          "timestamp_ms": 19272.737,
+          "relative_ms": 2630.117,
+          "frame_index": 121,
+          "page_id": "page@b2bb7920292fb057e74795bb4c341551",
+          "frame_file": "screencast/page@b2bb7920292fb057e74795bb4c341551-1795875005811.jpeg"
+        },
+        {
+          "label": "Reveal and rating in flight",
+          "requested_ms": 19418.74,
+          "timestamp_ms": 19418.74,
+          "relative_ms": 2776.12,
+          "frame_index": 129,
+          "page_id": "page@b2bb7920292fb057e74795bb4c341551",
+          "frame_file": "screencast/page@b2bb7920292fb057e74795bb4c341551-1795875005957.jpeg"
+        },
+        {
+          "label": "Rating receipt and feedback toast",
+          "requested_ms": 19496.364,
+          "timestamp_ms": 19496.364,
+          "relative_ms": 2853.744,
+          "frame_index": 134,
+          "page_id": "page@b2bb7920292fb057e74795bb4c341551",
+          "frame_file": "screencast/page@b2bb7920292fb057e74795bb4c341551-1795875006035.jpeg"
+        },
+        {
+          "label": "Second draft before pause navigation",
+          "requested_ms": 20274.894,
+          "timestamp_ms": 20274.894,
+          "relative_ms": 3632.274,
+          "frame_index": 176,
+          "page_id": "page@b2bb7920292fb057e74795bb4c341551",
+          "frame_file": "screencast/page@b2bb7920292fb057e74795bb4c341551-1795875006813.jpeg"
+        },
+        {
+          "label": "Paused session after reload",
+          "requested_ms": 21477.221,
+          "timestamp_ms": 21477.221,
+          "relative_ms": 4834.601,
+          "frame_index": 211,
+          "page_id": "page@b2bb7920292fb057e74795bb4c341551",
+          "frame_file": "screencast/page@b2bb7920292fb057e74795bb4c341551-1795875008016.jpeg"
+        },
+        {
+          "label": "Own draft restored",
+          "requested_ms": 21708.077,
+          "timestamp_ms": 21708.077,
+          "relative_ms": 5065.457,
+          "frame_index": 225,
+          "page_id": "page@b2bb7920292fb057e74795bb4c341551",
+          "frame_file": "screencast/page@b2bb7920292fb057e74795bb4c341551-1795875008246.jpeg"
+        },
+        {
+          "label": "Two-question completion",
+          "requested_ms": 22073.151,
+          "timestamp_ms": 22073.151,
+          "relative_ms": 5430.531,
+          "frame_index": 243,
+          "page_id": "page@b2bb7920292fb057e74795bb4c341551",
+          "frame_file": "screencast/page@b2bb7920292fb057e74795bb4c341551-1795875008611.jpeg"
+        },
+        {
+          "label": "Wrong-book entry transition",
+          "requested_ms": 22313.732,
+          "timestamp_ms": 22313.732,
+          "relative_ms": 5671.112,
+          "frame_index": 256,
+          "page_id": "page@b2bb7920292fb057e74795bb4c341551",
+          "frame_file": "screencast/page@b2bb7920292fb057e74795bb4c341551-1795875008852.jpeg"
+        }
+      ]
+    },
+    {
+      "key": "e-old-limited",
+      "trace_path": "/workspace/scratch/a45c91f08e96/backend-local-traces/workspace-E-·-active-recal-fd804-on-resume-and-FSRS-due-date-chromium/trace.zip",
+      "trace_sha256": "f2731651bc39e3493e673e26642652e83684f8f78abc1b4461af5ff544964a75",
+      "total_frame_count": 154,
+      "first_frame_ms": 12371.502,
+      "last_frame_ms": 15615.411,
+      "selected_frame_count": 4,
+      "sheet": "motion/workflows/e-old-limited.jpg",
+      "selections": [
+        {
+          "label": "Practice card appearing",
+          "requested_ms": 14549.145,
+          "timestamp_ms": 14549.145,
+          "relative_ms": 2177.643,
+          "frame_index": 97,
+          "page_id": "page@772beaf2c24f683ab32cce51ff7996bd",
+          "frame_file": "screencast/page@772beaf2c24f683ab32cce51ff7996bd-1795875030381.jpeg"
+        },
+        {
+          "label": "Reveal action transition",
+          "requested_ms": 14755.731,
+          "timestamp_ms": 14755.731,
+          "relative_ms": 2384.229,
+          "frame_index": 107,
+          "page_id": "page@772beaf2c24f683ab32cce51ff7996bd",
+          "frame_file": "screencast/page@772beaf2c24f683ab32cce51ff7996bd-1795875030588.jpeg"
+        },
+        {
+          "label": "Rating controls before reload",
+          "requested_ms": 14831.371,
+          "timestamp_ms": 14831.371,
+          "relative_ms": 2459.869,
+          "frame_index": 113,
+          "page_id": "page@772beaf2c24f683ab32cce51ff7996bd",
+          "frame_file": "screencast/page@772beaf2c24f683ab32cce51ff7996bd-1795875030664.jpeg"
+        },
+        {
+          "label": "Reload skeleton; no feedback proof",
+          "requested_ms": 14996.852,
+          "timestamp_ms": 14996.852,
+          "relative_ms": 2625.35,
+          "frame_index": 117,
+          "page_id": "page@772beaf2c24f683ab32cce51ff7996bd",
+          "frame_file": "screencast/page@772beaf2c24f683ab32cce51ff7996bd-1795875030829.jpeg"
+        }
+      ]
+    },
+    {
+      "key": "j-core-settings",
+      "trace_path": "/workspace/scratch/a45c91f08e96/workflow-motion-review/core-ui-traces/core_ui-J-UI-·-avatar-webs-c1e52--reach-an-anonymous-visitor-chromium/trace.zip",
+      "trace_sha256": "ab21e128e0a7260e244db051176f5df0d9e32a1a39ea6a5d279051f0d0c47648",
+      "total_frame_count": 208,
+      "first_frame_ms": 23295.157,
+      "last_frame_ms": 27962.644,
+      "selected_frame_count": 7,
+      "sheet": "motion/workflows/j-core-settings.jpg",
+      "selections": [
+        {
+          "label": "Image-upload acknowledgement",
+          "requested_ms": 24994.025,
+          "timestamp_ms": 24994.025,
+          "relative_ms": 1698.868,
+          "frame_index": 88,
+          "page_id": "page@8bf85221a88ff2d95503faf11c06f78c",
+          "frame_file": "screencast/page@8bf85221a88ff2d95503faf11c06f78c-1795875011532.jpeg"
+        },
+        {
+          "label": "Appearance tab opened",
+          "requested_ms": 25075.159,
+          "timestamp_ms": 25075.159,
+          "relative_ms": 1780.002,
+          "frame_index": 92,
+          "page_id": "page@8bf85221a88ff2d95503faf11c06f78c",
+          "frame_file": "screencast/page@8bf85221a88ff2d95503faf11c06f78c-1795875011613.jpeg"
+        },
+        {
+          "label": "Dark theme and blue accent inputs",
+          "requested_ms": 25205.239,
+          "timestamp_ms": 25205.239,
+          "relative_ms": 1910.082,
+          "frame_index": 100,
+          "page_id": "page@8bf85221a88ff2d95503faf11c06f78c",
+          "frame_file": "screencast/page@8bf85221a88ff2d95503faf11c06f78c-1795875011744.jpeg"
+        },
+        {
+          "label": "Save pending; reordered navigation",
+          "requested_ms": 25375.645,
+          "timestamp_ms": 25375.645,
+          "relative_ms": 2080.488,
+          "frame_index": 107,
+          "page_id": "page@8bf85221a88ff2d95503faf11c06f78c",
+          "frame_file": "screencast/page@8bf85221a88ff2d95503faf11c06f78c-1795875011914.jpeg"
+        },
+        {
+          "label": "Dark reload skeleton",
+          "requested_ms": 25874.825,
+          "timestamp_ms": 25874.825,
+          "relative_ms": 2579.668,
+          "frame_index": 132,
+          "page_id": "page@8bf85221a88ff2d95503faf11c06f78c",
+          "frame_file": "screencast/page@8bf85221a88ff2d95503faf11c06f78c-1795875012413.jpeg"
+        },
+        {
+          "label": "Anonymous home in dark theme",
+          "requested_ms": 27157.177,
+          "timestamp_ms": 27157.177,
+          "relative_ms": 3862.02,
+          "frame_index": 177,
+          "page_id": "page@3416e6b1913fc3b8493f4160e5e9ac7f",
+          "frame_file": "screencast/page@3416e6b1913fc3b8493f4160e5e9ac7f-1795875013696.jpeg"
+        },
+        {
+          "label": "Anonymous about transition",
+          "requested_ms": 27962.644,
+          "timestamp_ms": 27962.644,
+          "relative_ms": 4667.487,
+          "frame_index": 207,
+          "page_id": "page@3416e6b1913fc3b8493f4160e5e9ac7f",
+          "frame_file": "screencast/page@3416e6b1913fc3b8493f4160e5e9ac7f-1795875014501.jpeg"
+        }
+      ]
+    },
+    {
+      "key": "j-old-settings",
+      "trace_path": "/workspace/scratch/a45c91f08e96/backend-local-traces/workspace-J-·-settings-per-959c9-anonymous-public-appearance-chromium/trace.zip",
+      "trace_sha256": "d0e3b83c47b3b214db363399aadf47792e2ff95bdde3aeaeafc362f3b11ab30b",
+      "total_frame_count": 151,
+      "first_frame_ms": 25184.221,
+      "last_frame_ms": 29130.337,
+      "selected_frame_count": 4,
+      "sheet": "motion/workflows/j-old-settings.jpg",
+      "selections": [
+        {
+          "label": "Site name being edited",
+          "requested_ms": 27232.087,
+          "timestamp_ms": 27232.087,
+          "relative_ms": 2047.866,
+          "frame_index": 79,
+          "page_id": "page@c10da2ed57bf584b243ea002b9e7e39e",
+          "frame_file": "screencast/page@c10da2ed57bf584b243ea002b9e7e39e-1795875043064.jpeg"
+        },
+        {
+          "label": "Save pending",
+          "requested_ms": 27317.903,
+          "timestamp_ms": 27317.903,
+          "relative_ms": 2133.682,
+          "frame_index": 81,
+          "page_id": "page@c10da2ed57bf584b243ea002b9e7e39e",
+          "frame_file": "screencast/page@c10da2ed57bf584b243ea002b9e7e39e-1795875043150.jpeg"
+        },
+        {
+          "label": "Reload skeleton",
+          "requested_ms": 27869.289,
+          "timestamp_ms": 27869.289,
+          "relative_ms": 2685.068,
+          "frame_index": 108,
+          "page_id": "page@c10da2ed57bf584b243ea002b9e7e39e",
+          "frame_file": "screencast/page@c10da2ed57bf584b243ea002b9e7e39e-1795875043701.jpeg"
+        },
+        {
+          "label": "Anonymous brand updated",
+          "requested_ms": 29129.447,
+          "timestamp_ms": 29129.447,
+          "relative_ms": 3945.226,
+          "frame_index": 149,
+          "page_id": "page@dbcc120d7e8424f883d46309360092b0",
+          "frame_file": "screencast/page@dbcc120d7e8424f883d46309360092b0-1795875044962.jpeg"
+        }
+      ]
+    },
+    {
+      "key": "search-dialog",
+      "trace_path": "/workspace/scratch/a45c91f08e96/backend-local-traces/workspace-search-·-Chinese-77bc7-nglish-C-and-title-tag-body-chromium/trace.zip",
+      "trace_sha256": "612a864f10d5e01cbe8f748946242537458efe831c1aa5ba9ad96e6de5729036",
+      "total_frame_count": 73,
+      "first_frame_ms": 29860.299,
+      "last_frame_ms": 31507.137,
+      "selected_frame_count": 4,
+      "sheet": "motion/workflows/search-dialog.jpg",
+      "selections": [
+        {
+          "label": "Before Ctrl+K",
+          "requested_ms": 30890,
+          "timestamp_ms": 30895.965,
+          "relative_ms": 1035.666,
+          "frame_index": 50,
+          "page_id": "page@5e6070bfc71ff352a3f42763f04ece94",
+          "frame_file": "screencast/page@5e6070bfc71ff352a3f42763f04ece94-1795875046728.jpeg"
+        },
+        {
+          "label": "Command dialog visible",
+          "requested_ms": 31170,
+          "timestamp_ms": 31169.435,
+          "relative_ms": 1309.136,
+          "frame_index": 63,
+          "page_id": "page@5e6070bfc71ff352a3f42763f04ece94",
+          "frame_file": "screencast/page@5e6070bfc71ff352a3f42763f04ece94-1795875047002.jpeg"
+        },
+        {
+          "label": "Escape transition",
+          "requested_ms": 31200,
+          "timestamp_ms": 31220.88,
+          "relative_ms": 1360.581,
+          "frame_index": 64,
+          "page_id": "page@5e6070bfc71ff352a3f42763f04ece94",
+          "frame_file": "screencast/page@5e6070bfc71ff352a3f42763f04ece94-1795875047053.jpeg"
+        },
+        {
+          "label": "Dialog dismissed",
+          "requested_ms": 31507,
+          "timestamp_ms": 31507.137,
+          "relative_ms": 1646.838,
+          "frame_index": 72,
+          "page_id": "page@5e6070bfc71ff352a3f42763f04ece94",
+          "frame_file": "screencast/page@5e6070bfc71ff352a3f42763f04ece94-1795875047339.jpeg"
+        }
+      ]
+    },
+    {
+      "key": "timer-api-limited",
+      "trace_path": "/workspace/scratch/a45c91f08e96/backend-local-traces/workspace-timer-·-pause-re-97f9f--and-updates-real-analytics-chromium/trace.zip",
+      "trace_sha256": "a51ac3992f39190ca271fa90a6074fee8df68fd90834923b4cfe4977f6a750a8",
+      "total_frame_count": 70,
+      "first_frame_ms": 31934.783,
+      "last_frame_ms": 33540.169,
+      "selected_frame_count": 4,
+      "sheet": "motion/workflows/timer-api-limited.jpg",
+      "selections": [
+        {
+          "label": "Reload skeleton near API pause",
+          "requested_ms": 33409.801,
+          "timestamp_ms": 33409.801,
+          "relative_ms": 1475.018,
+          "frame_index": 60,
+          "page_id": "page@0a04734f06616987fb2bf43ecb985f10",
+          "frame_file": "screencast/page@0a04734f06616987fb2bf43ecb985f10-1795875049242.jpeg"
+        },
+        {
+          "label": "Skeleton near API resume",
+          "requested_ms": 33449.806,
+          "timestamp_ms": 33449.806,
+          "relative_ms": 1515.023,
+          "frame_index": 63,
+          "page_id": "page@0a04734f06616987fb2bf43ecb985f10",
+          "frame_file": "screencast/page@0a04734f06616987fb2bf43ecb985f10-1795875049282.jpeg"
+        },
+        {
+          "label": "Skeleton near API stop",
+          "requested_ms": 33473.638,
+          "timestamp_ms": 33473.638,
+          "relative_ms": 1538.855,
+          "frame_index": 65,
+          "page_id": "page@0a04734f06616987fb2bf43ecb985f10",
+          "frame_file": "screencast/page@0a04734f06616987fb2bf43ecb985f10-1795875049306.jpeg"
+        },
+        {
+          "label": "Skeleton after API correction",
+          "requested_ms": 33540.169,
+          "timestamp_ms": 33540.169,
+          "relative_ms": 1605.386,
+          "frame_index": 69,
+          "page_id": "page@0a04734f06616987fb2bf43ecb985f10",
+          "frame_file": "screencast/page@0a04734f06616987fb2bf43ecb985f10-1795875049372.jpeg"
+        }
+      ]
+    },
+    {
+      "key": "a-auth",
+      "trace_path": "/workspace/scratch/a45c91f08e96/backend-local-traces/workspace-A-·-initialize-l-6f4c0-ut-and-server-authorization-chromium/trace.zip",
+      "trace_sha256": "2a0b7a2c12af566435eac9af80482d0533bbf2b137a687371515a060964870b3",
+      "total_frame_count": 63,
+      "first_frame_ms": 1509.356,
+      "last_frame_ms": 2900.42,
+      "selected_frame_count": 1,
+      "sheet": "motion/workflows/a-auth.jpg",
+      "selections": [
+        {
+          "label": "Login route after logout; no credentials shown",
+          "requested_ms": 2881.159,
+          "timestamp_ms": 2881.159,
+          "relative_ms": 1371.803,
+          "frame_index": 61,
+          "page_id": "page@981ff1104fbcf8a03e4ad0e94cf9ee6c",
+          "frame_file": "screencast/page@981ff1104fbcf8a03e4ad0e94cf9ee6c-1795875018713.jpeg"
+        }
+      ]
+    },
+    {
+      "key": "f-plan-task",
+      "trace_path": "/workspace/scratch/a45c91f08e96/backend-local-traces/workspace-F-·-real-plan-task-linkage-completion-and-calendar-chromium/trace.zip",
+      "trace_sha256": "d8fff34b04949ba95fdcab99a412aa90217fe5af1128ea91c0642e53fe341037",
+      "total_frame_count": 134,
+      "first_frame_ms": 16502.284,
+      "last_frame_ms": 19711.403,
+      "selected_frame_count": 3,
+      "sheet": "motion/workflows/f-plan-task.jpg",
+      "selections": [
+        {
+          "label": "Task dialog opening",
+          "requested_ms": 18590,
+          "timestamp_ms": 18766.31,
+          "relative_ms": 2264.026,
+          "frame_index": 101,
+          "page_id": "page@125059419de850ea80c7da9e9ea6d2ea",
+          "frame_file": "screencast/page@125059419de850ea80c7da9e9ea6d2ea-1795875034598.jpeg"
+        },
+        {
+          "label": "Task save pending",
+          "requested_ms": 19000,
+          "timestamp_ms": 19002.423,
+          "relative_ms": 2500.139,
+          "frame_index": 105,
+          "page_id": "page@125059419de850ea80c7da9e9ea6d2ea",
+          "frame_file": "screencast/page@125059419de850ea80c7da9e9ea6d2ea-1795875034835.jpeg"
+        },
+        {
+          "label": "Calendar entering",
+          "requested_ms": 19700,
+          "timestamp_ms": 19711.403,
+          "relative_ms": 3209.119,
+          "frame_index": 133,
+          "page_id": "page@125059419de850ea80c7da9e9ea6d2ea",
+          "frame_file": "screencast/page@125059419de850ea80c7da9e9ea6d2ea-1795875035544.jpeg"
+        }
+      ]
+    },
+    {
+      "key": "g-algorithm",
+      "trace_path": "/workspace/scratch/a45c91f08e96/backend-local-traces/workspace-G-·-algorithm-no-f3964-e-solutions-edit-and-export-chromium/trace.zip",
+      "trace_sha256": "00cc60b6855fcc287da34fdaccea115e125750b493bae5168975e2e6736ea4fe",
+      "total_frame_count": 105,
+      "first_frame_ms": 20302.326,
+      "last_frame_ms": 22574.6,
+      "selected_frame_count": 3,
+      "sheet": "motion/workflows/g-algorithm.jpg",
+      "selections": [
+        {
+          "label": "Algorithm live preview",
+          "requested_ms": 22150,
+          "timestamp_ms": 22163.911,
+          "relative_ms": 1861.585,
+          "frame_index": 86,
+          "page_id": "page@8cfa770da529de37fb977bc5a143a32e",
+          "frame_file": "screencast/page@8cfa770da529de37fb977bc5a143a32e-1795875037996.jpeg"
+        },
+        {
+          "label": "Save pending",
+          "requested_ms": 22300,
+          "timestamp_ms": 22297.625,
+          "relative_ms": 1995.299,
+          "frame_index": 89,
+          "page_id": "page@8cfa770da529de37fb977bc5a143a32e",
+          "frame_file": "screencast/page@8cfa770da529de37fb977bc5a143a32e-1795875038130.jpeg"
+        },
+        {
+          "label": "Reload skeleton",
+          "requested_ms": 22570,
+          "timestamp_ms": 22574.6,
+          "relative_ms": 2272.274,
+          "frame_index": 104,
+          "page_id": "page@8cfa770da529de37fb977bc5a143a32e",
+          "frame_file": "screencast/page@8cfa770da529de37fb977bc5a143a32e-1795875038407.jpeg"
+        }
+      ]
+    },
+    {
+      "key": "h-interview",
+      "trace_path": "/workspace/scratch/a45c91f08e96/backend-local-traces/workspace-H-·-interview-co-3a011-ource-privacy-and-relations-chromium/trace.zip",
+      "trace_sha256": "cdbf47e53d542c3ce6591ce36f5d6d4cfa46cfb12e869986b0f0a19742355c2d",
+      "total_frame_count": 91,
+      "first_frame_ms": 22956.358,
+      "last_frame_ms": 24781.348,
+      "selected_frame_count": 2,
+      "sheet": "motion/workflows/h-interview.jpg",
+      "selections": [
+        {
+          "label": "Interview editor loading",
+          "requested_ms": 24300,
+          "timestamp_ms": 24300.586,
+          "relative_ms": 1344.228,
+          "frame_index": 60,
+          "page_id": "page@229d11346438ed4046add8e5b6fdb8f9",
+          "frame_file": "screencast/page@229d11346438ed4046add8e5b6fdb8f9-1795875040133.jpeg"
+        },
+        {
+          "label": "Interview editor",
+          "requested_ms": 24780,
+          "timestamp_ms": 24781.348,
+          "relative_ms": 1824.99,
+          "frame_index": 90,
+          "page_id": "page@229d11346438ed4046add8e5b6fdb8f9",
+          "frame_file": "screencast/page@229d11346438ed4046add8e5b6fdb8f9-1795875040613.jpeg"
+        }
+      ]
+    },
+    {
+      "key": "c-old-category",
+      "trace_path": "/workspace/scratch/a45c91f08e96/backend-local-traces/workspace-C-·-category-UI--99541-rsistence-search-batch-move-chromium/trace.zip",
+      "trace_sha256": "75d020f55d52459e297d7161222f1f3159c570f6daa2563ad14b63ccf216859c",
+      "total_frame_count": 143,
+      "first_frame_ms": 8208.355,
+      "last_frame_ms": 11923.608,
+      "selected_frame_count": 2,
+      "sheet": "motion/workflows/c-old-category.jpg",
+      "selections": [
+        {
+          "label": "Listing navigation skeleton",
+          "requested_ms": 11050,
+          "timestamp_ms": 11057.203,
+          "relative_ms": 2848.848,
+          "frame_index": 101,
+          "page_id": "page@71fd913285d69e5d745225bdc597402f",
+          "frame_file": "screencast/page@71fd913285d69e5d745225bdc597402f-1795875026889.jpeg"
+        },
+        {
+          "label": "Reload skeleton after API assertions",
+          "requested_ms": 11920,
+          "timestamp_ms": 11923.608,
+          "relative_ms": 3715.253,
+          "frame_index": 142,
+          "page_id": "page@71fd913285d69e5d745225bdc597402f",
+          "frame_file": "screencast/page@71fd913285d69e5d745225bdc597402f-1795875027756.jpeg"
+        }
+      ]
+    }
+  ]
+}

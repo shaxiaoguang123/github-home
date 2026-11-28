@@ -1,0 +1,260 @@
+{
+  "schema_version": 1,
+  "evidence_kind": "Retrieved GitHub Actions run, job conclusions and completed job logs",
+  "workflow": {
+    "id": 46156370828,
+    "html_url": "https://github.com/shaxiaoguang123/github-home/actions/runs/46156370828",
+    "head_sha": "1f74bf18ef298b8c05cfe30e930fbdbf8a7713b5",
+    "event": "pull_request",
+    "status": "completed",
+    "conclusion": "success",
+    "created_at": "2026-11-28T14:46:23Z",
+    "updated_at": "2026-11-28T14:58:27Z"
+  },
+  "jobs": [
+    {
+      "id": 141013808018,
+      "name": "verify (visual)",
+      "status": "completed",
+      "conclusion": "success",
+      "steps": [
+        {
+          "name": "Set up job",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/checkout@v4",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/setup-python@v5",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/setup-node@v4",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run pnpm/action-setup@v4",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Install locked dependencies",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Backend lint and tests",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Frontend lint, types, unit tests and production build",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Migrate and start real service",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Real browser core workflows",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Preserve test evidence",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run pnpm/action-setup@v4",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run actions/setup-node@v4",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run actions/setup-python@v5",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run actions/checkout@v4",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Complete job",
+          "status": "completed",
+          "conclusion": "success"
+        }
+      ],
+      "measured": {
+        "backend": {
+          "passed": 68,
+          "failed": 0,
+          "skipped": 0,
+          "seconds": 34.75,
+          "warnings": 1
+        },
+        "component": {
+          "passed": 47,
+          "files": 8,
+          "failed": 0,
+          "skipped": 0,
+          "seconds": 8.34
+        },
+        "build": {
+          "seconds": 19.84,
+          "modules": 4802
+        },
+        "browser": {
+          "passed": 13,
+          "failed": 0,
+          "skipped": 0,
+          "reporter_duration": "9.5m"
+        }
+      }
+    },
+    {
+      "id": 141013808263,
+      "name": "verify (flows)",
+      "status": "completed",
+      "conclusion": "success",
+      "steps": [
+        {
+          "name": "Set up job",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/checkout@v4",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/setup-python@v5",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/setup-node@v4",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run pnpm/action-setup@v4",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Install locked dependencies",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Backend lint and tests",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Frontend lint, types, unit tests and production build",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Migrate and start real service",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Real browser core workflows",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Preserve test evidence",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run pnpm/action-setup@v4",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run actions/setup-node@v4",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run actions/setup-python@v5",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run actions/checkout@v4",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Complete job",
+          "status": "completed",
+          "conclusion": "success"
+        }
+      ],
+      "measured": {
+        "backend": {
+          "passed": 68,
+          "failed": 0,
+          "skipped": 0,
+          "seconds": 26.24,
+          "warnings": 1
+        },
+        "component": {
+          "passed": 47,
+          "files": 8,
+          "failed": 0,
+          "skipped": 0,
+          "seconds": 5.17
+        },
+        "build": {
+          "seconds": 12.26,
+          "modules": 4802
+        },
+        "browser": {
+          "passed": 23,
+          "failed": 0,
+          "skipped": 0,
+          "reporter_duration": "2.5m"
+        }
+      }
+    }
+  ],
+  "unique_test_counts": {
+    "backend": 68,
+    "component": 47,
+    "browser": 36,
+    "browser_flows": 23,
+    "browser_visual_interaction_axe": 13
+  },
+  "counting_note": "The same backend and component suites ran once in each job; these are not added together as different tests. Targeted local reruns are not added to the CI count.",
+  "browser_workers": 1,
+  "browser_retries": 0,
+  "limitations": [
+    "Browser reporter durations are rounded strings, not exact wall-clock timings.",
+    "CI artifacts are separate from the locally reviewed 260-image matrix and 354-image delivery archive.",
+    "The final delivery documentation commit changes only Markdown and docs/testing evidence; application, test and workflow source remain identical to the tested commit."
+  ],
+  "recorded_at": "2026-11-28T14:59:26.647508+00:00"
+}

@@ -1,19 +1,46 @@
 # 执行状态
 
-状态词：已实现且验证通过 / 已实现但尚未完成验证 / 部分实现 / 未实现 / 外部条件阻塞。
+记录日期：2026-11-28。状态统一使用以下五种，结论只覆盖对应证据中的范围：
 
-| 阶段 | 当前状态 | 证据 |
+- **已实现且验证通过**：实现存在，列出的实际检查已执行并通过。
+- **已实现但尚未完成验证**：实现或交付候选已存在，必要的最终验证尚未完成。
+- **部分实现**：仅完成部分要求，未完成范围必须明确列出。
+- **未实现**：当前没有提供该能力。
+- **外部条件阻塞**：缺少对应外部条件，不能用其他环境的结果代替。
+
+## 实现与已执行验证
+
+| 范围 | 当前状态 | 实际证据与边界 |
 |---|---|---|
-| 需求与源码调研 | 已完成 | `docs/REQUIREMENTS.zh-CN.md`；`docs/research/` 源码路径、提交、许可与决策 |
-| 架构与设计 | 已完成 | `ARCHITECTURE.md`、`DESIGN.md`、`MOTION.md`、API 契约 |
-| 前后端与 OCR | 已实现，真实浏览器整体验收进行中 | React / FastAPI / SQLite / RapidOCR / Py-FSRS |
-| 后端回归 | 已验证通过 | 66 项真实数据库、文件、权限、安全、OCR 测试 |
-| 前端静态与组件验证 | 已验证通过；最终页面修复后复跑 | TypeScript / ESLint / Vitest |
-| 性能测量 | 已完成后端接口基准 | 1,000 道原创题；`PERFORMANCE_REPORT.md`；不是目标笔记本或浏览器测速 |
-| 真实浏览器、视觉、动效 | 进行中 | 本地浏览器缺失；云端预览完成初查；远端 CI 已安装 Chromium |
-| 部署脚本与维护 | 已实现，Linux 启动流程验收中 | `scripts/`；macOS / Windows 原生实机未测试 |
-| GitHub | 已提交开发分支；验收完成后更新 main | PR #1；CI 真实结果逐次记录在 `docs/testing/CI_HISTORY.md` |
+| 原始需求与参考源码调研 | 已实现且验证通过 | [完整任务书](docs/REQUIREMENTS.zh-CN.md)、`docs/research/`中的源码路径、固定提交、许可证与设计取舍。 |
+| 架构、数据与设计规范 | 已实现且验证通过 | [架构](ARCHITECTURE.md)、[视觉](DESIGN.md)、[动效](MOTION.md)、[API契约](docs/architecture/API_CONTRACT.md)及真实迁移/持久化回归。 |
+| 公开网站、Markdown、题库、练习、计划与管理 | 已实现且验证通过 | [功能覆盖](docs/testing/FEATURE_COVERAGE.md)逐项关联实现和真实测试；[浏览器报告](docs/testing/BROWSER_TEST_REPORT.md)区分UI动作、fixture与API读回，不将所有API辅助都算作界面验收。 |
+| 后端业务、权限、安全与UTC时间 | 已实现且验证通过 | **68项通过，0失败/跳过**，Ruff通过；含跨模块UTC持久化、备份恢复、FSRS与真实文件测试。[后端报告](docs/testing/BACKEND_TEST_REPORT.md) |
+| 前端静态检查、组件与生产构建 | 已实现且验证通过 | TypeScript、ESLint、**47项组件测试**及生产构建通过；定向复跑属于既有用例，不重复计数。[前端报告](docs/testing/FRONTEND_TEST_REPORT.md) |
+| PDF/图片/Markdown/TXT导入与CPU OCR | 已实现且验证通过 | 68项后端中含**9项实际CPU OCR**；真实浏览器执行原生/扫描材料上传、校对、拆分、确认、取消和重试。保留识别误差，未以固定文本代替模型输出。[OCR报告](docs/testing/OCR_ACCEPTANCE_REPORT.md) |
+| CI5完整真实浏览器快照 | 已实现且验证通过 | **21功能＋13视觉/交互/无障碍＝34项通过**，对应CI5源码快照；两个job重复的后端/组件数不相加。[CI历史](docs/testing/CI_HISTORY.md) |
+| 窄屏分类修复 | 已实现且验证通过 | 真实390/768视口父子分类筛选、30行分页、切分类第2页→第1页、恢复全部及另两个模块入口；**1/1通过，9.666秒**。[实际结果](docs/testing/responsive-results.json) |
+| 图表及数字动效 | 已实现且验证通过 | 普通/减少动态效果、日周月、真实统计详情、快速切换和中途离开，**1/1通过，24.8秒**；27张实际画面已查看。数字为新值淡入，不是滚动计数，不宣称FPS。[图表报告](docs/testing/INTERACTION_REVIEW_CHARTS.md) |
+| 菜单、主题、侧栏、弹窗、拖动与键盘操作 | 已实现且验证通过 | 真实输入与连续画面，计时暂停/恢复、搜索ArrowDown/Enter及任务ArrowUp/ArrowDown补证均记录于[交互审查](docs/testing/INTERACTION_REVIEW.md)。 |
+| 五尺寸浅深主题视觉审查 | 已实现且验证通过 | **260张矩阵图逐图审查，42张受影响图重拍并复看**；已发现P0/P1均关闭，P2和首屏范围仍保留。[视觉总报告](docs/testing/VISUAL_REVIEW.md) |
+| 1000题接口与浏览器性能 | 已实现且验证通过 | 1000题、80笔记、120次真实FSRS；ASGI与实际Uvicorn/Chrome159分别测量，原始样本保留。浏览器五类操作各5次，不外推为用户设备耗时。[接口报告](docs/testing/PERFORMANCE_REPORT.md)、[浏览器报告](docs/testing/BROWSER_PERFORMANCE_REPORT.md) |
+| Linux部署与维护 | 已实现且验证通过 | 实际迁移、构建、生产同源服务、健康接口及维护CLI通过；默认仅监听loopback。没有把Linux执行等同于跨平台实机验收。 |
+| 原创图片证据归档 | 已实现且验证通过 | `margin-visual-evidence.zip`：**354张、27,107,487字节**；路径/哈希见[图片清单](docs/testing/visual-evidence-manifest.json)。Git保留源码与文字/JSON报告，图片独立附件交付。 |
 
-原始任务书 2,897 行完整保存；测试数据全部为原创合成资料。真实账号密码、数据库、附件、备份与 OCR 运行目录均在 Git 忽略范围内。
+## 最终门禁与明确边界
 
-当前记录是执行中状态，最终覆盖表与测试结果以 `docs/testing/DELIVERY_REPORT.md` 为准。编写了测试、生成了截图、实现了接口，均不会单独被记为功能验收通过。
+| 范围 | 当前状态 | 下一步或未完成范围 |
+|---|---|---|
+| 最新36项完整远端门禁 | 已实现且验证通过 | **23功能＋13视觉＝36项全部通过**，0失败/跳过；[CI6运行46156370828](https://github.com/shaxiaoguang123/github-home/actions/runs/46156370828)、源码`1f74bf18`，两job实际success。功能2.5分钟、视觉9.5分钟；[结果快照](docs/testing/ci6-results.json)。 |
+| 最终main分支交付 | 已实现且验证通过 | 经CI6验证的应用源码与最终文字/JSON证据交付到`main`；源码验收提交`1f74bf18`，最终报告提交仅文档变化，完整SHA和远端文件树核验见交付回复及[交付报告](docs/testing/DELIVERY_REPORT.md)。 |
+| WSL2与macOS运行路径 | 已实现但尚未完成验证 | 已提供WSL脚本及运行说明，但未在WSL2或macOS实际执行；Windows原生也未实测，当前实测平台为Linux。 |
+| 用户目标笔记本上的性能 | 外部条件阻塞 | 没有该Ryzen 5 5600H／32GB／RTX 3050 Ti设备的实测条件。当前性能数字仅描述报告中的Linux执行环境。 |
+| 可选DOCX导入 | 未实现 | 本版本支持已列出的PDF、图像、Markdown和TXT；DOCX不列为已提供功能。 |
+
+## 交付与证据规则
+
+原始任务书完整保留，测试材料全部为原创合成内容。真实凭证、数据库、上传资料、备份和OCR运行目录保持在Git忽略范围。原始trace可能含会话请求头，不能作为公开源码文件。
+
+图片附件解压到仓库根目录后恢复报告中的相对路径；README提供清单和复现方式，不引用未入Git的本地图片作为GitHub展示链接。Actions产物保留14天，任何使用者都可运行Playwright生成当前构建的新证据。
+
+已编写测试、已生成截图或接口已经存在，均不单独构成“已实现且验证通过”。最终状态根据真实结果更新；历史失败及其修复继续保留在CI、浏览器与专项报告中。

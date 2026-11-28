@@ -1,0 +1,203 @@
+{
+  "reviewed_at_utc": "2026-11-28",
+  "browser": "Official Chromium 159.0.8154.6 / Playwright 1.65.1",
+  "result": "2 passed (16.2s)",
+  "source_trace_count": 2,
+  "source_frame_count": 308,
+  "main_contact_sheet_samples": 17,
+  "additional_dense_samples_including_duplicates": 4,
+  "summary_file": "/workspace/scratch/a45c91f08e96/backend-ui-timer-search-traces/summary.json",
+  "sources": [
+    {
+      "key": "timer-ui-phase-1",
+      "trace_path": "/workspace/scratch/a45c91f08e96/backend-ui-timer-search-traces/usability-timer-UI-·-real--c5e62-eload-stop-and-CSV-download-chromium/trace.zip",
+      "trace_sha256": "d7ade224d3bb3001fc98ed9d9b0cd231085251ddeb1f2bf24f7c54e8d6f5e9b2",
+      "source_frames": 215,
+      "first_frame_ms": 1416.79,
+      "last_frame_ms": 13231.551,
+      "selections": [
+        {
+          "frame_index": 97,
+          "timestamp_ms": 3349.865,
+          "frame_file": "screencast/page@e46f086b4c6087fb0485d0a6f264fea0-1795875820466.jpeg",
+          "page_id": "page@e46f086b4c6087fb0485d0a6f264fea0",
+          "label": "Running after Start"
+        },
+        {
+          "frame_index": 99,
+          "timestamp_ms": 5911.033,
+          "frame_file": "screencast/page@e46f086b4c6087fb0485d0a6f264fea0-1795875823027.jpeg",
+          "page_id": "page@e46f086b4c6087fb0485d0a6f264fea0",
+          "label": "Real elapsed ticks"
+        },
+        {
+          "frame_index": 112,
+          "timestamp_ms": 6614.55,
+          "frame_file": "screencast/page@e46f086b4c6087fb0485d0a6f264fea0-1795875823731.jpeg",
+          "page_id": "page@e46f086b4c6087fb0485d0a6f264fea0",
+          "label": "Paused at three seconds"
+        },
+        {
+          "frame_index": 118,
+          "timestamp_ms": 6716.144,
+          "frame_file": "screencast/page@e46f086b4c6087fb0485d0a6f264fea0-1795875823832.jpeg",
+          "page_id": "page@e46f086b4c6087fb0485d0a6f264fea0",
+          "label": "Last unchanged paused paint"
+        },
+        {
+          "frame_index": 146,
+          "timestamp_ms": 9070.013,
+          "frame_file": "screencast/page@e46f086b4c6087fb0485d0a6f264fea0-1795875826186.jpeg",
+          "page_id": "page@e46f086b4c6087fb0485d0a6f264fea0",
+          "label": "After paused reload, Resume pending"
+        },
+        {
+          "frame_index": 162,
+          "timestamp_ms": 9331.338,
+          "frame_file": "screencast/page@e46f086b4c6087fb0485d0a6f264fea0-1795875826447.jpeg",
+          "page_id": "page@e46f086b4c6087fb0485d0a6f264fea0",
+          "label": "Resumed running"
+        }
+      ],
+      "sheet": "motion/workflows/timer-ui-phase-1.jpg"
+    },
+    {
+      "key": "timer-ui-phase-2",
+      "trace_path": "/workspace/scratch/a45c91f08e96/backend-ui-timer-search-traces/usability-timer-UI-·-real--c5e62-eload-stop-and-CSV-download-chromium/trace.zip",
+      "trace_sha256": "d7ade224d3bb3001fc98ed9d9b0cd231085251ddeb1f2bf24f7c54e8d6f5e9b2",
+      "source_frames": 215,
+      "first_frame_ms": 1416.79,
+      "last_frame_ms": 13231.551,
+      "selections": [
+        {
+          "frame_index": 163,
+          "timestamp_ms": 10397.414,
+          "frame_file": "screencast/page@e46f086b4c6087fb0485d0a6f264fea0-1795875827513.jpeg",
+          "page_id": "page@e46f086b4c6087fb0485d0a6f264fea0",
+          "label": "Elapsed time after Resume"
+        },
+        {
+          "frame_index": 164,
+          "timestamp_ms": 11397.865,
+          "frame_file": "screencast/page@e46f086b4c6087fb0485d0a6f264fea0-1795875828514.jpeg",
+          "page_id": "page@e46f086b4c6087fb0485d0a6f264fea0",
+          "label": "More real elapsed ticks"
+        },
+        {
+          "frame_index": 189,
+          "timestamp_ms": 12672.143,
+          "frame_file": "screencast/page@e46f086b4c6087fb0485d0a6f264fea0-1795875829788.jpeg",
+          "page_id": "page@e46f086b4c6087fb0485d0a6f264fea0",
+          "label": "Running state after reload"
+        },
+        {
+          "frame_index": 204,
+          "timestamp_ms": 13062.686,
+          "frame_file": "screencast/page@e46f086b4c6087fb0485d0a6f264fea0-1795875830179.jpeg",
+          "page_id": "page@e46f086b4c6087fb0485d0a6f264fea0",
+          "label": "Stopped, ready for next session"
+        },
+        {
+          "frame_index": 214,
+          "timestamp_ms": 13231.551,
+          "frame_file": "screencast/page@e46f086b4c6087fb0485d0a6f264fea0-1795875830348.jpeg",
+          "page_id": "page@e46f086b4c6087fb0485d0a6f264fea0",
+          "label": "CSV download requested"
+        }
+      ],
+      "sheet": "motion/workflows/timer-ui-phase-2.jpg"
+    },
+    {
+      "key": "search-keyboard-ui",
+      "trace_path": "/workspace/scratch/a45c91f08e96/backend-ui-timer-search-traces/workspace-search-·-Chinese-5bb38--ArrowDown-Enter-navigation-chromium/trace.zip",
+      "trace_sha256": "68742e0fd686dbe9a45e88903e794b89825c301d0185062fffc54165476c2c1d",
+      "source_frames": 93,
+      "first_frame_ms": 13964.695,
+      "last_frame_ms": 16379.272,
+      "selections": [
+        {
+          "frame_index": 66,
+          "timestamp_ms": 15455.53,
+          "frame_file": "screencast/page@cad11e8ae565514dcfcc7222d4b309ff-1795875832572.jpeg",
+          "page_id": "page@cad11e8ae565514dcfcc7222d4b309ff",
+          "label": "Query and search pending"
+        },
+        {
+          "frame_index": 70,
+          "timestamp_ms": 15633.682,
+          "frame_file": "screencast/page@cad11e8ae565514dcfcc7222d4b309ff-1795875832750.jpeg",
+          "page_id": "page@cad11e8ae565514dcfcc7222d4b309ff",
+          "label": "First result selected"
+        },
+        {
+          "frame_index": 71,
+          "timestamp_ms": 15736.415,
+          "frame_file": "screencast/page@cad11e8ae565514dcfcc7222d4b309ff-1795875832852.jpeg",
+          "page_id": "page@cad11e8ae565514dcfcc7222d4b309ff",
+          "label": "Second result after ArrowDown"
+        },
+        {
+          "frame_index": 72,
+          "timestamp_ms": 15823.15,
+          "frame_file": "screencast/page@cad11e8ae565514dcfcc7222d4b309ff-1795875832939.jpeg",
+          "page_id": "page@cad11e8ae565514dcfcc7222d4b309ff",
+          "label": "Enter navigation transition"
+        },
+        {
+          "frame_index": 78,
+          "timestamp_ms": 16000.816,
+          "frame_file": "screencast/page@cad11e8ae565514dcfcc7222d4b309ff-1795875833117.jpeg",
+          "page_id": "page@cad11e8ae565514dcfcc7222d4b309ff",
+          "label": "Editor route loading"
+        },
+        {
+          "frame_index": 92,
+          "timestamp_ms": 16379.272,
+          "frame_file": "screencast/page@cad11e8ae565514dcfcc7222d4b309ff-1795875833495.jpeg",
+          "page_id": "page@cad11e8ae565514dcfcc7222d4b309ff",
+          "label": "Target editor, dialog closed"
+        }
+      ],
+      "sheet": "motion/workflows/search-keyboard-ui.jpg"
+    },
+    {
+      "key": "search-keyboard-dense",
+      "trace_path": "/workspace/scratch/a45c91f08e96/backend-ui-timer-search-traces/workspace-search-·-Chinese-5bb38--ArrowDown-Enter-navigation-chromium/trace.zip",
+      "trace_sha256": "68742e0fd686dbe9a45e88903e794b89825c301d0185062fffc54165476c2c1d",
+      "source_frames": 93,
+      "first_frame_ms": 13964.695,
+      "last_frame_ms": 16379.272,
+      "selections": [
+        {
+          "frame_index": 69,
+          "timestamp_ms": 15582.052,
+          "frame_file": "screencast/page@cad11e8ae565514dcfcc7222d4b309ff-1795875832698.jpeg",
+          "page_id": "page@cad11e8ae565514dcfcc7222d4b309ff",
+          "label": "Pending query"
+        },
+        {
+          "frame_index": 70,
+          "timestamp_ms": 15633.682,
+          "frame_file": "screencast/page@cad11e8ae565514dcfcc7222d4b309ff-1795875832750.jpeg",
+          "page_id": "page@cad11e8ae565514dcfcc7222d4b309ff",
+          "label": "First selected result"
+        },
+        {
+          "frame_index": 71,
+          "timestamp_ms": 15736.415,
+          "frame_file": "screencast/page@cad11e8ae565514dcfcc7222d4b309ff-1795875832852.jpeg",
+          "page_id": "page@cad11e8ae565514dcfcc7222d4b309ff",
+          "label": "Second selected result"
+        },
+        {
+          "frame_index": 72,
+          "timestamp_ms": 15823.15,
+          "frame_file": "screencast/page@cad11e8ae565514dcfcc7222d4b309ff-1795875832939.jpeg",
+          "page_id": "page@cad11e8ae565514dcfcc7222d4b309ff",
+          "label": "Navigation transition"
+        }
+      ],
+      "sheet": "motion/workflows/search-keyboard-dense.jpg"
+    }
+  ]
+}

@@ -1,0 +1,479 @@
+{
+  "generated_at": "2026-11-28T14:27:00.993047+00:00",
+  "method": "Real Playwright browser against production Vite assets served by Uvicorn over localhost TCP; DOM/data/canvas assertions followed by two requestAnimationFrame callbacks. No mocked network, DOM or database results.",
+  "environment": {
+    "platform": "Linux-6.18.57-x86_64-with-glibc2.41",
+    "python": "3.12.14",
+    "cpu_model": "AMD EPYC 9V74 80-Core Processor",
+    "logical_cpus": 9,
+    "host_memory_mib": 9967.3,
+    "container_memory_limit_bytes": null,
+    "sqlite": "3.53.1",
+    "packages": {
+      "fastapi": "0.165.0",
+      "sqlalchemy": "2.0.58",
+      "pydantic": "2.14.4",
+      "fsrs": "6.3.3",
+      "httpx": "0.29.0"
+    }
+  },
+  "browser": {
+    "version": "159.0.8154.6",
+    "playwright_version": "1.65.1",
+    "viewport": {
+      "width": 1440,
+      "height": 900
+    },
+    "headless": true,
+    "theme": "light",
+    "reduced_motion": false,
+    "visible_question_count": "1000 条",
+    "rows_per_page": 30,
+    "login_ms": 264.071,
+    "page_errors": []
+  },
+  "dataset": {
+    "questions": 1000,
+    "notes": 80,
+    "review_records": 120
+  },
+  "seed_seconds": 4.258,
+  "build": {
+    "index_sha256": "c122227ad42ece162f75cd6446d17c9330076e13bd04c2c3fc2a7be2708fdddc",
+    "index_mtime_utc": "2026-11-28T14:25:14.271721+00:00"
+  },
+  "samples_per_case": 5,
+  "warmups_per_case": 1,
+  "concurrency_note": "团队暂停其他浏览器与 CPU 测试后的协调测量窗口；共享主机其他活动不可控制。",
+  "load_average_before": [
+    1.551,
+    2.472,
+    2.507
+  ],
+  "load_average_after": [
+    2.323,
+    2.578,
+    2.542
+  ],
+  "results": [
+    {
+      "name": "questions_load",
+      "label": "题库完整导航",
+      "warmup_samples": [
+        {
+          "at": "2026-11-28T14:26:38.621Z",
+          "duration_ms": 740.889,
+          "api_response_observed_ms": 624.531,
+          "api_request_to_body_end_ms": 49.32,
+          "request_started_after_action_ms": 561.155,
+          "response_total": 1000,
+          "response_items": 30,
+          "first_title": "原创合成测试 0999 · Agent 上下文管理",
+          "review_count": null
+        }
+      ],
+      "samples": [
+        {
+          "at": "2026-11-28T14:26:39.363Z",
+          "duration_ms": 471.415,
+          "api_response_observed_ms": 390.516,
+          "api_request_to_body_end_ms": 28.385,
+          "request_started_after_action_ms": 360.534,
+          "response_total": 1000,
+          "response_items": 30,
+          "first_title": "原创合成测试 0999 · Agent 上下文管理",
+          "review_count": null
+        },
+        {
+          "at": "2026-11-28T14:26:39.834Z",
+          "duration_ms": 478.785,
+          "api_response_observed_ms": 410.372,
+          "api_request_to_body_end_ms": 36.647,
+          "request_started_after_action_ms": 374.544,
+          "response_total": 1000,
+          "response_items": 30,
+          "first_title": "原创合成测试 0999 · Agent 上下文管理",
+          "review_count": null
+        },
+        {
+          "at": "2026-11-28T14:26:40.313Z",
+          "duration_ms": 497.717,
+          "api_response_observed_ms": 422.533,
+          "api_request_to_body_end_ms": 41.448,
+          "request_started_after_action_ms": 381.856,
+          "response_total": 1000,
+          "response_items": 30,
+          "first_title": "原创合成测试 0999 · Agent 上下文管理",
+          "review_count": null
+        },
+        {
+          "at": "2026-11-28T14:26:40.811Z",
+          "duration_ms": 484.388,
+          "api_response_observed_ms": 403.076,
+          "api_request_to_body_end_ms": 32.066,
+          "request_started_after_action_ms": 368.376,
+          "response_total": 1000,
+          "response_items": 30,
+          "first_title": "原创合成测试 0999 · Agent 上下文管理",
+          "review_count": null
+        },
+        {
+          "at": "2026-11-28T14:26:41.296Z",
+          "duration_ms": 464.474,
+          "api_response_observed_ms": 406.089,
+          "api_request_to_body_end_ms": 38.145,
+          "request_started_after_action_ms": 366.418,
+          "response_total": 1000,
+          "response_items": 30,
+          "first_title": "原创合成测试 0999 · Agent 上下文管理",
+          "review_count": null
+        }
+      ],
+      "median_ms": 478.785,
+      "p95_ms": 497.717,
+      "minimum_ms": 464.474,
+      "maximum_ms": 497.717,
+      "sample_count": 5
+    },
+    {
+      "name": "questions_page_change",
+      "label": "题库第一页→第二页",
+      "warmup_samples": [
+        {
+          "at": "2026-11-28T14:26:42.398Z",
+          "duration_ms": 180.023,
+          "api_response_observed_ms": 139.965,
+          "api_request_to_body_end_ms": 29.281,
+          "request_started_after_action_ms": 108.688,
+          "response_total": 1000,
+          "response_items": 30,
+          "first_title": "原创合成测试 0969 · TCP 可靠传输",
+          "review_count": null
+        }
+      ],
+      "samples": [
+        {
+          "at": "2026-11-28T14:26:43.048Z",
+          "duration_ms": 195.816,
+          "api_response_observed_ms": 153.272,
+          "api_request_to_body_end_ms": 31.729,
+          "request_started_after_action_ms": 119.922,
+          "response_total": 1000,
+          "response_items": 30,
+          "first_title": "原创合成测试 0969 · TCP 可靠传输",
+          "review_count": null
+        },
+        {
+          "at": "2026-11-28T14:26:43.712Z",
+          "duration_ms": 297.806,
+          "api_response_observed_ms": 147.13,
+          "api_request_to_body_end_ms": 32.301,
+          "request_started_after_action_ms": 114.166,
+          "response_total": 1000,
+          "response_items": 30,
+          "first_title": "原创合成测试 0969 · TCP 可靠传输",
+          "review_count": null
+        },
+        {
+          "at": "2026-11-28T14:26:44.512Z",
+          "duration_ms": 164.833,
+          "api_response_observed_ms": 119.944,
+          "api_request_to_body_end_ms": 25.464,
+          "request_started_after_action_ms": 94.217,
+          "response_total": 1000,
+          "response_items": 30,
+          "first_title": "原创合成测试 0969 · TCP 可靠传输",
+          "review_count": null
+        },
+        {
+          "at": "2026-11-28T14:26:45.212Z",
+          "duration_ms": 131.867,
+          "api_response_observed_ms": 103.132,
+          "api_request_to_body_end_ms": 31.881,
+          "request_started_after_action_ms": 70.748,
+          "response_total": 1000,
+          "response_items": 30,
+          "first_title": "原创合成测试 0969 · TCP 可靠传输",
+          "review_count": null
+        },
+        {
+          "at": "2026-11-28T14:26:45.834Z",
+          "duration_ms": 258.76,
+          "api_response_observed_ms": 138.605,
+          "api_request_to_body_end_ms": 32.07,
+          "request_started_after_action_ms": 106.292,
+          "response_total": 1000,
+          "response_items": 30,
+          "first_title": "原创合成测试 0969 · TCP 可靠传输",
+          "review_count": null
+        }
+      ],
+      "median_ms": 195.816,
+      "p95_ms": 297.806,
+      "minimum_ms": 131.867,
+      "maximum_ms": 297.806,
+      "sample_count": 5
+    },
+    {
+      "name": "search_cpp",
+      "label": "C++ 防抖搜索",
+      "warmup_samples": [
+        {
+          "at": "2026-11-28T14:26:46.562Z",
+          "duration_ms": 380.618,
+          "api_response_observed_ms": 349.225,
+          "api_request_to_body_end_ms": 30.179,
+          "request_started_after_action_ms": 319.08,
+          "response_total": 125,
+          "response_items": 30,
+          "first_title": "原创合成测试 0992 · C++ 内存管理与锁",
+          "review_count": null,
+          "query": "C++",
+          "visible_total_text": "125 条"
+        }
+      ],
+      "samples": [
+        {
+          "at": "2026-11-28T14:26:47.394Z",
+          "duration_ms": 415.961,
+          "api_response_observed_ms": 375.525,
+          "api_request_to_body_end_ms": 32.81,
+          "request_started_after_action_ms": 343.402,
+          "response_total": 125,
+          "response_items": 30,
+          "first_title": "原创合成测试 0992 · C++ 内存管理与锁",
+          "review_count": null,
+          "query": "C++",
+          "visible_total_text": "125 条"
+        },
+        {
+          "at": "2026-11-28T14:26:48.302Z",
+          "duration_ms": 374.096,
+          "api_response_observed_ms": 332.818,
+          "api_request_to_body_end_ms": 25.566,
+          "request_started_after_action_ms": 308.539,
+          "response_total": 125,
+          "response_items": 30,
+          "first_title": "原创合成测试 0992 · C++ 内存管理与锁",
+          "review_count": null,
+          "query": "C++",
+          "visible_total_text": "125 条"
+        },
+        {
+          "at": "2026-11-28T14:26:49.129Z",
+          "duration_ms": 463.938,
+          "api_response_observed_ms": 429.494,
+          "api_request_to_body_end_ms": 59.087,
+          "request_started_after_action_ms": 371.532,
+          "response_total": 125,
+          "response_items": 30,
+          "first_title": "原创合成测试 0992 · C++ 内存管理与锁",
+          "review_count": null,
+          "query": "C++",
+          "visible_total_text": "125 条"
+        },
+        {
+          "at": "2026-11-28T14:26:50.044Z",
+          "duration_ms": 382.145,
+          "api_response_observed_ms": 353.149,
+          "api_request_to_body_end_ms": 30.758,
+          "request_started_after_action_ms": 323.768,
+          "response_total": 125,
+          "response_items": 30,
+          "first_title": "原创合成测试 0992 · C++ 内存管理与锁",
+          "review_count": null,
+          "query": "C++",
+          "visible_total_text": "125 条"
+        },
+        {
+          "at": "2026-11-28T14:26:50.895Z",
+          "duration_ms": 414.215,
+          "api_response_observed_ms": 383.185,
+          "api_request_to_body_end_ms": 31.402,
+          "request_started_after_action_ms": 351.757,
+          "response_total": 125,
+          "response_items": 30,
+          "first_title": "原创合成测试 0992 · C++ 内存管理与锁",
+          "review_count": null,
+          "query": "C++",
+          "visible_total_text": "125 条"
+        }
+      ],
+      "median_ms": 414.215,
+      "p95_ms": 463.938,
+      "minimum_ms": 374.096,
+      "maximum_ms": 463.938,
+      "sample_count": 5
+    },
+    {
+      "name": "search_chinese",
+      "label": "中文「内存」防抖搜索",
+      "warmup_samples": [
+        {
+          "at": "2026-11-28T14:26:51.860Z",
+          "duration_ms": 432.439,
+          "api_response_observed_ms": 394.397,
+          "api_request_to_body_end_ms": 69.213,
+          "request_started_after_action_ms": 324.187,
+          "response_total": 250,
+          "response_items": 30,
+          "first_title": "原创合成测试 0994 · 操作系统虚拟内存",
+          "review_count": null,
+          "query": "内存",
+          "visible_total_text": "250 条"
+        }
+      ],
+      "samples": [
+        {
+          "at": "2026-11-28T14:26:52.813Z",
+          "duration_ms": 396.988,
+          "api_response_observed_ms": 357.491,
+          "api_request_to_body_end_ms": 34.628,
+          "request_started_after_action_ms": 322.68,
+          "response_total": 250,
+          "response_items": 30,
+          "first_title": "原创合成测试 0994 · 操作系统虚拟内存",
+          "review_count": null,
+          "query": "内存",
+          "visible_total_text": "250 条"
+        },
+        {
+          "at": "2026-11-28T14:26:53.661Z",
+          "duration_ms": 415.465,
+          "api_response_observed_ms": 376.965,
+          "api_request_to_body_end_ms": 38.681,
+          "request_started_after_action_ms": 338.912,
+          "response_total": 250,
+          "response_items": 30,
+          "first_title": "原创合成测试 0994 · 操作系统虚拟内存",
+          "review_count": null,
+          "query": "内存",
+          "visible_total_text": "250 条"
+        },
+        {
+          "at": "2026-11-28T14:26:54.526Z",
+          "duration_ms": 440.612,
+          "api_response_observed_ms": 325.422,
+          "api_request_to_body_end_ms": 36.207,
+          "request_started_after_action_ms": 287.797,
+          "response_total": 250,
+          "response_items": 30,
+          "first_title": "原创合成测试 0994 · 操作系统虚拟内存",
+          "review_count": null,
+          "query": "内存",
+          "visible_total_text": "250 条"
+        },
+        {
+          "at": "2026-11-28T14:26:55.528Z",
+          "duration_ms": 397.545,
+          "api_response_observed_ms": 361.305,
+          "api_request_to_body_end_ms": 34.412,
+          "request_started_after_action_ms": 326.704,
+          "response_total": 250,
+          "response_items": 30,
+          "first_title": "原创合成测试 0994 · 操作系统虚拟内存",
+          "review_count": null,
+          "query": "内存",
+          "visible_total_text": "250 条"
+        },
+        {
+          "at": "2026-11-28T14:26:56.360Z",
+          "duration_ms": 366.438,
+          "api_response_observed_ms": 327.973,
+          "api_request_to_body_end_ms": 33.268,
+          "request_started_after_action_ms": 293.805,
+          "response_total": 250,
+          "response_items": 30,
+          "first_title": "原创合成测试 0994 · 操作系统虚拟内存",
+          "review_count": null,
+          "query": "内存",
+          "visible_total_text": "250 条"
+        }
+      ],
+      "median_ms": 397.545,
+      "p95_ms": 440.612,
+      "minimum_ms": 366.438,
+      "maximum_ms": 440.612,
+      "sample_count": 5
+    },
+    {
+      "name": "analytics_render",
+      "label": "统计数据与图形首次就绪",
+      "warmup_samples": [
+        {
+          "at": "2026-11-28T14:26:56.793Z",
+          "duration_ms": 785.186,
+          "api_response_observed_ms": 521.93,
+          "api_request_to_body_end_ms": 166.448,
+          "request_started_after_action_ms": 355.443,
+          "response_total": null,
+          "response_items": null,
+          "first_title": null,
+          "review_count": 120
+        }
+      ],
+      "samples": [
+        {
+          "at": "2026-11-28T14:26:57.579Z",
+          "duration_ms": 572.664,
+          "api_response_observed_ms": 410.061,
+          "api_request_to_body_end_ms": 59.509,
+          "request_started_after_action_ms": 349.563,
+          "response_total": null,
+          "response_items": null,
+          "first_title": null,
+          "review_count": 120
+        },
+        {
+          "at": "2026-11-28T14:26:58.151Z",
+          "duration_ms": 628.835,
+          "api_response_observed_ms": 477.752,
+          "api_request_to_body_end_ms": 134.965,
+          "request_started_after_action_ms": 342.195,
+          "response_total": null,
+          "response_items": null,
+          "first_title": null,
+          "review_count": 120
+        },
+        {
+          "at": "2026-11-28T14:26:58.780Z",
+          "duration_ms": 596.96,
+          "api_response_observed_ms": 439.315,
+          "api_request_to_body_end_ms": 85.334,
+          "request_started_after_action_ms": 353.873,
+          "response_total": null,
+          "response_items": null,
+          "first_title": null,
+          "review_count": 120
+        },
+        {
+          "at": "2026-11-28T14:26:59.378Z",
+          "duration_ms": 690.338,
+          "api_response_observed_ms": 529.345,
+          "api_request_to_body_end_ms": 183.404,
+          "request_started_after_action_ms": 344.662,
+          "response_total": null,
+          "response_items": null,
+          "first_title": null,
+          "review_count": 120
+        },
+        {
+          "at": "2026-11-28T14:27:00.068Z",
+          "duration_ms": 631.291,
+          "api_response_observed_ms": 454.43,
+          "api_request_to_body_end_ms": 70.839,
+          "request_started_after_action_ms": 380.765,
+          "response_total": null,
+          "response_items": null,
+          "first_title": null,
+          "review_count": 120
+        }
+      ],
+      "median_ms": 628.835,
+      "p95_ms": 690.338,
+      "minimum_ms": 572.664,
+      "maximum_ms": 690.338,
+      "sample_count": 5
+    }
+  ]
+}

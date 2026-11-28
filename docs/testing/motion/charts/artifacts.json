@@ -1,0 +1,238 @@
+{
+  "local_run": {
+    "generated_at": "2026-11-28T14:45:24.776Z",
+    "browser": "159.0.8154.6",
+    "build_index_sha256": "77659d5db8734aaed50539083dd8e4433ac3dad81e3dbcdd9e62b5264c6f10e1",
+    "result": "1 passed",
+    "reported_runner_seconds": 24.8,
+    "typecheck": "passed",
+    "application_source_changes": "none",
+    "page_errors": []
+  },
+  "earlier_attempt": {
+    "outcome": "Browser Target crashed while selecting analytics time range",
+    "application_cause_established": false,
+    "concurrent_visual_browser": true,
+    "independent_final_rerun": "passed without retry configuration or relaxed assertions"
+  },
+  "image_count": 27,
+  "total_image_bytes": 380878,
+  "artifacts": [
+    {
+      "filename": "normal-chart-00.png",
+      "bytes": 11067,
+      "width": 657,
+      "height": 300,
+      "sha256": "2dcdd2bb0ee79018d99f9efaf71183d2134462336c424569ec69e6c314c95439",
+      "source": "Actual browser screenshot of observed UI rectangle"
+    },
+    {
+      "filename": "normal-chart-01.png",
+      "bytes": 11135,
+      "width": 657,
+      "height": 300,
+      "sha256": "c405b3307e4234da89f8206fd8de28303e9e861722069e69ad636d88503071c3",
+      "source": "Actual browser screenshot of observed UI rectangle"
+    },
+    {
+      "filename": "normal-chart-02.png",
+      "bytes": 11286,
+      "width": 657,
+      "height": 300,
+      "sha256": "e78ca98be999f4af21912057e3f44e4d18d4c97d561d4a5bfd96705283ca044d",
+      "source": "Actual browser screenshot of observed UI rectangle"
+    },
+    {
+      "filename": "normal-chart-03.png",
+      "bytes": 11247,
+      "width": 657,
+      "height": 300,
+      "sha256": "8477f902f0e39e85bdac918fef98d5b849610321a445ee359a68797277ff7ecf",
+      "source": "Actual browser screenshot of observed UI rectangle"
+    },
+    {
+      "filename": "normal-chart-04.png",
+      "bytes": 11282,
+      "width": 657,
+      "height": 300,
+      "sha256": "9aa426dad4726d8cc59cdf3ec426e62a7db6e6a1d5b512e563887f20354d4bf3",
+      "source": "Actual browser screenshot of observed UI rectangle"
+    },
+    {
+      "filename": "normal-month-settled.png",
+      "bytes": 8999,
+      "width": 647,
+      "height": 280,
+      "sha256": "051a710d0a7d28e3525284540c61c2e31069f1591fd10894793821db716580bd",
+      "source": "Actual browser screenshot of observed UI rectangle"
+    },
+    {
+      "filename": "normal-number-00.png",
+      "bytes": 4397,
+      "width": 281,
+      "height": 194,
+      "sha256": "b3765c88e0db09f1d2d966bb0b1135417a4a4a12d31e7345c10438285e33868e",
+      "source": "Actual browser screenshot of observed UI rectangle"
+    },
+    {
+      "filename": "normal-number-01.png",
+      "bytes": 4411,
+      "width": 281,
+      "height": 194,
+      "sha256": "2de905bfeb225b956927406bfeba2008374632833d4c381be45f1c7e7c6e70fe",
+      "source": "Actual browser screenshot of observed UI rectangle"
+    },
+    {
+      "filename": "normal-number-02.png",
+      "bytes": 4415,
+      "width": 281,
+      "height": 194,
+      "sha256": "335afb230ea20c9cac0ed17e111f34787046ca92fa4ea88ed59eb2debab0976f",
+      "source": "Actual browser screenshot of observed UI rectangle"
+    },
+    {
+      "filename": "normal-number-03.png",
+      "bytes": 4415,
+      "width": 281,
+      "height": 194,
+      "sha256": "335afb230ea20c9cac0ed17e111f34787046ca92fa4ea88ed59eb2debab0976f",
+      "source": "Actual browser screenshot of observed UI rectangle"
+    },
+    {
+      "filename": "normal-number-04.png",
+      "bytes": 4415,
+      "width": 281,
+      "height": 194,
+      "sha256": "335afb230ea20c9cac0ed17e111f34787046ca92fa4ea88ed59eb2debab0976f",
+      "source": "Actual browser screenshot of observed UI rectangle"
+    },
+    {
+      "filename": "normal-number-trace-00.jpeg",
+      "bytes": 40358,
+      "width": 800,
+      "height": 500,
+      "sha256": "3f9e2b91b42927c1632a5adec3ef7f163ee2867e3c2e0c0527e8558df449f1dd",
+      "source": "Original Playwright trace JPEG, extracted unchanged"
+    },
+    {
+      "filename": "normal-number-trace-01.jpeg",
+      "bytes": 41174,
+      "width": 800,
+      "height": 500,
+      "sha256": "e9764b7df354722df220d1ebbb2dbb4cb5bfee6a9f9d255b21709f09e6797e1a",
+      "source": "Original Playwright trace JPEG, extracted unchanged"
+    },
+    {
+      "filename": "normal-number-trace-02.jpeg",
+      "bytes": 41351,
+      "width": 800,
+      "height": 500,
+      "sha256": "9113d3e5270ead84f0d31b1ac39dc567e667c2d63b398a59ad88cfed3c6b9c23",
+      "source": "Original Playwright trace JPEG, extracted unchanged"
+    },
+    {
+      "filename": "reduced-chart-00.png",
+      "bytes": 11285,
+      "width": 657,
+      "height": 300,
+      "sha256": "3caf2ee42dbe6f5ae82cdb7f70ccd3030b3c876d80be1dee300f52660ba5c153",
+      "source": "Actual browser screenshot of observed UI rectangle"
+    },
+    {
+      "filename": "reduced-chart-01.png",
+      "bytes": 11285,
+      "width": 657,
+      "height": 300,
+      "sha256": "3caf2ee42dbe6f5ae82cdb7f70ccd3030b3c876d80be1dee300f52660ba5c153",
+      "source": "Actual browser screenshot of observed UI rectangle"
+    },
+    {
+      "filename": "reduced-chart-02.png",
+      "bytes": 11285,
+      "width": 657,
+      "height": 300,
+      "sha256": "3caf2ee42dbe6f5ae82cdb7f70ccd3030b3c876d80be1dee300f52660ba5c153",
+      "source": "Actual browser screenshot of observed UI rectangle"
+    },
+    {
+      "filename": "reduced-chart-03.png",
+      "bytes": 11285,
+      "width": 657,
+      "height": 300,
+      "sha256": "3caf2ee42dbe6f5ae82cdb7f70ccd3030b3c876d80be1dee300f52660ba5c153",
+      "source": "Actual browser screenshot of observed UI rectangle"
+    },
+    {
+      "filename": "reduced-chart-04.png",
+      "bytes": 11285,
+      "width": 657,
+      "height": 300,
+      "sha256": "3caf2ee42dbe6f5ae82cdb7f70ccd3030b3c876d80be1dee300f52660ba5c153",
+      "source": "Actual browser screenshot of observed UI rectangle"
+    },
+    {
+      "filename": "reduced-month-settled.png",
+      "bytes": 8999,
+      "width": 647,
+      "height": 280,
+      "sha256": "051a710d0a7d28e3525284540c61c2e31069f1591fd10894793821db716580bd",
+      "source": "Actual browser screenshot of observed UI rectangle"
+    },
+    {
+      "filename": "reduced-number-00.png",
+      "bytes": 4598,
+      "width": 281,
+      "height": 194,
+      "sha256": "eae78ffc09a04dda266db2673a631eff2fb732dd69330a5d1d8a4787233c73fb",
+      "source": "Actual browser screenshot of observed UI rectangle"
+    },
+    {
+      "filename": "reduced-number-01.png",
+      "bytes": 4598,
+      "width": 281,
+      "height": 194,
+      "sha256": "eae78ffc09a04dda266db2673a631eff2fb732dd69330a5d1d8a4787233c73fb",
+      "source": "Actual browser screenshot of observed UI rectangle"
+    },
+    {
+      "filename": "reduced-number-02.png",
+      "bytes": 4598,
+      "width": 281,
+      "height": 194,
+      "sha256": "eae78ffc09a04dda266db2673a631eff2fb732dd69330a5d1d8a4787233c73fb",
+      "source": "Actual browser screenshot of observed UI rectangle"
+    },
+    {
+      "filename": "reduced-number-03.png",
+      "bytes": 4598,
+      "width": 281,
+      "height": 194,
+      "sha256": "eae78ffc09a04dda266db2673a631eff2fb732dd69330a5d1d8a4787233c73fb",
+      "source": "Actual browser screenshot of observed UI rectangle"
+    },
+    {
+      "filename": "reduced-number-04.png",
+      "bytes": 4598,
+      "width": 281,
+      "height": 194,
+      "sha256": "eae78ffc09a04dda266db2673a631eff2fb732dd69330a5d1d8a4787233c73fb",
+      "source": "Actual browser screenshot of observed UI rectangle"
+    },
+    {
+      "filename": "reduced-number-trace-00.jpeg",
+      "bytes": 41043,
+      "width": 800,
+      "height": 500,
+      "sha256": "7d82bc7ac9b3716c192bc427b559d0827fc4efc8c07340dfb92b0b7e71610740",
+      "source": "Original Playwright trace JPEG, extracted unchanged"
+    },
+    {
+      "filename": "reduced-number-trace-01.jpeg",
+      "bytes": 41469,
+      "width": 800,
+      "height": 500,
+      "sha256": "722287046e6e024f9cb4960b27e8e3f1e15e1aed3b423f7a4fd1fe77080ea05d",
+      "source": "Original Playwright trace JPEG, extracted unchanged"
+    }
+  ]
+}

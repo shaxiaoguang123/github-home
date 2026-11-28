@@ -1,0 +1,29 @@
+{
+  "source": "Actual Playwright JSON reporter output; the full trace remains outside the repository because it can contain authentication headers.",
+  "source_json_sha256": "806c62288ab22045b56f2ccfbe2fd6efc2a7fbbb91d0b798518dbf1dd280804a",
+  "spec": "frontend/e2e/responsive.spec.ts",
+  "title": "responsive categories · reachable hierarchy, real filtering and pagination reset",
+  "started_at": "2026-11-28T14:44:28.507Z",
+  "status": "passed",
+  "test_duration_ms": 8710,
+  "run_duration_ms": 9666.168000000001,
+  "retries": 0,
+  "errors": [],
+  "stats": {
+    "startTime": "2026-11-28T14:44:28.026Z",
+    "duration": 9666.168000000001,
+    "expected": 1,
+    "skipped": 0,
+    "unexpected": 0,
+    "flaky": 0
+  },
+  "verified_assertions_from_passing_spec": [
+    "390x844 and 768x1024: the category selector is visible",
+    "Child option has the explicit hierarchical prefix",
+    "Selecting parent returns 32 original fixture questions, including descendants",
+    "Selecting child returns 31 fixture questions, with 30 actual visible question rows on page 1",
+    "Changing category from page 2 resets to page 1 and a matching real API response",
+    "Restoring all categories restores the pre-read total",
+    "Algorithm and interview category selectors remain in viewport"
+  ]
+}

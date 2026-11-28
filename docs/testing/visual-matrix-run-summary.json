@@ -1,0 +1,210 @@
+{
+  "source_format": "Derived evidence manifest from the unmodified Playwright line-reporter log and matrix observation JSON files; not a native Playwright JSON reporter.",
+  "command": "pnpm exec playwright test e2e/visual.spec.ts --reporter=line --output=/workspace/scratch/a45c91f08e96/visual-local-traces",
+  "service": "http://127.0.0.1:8142",
+  "isolated_data_directory": "data/e2e-visual-isolated",
+  "browser": "Official Chrome for Testing159.0.8154.6 / PlaywrightChromium1255",
+  "summary": {
+    "tests": 13,
+    "passed": 13,
+    "failed": 0,
+    "duration_display": "9.3m",
+    "matrix_screenshots": 260
+  },
+  "test_names": [
+    "visual matrix · 390×844 · light",
+    "visual matrix · 390×844 · dark",
+    "visual matrix · 768×1024 · light",
+    "visual matrix · 768×1024 · dark",
+    "visual matrix · 1366×768 · light",
+    "visual matrix · 1366×768 · dark",
+    "visual matrix · 1440×900 · light",
+    "visual matrix · 1440×900 · dark",
+    "visual matrix · 1920×1080 · light",
+    "visual matrix · 1920×1080 · dark",
+    "interaction · rapid menus, dialogs, keyboard tabs and reduced motion",
+    "interaction · task drag, keyboard alternative and reduced-motion continuity",
+    "accessibility · core pages automated critical/serious checks"
+  ],
+  "matrices": [
+    {
+      "file": "docs/testing/screenshots/matrix-1366-dark.json",
+      "viewport": {
+        "width": 1366,
+        "height": 768
+      },
+      "theme": "dark",
+      "pages": 26,
+      "max_document_overflow_px": 0,
+      "page_errors": []
+    },
+    {
+      "file": "docs/testing/screenshots/matrix-1366-light.json",
+      "viewport": {
+        "width": 1366,
+        "height": 768
+      },
+      "theme": "light",
+      "pages": 26,
+      "max_document_overflow_px": 0,
+      "page_errors": []
+    },
+    {
+      "file": "docs/testing/screenshots/matrix-1440-dark.json",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "theme": "dark",
+      "pages": 26,
+      "max_document_overflow_px": 0,
+      "page_errors": []
+    },
+    {
+      "file": "docs/testing/screenshots/matrix-1440-light.json",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "theme": "light",
+      "pages": 26,
+      "max_document_overflow_px": 0,
+      "page_errors": []
+    },
+    {
+      "file": "docs/testing/screenshots/matrix-1920-dark.json",
+      "viewport": {
+        "width": 1920,
+        "height": 1080
+      },
+      "theme": "dark",
+      "pages": 26,
+      "max_document_overflow_px": 0,
+      "page_errors": []
+    },
+    {
+      "file": "docs/testing/screenshots/matrix-1920-light.json",
+      "viewport": {
+        "width": 1920,
+        "height": 1080
+      },
+      "theme": "light",
+      "pages": 26,
+      "max_document_overflow_px": 0,
+      "page_errors": []
+    },
+    {
+      "file": "docs/testing/screenshots/matrix-390-dark.json",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "theme": "dark",
+      "pages": 26,
+      "max_document_overflow_px": 0,
+      "page_errors": []
+    },
+    {
+      "file": "docs/testing/screenshots/matrix-390-light.json",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "theme": "light",
+      "pages": 26,
+      "max_document_overflow_px": 0,
+      "page_errors": []
+    },
+    {
+      "file": "docs/testing/screenshots/matrix-768-dark.json",
+      "viewport": {
+        "width": 768,
+        "height": 1024
+      },
+      "theme": "dark",
+      "pages": 26,
+      "max_document_overflow_px": 0,
+      "page_errors": []
+    },
+    {
+      "file": "docs/testing/screenshots/matrix-768-light.json",
+      "viewport": {
+        "width": 768,
+        "height": 1024
+      },
+      "theme": "light",
+      "pages": 26,
+      "max_document_overflow_px": 0,
+      "page_errors": []
+    }
+  ],
+  "raw_log": "/workspace/scratch/a45c91f08e96/visual-official-final.log",
+  "trace_files": [
+    {
+      "file": "/workspace/scratch/a45c91f08e96/visual-local-traces/visual-accessibility-·-cor-6bdf0-ted-critical-serious-checks-chromium/trace.zip",
+      "bytes": 8434536,
+      "sha256": "f5538149af7128c0fc961eecba2ca837b2dbe4e69086dc0721279fbaaca14864"
+    },
+    {
+      "file": "/workspace/scratch/a45c91f08e96/visual-local-traces/visual-interaction-·-rapid-031db-ard-tabs-and-reduced-motion-chromium/trace.zip",
+      "bytes": 6242780,
+      "sha256": "dddb2ab6f5c1a5bdb2ddd5c300629d783cc71ec841e505275b37f5b059c329ea"
+    },
+    {
+      "file": "/workspace/scratch/a45c91f08e96/visual-local-traces/visual-interaction-·-task--aec2d-d-reduced-motion-continuity-chromium/trace.zip",
+      "bytes": 1941069,
+      "sha256": "074e2578e5ae998096535404b0c9fc98f59f3db2120a63ba371123565f9fbb66"
+    },
+    {
+      "file": "/workspace/scratch/a45c91f08e96/visual-local-traces/visual-visual-matrix-·-1366×768-·-dark-chromium/trace.zip",
+      "bytes": 11697671,
+      "sha256": "61790cee81416fb23bf8af31d12348ae5ddfd41b82797c62ba04d5037e12a1e2"
+    },
+    {
+      "file": "/workspace/scratch/a45c91f08e96/visual-local-traces/visual-visual-matrix-·-1366×768-·-light-chromium/trace.zip",
+      "bytes": 11657327,
+      "sha256": "01c8419020fb498f867df8364d5cc06d0647f0084cbe4ab20c95057e4a44306e"
+    },
+    {
+      "file": "/workspace/scratch/a45c91f08e96/visual-local-traces/visual-visual-matrix-·-1440×900-·-dark-chromium/trace.zip",
+      "bytes": 12041810,
+      "sha256": "37d63f8d6268d421ed7e9de2b36de301094aa52607c60ad1e5aa302f53d07111"
+    },
+    {
+      "file": "/workspace/scratch/a45c91f08e96/visual-local-traces/visual-visual-matrix-·-1440×900-·-light-chromium/trace.zip",
+      "bytes": 11917438,
+      "sha256": "40a787b317b568027d0ddde94319d982880f876745ad2ce215468fd131f11f80"
+    },
+    {
+      "file": "/workspace/scratch/a45c91f08e96/visual-local-traces/visual-visual-matrix-·-1920×1080-·-dark-chromium/trace.zip",
+      "bytes": 8164760,
+      "sha256": "f2e070ba66035bbe19a80a889b5d05a52ccb36489dd9a0ed8ffa0d11bdd319bf"
+    },
+    {
+      "file": "/workspace/scratch/a45c91f08e96/visual-local-traces/visual-visual-matrix-·-1920×1080-·-light-chromium/trace.zip",
+      "bytes": 8166770,
+      "sha256": "788ad5c416fdba6cdd109a7ec3446a0bcdfd1377fd9b1d6f45a7d022be22705c"
+    },
+    {
+      "file": "/workspace/scratch/a45c91f08e96/visual-local-traces/visual-visual-matrix-·-390×844-·-dark-chromium/trace.zip",
+      "bytes": 6918777,
+      "sha256": "96f3633261d1633c55b2cd95482808d52c497daa5a54cb639a098283f24995b6"
+    },
+    {
+      "file": "/workspace/scratch/a45c91f08e96/visual-local-traces/visual-visual-matrix-·-390×844-·-light-chromium/trace.zip",
+      "bytes": 7215250,
+      "sha256": "deea49845c7f7361798f28e371a6af7893a37f7066d96c1ca43d0f5eacd82a9a"
+    },
+    {
+      "file": "/workspace/scratch/a45c91f08e96/visual-local-traces/visual-visual-matrix-·-768×1024-·-dark-chromium/trace.zip",
+      "bytes": 7480156,
+      "sha256": "466429c72beaf72297c99df147247957ae3c1dc4c88f9599a49622bf6753bf25"
+    },
+    {
+      "file": "/workspace/scratch/a45c91f08e96/visual-local-traces/visual-visual-matrix-·-768×1024-·-light-chromium/trace.zip",
+      "bytes": 7357537,
+      "sha256": "3eb2c7e0eb59b7d736904122d3f2c42fe1957774fcf49ee32dc81a1ffac4c4b8"
+    }
+  ],
+  "scope_note": "Manual review then identified narrow-screen category entry visibility and two minor snippet/shortcut issues; their targeted follow-up is separate from this original13-test run. Do not treat this manifest as proof those later changes were included."
+}

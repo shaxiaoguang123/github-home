@@ -1,0 +1,26 @@
+INFO  [alembic.runtime.migration] Context impl SQLiteImpl.
+INFO  [alembic.runtime.migration] Will assume non-transactional DDL.
+INFO  [alembic.runtime.migration] Running upgrade  -> 0001_initial, initial relational workspace schema
+Isolated server8142 healthy; running actual visual suite.
+
+Running 13 tests using 1 worker
+
+(node:42) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+[1/13] [chromium] › e2e/visual.spec.ts:64:5 › visual matrix · 390×844 · light
+[2/13] [chromium] › e2e/visual.spec.ts:64:5 › visual matrix · 390×844 · dark
+[3/13] [chromium] › e2e/visual.spec.ts:64:5 › visual matrix · 768×1024 · light
+[4/13] [chromium] › e2e/visual.spec.ts:64:5 › visual matrix · 768×1024 · dark
+[5/13] [chromium] › e2e/visual.spec.ts:64:5 › visual matrix · 1366×768 · light
+[6/13] [chromium] › e2e/visual.spec.ts:64:5 › visual matrix · 1366×768 · dark
+[7/13] [chromium] › e2e/visual.spec.ts:64:5 › visual matrix · 1440×900 · light
+[8/13] [chromium] › e2e/visual.spec.ts:64:5 › visual matrix · 1440×900 · dark
+[9/13] [chromium] › e2e/visual.spec.ts:64:5 › visual matrix · 1920×1080 · light
+[10/13] [chromium] › e2e/visual.spec.ts:64:5 › visual matrix · 1920×1080 · dark
+[11/13] [chromium] › e2e/visual.spec.ts:260:1 › interaction · rapid menus, dialogs, keyboard tabs and reduced motion
+[12/13] [chromium] › e2e/visual.spec.ts:346:1 › interaction · task drag, keyboard alternative and reduced-motion continuity
+[13/13] [chromium] › e2e/visual.spec.ts:401:1 › accessibility · core pages automated critical/serious checks
+  Slow test file: [chromium] › e2e/visual.spec.ts (9.2m)
+  Consider running tests from slow files in parallel. See: https://playwright.dev/docs/test-parallel
+  13 passed (9.3m)

@@ -1,0 +1,249 @@
+{
+  "date": "2026-11-28",
+  "browser": "Google Chrome for Testing159.0.8154.6",
+  "viewport": [
+    1440,
+    900
+  ],
+  "sampling": "Nearest actual screencast frame to listed target times; not all source frames reviewed. Trace times are monotonic milliseconds, not animation durations.",
+  "traces": [
+    {
+      "name": "visual-interaction-·-rapid-031db-ard-tabs-and-reduced-motion-chromium",
+      "trace_sha256": "28c55130a27501204573aba187bfd23bb3b958746c14017e56449be5e83dace1",
+      "source_frames": 316,
+      "selected": [
+        {
+          "index": 44,
+          "timestamp_ms": 4858.625,
+          "source_frame_sha256": "f2ea1d760ed6be16d9caaa0e48049e86cc11d3abde9f18fd99853714751f433f",
+          "contact_sheet": "rapid-01.jpg",
+          "position": 0
+        },
+        {
+          "index": 46,
+          "timestamp_ms": 5045.862,
+          "source_frame_sha256": "e1477b790a592266e941f050951286dfa03a25374e68bdda56b181fdc7fc8ecb",
+          "contact_sheet": "rapid-01.jpg",
+          "position": 1
+        },
+        {
+          "index": 52,
+          "timestamp_ms": 5230.972,
+          "source_frame_sha256": "30cbee0b0b191d78c8843b8ee9c9a6a85bec183acd99df408b79688895dcaa6a",
+          "contact_sheet": "rapid-01.jpg",
+          "position": 2
+        },
+        {
+          "index": 61,
+          "timestamp_ms": 5446.517,
+          "source_frame_sha256": "5e520a337f3431e1ceead39167d44421d678bc29d942d233bee18ac365828e31",
+          "contact_sheet": "rapid-01.jpg",
+          "position": 3
+        },
+        {
+          "index": 67,
+          "timestamp_ms": 5544.507,
+          "source_frame_sha256": "1a1a6a77e04831cd553dbf1ca4bd8700bcb9cb048bdabfe44054386f70f8e42c",
+          "contact_sheet": "rapid-02.jpg",
+          "position": 0
+        },
+        {
+          "index": 77,
+          "timestamp_ms": 5717.585,
+          "source_frame_sha256": "7c8e0eecaddcb42589d7969add63c645b3b0eac25090bf10896bb4eee2283102",
+          "contact_sheet": "rapid-02.jpg",
+          "position": 1
+        },
+        {
+          "index": 88,
+          "timestamp_ms": 5901.004,
+          "source_frame_sha256": "ff5dea6e922286cd8bd6b0be6135f2ea550ad75a16c9e9aecd761780c0055df4",
+          "contact_sheet": "rapid-02.jpg",
+          "position": 2
+        },
+        {
+          "index": 106,
+          "timestamp_ms": 6203.335,
+          "source_frame_sha256": "7eca4bd561a50fab029293fe10986d86eb51470fa6f08e5ae2a20b14ca1b23f8",
+          "contact_sheet": "rapid-02.jpg",
+          "position": 3
+        },
+        {
+          "index": 125,
+          "timestamp_ms": 6519.917,
+          "source_frame_sha256": "7fcdd2f5c868a57a0e94f42e8bf64d3ac81d2963fc0a272b7105dd4540a742e1",
+          "contact_sheet": "rapid-03.jpg",
+          "position": 0
+        },
+        {
+          "index": 142,
+          "timestamp_ms": 6798.267,
+          "source_frame_sha256": "07c065f42ed0a9ae5d6e3c905b5e166eb253a9c049497098a1efa9f848c0d9bb",
+          "contact_sheet": "rapid-03.jpg",
+          "position": 1
+        },
+        {
+          "index": 146,
+          "timestamp_ms": 6865.344,
+          "source_frame_sha256": "61930924e7eb4478dc2246d3955ded2f7666a6f70c4189083ecfc993e2933025",
+          "contact_sheet": "rapid-03.jpg",
+          "position": 2
+        },
+        {
+          "index": 152,
+          "timestamp_ms": 6971.951,
+          "source_frame_sha256": "f6ec5a0ba2b6afa71cacb79548f4b2aa2788e1f7ee81f2c24ef52c302164c18a",
+          "contact_sheet": "rapid-03.jpg",
+          "position": 3
+        },
+        {
+          "index": 168,
+          "timestamp_ms": 7229.836,
+          "source_frame_sha256": "bd298e038185744d7726c56c019ce1eb2086f24b359e44322106fdc5df394db5",
+          "contact_sheet": "rapid-04.jpg",
+          "position": 0
+        },
+        {
+          "index": 173,
+          "timestamp_ms": 7319.358,
+          "source_frame_sha256": "e01c0aad949d5f6cc19c315d0a8cec5bad3a9544d46d3c18958b2091566a72fe",
+          "contact_sheet": "rapid-04.jpg",
+          "position": 1
+        },
+        {
+          "index": 178,
+          "timestamp_ms": 7438.451,
+          "source_frame_sha256": "a6291748e0e40304690a87c3b3494433e9ed713f5f508357b4315e3af16fc0eb",
+          "contact_sheet": "rapid-04.jpg",
+          "position": 2
+        },
+        {
+          "index": 194,
+          "timestamp_ms": 7892.662,
+          "source_frame_sha256": "90a667dc753507871eb35e672ae6b0fdb6626d3edd247bb8cc9182272d5d1622",
+          "contact_sheet": "rapid-04.jpg",
+          "position": 3
+        },
+        {
+          "index": 212,
+          "timestamp_ms": 8197.989,
+          "source_frame_sha256": "118887128425bafef51a4707d5b0412797d51c6797cd35e6868eb6c253271660",
+          "contact_sheet": "rapid-05.jpg",
+          "position": 0
+        },
+        {
+          "index": 215,
+          "timestamp_ms": 8626.071,
+          "source_frame_sha256": "84e7857a9eef9d854b3798a87b04fac5e705e0b76bb195feb105be36f1bf7786",
+          "contact_sheet": "rapid-05.jpg",
+          "position": 1
+        },
+        {
+          "index": 237,
+          "timestamp_ms": 9007.497,
+          "source_frame_sha256": "d671947a7a6eeeba644ced7f9aa5f239d0748bfcd4a4366776ff279516bb033b",
+          "contact_sheet": "rapid-05.jpg",
+          "position": 2
+        },
+        {
+          "index": 260,
+          "timestamp_ms": 9501.022,
+          "source_frame_sha256": "f91eea8b8764448fead44eb4a33fe81ba13844fcaeca761829dd96729369cf4f",
+          "contact_sheet": "rapid-05.jpg",
+          "position": 3
+        },
+        {
+          "index": 279,
+          "timestamp_ms": 10051.446,
+          "source_frame_sha256": "34e59609efae76499bd946b17df924eac1a4a709cdfdb29a3388087e0358ef21",
+          "contact_sheet": "rapid-06.jpg",
+          "position": 0
+        },
+        {
+          "index": 292,
+          "timestamp_ms": 10402.743,
+          "source_frame_sha256": "2a9de7fbfaf0af704d5ad932094a09317e8ef296df2a3bdccf86c9dc885a4eac",
+          "contact_sheet": "rapid-06.jpg",
+          "position": 1
+        },
+        {
+          "index": 299,
+          "timestamp_ms": 10863.98,
+          "source_frame_sha256": "0f98e5533a8dd7a857d3d83113bf533a821d291c0c2168d13de7799449c64e55",
+          "contact_sheet": "rapid-06.jpg",
+          "position": 2
+        },
+        {
+          "index": 312,
+          "timestamp_ms": 12078.365,
+          "source_frame_sha256": "6de5a06ded1b22660717d1fad5dda0cc4fedd3cb69dec097b95f1cd07f35c3a8",
+          "contact_sheet": "rapid-06.jpg",
+          "position": 3
+        }
+      ]
+    },
+    {
+      "name": "visual-interaction-·-task--aec2d-d-reduced-motion-continuity-chromium",
+      "trace_sha256": "2c19c2004da225a2e513a563b261b930d187f33c0ae8df6fd307e986bc07caed",
+      "source_frames": 136,
+      "selected": [
+        {
+          "index": 89,
+          "timestamp_ms": 14892.128,
+          "source_frame_sha256": "f6399e5c379620be13fa6726d890bd3ecedddd17c6de329bff0f38f612d65e23",
+          "contact_sheet": "task-01.jpg",
+          "position": 0
+        },
+        {
+          "index": 92,
+          "timestamp_ms": 14943.033,
+          "source_frame_sha256": "780f804ea9742307cffcfc0dea90222fd995900c0a481846811c833b1fb58dcc",
+          "contact_sheet": "task-01.jpg",
+          "position": 1
+        },
+        {
+          "index": 99,
+          "timestamp_ms": 15064.075,
+          "source_frame_sha256": "c42cc428e18b9dc7971580a7c5d831e6fe85d3dc34c00283cd812e72764372b7",
+          "contact_sheet": "task-01.jpg",
+          "position": 2
+        },
+        {
+          "index": 106,
+          "timestamp_ms": 15179.524,
+          "source_frame_sha256": "92ff47807bf3873161762169c46e9b951f0047e65d1d29bb4fef2199140ee025",
+          "contact_sheet": "task-01.jpg",
+          "position": 3
+        },
+        {
+          "index": 110,
+          "timestamp_ms": 15253.494,
+          "source_frame_sha256": "e9886b572736a320c591794626f9158768369ae79543faf2ef7ec868d1fe4854",
+          "contact_sheet": "task-02.jpg",
+          "position": 0
+        },
+        {
+          "index": 113,
+          "timestamp_ms": 15298.909,
+          "source_frame_sha256": "dc0262657d22568a22c7635dbd0df64dd351dc6cee72c9452ac9861f2b34c74f",
+          "contact_sheet": "task-02.jpg",
+          "position": 1
+        },
+        {
+          "index": 123,
+          "timestamp_ms": 15777.321,
+          "source_frame_sha256": "d832e6647f411af869e25dad93dcdd13c490b1ed952c45d337d563e7d3cf3e27",
+          "contact_sheet": "task-02.jpg",
+          "position": 2
+        },
+        {
+          "index": 132,
+          "timestamp_ms": 16017.732,
+          "source_frame_sha256": "459d2b90038101ba38bf8c0f25a4e028c8c04a59c154368f49de0b23b948e108",
+          "contact_sheet": "task-02.jpg",
+          "position": 3
+        }
+      ]
+    }
+  ]
+}

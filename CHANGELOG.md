@@ -2,6 +2,49 @@
 
 ## 1.0.0 — 2026-11-28
 
-Initial implementation of the personal knowledge and interview workspace. Includes original editorial public pages and the private Markdown, knowledge, practice, OCR, planning and administration workflows.
+个人知识与面试学习空间的首个源码交付版本。此条记录实现范围与实际验证；CI6已通过36项，最终文档提交保持受验应用源码不变。具体分支、提交识别与边界见[交付报告](docs/testing/DELIVERY_REPORT.md)。
 
-This entry describes the release scope. Verified feature status, executed tests, visual evidence, commit and CI state are recorded separately in docs/testing/DELIVERY_REPORT.md; do not infer full acceptance from a version number.
+### 新增
+
+- 独立的公开个人主页、项目、博客、知识与技术内容页面，以及单管理员私有工作台；支持模块与内容两层公开条件，个人学习状态和原始附件独立授权。
+- 保留原始Markdown的编辑、预览、公式、Mermaid、代码高亮、目录、附件引用、历史版本、导出与回收站。
+- 可调整的知识分类树、题目详细字段、收藏/错题/熟练度；随机、顺序、主动回忆、专注、自测及会话恢复；真实Py-FSRS调度与评价历史。
+- 独立CPU OCR worker，逐页原生PDF文本优先、扫描页/图片识别、原图和置信度对照、校对、六种拆分方式、可编辑草稿、重复处理与事务入库；支持取消、重试、指定页识别和持久任务恢复。
+- 算法多解笔记、结构化私有面试复盘、问题转题目/任务、独立脱敏公开总结，以及保留来源的关联导航。
+- 长短期计划、里程碑、重复任务、列表/看板/日历、真实学习计时、每日复盘、热力图和日/周/月统计。
+- 个人资料、导航、首页和仪表盘配置，主题与减少动态效果、账号维护、审计、文件引用、完整备份及校验恢复。
+- Linux开发与生产单入口脚本、迁移/维护命令、锁定依赖、独立测试数据库与原创可再生成OCR材料。
+
+### 验收中修复
+
+- 修正共享表单标签与帮助文字的可访问名称关联，保留错误信息；修正组件Slot、标签分隔符输入及保存回调/最后一次自动保存的时序问题。
+- OCR重试后的刷新仍进行时，取消/重试等按钮保持真实busy状态；真实浏览器重新执行取消、重试和恢复流程。
+- 修正题库布局样式名冲突导致首屏内容移出、侧栏品牌越界、OCR记录操作区裁切及手机公开导航/插画位置问题。
+- 手机和平板增加带父子层级的分类选择；真实筛选后回到第一页，恢复全部分类，算法与面试页面入口同样可达。
+- 公开摘要在截断前清理Mermaid及其他围栏代码块、GFM表格分隔符，保留C++/C#文字；正文Markdown渲染保持独立。
+- Space快捷键继承按钮文字颜色；练习评价改为页面内状态回执，减少对下一题操作的遮挡。
+- Command Palette在输入查询后仍匹配管理动作，内容按类型分组；方向键与Enter连续导航，匿名访客不会看到管理动作。
+- 集中规范SQLite时间读写：带时区输入统一为UTC，读取旧无偏移值时按UTC解释；内容、版本、FSRS、导入、任务和计时保持同一时刻，纯日历日期不做时区偏移。
+- 加固备份归档规范路径、恢复journal绑定及数据库结构校验；为极端PDF页面限制渲染尺寸，为OCR worker日志增加轮转，并保留真实恶意输入回归。
+- 核对学习计时暂停/刷新/恢复/结束、真实CSV下载、搜索键盘选择、看板拖动和方向键替代操作，以及图表和数字的普通/减少动态效果差异。
+
+### 实际验证状态
+
+| 范围 | 状态 | 记录 |
+|---|---|---|
+| 后端 | 已实现且验证通过 | 68项通过，其中9项真实CPU OCR；Ruff通过。 |
+| 前端 | 已实现且验证通过 | TypeScript、ESLint、47项组件测试和生产构建通过。 |
+| CI5完整浏览器快照 | 已实现且验证通过 | 21功能＋13视觉/交互/无障碍，共34项通过。 |
+| 最终修复专项 | 已实现且验证通过 | 响应式分类1/1通过9.666秒；图表/数字动效1/1通过24.8秒；具体用例与边界见专项报告。 |
+| 视觉 | 已实现且验证通过 | 260张实际矩阵图逐图审查，42张受影响图片重拍复看，已发现P0/P1均关闭；保留P2。 |
+| 性能 | 已实现且验证通过 | 1000题、80笔记、120条真实FSRS记录的ASGI基准与实际Uvicorn/Chrome159浏览器测量分别完成。 |
+| 最新完整CI | 已实现且验证通过 | **36/36通过＝23功能＋13视觉，0失败/跳过**；[CI6运行46156370828](https://github.com/shaxiaoguang123/github-home/actions/runs/46156370828)双job成功，源码`1f74bf18`。最终main记录见交付报告。 |
+| WSL2/macOS运行路径 | 已实现但尚未完成验证 | 运行说明/WSL脚本已提供；只记录Linux实际执行，WSL2、macOS和Windows原生均未实机验收。 |
+| 用户目标硬件性能 | 外部条件阻塞 | 未取得目标笔记本实测条件，不将Linux测量外推为该设备表现。 |
+| 可选DOCX导入 | 未实现 | 未计入格式支持或验证通过范围。 |
+
+完整记录见[后端](docs/testing/BACKEND_TEST_REPORT.md)、[前端](docs/testing/FRONTEND_TEST_REPORT.md)、[浏览器](docs/testing/BROWSER_TEST_REPORT.md)、[视觉](docs/testing/VISUAL_REVIEW.md)、[交互](docs/testing/INTERACTION_REVIEW.md)、[图表动效](docs/testing/INTERACTION_REVIEW_CHARTS.md)及[浏览器性能](docs/testing/BROWSER_PERFORMANCE_REPORT.md)报告。历史失败保留在[CI记录](docs/testing/CI_HISTORY.md)，后续通过不覆盖旧结果。
+
+### 证据交付
+
+354张原创浏览器图片以独立附件`margin-visual-evidence.zip`交付，压缩包27,107,487字节；[清单](docs/testing/visual-evidence-manifest.json)保存归档和逐图片哈希。Git保留源码、文字/JSON报告及哈希，生成图片局部忽略；解压附件到仓库根目录可恢复报告中的相对路径。Actions产物保留14天，当前构建的浏览器证据可按README中的Playwright命令重建。

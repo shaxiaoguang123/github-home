@@ -8,8 +8,8 @@ Date: 2026-11-28. These results were produced against real temporary SQLite file
 | --- | --- |
 | `.venv/bin/ruff check backend` | Passed |
 | `PYTHONPATH=backend .venv/bin/ruff check backend` | Passed with CI's import environment |
-| `.venv/bin/pytest -q backend/tests --tb=short` | **66 passed, 0 failed, 0 skipped; 32.91 seconds** |
-| `.venv/bin/pytest --collect-only -q backend/tests -m ocr` | **9 real OCR tests selected, 57 other tests deselected** |
+| `.venv/bin/pytest -q backend/tests --tb=short` | **68 passed, 0 failed, 0 skipped; 35.33 seconds** |
+| OCR coverage within that complete run | **9 genuine CPU OCR tests included; 59 other tests** |
 | `.venv/bin/alembic -c backend/alembic.ini upgrade head` | New database successfully migrated to `0001_initial` |
 | FastAPI startup and `/api/health`, `/api/public/settings` requests | Passed |
 
@@ -18,6 +18,7 @@ One nonfatal warning came from the installed Starlette version announcing its tr
 ## Test groups
 
 - **37 core integration tests:** singleton administrator setup, Argon2id, login/logout, account changes and session revocation; rate limits; expiration; CSRF/origin checks; DNS rebinding host rejection; bounded request bodies including chunked transfer; every default knowledge category and subtopic; category cycles, merge and deletion impact; tags and aliases; Markdown versions, conflict detection and restoration; single-character/two-character Chinese, mixed text, technical punctuation and literal SQL-injection search; separate visitor projections and module visibility; atomic bulk changes; FSRS parameters and histories; idempotent reviews and resumable practice; explicit question selection; recurring tasks, task/goal cycles, real progress; validated legacy and typed plan links, milestones and deletion cleanup; private mastery/frequency filters and public ordering privacy; timer pause/resume and recovery; exact cross-midnight duration allocation; daily reflections; multiple algorithm solutions; interview-to-question/task links and separately published summaries; file sniffing, private access and reference cleanup; settings persistence and navigation safety; complete database/attachment restore and forced session invalidation; new-database migration; domain-named CRUD aliases; interactive maintenance CLI.
+- **2 cross-module UTC regressions:** a legacy offset-less SQLite import timestamp must return an explicit UTC offset; content/private and public views, revisions, genuine FSRS history/due, completed tasks and timers retain UTC after a fresh database read. Explicit `+08:00` review input and `-05:00` timer input must preserve the same instant across immediate responses, stored values and subsequent reads. Civil task dates remain unchanged. Both tests failed against the previous behavior and passed after the centralized fix.
 - **19 document import tests:** structural splitting, manual correction, original-source retention, transactional confirmation, duplicate handling and idempotence (including distinct C/C++/C# subjects), cancellation/retry, actual subprocess recovery of a persisted processing claim, cancellation protection against stale checkpoints, selected-page retry and source attribution, damaged-content failure followed by retry/manual recovery, damaged uploads and access protection. Eight tests invoke the real CPU OCR engine, including actual PNG, JPEG, WebP, scanned and mixed PDF, Chinese and rotated-image inputs.
 - **10 independent security/resource regressions:** canonical ZIP-path alias rejection; schema constraint alteration with correctly checkpointed SQLite WAL; four invalid restore-journal variants; bounded PDF render dimensions; real extreme-MediaBox PDF processing; real worker log rotation. One of these tests also invokes real OCR, for **9 OCR-marked tests overall**.
 
@@ -34,6 +35,9 @@ The test schema is created and destroyed in a unique temporary directory. Applic
 7. Plan relations now validate active contents and normalize legacy generic links into typed note/question links. Deleting content removes unfinished-queue and plan references while retaining historical review evidence.
 8. Private mastery filters include newly created content with no personal state. Difficulty ordering follows easy/medium/hard, and public ordering cannot disclose personal mastery. Nested navigation URLs and dashboard configuration are validated before persistence.
 9. The first remote CI lint run exposed environment-dependent import classification. Ruff now explicitly recognizes `app` as first-party; imports were sorted once and verified both with and without `PYTHONPATH=backend`.
+10. SQLite drops offset information from ordinary `DateTime(timezone=True)` values. The direct import projection consequently returned naive ISO strings, while non-UTC incoming values could persist the wrong wall time. `db_types.UTCDateTime` now normalizes values to UTC on bind and restores UTC on load; `common.aware` normalizes immediate responses too. Existing naive rows are interpreted as UTC. SQLite's physical DATETIME schema is unchanged, and all backup/restore structural checks passed in the complete 68-test run. Pure calendar dates are not converted.
+
+The private read-only `is_published_summary` capability assertions are included in the 37 core tests and were rerun as part of this complete result. The earlier focused 1-test check is historical evidence, not an outstanding full-suite gap.
 
 ## Runtime and limits
 

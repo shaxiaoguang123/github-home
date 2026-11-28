@@ -1,0 +1,5 @@
+# Generated original browser images are delivered in the complete evidence attachment.
+# Re-running Playwright or extracting the attachment restores these paths.
+**/*.png
+**/*.jpg
+**/*.jpeg

@@ -1,0 +1,26 @@
+[
+  {
+    "url": "/",
+    "violations": []
+  },
+  {
+    "url": "/login",
+    "violations": []
+  },
+  {
+    "url": "/workspace",
+    "violations": []
+  },
+  {
+    "url": "/workspace/content/question",
+    "violations": []
+  },
+  {
+    "url": "/workspace/settings",
+    "violations": []
+  },
+  {
+    "url": "/workspace/import",
+    "violations": []
+  }
+]

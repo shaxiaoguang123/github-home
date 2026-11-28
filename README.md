@@ -6,7 +6,24 @@
 
 **React + TypeScript + Vite / FastAPI + SQLAlchemy 2 + SQLite。** 核心业务数据保存在本地数据库中。生产模式由 FastAPI 同源提供网页和 API，默认仅监听 `127.0.0.1`。无需大模型 API、Redis、Docker 或 GPU。
 
-> 功能验收与实际测试结果见 [交付报告](docs/testing/DELIVERY_REPORT.md)。该报告明确区分实现、验证和外部环境限制。
+> 功能覆盖、实测结果及最终 Git 交付状态见 [交付报告](docs/testing/DELIVERY_REPORT.md)与[任务状态](TASKS.md)。最新完整 CI 与最终 main 状态须分别核验，不能用前一轮通过代替后一轮结果。
+
+## 当前验证状态
+
+记录日期：2026-11-28。以下结果来自真实数据库、文件、浏览器及实际截图审查；组件测试、接口测试和浏览器测试分别计数。
+
+| 范围 | 状态 | 已取得的证据 |
+|---|---|---|
+| 后端业务、安全与本地 OCR | 已实现且验证通过 | 68项通过，含9项真实CPU OCR；Ruff通过。[后端报告](docs/testing/BACKEND_TEST_REPORT.md) |
+| 前端静态检查、组件与构建 | 已实现且验证通过 | TypeScript、ESLint、47项组件测试及生产构建通过。[前端报告](docs/testing/FRONTEND_TEST_REPORT.md) |
+| CI5完整浏览器快照 | 已实现且验证通过 | 21项功能＋13项视觉/交互/无障碍，共34项通过。[真实浏览器报告](docs/testing/BROWSER_TEST_REPORT.md) |
+| 最新修复的专项复验 | 已实现且验证通过 | 响应式分类1/1通过，9.666秒；图表/数字动效1/1通过，24.8秒。不同专项与完整套件的重叠不重复计数。 |
+| 视觉检查 | 已实现且验证通过 | 26页×5尺寸×2主题共260张实际图片已逐图审查，42张受影响图片重拍并复看；已发现的P0/P1均关闭，保留P2及视口边界。[视觉总报告](docs/testing/VISUAL_REVIEW.md) |
+| 1000题性能基线 | 已实现且验证通过 | 独立完成ASGI接口基准和真实Uvicorn＋Chrome159浏览器测量，保留原始样本。[浏览器性能报告](docs/testing/BROWSER_PERFORMANCE_REPORT.md) |
+| 最新36项完整远端门禁 | 已实现且验证通过 | 23项功能（2.5分钟）＋13项视觉（9.5分钟），0失败/跳过；[CI6运行46156370828](https://github.com/shaxiaoguang123/github-home/actions/runs/46156370828)双job成功，源码`1f74bf18`。[结果快照](docs/testing/ci6-results.json) |
+| 最终main分支交付 | 已实现且验证通过 | 经CI6验证的应用源码与最终文字/JSON证据交付到`main`；源码验收提交`1f74bf18`，最终报告提交仅文档变化，完整SHA和远端文件树核验见交付回复及[交付报告](docs/testing/DELIVERY_REPORT.md)。 |
+
+CI5保留为历史快照；后续窄屏分类、摘要清理、图表专项与真正键盘任务操作已经通过CI6完整复验。真正退出按钮另有[独立UI补证](docs/testing/AUTH_UI_REVIEW.md)，不重复加进36项CI计数。未逐项操作的UI控件与断网复验按[正式状态表](docs/testing/FEATURE_COVERAGE.md)保留验证边界。历史失败和修复保存在 [CI记录](docs/testing/CI_HISTORY.md)，不会因为后续通过而删除。
 
 ## 页面与工作方式
 
@@ -17,19 +34,21 @@
 - 内容管理：原始 Markdown、实时预览、公式、Mermaid、代码高亮、自动目录、图片粘贴、附件、版本历史、草稿、批量操作及回收站。
 - 面试知识：八个可调整的知识方向及子分类，题目/标准答案/口述版/原理/追问/代码/私人笔记，收藏、错题、熟练度。
 - 学习训练：随机、顺序、主动回忆、专注和自测，真实会话恢复，Py-FSRS 复习调度与历史。
-- 本地资料导入：原生 PDF 逐页提取文本；扫描页及中英文图片通过 CPU OCR 识别；原图对照、置信度、校对、规则拆题、可编辑预览和确认入库。
+- 本地资料导入：原生 PDF 逐页提取文本；扫描页及中英文图片通过 CPU OCR 识别；原图对照、置信度、校对、规则拆题、可编辑预览、重复处理和事务确认入库；支持取消、重试、指定页重新识别与任务恢复。
 - 计划与记录：长期/短期目标、关联任务、重复任务、看板、日历、学习计时、每日复盘、热力图及真实统计。
 - 管理：个人资料、公开权限、导航和首页顺序、主题/动效、分类与标签、文件引用、完整备份恢复、操作记录及账号维护。
 
 初次启动不附带管理员密码，也不虚构个人履历。演示内容须在设置页主动添加，所有示例都明确标记为原创演示。
 
+DOCX导入是原任务的可选项，本版本状态为**未实现**。已支持格式和真实OCR材料范围见[OCR验收报告](docs/testing/OCR_ACCEPTANCE_REPORT.md)；识别结果需要校对，不将格式支持等同于任意版式都能准确拆题。
+
 ## 运行环境
 
-已测试的执行环境与实际解析依赖版本记录在 `docs/testing/`；Python 使用 3.12，Node 使用 24 执行验证。部署建议 Python 3.12、Node 22 LTS 或 24、pnpm 10。Python 依赖锁定在 `backend/requirements.lock`，前端锁定在 `frontend/pnpm-lock.yaml`。
+本地已在Linux实际执行迁移、构建、维护命令和生产服务验证，使用Python 3.12、Node 24；远端CI使用Ubuntu、Python 3.12、Node 22。安装按Python 3.12、Node 22或24、pnpm 10准备。精确依赖分别锁定在 `backend/requirements.lock` 和 `frontend/pnpm-lock.yaml`，实测版本见 `docs/testing/`。
 
-Windows 11 建议在 WSL2 Ubuntu 内安装并运行，代码和数据库放在 Linux 用户目录。用户的 5600H / 32GB 内存配置可使用 CPU 路径；RTX 3050 不参与默认 OCR。macOS 使用相同脚本，但当前报告不声称完成 macOS 实机验收。
+Windows 11的使用路径为WSL2 Ubuntu，代码和数据库放在Linux用户目录；仓库提供WSL启动脚本。**WSL2、Windows原生和macOS尚未进行对应系统的实机验收**，不能把Linux运行结果视为这些平台已经通过。默认OCR使用CPU；没有在用户的Ryzen 5 5600H／32GB／RTX 3050 Ti设备上测量速度，GPU不参与默认OCR流程。
 
-首次安装需要联网获取依赖。RapidOCR 模型随锁定的 `rapidocr-onnxruntime` 包安装；安装和模型加载检查完成后，笔记、训练、计划、搜索、OCR 和备份均可在本地运行。网页使用本地打包资源和系统字体。
+首次安装需要联网获取依赖。RapidOCR 模型随锁定的 `rapidocr-onnxruntime` 包安装；安装和模型加载检查完成后，笔记、训练、计划、搜索、OCR 和备份使用本地服务与资源，网页使用本地打包资源和系统字体。这是当前实现方式；本次未额外执行断网条件下的整套复验，不能将联网环境的通过直接称为断网实测。
 
 ## 从空环境安装
 
@@ -129,7 +148,7 @@ Windows 可运行 `scripts/start-wsl.ps1`。更新后重新运行迁移及构建
 
 ## 日常录入、训练与复盘
 
-在题库新建题目，可以只写题目，之后再补全标准答案、口述版和追问。分类可自由新增、移动、合并和排序。`Ctrl+K` / `⌘K` 打开搜索；编辑器 `Ctrl+S` / `⌘S` 保存；CodeMirror 提供查找与替换。
+在题库新建题目，可以只写题目，之后再补全标准答案、口述版和追问。分类可自由新增、移动、合并和排序；手机和平板列表提供带父子层级的分类选择，切换后回到第一页。`Ctrl+K` / `⌘K` 打开搜索，内容按类型分组，已登录管理员也可搜索管理动作；方向键和Enter选择结果。编辑器 `Ctrl+S` / `⌘S` 保存；CodeMirror 提供查找与替换。
 
 主动回忆先隐藏答案，完成自己的回答后查看标准答案，再选择四级自评。每次有效评价记录复习日志，并由 Py-FSRS 更新下次复习时间。手动熟练度和 FSRS 内部状态是不同概念。中途离开可恢复未完成的练习和学习计时。
 
@@ -154,6 +173,7 @@ bash scripts/test.sh
 # 真实 CPU OCR 集成测试（含自主生成的中英文资料）：
 bash scripts/test.sh --ocr
 # 真实浏览器：先安装 Chromium，再使用隔离测试数据库启动生产服务：
+# Linux 中文截图需要可用中文字体；Ubuntu CI 安装 fonts-noto-cjk。
 pnpm --dir frontend exec playwright install chromium
 bash scripts/test.sh --e2e
 # 若已安装系统 Chromium，可指定：
@@ -163,6 +183,37 @@ PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/chromium pnpm --dir frontend exec playwr
 后端测试使用隔离 SQLite 数据库；Playwright 使用独立的 `data/e2e-service/`。测试管理员随机生成，其凭据仅保留在忽略的测试目录。测试不会使用真实个人笔记或资料。
 
 GitHub Actions 执行 Ruff、pytest、TypeScript、ESLint、Vitest、构建和真实浏览器流程。独立的 OCR workflow 可手动触发。GitHub Actions 是否实际执行成功，以交付报告记录的远端状态为准。
+
+当前浏览器目录包含23项功能流程和13项视觉/交互/无障碍用例。需要分别复核时可运行：
+
+```bash
+pnpm --dir frontend exec playwright test e2e/workspace.spec.ts e2e/core_ui.spec.ts e2e/advanced.spec.ts e2e/usability.spec.ts e2e/responsive.spec.ts e2e/chart_motion.spec.ts
+pnpm --dir frontend exec playwright test e2e/visual.spec.ts
+```
+
+性能脚本独立创建临时数据，原始样本与计时口径分别记录在[接口性能报告](docs/testing/PERFORMANCE_REPORT.md)和[浏览器性能报告](docs/testing/BROWSER_PERFORMANCE_REPORT.md)。浏览器测量使用1000题、80篇笔记、120条真实FSRS评价，覆盖列表、翻页、C++/中文防抖搜索和统计画布就绪；它不代表目标笔记本速度，也不测FPS、LCP或INP。
+
+## 验收报告与图片证据
+
+| 阅读目的 | 报告入口 |
+|---|---|
+| 查看交付范围、未实现项和最终状态 | [交付报告](docs/testing/DELIVERY_REPORT.md)、[逐项功能覆盖](docs/testing/FEATURE_COVERAGE.md)、[任务状态](TASKS.md) |
+| 查看实际浏览器业务流程和远端结果 | [浏览器验收报告](docs/testing/BROWSER_TEST_REPORT.md)、[CI历史](docs/testing/CI_HISTORY.md) |
+| 查看五尺寸、浅深主题和问题闭环 | [视觉总报告](docs/testing/VISUAL_REVIEW.md)、[桌面](docs/testing/VISUAL_REVIEW_DESKTOP.md)、[笔记本](docs/testing/VISUAL_REVIEW_LAPTOP.md)、[平板](docs/testing/VISUAL_REVIEW_TABLET.md)、[手机](docs/testing/VISUAL_REVIEW_MOBILE.md) |
+| 查看真实操作、连续画面和动效边界 | [交互总报告](docs/testing/INTERACTION_REVIEW.md)、[工作流审查](docs/testing/INTERACTION_REVIEW_WORKFLOWS.md)、[图表与数字动效](docs/testing/INTERACTION_REVIEW_CHARTS.md) |
+| 查看自动化回归、OCR及安全 | [后端](docs/testing/BACKEND_TEST_REPORT.md)、[前端](docs/testing/FRONTEND_TEST_REPORT.md)、[OCR](docs/testing/OCR_ACCEPTANCE_REPORT.md)、[独立安全审查](docs/testing/SECURITY_REVIEW.md) |
+| 查看1000题实测及原始数据 | [浏览器性能](docs/testing/BROWSER_PERFORMANCE_REPORT.md)、[接口性能](docs/testing/PERFORMANCE_REPORT.md) |
+
+本次图片以独立交付附件 **`margin-visual-evidence.zip`** 提供：**354张，压缩包27,107,487字节**。归档SHA-256为 `9a53eff906bb8dde89ce90bfbebb646f486a60340033654a0366453f7908dfe3`；逐文件路径、大小和哈希见[图片清单](docs/testing/visual-evidence-manifest.json)。其中包含最终矩阵、修复前对照、动效采样与性能画面。42张定向重拍替换的是260张矩阵中的受影响文件，不增加独立矩阵覆盖数。
+
+Git保存源码、文字/JSON报告和图像哈希；这些生成的浏览器图片由 `docs/testing/.gitignore` 局部忽略。取得附件后，在仓库根目录解压即可恢复报告中的 `docs/testing/...` 相对图片路径：
+
+```bash
+# 在仓库根目录执行，将路径替换为实际下载位置
+unzip /path/to/margin-visual-evidence.zip -d .
+```
+
+README不依赖未入库图片的GitHub链接。Actions的测试产物保留**14天**；公开仓库使用者也可安装Playwright浏览器并运行上述测试，重建当前构建的截图与动效观测。历史故障前画面保存在交付附件中，最新代码重跑不会重现已经修复的旧截图。完整trace、会话、数据库和真实个人资料不纳入图片附件。
 
 ## 工程结构与维护
 

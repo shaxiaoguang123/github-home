@@ -1,0 +1,107 @@
+{
+  "browser": "Chromium 159.0.8154.6",
+  "run_result": "2 passed / 15.9s (parent recorded)",
+  "review_method": "Two six-frame contact sheets and two individual frame views; one individual repeats a sheet frame. 13 distinct frames viewed from 411 source frames.",
+  "timestamp_unit": "trace monotonic milliseconds",
+  "viewport_css_px": [
+    1440,
+    900
+  ],
+  "encoded_frame_px": [
+    800,
+    500
+  ],
+  "sources": [
+    {
+      "key": "b-svg-fixed",
+      "trace_path": "/workspace/scratch/a45c91f08e96/post-layout-ui-traces/workspace-B-·-Markdown-cre-e32f9-refresh-revision-and-export-chromium/trace.zip",
+      "trace_sha256": "b8311fe7d05fe85dbaf93252806789cc64c98d7133907a7f813afbf8207aaf29",
+      "source_frame_count": 137,
+      "reviewed_frames": [
+        {
+          "frame_index": 73,
+          "timestamp_ms": 13774.962,
+          "zip_member": "screencast/page@0693bd539be5a0c97d206ec7199b1ffb-1795875749176.jpeg"
+        },
+        {
+          "frame_index": 74,
+          "timestamp_ms": 13873.119,
+          "zip_member": "screencast/page@0693bd539be5a0c97d206ec7199b1ffb-1795875749274.jpeg"
+        },
+        {
+          "frame_index": 75,
+          "timestamp_ms": 13883.939,
+          "zip_member": "screencast/page@0693bd539be5a0c97d206ec7199b1ffb-1795875749285.jpeg"
+        },
+        {
+          "frame_index": 81,
+          "timestamp_ms": 13986.129,
+          "zip_member": "screencast/page@0693bd539be5a0c97d206ec7199b1ffb-1795875749387.jpeg"
+        },
+        {
+          "frame_index": 108,
+          "timestamp_ms": 14496.323,
+          "zip_member": "screencast/page@0693bd539be5a0c97d206ec7199b1ffb-1795875749897.jpeg"
+        },
+        {
+          "frame_index": 122,
+          "timestamp_ms": 15001.131,
+          "zip_member": "screencast/page@0693bd539be5a0c97d206ec7199b1ffb-1795875750402.jpeg"
+        }
+      ],
+      "retained_frame": {
+        "frame_index": 73,
+        "timestamp_ms": 13774.962,
+        "file": "mermaid-svg-t13774.jpeg"
+      }
+    },
+    {
+      "key": "e-inline-fixed",
+      "trace_path": "/workspace/scratch/a45c91f08e96/post-layout-ui-traces/core_ui-E-UI-·-category-ra-c106b-e-wrong-book-and-statistics-chromium/trace.zip",
+      "trace_sha256": "5cf6ab84190ab8ccefdf3a4989ffdd62fff9e331e418c7d30ba41a01520bc077",
+      "source_frame_count": 274,
+      "reviewed_frames": [
+        {
+          "frame_index": 135,
+          "timestamp_ms": 7467.429,
+          "zip_member": "screencast/page@ebedd955f97a8a441a8f1d1e48ce9aab-1795875742868.jpeg"
+        },
+        {
+          "frame_index": 139,
+          "timestamp_ms": 7549.181,
+          "zip_member": "screencast/page@ebedd955f97a8a441a8f1d1e48ce9aab-1795875742950.jpeg"
+        },
+        {
+          "frame_index": 144,
+          "timestamp_ms": 7621.33,
+          "zip_member": "screencast/page@ebedd955f97a8a441a8f1d1e48ce9aab-1795875743022.jpeg"
+        },
+        {
+          "frame_index": 148,
+          "timestamp_ms": 7689.683,
+          "zip_member": "screencast/page@ebedd955f97a8a441a8f1d1e48ce9aab-1795875743090.jpeg"
+        },
+        {
+          "frame_index": 150,
+          "timestamp_ms": 7786.888,
+          "zip_member": "screencast/page@ebedd955f97a8a441a8f1d1e48ce9aab-1795875743187.jpeg"
+        },
+        {
+          "frame_index": 154,
+          "timestamp_ms": 7847.656,
+          "zip_member": "screencast/page@ebedd955f97a8a441a8f1d1e48ce9aab-1795875743248.jpeg"
+        },
+        {
+          "frame_index": 149,
+          "timestamp_ms": 7733.136,
+          "zip_member": "screencast/page@ebedd955f97a8a441a8f1d1e48ce9aab-1795875743134.jpeg"
+        }
+      ],
+      "retained_frame": {
+        "frame_index": 149,
+        "timestamp_ms": 7733.136,
+        "file": "feedback-inline-t7733.jpeg"
+      }
+    }
+  ]
+}
