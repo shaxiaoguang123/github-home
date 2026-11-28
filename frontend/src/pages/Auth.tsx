@@ -94,9 +94,19 @@ export default function Auth() {
                 autoComplete="username"
                 {...register("username")}
                 placeholder="输入用户名"
+                aria-invalid={!!errors.username}
+                aria-describedby={
+                  errors.username ? "auth-username-error" : undefined
+                }
               />
               {errors.username && (
-                <span className="form-error">{errors.username.message}</span>
+                <span
+                  id="auth-username-error"
+                  className="form-error"
+                  role="alert"
+                >
+                  {errors.username.message}
+                </span>
               )}
             </Field>
             <Field
@@ -108,9 +118,19 @@ export default function Auth() {
                 autoComplete={setup ? "new-password" : "current-password"}
                 {...register("password")}
                 placeholder="输入密码"
+                aria-invalid={!!errors.password}
+                aria-describedby={
+                  errors.password ? "auth-password-error" : undefined
+                }
               />
               {errors.password && (
-                <span className="form-error">{errors.password.message}</span>
+                <span
+                  id="auth-password-error"
+                  className="form-error"
+                  role="alert"
+                >
+                  {errors.password.message}
+                </span>
               )}
             </Field>
             {serverError && (

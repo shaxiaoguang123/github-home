@@ -9,6 +9,10 @@ import { Check, Loader2, X, AlertCircle, Inbox } from "lucide-react";
 import {
   useRef,
   useId,
+  Children,
+  isValidElement,
+  cloneElement,
+  type ReactElement,
   type ButtonHTMLAttributes,
   type ReactNode,
 } from "react";
@@ -286,11 +290,37 @@ export function Field({
   children: ReactNode;
   hint?: string;
 }) {
+  const fieldId = useId();
+  const labelId = `${fieldId}-label`;
+  const hintId = `${fieldId}-hint`;
+  const controls = Children.map(children, (child) => {
+    if (!isValidElement(child)) return child;
+    const element = child as ReactElement<Record<string, unknown>>;
+    const nativeControl =
+      typeof element.type === "string" &&
+      ["input", "select", "textarea"].includes(element.type);
+    const inputComponent =
+      typeof element.type !== "string" && "onChange" in element.props;
+    if (!nativeControl && !inputComponent) return child;
+    const descriptions =
+      [element.props["aria-describedby"], hint ? hintId : undefined]
+        .filter(Boolean)
+        .join(" ") || undefined;
+    return cloneElement(element, {
+      // A helper or validation message must not become part of a control's name.
+      "aria-labelledby":
+        element.props["aria-labelledby"] ||
+        (element.props["aria-label"] ? undefined : labelId),
+      "aria-describedby": descriptions,
+    });
+  });
   return (
     <label className="field">
-      <span className="field-label">{label}</span>
-      {children}
-      {hint && <small>{hint}</small>}
+      <span className="field-label" id={labelId}>
+        {label}
+      </span>
+      {controls}
+      {hint && <small id={hintId}>{hint}</small>}
     </label>
   );
 }

@@ -3,7 +3,8 @@ import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Link } from "react-router-dom";
 import * as TooltipPrimitive from "@radix-ui/react-tooltip";
-import { Button, Modal, Empty, Tabs } from "../components/ui";
+import { Button, Modal, Empty, Tabs, Field } from "../components/ui";
+import { DelimitedInput } from "../components/DelimitedInput";
 import {
   Markdown,
   plainText,
@@ -25,6 +26,43 @@ const Wrapper = ({ children }: { children: React.ReactNode }) => (
   </TooltipPrimitive.Provider>
 );
 describe("accessible controls", () => {
+  it("keeps the exact password name when hints and validation messages are present", () => {
+    const { rerender } = render(
+      <Field label="密码" hint="至少 10 个字符，请使用独立的强密码。">
+        <input type="password" aria-describedby="password-error" />
+        <span id="password-error">密码长度不足</span>
+      </Field>,
+    );
+    const input = screen.getByLabelText("密码", { exact: true });
+    expect(input).toHaveAccessibleName("密码");
+    expect(input).toHaveAccessibleDescription(
+      "密码长度不足 至少 10 个字符，请使用独立的强密码。",
+    );
+    expect(
+      screen.getByText("至少 10 个字符，请使用独立的强密码。"),
+    ).toHaveAttribute("id");
+    rerender(
+      <Field label="密码">
+        <input type="password" />
+      </Field>,
+    );
+    expect(screen.getByLabelText("密码", { exact: true })).toHaveAccessibleName(
+      "密码",
+    );
+    expect(screen.getByLabelText("密码", { exact: true })).not.toHaveAttribute(
+      "aria-describedby",
+    );
+  });
+  it("gives wrapped text controls a stable label without swallowing their hint", () => {
+    render(
+      <Field label="标签" hint="多个标签用逗号分隔">
+        <DelimitedInput value={["原创"]} onChange={() => {}} />
+      </Field>,
+    );
+    const input = screen.getByRole("textbox", { name: "标签" });
+    expect(input).toHaveValue("原创");
+    expect(input).toHaveAccessibleDescription("多个标签用逗号分隔");
+  });
   it("renders asChild as exactly one slotted Link without throwing", () => {
     render(
       <Button asChild>
