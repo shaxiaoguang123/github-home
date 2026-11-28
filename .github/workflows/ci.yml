@@ -1,0 +1,73 @@
+name: Verify application
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      WORKSPACE_DATA_DIR: ${{ github.workspace }}/data/ci
+      OCR_WORKER_ENABLED: '0'
+      PYTHONPATH: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: '10.11.0'
+      - name: Install locked dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y fonts-noto-cjk
+          python -m venv .venv
+          .venv/bin/pip install -r backend/requirements.lock
+          pnpm --dir frontend install --frozen-lockfile
+          pnpm --dir frontend exec playwright install --with-deps chromium
+      - name: Backend lint and tests
+        run: |
+          .venv/bin/ruff check backend
+          .venv/bin/pytest backend/tests -m 'not ocr' -q --junitxml=backend-results.xml
+      - name: Frontend lint, types, unit tests and production build
+        run: |
+          pnpm --dir frontend typecheck
+          pnpm --dir frontend lint
+          pnpm --dir frontend test
+          pnpm --dir frontend build
+      - name: Migrate and start real service
+        env:
+          OCR_WORKER_ENABLED: '1'
+        run: |
+          .venv/bin/alembic -c backend/alembic.ini upgrade head
+          .venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 > /tmp/workspace-api.log 2>&1 &
+          for attempt in $(seq 1 60); do
+            curl --fail --silent http://127.0.0.1:8000/api/health && break
+            sleep 1
+          done
+          curl --fail http://127.0.0.1:8000/api/health
+      - name: Real browser core workflows
+        env:
+          E2E_BASE_URL: http://127.0.0.1:8000
+        run: pnpm --dir frontend exec playwright test
+      - name: Preserve test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: verification-evidence
+          path: |
+            backend-results.xml
+            docs/testing/playwright-results.json
+            docs/testing/screenshots/
+            docs/testing/accessibility-results.json
+            playwright-report/
+            test-results/
+          retention-days: 14

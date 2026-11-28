@@ -1,0 +1,465 @@
+"""Versioned SQLite+attachment snapshots and validated recoverable restoration."""
+
+import hashlib
+import io
+import json
+import os
+import re
+import shutil
+import sqlite3
+import stat
+import tempfile
+import uuid
+import zipfile
+from datetime import UTC, datetime
+from pathlib import Path, PurePosixPath
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi.responses import FileResponse
+from sqlalchemy import delete
+from sqlalchemy.orm import Session
+
+from .auth import require_admin
+from .common import audit
+from .config import BACKUP_DIR, DATA_DIR, DB_PATH, MAX_BACKUP_BYTES, UPLOAD_DIR
+from .db import Base, SessionLocal, engine, get_db
+
+router = APIRouter(prefix="/api/backup", tags=["backup"], dependencies=[Depends(require_admin)])
+FORMAT_VERSION = 1
+SCHEMA_VERSION = "0001_initial"
+JOURNAL = DATA_DIR / "restore-journal.json"
+
+
+def digest_file(path):
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def atomic_json(path, data):
+    tmp = path.with_suffix(".tmp")
+    with tmp.open("w") as f:
+        json.dump(data, f)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
+
+
+def recover_interrupted_restore():
+    if not JOURNAL.exists():
+        return
+    try:
+        info = json.loads(JOURNAL.read_text())
+        stage_path = Path(info["stage"])
+        token_match = re.fullmatch(r"\.restore-([a-f0-9]{32})", stage_path.name)
+        if not token_match or info.get("phase") not in ("prepared", "committed"):
+            raise ValueError("invalid restore token or phase")
+        token = token_match.group(1)
+        expected = {
+            "stage": DATA_DIR / f".restore-{token}",
+            "old_db": DATA_DIR / f".old-database-{token}",
+            "old_uploads": DATA_DIR / f".old-uploads-{token}",
+        }
+        for key, correct in expected.items():
+            candidate = Path(info[key])
+            if candidate != correct or candidate.resolve() != correct or candidate.is_symlink():
+                raise ValueError("invalid restore path")
+    except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
+        raise RuntimeError("Unsafe restore journal") from exc
+    old_db = Path(info["old_db"])
+    old_uploads = Path(info["old_uploads"])
+    stage = Path(info["stage"])
+    if info.get("phase") != "committed":
+        if old_db.exists():
+            # The replacement database may have produced WAL before interruption.
+            for suffix in ("-wal", "-shm"):
+                Path(str(DB_PATH) + suffix).unlink(missing_ok=True)
+            DB_PATH.unlink(missing_ok=True)
+            os.replace(old_db, DB_PATH)
+        if old_uploads.exists():
+            if UPLOAD_DIR.exists():
+                shutil.rmtree(UPLOAD_DIR)
+            os.replace(old_uploads, UPLOAD_DIR)
+    else:
+        old_db.unlink(missing_ok=True)
+        if old_uploads.exists():
+            shutil.rmtree(old_uploads)
+    if stage.exists():
+        shutil.rmtree(stage)
+    JOURNAL.unlink(missing_ok=True)
+
+
+def create_backup():
+    if engine.dialect.name != "sqlite":
+        raise HTTPException(501, "此备份格式仅支持SQLite部署")
+    filename = f"folio-{datetime.now(UTC).strftime('%Y%m%dT%H%M%S')}-{uuid.uuid4().hex[:8]}.zip"
+    destination = BACKUP_DIR / filename
+    with tempfile.TemporaryDirectory(prefix="folio-backup-") as temp:
+        snapshot = Path(temp) / "database.sqlite3"
+        source = sqlite3.connect(DB_PATH)
+        target = sqlite3.connect(snapshot)
+        try:
+            source.backup(target)
+        finally:
+            target.close()
+            source.close()
+        members = [("database.sqlite3", snapshot)]
+        if UPLOAD_DIR.exists():
+            members.extend(
+                (f"uploads/{p.relative_to(UPLOAD_DIR).as_posix()}", p)
+                for p in sorted(UPLOAD_DIR.rglob("*"))
+                if p.is_file() and not p.is_symlink()
+            )
+        total = sum(path.stat().st_size for _, path in members)
+        if total > MAX_BACKUP_BYTES:
+            raise HTTPException(413, "备份超过512MB限制，请先清理或离线归档")
+        manifest = {
+            "format": "folio-workspace",
+            "version": FORMAT_VERSION,
+            "schema_version": SCHEMA_VERSION,
+            "created_at": datetime.now(UTC).isoformat(),
+            "files": [
+                {"path": name, "size": path.stat().st_size, "sha256": digest_file(path)}
+                for name, path in members
+            ],
+        }
+        try:
+            with zipfile.ZipFile(destination, "w", zipfile.ZIP_DEFLATED) as z:
+                for name, path in members:
+                    z.write(path, name)
+                z.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2))
+        except Exception:
+            destination.unlink(missing_ok=True)
+            raise
+    return {
+        "filename": filename,
+        "size": destination.stat().st_size,
+        "created_at": manifest["created_at"],
+        "url": f"/api/backup/{filename}",
+    }
+
+
+def safe_member(name):
+    path = PurePosixPath(name)
+    return (
+        path.as_posix() == name
+        and all(part not in ("", ".", "..") for part in name.split("/"))
+        and not path.is_absolute()
+        and "\\" not in name
+        and ".." not in path.parts
+        and ":" not in name
+        and "\x00" not in name
+        and (name in ("manifest.json", "database.sqlite3") or name.startswith("uploads/"))
+    )
+
+
+def validate_database_schema(conn):
+    """Compare constraints and indexes to code-generated trusted schema, not just names."""
+    from sqlalchemy.dialects.sqlite import dialect
+    from sqlalchemy.schema import CreateIndex, CreateTable
+
+    trusted = sqlite3.connect(":memory:")
+    try:
+        for table in Base.metadata.sorted_tables:
+            trusted.execute(str(CreateTable(table).compile(dialect=dialect())))
+            for index in table.indexes:
+                trusted.execute(str(CreateIndex(index).compile(dialect=dialect())))
+        trusted.execute(
+            "CREATE UNIQUE INDEX one_active_study ON study_sessions((1)) WHERE status IN ('running','paused')"
+        )
+        trusted.execute(
+            "CREATE VIRTUAL TABLE content_fts USING fts5(title,body,tags,private_text, tokenize='trigram')"
+        )
+
+        def signature(connection, table):
+            columns = sorted(tuple(row[1:]) for row in connection.execute(f'PRAGMA table_xinfo("{table}")'))
+            keys = sorted(tuple(row[2:]) for row in connection.execute(f'PRAGMA foreign_key_list("{table}")'))
+            indexes = []
+            for row in connection.execute(f'PRAGMA index_list("{table}")'):
+                index_name = row[1].replace('"', '""')
+                fields = tuple(info[2] for info in connection.execute(f'PRAGMA index_info("{index_name}")'))
+                index_sql = connection.execute(
+                    "SELECT sql FROM sqlite_master WHERE type='index' AND name=?", (row[1],)
+                ).fetchone()
+                expression = re.sub(r"\s+", "", (index_sql[0] or "").lower()) if index_sql and row[4] else ""
+                indexes.append((row[2], fields, row[4], expression))
+            sql = connection.execute(
+                "SELECT sql FROM sqlite_master WHERE type='table' AND name=?", (table,)
+            ).fetchone()[0]
+            checks = sorted(
+                re.sub(r"\s+", "", item.lower()) for item in re.findall(r"CHECK\s*\(([^)]*)\)", sql, re.I)
+            )
+            return columns, keys, sorted(indexes, key=repr), checks
+
+        table_names = list(Base.metadata.tables) + [
+            "content_fts",
+            "content_fts_data",
+            "content_fts_idx",
+            "content_fts_content",
+            "content_fts_docsize",
+            "content_fts_config",
+        ]
+        for table in table_names:
+            if signature(conn, table) != signature(trusted, table):
+                raise ValueError(f"数据库约束或索引版本不匹配：{table}")
+
+        def normalize(value):
+            return re.sub(r"\s+", "", value.lower())
+
+        expected = trusted.execute("SELECT sql FROM sqlite_master WHERE name='content_fts'").fetchone()[0]
+        actual = conn.execute("SELECT sql FROM sqlite_master WHERE name='content_fts'").fetchone()[0]
+        if normalize(expected) != normalize(actual):
+            raise ValueError("全文索引结构不兼容")
+    finally:
+        trusted.close()
+
+
+def validate_backup(raw):
+    if len(raw) > MAX_BACKUP_BYTES:
+        raise HTTPException(413, "备份文件过大")
+    try:
+        archive = zipfile.ZipFile(io.BytesIO(raw))
+        infos = archive.infolist()
+        if len(infos) > 20000:
+            raise ValueError("文件数量超过限制")
+        names = [i.filename for i in infos]
+        if len(names) != len(set(names)):
+            raise ValueError("重复文件路径")
+        total = 0
+        for info in infos:
+            mode = (info.external_attr >> 16) & 0o170000
+            if not safe_member(info.filename) or info.is_dir() or mode == stat.S_IFLNK or info.flag_bits & 1:
+                raise ValueError("不安全的归档路径或文件类型")
+            total += info.file_size
+            if total > MAX_BACKUP_BYTES:
+                raise ValueError("解压大小超过512MB限制")
+            if (
+                info.file_size > 10_000_000
+                and info.compress_size
+                and info.file_size / info.compress_size > 1000
+            ):
+                raise ValueError("异常压缩比")
+        if "manifest.json" not in names or "database.sqlite3" not in names:
+            raise ValueError("缺少备份清单或数据库")
+        if archive.getinfo("manifest.json").file_size > 5_000_000:
+            raise ValueError("备份清单过大")
+        manifest = json.loads(archive.read("manifest.json"))
+        if (
+            manifest.get("format") != "folio-workspace"
+            or manifest.get("version") != FORMAT_VERSION
+            or manifest.get("schema_version") != SCHEMA_VERSION
+        ):
+            raise ValueError("不兼容的备份版本")
+        declared = manifest.get("files")
+        if not isinstance(declared, list):
+            raise ValueError("备份清单无效")
+        expected = {x["path"]: x for x in declared}
+        if len(expected) != len(declared) or set(expected) != set(names) - {"manifest.json"}:
+            raise ValueError("清单和实际文件不一致")
+        for name, item in expected.items():
+            if archive.getinfo(name).file_size != item["size"]:
+                raise ValueError("文件大小不匹配")
+            h = hashlib.sha256()
+            size = 0
+            with archive.open(name) as f:
+                for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                    size += len(chunk)
+                    if size > item["size"]:
+                        raise ValueError("文件超出声明大小")
+                    h.update(chunk)
+            if h.hexdigest() != item["sha256"]:
+                raise ValueError("文件完整性校验失败")
+        with tempfile.TemporaryDirectory(prefix="folio-validate-") as temp:
+            path = Path(temp) / "database.sqlite3"
+            path.write_bytes(archive.read("database.sqlite3"))
+            conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+            try:
+                if conn.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                    raise ValueError("数据库完整性检查失败")
+                if conn.execute("PRAGMA foreign_key_check").fetchall():
+                    raise ValueError("数据库包含无效关联")
+                names_db = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+                required = set(Base.metadata.tables)
+                if not required.issubset(names_db):
+                    raise ValueError("数据库表结构不完整")
+                allowed = required | {
+                    "alembic_version",
+                    "content_fts",
+                    "content_fts_data",
+                    "content_fts_idx",
+                    "content_fts_content",
+                    "content_fts_docsize",
+                    "content_fts_config",
+                    "sqlite_sequence",
+                }
+                if names_db - allowed:
+                    raise ValueError("数据库包含未知表")
+                if conn.execute("SELECT name FROM sqlite_master WHERE type IN ('trigger','view')").fetchall():
+                    raise ValueError("数据库包含不允许的触发器或视图")
+                for name, table in Base.metadata.tables.items():
+                    columns = {x[1] for x in conn.execute(f'PRAGMA table_info("{name}")')}
+                    if columns != set(table.columns.keys()):
+                        raise ValueError("数据库字段版本不匹配")
+                validate_database_schema(conn)
+                version = conn.execute("SELECT version_num FROM alembic_version").fetchone()
+                if not version or version[0] != SCHEMA_VERSION:
+                    raise ValueError("数据库迁移版本不兼容")
+                for storage_key, size, digest in conn.execute(
+                    "SELECT storage_key,size,sha256 FROM attachments"
+                ):
+                    key = f"uploads/{storage_key}"
+                    if (
+                        not safe_member(key)
+                        or key not in expected
+                        or expected[key]["size"] != size
+                        or expected[key]["sha256"] != digest
+                    ):
+                        raise ValueError("数据库附件与清单不一致")
+            finally:
+                conn.close()
+        archive.close()
+        return manifest
+    except HTTPException:
+        raise
+    except (
+        KeyError,
+        TypeError,
+        ValueError,
+        sqlite3.Error,
+        zipfile.BadZipFile,
+        RuntimeError,
+        json.JSONDecodeError,
+    ) as exc:
+        raise HTTPException(422, f"备份验证失败：{str(exc)[:180]}") from exc
+
+
+def restore_backup(raw):
+    manifest = validate_backup(raw)
+    previous = create_backup()
+    token = uuid.uuid4().hex
+    stage = DATA_DIR / f".restore-{token}"
+    stage.mkdir()
+    staged_uploads = stage / "uploads"
+    staged_uploads.mkdir()
+    with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+        for member in manifest["files"]:
+            name = member["path"]
+            target = stage / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with archive.open(name) as source, target.open("wb") as dest:
+                shutil.copyfileobj(source, dest, 1024 * 1024)
+    old_db = DATA_DIR / f".old-database-{token}"
+    old_uploads = DATA_DIR / f".old-uploads-{token}"
+    journal = {
+        "old_db": str(old_db),
+        "old_uploads": str(old_uploads),
+        "stage": str(stage),
+        "phase": "prepared",
+    }
+    from .ocr_worker import start_worker, stop_worker
+
+    stop_worker()
+    engine.dispose()
+    try:
+        # No application requests run concurrently: main.py serializes API requests.
+        # SQLite backup already includes WAL; checkpoint before replacing the old DB.
+        with sqlite3.connect(DB_PATH) as conn:
+            conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        atomic_json(JOURNAL, journal)
+        for suffix in ("-wal", "-shm"):
+            Path(str(DB_PATH) + suffix).unlink(missing_ok=True)
+        os.replace(DB_PATH, old_db)
+        os.replace(UPLOAD_DIR, old_uploads)
+        os.replace(stage / "database.sqlite3", DB_PATH)
+        os.replace(staged_uploads, UPLOAD_DIR)
+        with SessionLocal() as db:
+            from .models import AuthSession, ImportJob
+
+            db.execute(delete(AuthSession))
+            for job in db.query(ImportJob).filter(ImportJob.status == "processing"):
+                job.status = "queued"
+                job.progress = 0
+                job.error = ""
+            audit(db, "backup.restore", "system", details={"previous_backup": previous["filename"]})
+            db.commit()
+        journal["phase"] = "committed"
+        atomic_json(JOURNAL, journal)
+        recover_interrupted_restore()
+    except Exception:
+        engine.dispose()
+        recover_interrupted_restore()
+        raise
+    finally:
+        start_worker()
+    return {
+        "ok": True,
+        "previous_backup": previous["filename"],
+        "message": "恢复成功。原会话已失效，请重新登录。",
+    }
+
+
+async def read_backup_upload(file):
+    chunks = []
+    total = 0
+    while chunk := await file.read(1024 * 1024):
+        total += len(chunk)
+        if total > MAX_BACKUP_BYTES:
+            raise HTTPException(413, "备份超过512MB")
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+@router.get("")
+def list_backups():
+    rows = []
+    for path in sorted(BACKUP_DIR.glob("folio-*.zip"), reverse=True):
+        rows.append(
+            {
+                "filename": path.name,
+                "size": path.stat().st_size,
+                "created_at": datetime.fromtimestamp(path.stat().st_mtime, UTC).isoformat(),
+                "url": f"/api/backup/{path.name}",
+            }
+        )
+    return {"items": rows, "total": len(rows)}
+
+
+@router.post("", status_code=201)
+def backup(db: Session = Depends(get_db)):
+    db.commit()
+    result = create_backup()
+    audit(db, "backup.create", "backup", result["filename"])
+    db.commit()
+    return result
+
+
+@router.post("/validate")
+async def validate(file: UploadFile = File(...)):
+    manifest = validate_backup(await read_backup_upload(file))
+    return {"valid": True, "manifest": manifest}
+
+
+@router.post("/restore")
+async def restore(file: UploadFile = File(...), confirm: str = Form(...), db: Session = Depends(get_db)):
+    if confirm != "RESTORE":
+        raise HTTPException(409, "请输入RESTORE确认恢复")
+    raw = await read_backup_upload(file)
+    db.close()
+    # Processing happens in a worker thread without blocking the event loop.
+    from starlette.concurrency import run_in_threadpool
+
+    return await run_in_threadpool(restore_backup, raw)
+
+
+@router.get("/{filename}")
+def download_backup(filename: str):
+    if not re.fullmatch(r"folio-\d{8}T\d{6}-[a-f0-9]{8}\.zip", filename):
+        raise HTTPException(404, "备份不存在")
+    path = BACKUP_DIR / filename
+    if not path.is_file():
+        raise HTTPException(404, "备份不存在")
+    return FileResponse(
+        path, media_type="application/zip", filename=filename, headers={"Cache-Control": "no-store"}
+    )

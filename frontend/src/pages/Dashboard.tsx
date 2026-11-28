@@ -1,0 +1,362 @@
+import { useState } from "react";
+import { Link } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
+import {
+  BookOpen,
+  Clock,
+  Flame,
+  Check,
+  Plus,
+  Upload,
+  Feather,
+  Layers,
+  Target,
+  RotateCcw,
+  Sparkles,
+} from "lucide-react";
+import { api, patch, post, refresh } from "../lib/api";
+import { errorToast, toast } from "../lib/store";
+import {
+  Button,
+  PageHead,
+  Badge,
+  Empty,
+  Loading,
+  ErrorState,
+} from "../components/ui";
+import Heatmap from "../components/charts/Heatmap";
+import { AnimatedNumber, Reveal } from "../components/motion";
+import { dateLabel } from "../lib/hooks";
+export default function Dashboard() {
+  const q = useQuery({
+    queryKey: ["analytics", 365],
+    queryFn: () => api("/analytics?days=365"),
+  });
+  const { data: settings } = useQuery({
+    queryKey: ["settings"],
+    queryFn: () => api("/settings"),
+  });
+  const [seeding, setSeeding] = useState(false);
+  async function seed() {
+    setSeeding(true);
+    try {
+      await post("/admin/seed-demo");
+      await refresh();
+      toast("原创演示内容已创建，可编辑或删除");
+    } catch (e) {
+      errorToast(e);
+    } finally {
+      setSeeding(false);
+    }
+  }
+  if (q.isLoading) return <Loading />;
+  if (q.isError) return <ErrorState error={q.error} />;
+  const d = q.data,
+    s = d.summary;
+  const modules = settings?.dashboard_modules || [
+    "today",
+    "reviews",
+    "heatmap",
+    "goals",
+    "recent",
+  ];
+  const show = (key: string) => modules.includes(key);
+  const order = (key: string) => ({ order: modules.indexOf(key) });
+  const today = new Intl.DateTimeFormat("zh-CN", {
+    month: "long",
+    day: "numeric",
+    weekday: "long",
+    timeZone: settings?.timezone || "Asia/Shanghai",
+  }).format(new Date());
+  return (
+    <>
+      <PageHead
+        eyebrow={today}
+        title="让今天，多一点收获。"
+        description="沉下心来，每一个小进步都算数。"
+        actions={
+          <>
+            <Button variant="secondary" asChild>
+              <Link to="/workspace/import">
+                <Upload size={16} />
+                导入资料
+              </Link>
+            </Button>
+            <Button asChild>
+              <Link to="/workspace/new/note">
+                <Plus size={16} />
+                记一笔
+              </Link>
+            </Button>
+          </>
+        }
+      />
+      <div className="dashboard-stats">
+        {[
+          {
+            label: "今日学习",
+            value: Math.round(s.today_seconds / 60),
+            unit: "分钟",
+            icon: Clock,
+            detail: `本周 ${Math.round(s.week_seconds / 60)} 分钟`,
+          },
+          {
+            label: "待复习知识",
+            value: s.due,
+            unit: "道",
+            icon: RotateCcw,
+            detail: `逾期 ${s.overdue} 道`,
+            to: "/workspace/reviews",
+          },
+          {
+            label: "持续学习",
+            value: s.streak,
+            unit: "天",
+            icon: Flame,
+            detail: "每一天，都在积累",
+          },
+          {
+            label: "已掌握知识",
+            value: s.mastered,
+            unit: "道",
+            icon: BookOpen,
+            detail: `共 ${s.questions} 道八股`,
+            to: "/workspace/content/question",
+          },
+        ].map((stat, i) => (
+          <Reveal key={stat.label} delay={i * 0.04}>
+            <div className="stat-card">
+              <div className="stat-label">
+                {stat.label}
+                <stat.icon size={17} />
+              </div>
+              <div className="stat-number">
+                <AnimatedNumber value={stat.value || 0} />
+                <small>{stat.unit}</small>
+              </div>
+              {stat.to ? (
+                <Link to={stat.to} className="stat-detail">
+                  {stat.detail}
+                </Link>
+              ) : (
+                <span className="stat-detail">{stat.detail}</span>
+              )}
+            </div>
+          </Reveal>
+        ))}
+      </div>
+      <div className="dashboard-modules">
+        {show("today") && (
+          <section className="panel today-panel" style={order("today")}>
+            <div className="panel-head">
+              <h2>今日，按计划前进</h2>
+              <Link to="/workspace/tasks" className="text-link">
+                全部任务
+              </Link>
+            </div>
+            <div className="task-summary">
+              <span>
+                {d.tasks?.filter((t: any) => t.status === "done").length || 0} /{" "}
+                {d.tasks?.length || 0} 已完成
+              </span>
+              <div className="progress-track">
+                <span
+                  style={{
+                    width: `${d.tasks?.length ? (d.tasks.filter((t: any) => t.status === "done").length / d.tasks.length) * 100 : 0}%`,
+                  }}
+                />
+              </div>
+            </div>
+            {d.tasks?.length ? (
+              <div className="task-list">
+                {d.tasks.slice(0, 5).map((t: any) => (
+                  <div
+                    className={`task-row ${t.status === "done" ? "completed" : ""}`}
+                    key={t.id}
+                  >
+                    <button
+                      className="task-check"
+                      aria-label={`完成任务 ${t.title}`}
+                      onClick={async () => {
+                        try {
+                          await patch(`/tasks/${t.id}`, {
+                            status: t.status === "done" ? "todo" : "done",
+                          });
+                          await refresh();
+                          toast(
+                            t.status === "done"
+                              ? "任务已重新打开"
+                              : "又完成了一件事",
+                          );
+                        } catch (e) {
+                          errorToast(e);
+                        }
+                      }}
+                    >
+                      {t.status === "done" && <Check size={14} />}
+                    </button>
+                    <div>
+                      <strong>{t.title}</strong>
+                      <small>
+                        {t.estimated_minutes} 分钟 ·{" "}
+                        {t.priority === "high" ? "高优先级" : "按自己的节奏"}
+                      </small>
+                    </div>
+                    <Badge>
+                      {t.status === "done"
+                        ? "已完成"
+                        : t.status === "doing"
+                          ? "进行中"
+                          : "待开始"}
+                    </Badge>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <Empty
+                title="给今天定一个小目标"
+                description="一条任务，就是一个具体的起点。"
+                action={
+                  <Button asChild variant="secondary" size="sm">
+                    <Link to="/workspace/tasks">
+                      <Plus size={14} />
+                      新建任务
+                    </Link>
+                  </Button>
+                }
+              />
+            )}
+          </section>
+        )}
+        {show("reviews") && (
+          <section className="focus-card" style={order("reviews")}>
+            <div className="focus-card-top">
+              <span className="eyebrow">ACTIVE RECALL</span>
+              <Layers size={25} strokeWidth={1.4} />
+            </div>
+            <h2>
+              真正记住，
+              <br />
+              从主动回忆开始。
+            </h2>
+            <p>
+              先尝试回答，再核对答案。
+              <br />
+              让知识变成随时可以调用的能力。
+            </p>
+            <Button asChild>
+              <Link to="/workspace/practice">开始一轮练习</Link>
+            </Button>
+            <span className="focus-card-footer">
+              今天还有 {s.due} 道知识等待回顾
+            </span>
+          </section>
+        )}
+        {show("heatmap") && (
+          <section
+            className="panel activity-panel dashboard-wide"
+            style={order("heatmap")}
+          >
+            <div className="panel-head">
+              <div>
+                <h2>学习的痕迹</h2>
+                <p>每一个方格，都是与知识相处的一天。</p>
+              </div>
+              <span className="muted">最近一年</span>
+            </div>
+            <Heatmap data={d.heatmap} />
+            <div className="heatmap-summary">
+              <span>
+                累计 {d.heatmap?.filter((v: any) => v.count > 0).length || 0}{" "}
+                个活跃日
+              </span>
+              <Link to="/workspace/analytics" className="text-link">
+                查看学习统计
+              </Link>
+            </div>
+          </section>
+        )}
+        {show("goals") && (
+          <section className="panel" style={order("goals")}>
+            <div className="panel-head">
+              <h2>正在前往的方向</h2>
+              <Link to="/workspace/plans" className="text-link">
+                学习计划
+              </Link>
+            </div>
+            {d.goals?.length ? (
+              d.goals.slice(0, 3).map((g: any) => (
+                <Link to="/workspace/plans" className="goal-row" key={g.id}>
+                  <div>
+                    <Target size={18} />
+                    <strong>{g.title}</strong>
+                    <span>{Math.round(g.progress || 0)}%</span>
+                  </div>
+                  <div className="progress-track">
+                    <span style={{ width: `${g.progress || 0}%` }} />
+                  </div>
+                  <small>
+                    {g.completed_tasks} / {g.total_tasks} 项任务
+                  </small>
+                </Link>
+              ))
+            ) : (
+              <Empty
+                title="为长期成长留一个方向"
+                action={
+                  <Button asChild variant="ghost">
+                    <Link to="/workspace/plans">创建学习计划</Link>
+                  </Button>
+                }
+              />
+            )}
+          </section>
+        )}
+        {show("recent") && (
+          <section className="panel" style={order("recent")}>
+            <div className="panel-head">
+              <h2>最近的学习</h2>
+              <Feather size={18} />
+            </div>
+            {d.recent?.length ? (
+              <div className="activity-list">
+                {d.recent.slice(0, 5).map((e: any) => (
+                  <div key={e.id}>
+                    <span className="activity-dot" />
+                    <div>
+                      <strong>
+                        {e.title || e.description || e.event_type || e.type}
+                      </strong>
+                      <small>{dateLabel(e.created_at, true)}</small>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <Empty
+                title="你的记录会出现在这里"
+                description="创建笔记、完成任务或开始一次复习。"
+              />
+            )}
+          </section>
+        )}
+      </div>
+      {s.questions === 0 && s.notes === 0 && (
+        <section className="onboarding-banner">
+          <Sparkles size={25} />
+          <div>
+            <h3>从自己的第一份知识开始</h3>
+            <p>直接创建内容，或载入明确标记的原创演示资料，熟悉整个工作流。</p>
+          </div>
+          <Button
+            variant="secondary"
+            busy={seeding}
+            onClick={() => void seed()}
+          >
+            载入原创演示资料
+          </Button>
+        </section>
+      )}
+    </>
+  );
+}

@@ -1,0 +1,11 @@
+{
+  "name": "margin-personal-workspace",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "dev": "python3 scripts/manage.py dev",
+    "build": "bash scripts/build.sh",
+    "start": "python3 scripts/manage.py start",
+    "test": "bash scripts/test.sh"
+  }
+}

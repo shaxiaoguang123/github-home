@@ -1,0 +1,382 @@
+{
+  "date": "2026-11-28",
+  "note": "Initial raw-file fetches; 404 paths were subsequently resolved, see REFERENCE_PROJECTS.md. No third-party source is redistributed.",
+  "files": [
+    {
+      "repo": "shadcn-ui/ui",
+      "path": "apps/v4/registry/new-york-v4/ui/button.tsx",
+      "url": "https://raw.githubusercontent.com/shadcn-ui/ui/HEAD/apps/v4/registry/new-york-v4/ui/button.tsx",
+      "status": 200,
+      "bytes": 2382,
+      "sha256": "79dd6f75f8136394442202d6b8b922fb269eaad0a5dba579397c9d5b41f893bb"
+    },
+    {
+      "repo": "shadcn-ui/ui",
+      "path": "LICENSE.md",
+      "url": "https://raw.githubusercontent.com/shadcn-ui/ui/HEAD/LICENSE.md",
+      "status": 200,
+      "bytes": 1063,
+      "sha256": "1564074e13439397221ffd522e2e504d56561994a23d371aa5e3ad43e4f5423f"
+    },
+    {
+      "repo": "motiondivision/motion",
+      "path": "packages/framer-motion/src/components/MotionConfig/index.tsx",
+      "url": "https://raw.githubusercontent.com/motiondivision/motion/HEAD/packages/framer-motion/src/components/MotionConfig/index.tsx",
+      "status": 200,
+      "bytes": 1896,
+      "sha256": "7a7c7def59333b8d01ff81edb65d84ff0aa714edddf3e9fa6f6d3bd151fd40ae"
+    },
+    {
+      "repo": "motiondivision/motion",
+      "path": "LICENSE.md",
+      "url": "https://raw.githubusercontent.com/motiondivision/motion/HEAD/LICENSE.md",
+      "status": 200,
+      "bytes": 1100,
+      "sha256": "1bf0dc3f7727723e5a032ed12164a47cf92c05204cb1a3485f123c24e2833ed1"
+    },
+    {
+      "repo": "magicuidesign/magicui",
+      "path": "registry/magicui/magic-card.tsx",
+      "url": "https://raw.githubusercontent.com/magicuidesign/magicui/HEAD/registry/magicui/magic-card.tsx",
+      "error": "HTTP Error 404: Not Found"
+    },
+    {
+      "repo": "magicuidesign/magicui",
+      "path": "LICENSE",
+      "url": "https://raw.githubusercontent.com/magicuidesign/magicui/HEAD/LICENSE",
+      "error": "HTTP Error 404: Not Found"
+    },
+    {
+      "repo": "outline/outline",
+      "path": "server/models/Document.ts",
+      "url": "https://raw.githubusercontent.com/outline/outline/HEAD/server/models/Document.ts",
+      "status": 200,
+      "bytes": 54550,
+      "sha256": "60cfb6210ec833912b08473f1ae1d3225b983aaaaa688a4f71e4e6c146e2a75b"
+    },
+    {
+      "repo": "outline/outline",
+      "path": "LICENSE",
+      "url": "https://raw.githubusercontent.com/outline/outline/HEAD/LICENSE",
+      "status": 200,
+      "bytes": 4654,
+      "sha256": "6b9723ca62f740974d5c1df2b10168e01a9cf2399f3e3d50f972462a54146c77"
+    },
+    {
+      "repo": "siyuan-note/siyuan",
+      "path": "kernel/model/notebook.go",
+      "url": "https://raw.githubusercontent.com/siyuan-note/siyuan/HEAD/kernel/model/notebook.go",
+      "error": "HTTP Error 404: Not Found"
+    },
+    {
+      "repo": "siyuan-note/siyuan",
+      "path": "LICENSE",
+      "url": "https://raw.githubusercontent.com/siyuan-note/siyuan/HEAD/LICENSE",
+      "status": 200,
+      "bytes": 34522,
+      "sha256": "4df3c306dddaaf4baffdff5ca820cc679ac8cd6dc263c6a74517783e42fa7a3b"
+    },
+    {
+      "repo": "laurent22/joplin",
+      "path": "packages/lib/models/Note.ts",
+      "url": "https://raw.githubusercontent.com/laurent22/joplin/HEAD/packages/lib/models/Note.ts",
+      "status": 200,
+      "bytes": 57732,
+      "sha256": "18a3a251fddbcafcec77e943f3b2cbf260877dcf825a12bf48aa86708215f524"
+    },
+    {
+      "repo": "laurent22/joplin",
+      "path": "LICENSE",
+      "url": "https://raw.githubusercontent.com/laurent22/joplin/HEAD/LICENSE",
+      "status": 200,
+      "bytes": 998,
+      "sha256": "f6b29267fe2c4251ed95cf9c846b47774a970c5960be9eb8a409f21ffd98425e"
+    },
+    {
+      "repo": "remarkjs/react-markdown",
+      "path": "lib/index.js",
+      "url": "https://raw.githubusercontent.com/remarkjs/react-markdown/HEAD/lib/index.js",
+      "status": 200,
+      "bytes": 13133,
+      "sha256": "9f4ccf2eebca4a13960f656148357c64ce27c82b48aa02a93df71ecb39ede501"
+    },
+    {
+      "repo": "remarkjs/react-markdown",
+      "path": "license",
+      "url": "https://raw.githubusercontent.com/remarkjs/react-markdown/HEAD/license",
+      "status": 200,
+      "bytes": 1079,
+      "sha256": "f6196c64e144f9a6fa9154c3a80bc8b89615a9567934b83a8951879f06ba2aef"
+    },
+    {
+      "repo": "Milkdown/milkdown",
+      "path": "packages/core/src/editor/editor.ts",
+      "url": "https://raw.githubusercontent.com/Milkdown/milkdown/HEAD/packages/core/src/editor/editor.ts",
+      "status": 200,
+      "bytes": 7943,
+      "sha256": "5661d9711551766705da7d71e12bc68392ef808f2649b017078f8e8b302a21a7"
+    },
+    {
+      "repo": "Milkdown/milkdown",
+      "path": "LICENSE",
+      "url": "https://raw.githubusercontent.com/Milkdown/milkdown/HEAD/LICENSE",
+      "status": 200,
+      "bytes": 1081,
+      "sha256": "a9d856fd85b6598d7e894ce064a35921f2fb9bb4d903b905dd8d7b639e05422f"
+    },
+    {
+      "repo": "ankitects/anki",
+      "path": "pylib/anki/collection.py",
+      "url": "https://raw.githubusercontent.com/ankitects/anki/HEAD/pylib/anki/collection.py",
+      "status": 200,
+      "bytes": 47896,
+      "sha256": "dce67f4e157f1f41fe8dd1d37dffdb1abb4d3da419da1795c2c7f690d1ab1a93"
+    },
+    {
+      "repo": "ankitects/anki",
+      "path": "LICENSE",
+      "url": "https://raw.githubusercontent.com/ankitects/anki/HEAD/LICENSE",
+      "status": 200,
+      "bytes": 1937,
+      "sha256": "8c7ce84427b16871e58564a15b2b43fb3dae8afe7d9f407ab8269ef157d69c2e"
+    },
+    {
+      "repo": "open-spaced-repetition/py-fsrs",
+      "path": "fsrs/scheduler.py",
+      "url": "https://raw.githubusercontent.com/open-spaced-repetition/py-fsrs/HEAD/fsrs/scheduler.py",
+      "status": 200,
+      "bytes": 30371,
+      "sha256": "3ef7bc692c7b1c09d978016251cb8f9697800d29c01b776781b70751bc16482d"
+    },
+    {
+      "repo": "open-spaced-repetition/py-fsrs",
+      "path": "LICENSE",
+      "url": "https://raw.githubusercontent.com/open-spaced-repetition/py-fsrs/HEAD/LICENSE",
+      "status": 200,
+      "bytes": 1079,
+      "sha256": "021bff58ad2685d7e5b30d307429bc7cfdca108ad620ce889abb38d7acd89ace"
+    },
+    {
+      "repo": "open-spaced-repetition/fsrs4anki",
+      "path": "fsrs4anki_scheduler.js",
+      "url": "https://raw.githubusercontent.com/open-spaced-repetition/fsrs4anki/HEAD/fsrs4anki_scheduler.js",
+      "status": 200,
+      "bytes": 16687,
+      "sha256": "f323accb38ee17c792a7685a9c9ac7f5e7c3c7b9544d6e5f8a01e68000f1b84e"
+    },
+    {
+      "repo": "open-spaced-repetition/fsrs4anki",
+      "path": "LICENSE",
+      "url": "https://raw.githubusercontent.com/open-spaced-repetition/fsrs4anki/HEAD/LICENSE",
+      "status": 200,
+      "bytes": 1079,
+      "sha256": "2ec9e6e61ed82af824583c0f91c6103948ed527b727281bc9f51de46780ee4d7"
+    },
+    {
+      "repo": "PaddlePaddle/PaddleOCR",
+      "path": "paddleocr/_pipelines/ocr.py",
+      "url": "https://raw.githubusercontent.com/PaddlePaddle/PaddleOCR/HEAD/paddleocr/_pipelines/ocr.py",
+      "status": 200,
+      "bytes": 23064,
+      "sha256": "fc870f7a7f1b33756020d75c63c6dc0dc04981df1ff46627a040336ead9a9b88"
+    },
+    {
+      "repo": "PaddlePaddle/PaddleOCR",
+      "path": "LICENSE",
+      "url": "https://raw.githubusercontent.com/PaddlePaddle/PaddleOCR/HEAD/LICENSE",
+      "status": 200,
+      "bytes": 11376,
+      "sha256": "3840c5c0c61c294264d2dd77b8777be6ddd90121ef4e0e64abcd22edea581d6e"
+    },
+    {
+      "repo": "RapidAI/RapidOCR",
+      "path": "python/rapidocr_onnxruntime/main.py",
+      "url": "https://raw.githubusercontent.com/RapidAI/RapidOCR/HEAD/python/rapidocr_onnxruntime/main.py",
+      "error": "HTTP Error 404: Not Found"
+    },
+    {
+      "repo": "RapidAI/RapidOCR",
+      "path": "LICENSE",
+      "url": "https://raw.githubusercontent.com/RapidAI/RapidOCR/HEAD/LICENSE",
+      "status": 200,
+      "bytes": 11422,
+      "sha256": "3e0af25fdd06aa9586ae97adb00ea927ebe5a3805ac77d2d3a81ce5f55693333"
+    },
+    {
+      "repo": "pypdfium2-team/pypdfium2",
+      "path": "src/pypdfium2/_helpers/page.py",
+      "url": "https://raw.githubusercontent.com/pypdfium2-team/pypdfium2/HEAD/src/pypdfium2/_helpers/page.py",
+      "status": 200,
+      "bytes": 23581,
+      "sha256": "447690f7b2cbf788e0a463a851f75df0bb6762b4f1b8f62e0c901e5f38255fcb"
+    },
+    {
+      "repo": "pypdfium2-team/pypdfium2",
+      "path": "LICENSE",
+      "url": "https://raw.githubusercontent.com/pypdfium2-team/pypdfium2/HEAD/LICENSE",
+      "error": "HTTP Error 404: Not Found"
+    },
+    {
+      "repo": "py-pdf/pypdf",
+      "path": "pypdf/_page.py",
+      "url": "https://raw.githubusercontent.com/py-pdf/pypdf/HEAD/pypdf/_page.py",
+      "status": 200,
+      "bytes": 108637,
+      "sha256": "00c8985384d7c1f11497bda9bbbeec826f615ea8c414a9784fdcefaa7dbe9876"
+    },
+    {
+      "repo": "py-pdf/pypdf",
+      "path": "LICENSE",
+      "url": "https://raw.githubusercontent.com/py-pdf/pypdf/HEAD/LICENSE",
+      "status": 200,
+      "bytes": 1605,
+      "sha256": "a97ac230e5f33ef10a5367a850eb01f91f1a0b064e34742c7794d2294557f524"
+    },
+    {
+      "repo": "docling-project/docling",
+      "path": "docling/document_converter.py",
+      "url": "https://raw.githubusercontent.com/docling-project/docling/HEAD/docling/document_converter.py",
+      "status": 200,
+      "bytes": 45775,
+      "sha256": "7a954ce600389d47784c738c6e576b15b25837c64ed4ab18b454f15f4f268782"
+    },
+    {
+      "repo": "docling-project/docling",
+      "path": "LICENSE",
+      "url": "https://raw.githubusercontent.com/docling-project/docling/HEAD/LICENSE",
+      "status": 200,
+      "bytes": 1072,
+      "sha256": "edb765d1e3e60d0c7a7d5fba5f2bb2c3c29f7465cecb5c22cf1185c884954e4c"
+    },
+    {
+      "repo": "CyC2018/CS-Notes",
+      "path": "README.md",
+      "url": "https://raw.githubusercontent.com/CyC2018/CS-Notes/HEAD/README.md",
+      "status": 200,
+      "bytes": 8924,
+      "sha256": "972dc4341f04f4be1cd22d940fed0df1121407d2f21c793940a636ca98890c92"
+    },
+    {
+      "repo": "CyC2018/CS-Notes",
+      "path": "LICENSE",
+      "url": "https://raw.githubusercontent.com/CyC2018/CS-Notes/HEAD/LICENSE",
+      "error": "HTTP Error 404: Not Found"
+    },
+    {
+      "repo": "krahets/hello-algo",
+      "path": "zh-hans/docs/chapter_array_and_linkedlist/array.md",
+      "url": "https://raw.githubusercontent.com/krahets/hello-algo/HEAD/zh-hans/docs/chapter_array_and_linkedlist/array.md",
+      "error": "HTTP Error 404: Not Found"
+    },
+    {
+      "repo": "krahets/hello-algo",
+      "path": "LICENSE",
+      "url": "https://raw.githubusercontent.com/krahets/hello-algo/HEAD/LICENSE",
+      "status": 200,
+      "bytes": 20849,
+      "sha256": "1349a4b6148492b44f629e64eed676612e234fe9a839e4f3b277c1482c8849f1"
+    },
+    {
+      "repo": "youngyangyang04/leetcode-master",
+      "path": "README.md",
+      "url": "https://raw.githubusercontent.com/youngyangyang04/leetcode-master/HEAD/README.md",
+      "status": 200,
+      "bytes": 27515,
+      "sha256": "c7092b3f7297821854f860831a3add32d6b3d864b9dc2de501321223949ded69"
+    },
+    {
+      "repo": "youngyangyang04/leetcode-master",
+      "path": "LICENSE",
+      "url": "https://raw.githubusercontent.com/youngyangyang04/leetcode-master/HEAD/LICENSE",
+      "error": "HTTP Error 404: Not Found"
+    },
+    {
+      "repo": "doocs/leetcode",
+      "path": "README.md",
+      "url": "https://raw.githubusercontent.com/doocs/leetcode/HEAD/README.md",
+      "status": 200,
+      "bytes": 21976,
+      "sha256": "df37b39ae551761c1d4b8cb44509a6ef5d2ceda4bd76641ab27dc942513e5257"
+    },
+    {
+      "repo": "doocs/leetcode",
+      "path": "LICENSE",
+      "url": "https://raw.githubusercontent.com/doocs/leetcode/HEAD/LICENSE",
+      "status": 200,
+      "bytes": 20131,
+      "sha256": "7abe19ec9bb73b36141b999b861d24ad855e808bafe0f81e84cce28556f6c297"
+    },
+    {
+      "repo": "pypdfium2-team/pypdfium2",
+      "path": "LICENSES/Apache-2.0.txt",
+      "url": "https://raw.githubusercontent.com/pypdfium2-team/pypdfium2/HEAD/LICENSES/Apache-2.0.txt",
+      "status": 200,
+      "bytes": 11358,
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    },
+    {
+      "repo": "krahets/hello-algo",
+      "path": "docs/chapter_array_and_linkedlist/array.md",
+      "url": "https://raw.githubusercontent.com/krahets/hello-algo/HEAD/docs/chapter_array_and_linkedlist/array.md",
+      "status": 200,
+      "bytes": 6182,
+      "sha256": "1233b7c8f1beb19fa3a5d92762761b7b323a13b511c8dd9ee2f58d6ea7dc08bb"
+    },
+    {
+      "repo": "magicuidesign/magicui",
+      "path": "LICENSE.md",
+      "url": "https://raw.githubusercontent.com/magicuidesign/magicui/HEAD/LICENSE.md",
+      "status": 200,
+      "bytes": 1060,
+      "sha256": "0147b84235ed916b8b4e89c1f80655351c5afe7d211b629be61f553a227b34ba"
+    },
+    {
+      "repo": "pypdfium2-team/pypdfium2",
+      "path": "LICENSES/BSD-3-Clause.txt",
+      "url": "https://raw.githubusercontent.com/pypdfium2-team/pypdfium2/HEAD/LICENSES/BSD-3-Clause.txt",
+      "status": 200,
+      "bytes": 1459,
+      "sha256": "a6d11f0694c0137e9b02924b9d33a159f6c72f220fa4655bb2e1ea3654377d39"
+    },
+    {
+      "repo": "magicuidesign/magicui",
+      "path": "apps/www/registry/magicui/magic-card.tsx",
+      "url": "https://raw.githubusercontent.com/magicuidesign/magicui/HEAD/apps/www/registry/magicui/magic-card.tsx",
+      "status": 200,
+      "bytes": 5894,
+      "sha256": "b6ed8ac1dda703f9d7b1b89bbca0162d5ae17c8144c947d663cdac35c29b47a2"
+    },
+    {
+      "repo": "siyuan-note/siyuan",
+      "path": "kernel/model/box.go",
+      "url": "https://raw.githubusercontent.com/siyuan-note/siyuan/HEAD/kernel/model/box.go",
+      "status": 200,
+      "bytes": 39153,
+      "sha256": "0fc6bb920fb88a3c621d63dca645940f0b20d924310dded03292b4467c7656d0"
+    },
+    {
+      "repo": "codemirror/state",
+      "path": "src/state.ts",
+      "url": "https://raw.githubusercontent.com/codemirror/state/HEAD/src/state.ts",
+      "status": 200,
+      "bytes": 19720,
+      "sha256": "629e73feeb86a58496020e00dda14d775af809fe297f478f1655dc812d875908"
+    },
+    {
+      "repo": "RapidAI/RapidOCR",
+      "path": "python/rapidocr/main.py",
+      "url": "https://raw.githubusercontent.com/RapidAI/RapidOCR/HEAD/python/rapidocr/main.py",
+      "status": 200,
+      "bytes": 20297,
+      "sha256": "9b68a4c3ef2d5eff3013d40bab59f10a529e4efee2b71488d387c3f395170287"
+    },
+    {
+      "repo": "codemirror/dev",
+      "path": "LICENSE",
+      "url": "https://raw.githubusercontent.com/codemirror/dev/HEAD/LICENSE",
+      "status": 200,
+      "bytes": 1150,
+      "sha256": "7dc7fb9b4a0822d404e866ec96742fd774104ac22442ef7fd2d9879ada23c90c"
+    }
+  ]
+}

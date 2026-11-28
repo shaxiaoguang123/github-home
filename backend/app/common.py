@@ -1,0 +1,137 @@
+from datetime import UTC, date, datetime
+
+from fastapi import HTTPException
+from sqlalchemy import select
+
+from .models import AuditLog, SiteSetting
+
+DEFAULT_SETTINGS = {
+    "site_name": "Margin · 知识与成长",
+    "description": "把学过的知识，变成自己的能力。",
+    "nickname": "我的知识空间",
+    "bio": "学习、记录与持续构建。",
+    "about": "",
+    "hero_title": "让知识沉淀，\n让成长可见。",
+    "hero_subtitle": "这里记录我的学习笔记、项目实践与思考。",
+    "avatar": "",
+    "logo": "",
+    "favicon": "",
+    "github": "",
+    "contact": "",
+    "social_links": [],
+    "skills": [],
+    "education": [],
+    "footer": "Built with curiosity. Stay learning.",
+    "theme": "system",
+    "accent_color": "#2F7A63",
+    "font": "system",
+    "density": "comfortable",
+    "motion": "standard",
+    "timezone": "Asia/Shanghai",
+    "modules": {
+        "home": True,
+        "about": True,
+        "projects": True,
+        "articles": True,
+        "notes": True,
+        "questions": False,
+        "algorithms": False,
+        "interviews": False,
+        "plans": False,
+        "analytics": False,
+        "pages": True,
+    },
+    "home_modules": ["intro", "projects", "articles", "notes"],
+    "nav_order": [
+        "home",
+        "about",
+        "projects",
+        "articles",
+        "notes",
+        "questions",
+        "algorithms",
+        "interviews",
+        "plans",
+    ],
+    "dashboard_modules": ["today", "reviews", "heatmap", "goals", "recent"],
+    "review_retention": 0.9,
+    "review_daily_limit": 50,
+}
+KIND_MODULE = {
+    "project": "projects",
+    "article": "articles",
+    "note": "notes",
+    "question": "questions",
+    "algorithm": "algorithms",
+    "interview": "interviews",
+    "page": "pages",
+}
+
+
+def aware(value):
+    return value.replace(tzinfo=UTC) if value and value.tzinfo is None else value
+
+
+def serialize(obj, exclude=()):
+    data = {}
+    for col in obj.__table__.columns:
+        if col.name in exclude:
+            continue
+        value = getattr(obj, col.name)
+        if isinstance(value, datetime):
+            value = aware(value).isoformat()
+        elif isinstance(value, date):
+            value = value.isoformat()
+        data[col.name] = value
+    return data
+
+
+def audit(db, action, entity, entity_id="", details=None):
+    db.add(AuditLog(action=action, entity=entity, entity_id=str(entity_id), details=details or {}))
+
+
+def get_settings(db):
+    stored = db.get(SiteSetting, "site")
+    values = dict(DEFAULT_SETTINGS)
+    values["modules"] = dict(DEFAULT_SETTINGS["modules"])
+    if stored:
+        values.update(stored.value)
+        values["modules"] = {**DEFAULT_SETTINGS["modules"], **stored.value.get("modules", {})}
+    return values
+
+
+def module_open(db, kind):
+    return bool(get_settings(db)["modules"].get(KIND_MODULE.get(kind, kind), False))
+
+
+def require_item(db, model, id):
+    obj = db.get(model, id)
+    if not obj:
+        raise HTTPException(404, "记录不存在")
+    return obj
+
+
+def ensure_foreign(db, model, value):
+    if value is not None and not db.get(model, value):
+        raise HTTPException(422, "关联记录不存在")
+
+
+def prevent_cycle(db, model, current_id, parent_id):
+    visited = {current_id} if current_id else set()
+    while parent_id is not None:
+        if parent_id in visited:
+            raise HTTPException(409, "不能形成循环层级")
+        visited.add(parent_id)
+        parent = require_item(db, model, parent_id)
+        parent_id = parent.parent_id
+        if len(visited) > 30:
+            raise HTTPException(422, "层级最多30层")
+
+
+def descendants(db, model, id):
+    result, frontier = {id}, [id]
+    while frontier:
+        children = list(db.scalars(select(model.id).where(model.parent_id.in_(frontier))))
+        frontier = [x for x in children if x not in result]
+        result.update(frontier)
+    return result

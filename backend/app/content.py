@@ -1,0 +1,629 @@
+"""Versioned Markdown content, dedicated public projections, and FTS5 search."""
+
+import io
+import json
+import re
+import zipfile
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import Response
+from pydantic import ValidationError
+from sqlalchemy import String, cast, func, or_, select, text
+from sqlalchemy.orm import Session
+
+from .auth import require_admin
+from .common import audit, descendants, ensure_foreign, module_open, require_item, serialize
+from .db import get_db
+from .models import (
+    Attachment,
+    AttachmentReference,
+    Category,
+    Content,
+    ContentRevision,
+    LearningEvent,
+    PersonalState,
+    ReviewCard,
+    Tag,
+    utcnow,
+)
+from .schemas import BatchContent, ContentIn, ContentPatch, PersonalPatch
+
+router = APIRouter(prefix="/api/content", tags=["content"], dependencies=[Depends(require_admin)])
+CONTENT_FIELDS = list(ContentIn.model_fields)
+PUBLIC_FIELDS = {
+    "id",
+    "kind",
+    "title",
+    "body",
+    "answer",
+    "oral_answer",
+    "explanation",
+    "followups",
+    "code",
+    "category_id",
+    "tags",
+    "difficulty",
+    "frequency",
+    "visibility",
+    "status",
+    "pinned",
+    "sort_order",
+    "created_at",
+    "updated_at",
+}
+PUBLIC_EXTRA = {
+    "summary",
+    "cover",
+    "images",
+    "tech_stack",
+    "github_url",
+    "demo_url",
+    "project_status",
+    "problem_url",
+    "problem_number",
+    "time_complexity",
+    "space_complexity",
+    "solutions",
+    "language",
+    "approach",
+    "boundaries",
+}
+
+
+def setup_fts(connection):
+    if connection.dialect.name == "sqlite":
+        connection.execute(
+            text(
+                "CREATE VIRTUAL TABLE IF NOT EXISTS content_fts USING fts5(title,body,tags,private_text, tokenize='trigram')"
+            )
+        )
+
+
+def index_content(db, c):
+    if db.bind.dialect.name != "sqlite":
+        return
+    db.execute(text("DELETE FROM content_fts WHERE rowid=:id"), {"id": c.id})
+    if c.deleted_at is not None:
+        return
+    body = "\n".join(
+        [
+            c.body or "",
+            c.answer or "",
+            c.oral_answer or "",
+            c.explanation or "",
+            c.followups or "",
+            c.code or "",
+        ]
+    )
+    private = "\n".join(
+        [
+            c.personal_notes or "",
+            c.pitfalls or "",
+            c.source or "",
+            json.dumps(c.extra or {}, ensure_ascii=False),
+        ]
+    )
+    db.execute(
+        text(
+            "INSERT INTO content_fts(rowid,title,body,tags,private_text) VALUES (:id,:title,:body,:tags,:private)"
+        ),
+        {"id": c.id, "title": c.title, "body": body, "tags": " ".join(c.tags or []), "private": private},
+    )
+
+
+def rebuild_fts(db):
+    if db.bind.dialect.name != "sqlite":
+        return
+    db.execute(text("DELETE FROM content_fts"))
+    for c in db.scalars(select(Content).where(Content.deleted_at.is_(None))):
+        index_content(db, c)
+
+
+def content_search_condition(db, q, public=False):
+    q = q.strip()[:200]
+    if len(q) >= 3 and db.bind.dialect.name == "sqlite":
+        phrase = '"' + q.replace('"', '""') + '"'
+        if public:
+            phrase = "{title body tags} : " + phrase
+        return Content.id.in_(
+            select(text("rowid"))
+            .select_from(text("content_fts"))
+            .where(text("content_fts MATCH :search_query"))
+            .params(search_query=phrase)
+        )
+    fields = [
+        Content.title,
+        Content.body,
+        Content.answer,
+        Content.oral_answer,
+        Content.explanation,
+        Content.followups,
+        Content.code,
+    ]
+    if not public:
+        fields.extend([Content.personal_notes, Content.pitfalls, Content.source])
+    conditions = [field.icontains(q, autoescape=True) for field in fields]
+    conditions.append(tag_condition(db, q))
+    if not public:
+        if db.bind.dialect.name == "sqlite":
+            values = func.json_tree(Content.extra).table_valued("value", "type")
+            conditions.append(
+                select(1)
+                .where(values.c.type == "text", values.c.value.icontains(q, autoescape=True))
+                .exists()
+            )
+        else:
+            conditions.append(cast(Content.extra, String).icontains(q, autoescape=True))
+    return or_(*conditions)
+
+
+def tag_condition(db, value, exact=False):
+    if db.bind.dialect.name == "sqlite":
+        tags = func.json_each(Content.tags).table_valued("value")
+        condition = tags.c.value == value if exact else tags.c.value.icontains(value, autoescape=True)
+        return select(1).where(condition).exists()
+    return cast(Content.tags, String).icontains(
+        json.dumps(value, ensure_ascii=False) if exact else value, autoescape=True
+    )
+
+
+def attach_references(db, c, ids):
+    ids = set(ids)
+    c.extra = {**(c.extra or {}), "_explicit_attachment_ids": sorted(ids)}
+    # Inline uploads are tracked even when added through editor paste/drop.
+    for source in (
+        c.body,
+        c.answer,
+        c.oral_answer,
+        c.explanation,
+        c.followups,
+        c.code,
+        c.personal_notes,
+        c.pitfalls,
+        json.dumps(c.extra or {}),
+    ):
+        ids.update(int(x) for x in re.findall(r"/api/files/(\d+)/download", source or ""))
+    for id in ids:
+        ensure_foreign(db, Attachment, id)
+    existing = {
+        r.attachment_id: r
+        for r in db.scalars(select(AttachmentReference).where(AttachmentReference.content_id == c.id))
+    }
+    for id, ref in existing.items():
+        if id not in ids:
+            db.delete(ref)
+    for id in ids - existing.keys():
+        db.add(AttachmentReference(content_id=c.id, attachment_id=id, public=False))
+
+
+def register_tags(db, tags):
+    for name in tags:
+        if not db.scalar(select(Tag.id).where(Tag.name == name)):
+            db.add(Tag(name=name))
+
+
+def snapshot(db, c):
+    result = {field: getattr(c, field) for field in CONTENT_FIELDS if field != "attachment_ids"}
+    result["attachment_ids"] = list((c.extra or {}).get("_explicit_attachment_ids", []))
+    return result
+
+
+def content_view(db, c, public=False):
+    values = serialize(c)
+    if public:
+        result = {k: v for k, v in values.items() if k in PUBLIC_FIELDS}
+        result["extra"] = {k: v for k, v in (c.extra or {}).items() if k in PUBLIC_EXTRA}
+        result["category_name"] = (
+            db.get(Category, c.category_id).name
+            if c.category_id and db.get(Category, c.category_id)
+            else None
+        )
+        return result
+    state = db.get(PersonalState, c.id)
+    card = db.get(ReviewCard, c.id)
+    values.update(
+        {
+            "favorite": state.favorite if state else False,
+            "wrong": state.wrong if state else False,
+            "mastery": state.mastery if state else 0,
+            "private_note": state.notes if state else "",
+            "review_due": serialize(card)["due"] if card else None,
+            "review_suspended": card.suspended if card else False,
+            "attachment_ids": list((c.extra or {}).get("_explicit_attachment_ids", [])),
+            "category_name": db.get(Category, c.category_id).name
+            if c.category_id and db.get(Category, c.category_id)
+            else None,
+        }
+    )
+    values["extra"] = {k: v for k, v in (c.extra or {}).items() if not k.startswith("_")}
+    return values
+
+
+def create_content(db, payload, reason="create"):
+    if not isinstance(payload, ContentIn):
+        payload = ContentIn.model_validate(payload)
+    ensure_foreign(db, Category, payload.category_id)
+    if payload.kind == "interview" and payload.visibility == "public" and reason != "publish-summary":
+        raise HTTPException(422, "面试原始记录保持私有；请单独发布整理后的面试总结")
+    values = payload.model_dump()
+    values["extra"] = {k: v for k, v in values["extra"].items() if not k.startswith("_")}
+    if reason == "publish-summary":
+        values["extra"]["_published_summary"] = True
+    ids = values.pop("attachment_ids")
+    c = Content(**values)
+    db.add(c)
+    db.flush()
+    attach_references(db, c, ids)
+    register_tags(db, c.tags)
+    db.flush()
+    db.add(ContentRevision(content_id=c.id, snapshot=snapshot(db, c), reason=reason))
+    db.add(PersonalState(content_id=c.id))
+    index_content(db, c)
+    audit(db, f"content.{reason}", c.kind, c.id, {"title": c.title})
+    db.add(
+        LearningEvent(
+            kind="content_created", content_id=c.id, category_id=c.category_id, data={"kind": c.kind}
+        )
+    )
+    return c
+
+
+def update_content(db, c, payload, reason="save"):
+    values = payload.model_dump(exclude_unset=True)
+    expected = values.pop("version", None)
+    if expected is not None and expected != c.version:
+        raise HTTPException(
+            409, {"message": "内容已在其他窗口更新，请重新加载", "current_version": c.version}
+        )
+    merged = snapshot(db, c)
+    merged.update(values)
+    try:
+        checked = ContentIn.model_validate(merged)
+    except ValidationError as exc:
+        raise HTTPException(422, exc.errors(include_context=False)) from exc
+    ensure_foreign(db, Category, checked.category_id)
+    if c.kind == "interview" and checked.visibility == "public" and not c.extra.get("_published_summary"):
+        raise HTTPException(422, "面试原始记录保持私有；请发布独立整理稿")
+    private_metadata = {k: v for k, v in c.extra.items() if k.startswith("_")}
+    for field, value in checked.model_dump().items():
+        if field == "extra":
+            value = {**{k: v for k, v in value.items() if not k.startswith("_")}, **private_metadata}
+        if field != "attachment_ids":
+            setattr(c, field, value)
+    c.version += 1
+    c.updated_at = utcnow()
+    attach_references(db, c, checked.attachment_ids)
+    register_tags(db, c.tags)
+    db.flush()
+    db.add(ContentRevision(content_id=c.id, snapshot=snapshot(db, c), reason=reason))
+    index_content(db, c)
+    audit(db, f"content.{reason}", c.kind, c.id, {"version": c.version})
+    return c
+
+
+def content_statement(
+    db,
+    kind=None,
+    q="",
+    category_id=None,
+    tag=None,
+    difficulty=None,
+    favorite=None,
+    wrong=None,
+    status=None,
+    visibility=None,
+    deleted=False,
+    public=False,
+):
+    stmt = select(Content).where(Content.deleted_at.is_not(None) if deleted else Content.deleted_at.is_(None))
+    if kind:
+        stmt = stmt.where(Content.kind == kind)
+    if q.strip():
+        condition = content_search_condition(db, q, public)
+        aliases = [
+            tag.name
+            for tag in db.scalars(select(Tag))
+            if q.strip().casefold() in {alias.casefold() for alias in tag.aliases}
+        ]
+        if aliases:
+            condition = or_(
+                condition,
+                *(tag_condition(db, name, exact=True) for name in aliases),
+            )
+        stmt = stmt.where(condition)
+    if category_id is not None:
+        stmt = stmt.where(Content.category_id.in_(descendants(db, Category, category_id)))
+    if tag:
+        stmt = stmt.where(tag_condition(db, tag, exact=True))
+    if difficulty:
+        stmt = stmt.where(Content.difficulty == difficulty)
+    if favorite is not None or wrong is not None:
+        stmt = stmt.outerjoin(PersonalState, Content.id == PersonalState.content_id)
+        if favorite is not None:
+            stmt = stmt.where(PersonalState.favorite.is_(favorite))
+        if wrong is not None:
+            stmt = stmt.where(PersonalState.wrong.is_(wrong))
+    if status:
+        stmt = stmt.where(Content.status == status)
+    if visibility:
+        stmt = stmt.where(Content.visibility == visibility)
+    if public:
+        allowed = [
+            k
+            for k in ("article", "note", "project", "question", "algorithm", "interview", "page")
+            if module_open(db, k)
+        ]
+        stmt = stmt.where(
+            Content.kind.in_(allowed),
+            Content.status == "published",
+            Content.visibility == "public",
+            or_(Content.kind != "interview", Content.extra["_published_summary"].as_boolean().is_(True)),
+        )
+    return stmt
+
+
+def list_content_data(
+    db,
+    kind=None,
+    q="",
+    category_id=None,
+    tag=None,
+    difficulty=None,
+    favorite=None,
+    wrong=None,
+    status=None,
+    visibility=None,
+    deleted=False,
+    page=1,
+    page_size=30,
+    sort="updated_at",
+    public=False,
+):
+    stmt = content_statement(
+        db, kind, q, category_id, tag, difficulty, favorite, wrong, status, visibility, deleted, public
+    )
+    total = db.scalar(select(func.count()).select_from(stmt.subquery()))
+    order = {
+        "created_at": Content.created_at.desc(),
+        "title": Content.title.asc(),
+        "sort_order": Content.sort_order.asc(),
+        "difficulty": Content.difficulty.asc(),
+    }.get(sort, Content.updated_at.desc())
+    rows = db.scalars(
+        stmt.order_by(Content.pinned.desc(), order, Content.id.desc())
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+    ).all()
+    return {"items": [content_view(db, c, public) for c in rows], "total": total}
+
+
+@router.get("")
+def list_contents(
+    kind: str | None = None,
+    q: str = Query("", max_length=200),
+    category_id: int | None = None,
+    tag: str | None = None,
+    difficulty: str | None = None,
+    favorite: bool | None = None,
+    wrong: bool | None = None,
+    status: str | None = None,
+    visibility: str | None = None,
+    deleted: bool = False,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(30, ge=1, le=200),
+    sort: str = "updated_at",
+    db: Session = Depends(get_db),
+):
+    return list_content_data(
+        db,
+        kind,
+        q,
+        category_id,
+        tag,
+        difficulty,
+        favorite,
+        wrong,
+        status,
+        visibility,
+        deleted,
+        page,
+        page_size,
+        sort,
+    )
+
+
+@router.post("", status_code=201)
+def add_content(payload: ContentIn, db: Session = Depends(get_db)):
+    c = create_content(db, payload)
+    db.commit()
+    return content_view(db, c)
+
+
+def markdown_export(c):
+    front = (
+        "---\n"
+        + f"title: {json.dumps(c.title, ensure_ascii=False)}\nkind: {c.kind}\ntags: {json.dumps(c.tags, ensure_ascii=False)}\nvisibility: {c.visibility}\n---\n\n"
+    )
+    sections = [f"# {c.title}\n\n{c.body}"]
+    for field, label in [
+        ("answer", "标准答案"),
+        ("oral_answer", "口述版"),
+        ("explanation", "原理"),
+        ("followups", "追问"),
+        ("code", "代码"),
+        ("personal_notes", "学习笔记"),
+        ("pitfalls", "易错点"),
+    ]:
+        if getattr(c, field):
+            sections.append(f"## {label}\n\n{getattr(c, field)}")
+    if c.extra:
+        sections.append(
+            "## 扩展记录\n\n```json\n" + json.dumps(c.extra, ensure_ascii=False, indent=2) + "\n```"
+        )
+    return front + "\n\n".join(sections) + "\n"
+
+
+@router.get("/export")
+def export_contents(
+    kind: str | None = None,
+    category_id: int | None = None,
+    format: str = "markdown",
+    db: Session = Depends(get_db),
+):
+    contents = db.scalars(content_statement(db, kind=kind, category_id=category_id)).all()
+    if format == "json":
+        raw = json.dumps(
+            {"version": 1, "items": [content_view(db, c) for c in contents]}, ensure_ascii=False, indent=2
+        )
+        return Response(
+            raw,
+            media_type="application/json",
+            headers={"Content-Disposition": 'attachment; filename="contents.json"'},
+        )
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        for c in contents:
+            name = re.sub(r"[^\w .-]", "_", c.title)[:100]
+            archive.writestr(f"{c.kind}/{c.id}-{name}.md", markdown_export(c))
+        referenced = set(
+            db.scalars(
+                select(AttachmentReference.attachment_id).where(
+                    AttachmentReference.content_id.in_([c.id for c in contents])
+                )
+            )
+        )
+        from .files import attachment_path
+
+        for id in referenced:
+            a = db.get(Attachment, id)
+            if a and attachment_path(a).is_file():
+                archive.write(attachment_path(a), f"attachments/{a.id}-{a.name}")
+    return Response(
+        buffer.getvalue(),
+        media_type="application/zip",
+        headers={"Content-Disposition": 'attachment; filename="contents-markdown.zip"'},
+    )
+
+
+@router.post("/batch")
+def batch_contents(payload: BatchContent, db: Session = Depends(get_db)):
+    allowed = {"category_id", "tags", "visibility", "status", "pinned", "sort_order"}
+    if set(payload.changes) - allowed:
+        raise HTTPException(422, "批量修改含不支持的字段")
+    rows = [require_item(db, Content, id) for id in set(payload.ids)]
+    for c in rows:
+        if payload.action == "delete":
+            c.deleted_at = utcnow()
+            index_content(db, c)
+        elif payload.action == "restore":
+            c.deleted_at = None
+            index_content(db, c)
+        else:
+            update_content(db, c, ContentPatch.model_validate(payload.changes), reason="batch")
+    audit(db, "content.batch", "content", details={"action": payload.action, "ids": payload.ids})
+    db.commit()
+    return {"updated": len(rows)}
+
+
+@router.get("/{id}/revisions")
+def revisions(id: int, db: Session = Depends(get_db)):
+    require_item(db, Content, id)
+    rows = db.scalars(
+        select(ContentRevision).where(ContentRevision.content_id == id).order_by(ContentRevision.id.desc())
+    ).all()
+    return {"items": [serialize(r) for r in rows], "total": len(rows)}
+
+
+@router.post("/{id}/restore/{revision_id}")
+def restore_revision(id: int, revision_id: int, db: Session = Depends(get_db)):
+    c = require_item(db, Content, id)
+    r = require_item(db, ContentRevision, revision_id)
+    if r.content_id != id:
+        raise HTTPException(404, "版本不存在")
+    fields = {k: v for k, v in r.snapshot.items() if k != "kind"}
+    # A removed attachment is not silently resurrected from an old revision.
+    fields["attachment_ids"] = [x for x in fields.get("attachment_ids", []) if db.get(Attachment, x)]
+    update_content(db, c, ContentPatch.model_validate(fields), reason="restore-version")
+    db.commit()
+    return content_view(db, c)
+
+
+@router.get("/{id}/export")
+def export_content(id: int, db: Session = Depends(get_db)):
+    c = require_item(db, Content, id)
+    return Response(
+        markdown_export(c),
+        media_type="text/markdown; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{c.kind}-{c.id}.md"'},
+    )
+
+
+@router.post("/{id}/duplicate", status_code=201)
+def duplicate_content(id: int, db: Session = Depends(get_db)):
+    c = require_item(db, Content, id)
+    payload = snapshot(db, c)
+    payload.update({"title": c.title + "（副本）", "visibility": "private", "status": "draft"})
+    result = create_content(db, ContentIn.model_validate(payload), reason="duplicate")
+    db.commit()
+    return content_view(db, result)
+
+
+@router.post("/{id}/restore-trash")
+def restore_trash(id: int, db: Session = Depends(get_db)):
+    c = require_item(db, Content, id)
+    c.deleted_at = None
+    index_content(db, c)
+    audit(db, "content.restore-trash", c.kind, id)
+    db.commit()
+    return content_view(db, c)
+
+
+@router.delete("/{id}/purge")
+def purge_content(id: int, confirm: bool = False, db: Session = Depends(get_db)):
+    c = require_item(db, Content, id)
+    if not confirm or not c.deleted_at:
+        raise HTTPException(409, "请先移入回收站，再确认永久删除")
+    if db.bind.dialect.name == "sqlite":
+        db.execute(text("DELETE FROM content_fts WHERE rowid=:id"), {"id": id})
+    audit(db, "content.purge", c.kind, id)
+    db.delete(c)
+    db.commit()
+    return {"ok": True}
+
+
+@router.patch("/{id}/personal")
+def update_personal(id: int, payload: PersonalPatch, db: Session = Depends(get_db)):
+    c = require_item(db, Content, id)
+    state = db.get(PersonalState, id)
+    if not state:
+        state = PersonalState(content_id=id)
+        db.add(state)
+    for k, v in payload.model_dump(exclude_unset=True).items():
+        if v is not None:
+            setattr(state, k, v)
+    audit(db, "content.personal", c.kind, id)
+    db.commit()
+    return content_view(db, c)
+
+
+@router.get("/{id}")
+def get_content(id: int, db: Session = Depends(get_db)):
+    return content_view(db, require_item(db, Content, id))
+
+
+@router.patch("/{id}")
+def patch_content(id: int, payload: ContentPatch, db: Session = Depends(get_db)):
+    c = require_item(db, Content, id)
+    update_content(db, c, payload)
+    db.commit()
+    return content_view(db, c)
+
+
+@router.delete("/{id}")
+def delete_content(id: int, db: Session = Depends(get_db)):
+    c = require_item(db, Content, id)
+    c.deleted_at = utcnow()
+    index_content(db, c)
+    audit(db, "content.delete", c.kind, id)
+    db.commit()
+    return {"ok": True}

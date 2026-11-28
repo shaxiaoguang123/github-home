@@ -1,0 +1,449 @@
+"""Authenticated document import, correction, draft preview and transactional commit."""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+from typing import Literal
+
+import regex
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
+from sqlalchemy import func, select, update
+from sqlalchemy.orm import Session
+
+from .auth import require_admin
+from .config import MAX_PDF_PAGES, UPLOAD_DIR
+from .db import get_db
+from .models import Attachment, AttachmentReference, Category, Content, ImportJob
+
+router = APIRouter(prefix="/api/import", tags=["import"], dependencies=[Depends(require_admin)])
+
+
+class CorrectIn(BaseModel):
+    corrected_text: str | None = Field(default=None, max_length=2_000_000)
+    pages: list[dict] | None = Field(default=None, max_length=MAX_PDF_PAGES)
+
+
+class SplitIn(BaseModel):
+    mode: Literal["heading", "numbered", "number", "qa", "regex", "manual", "note"] = "numbered"
+    pattern: str | None = Field(default=None, max_length=500)
+    text: str | None = Field(default=None, max_length=2_000_000)
+
+
+class DraftIn(BaseModel):
+    title: str = Field(min_length=1, max_length=500)
+    body: str = Field(default="", max_length=1_000_000)
+    answer: str = Field(default="", max_length=1_000_000)
+    category_id: int | None = None
+    tags: list[str] = Field(default_factory=list, max_length=30)
+    difficulty: Literal["easy", "medium", "hard"] = "medium"
+    source_page: int = Field(default=1, ge=1, le=MAX_PDF_PAGES)
+    duplicate_id: int | None = None
+    action: Literal["new", "skip", "update"] = "new"
+    visibility: Literal["private", "public"] = "private"
+    kind: Literal["question", "note"] = "question"
+
+
+class DraftsIn(BaseModel):
+    drafts: list[DraftIn] = Field(max_length=1000)
+
+
+class ConfirmIn(BaseModel):
+    category_id: int | None = None
+    tags: list[str] = Field(default_factory=list, max_length=30)
+    skip_duplicates: bool = True
+    kind: Literal["question", "note"] = "question"
+
+
+class RetryIn(BaseModel):
+    pages: list[int] = Field(default_factory=list, max_length=MAX_PDF_PAGES)
+
+
+def _job(db: Session, job_id: int) -> ImportJob:
+    job = db.get(ImportJob, job_id)
+    if job is None:
+        raise HTTPException(404, "导入任务不存在")
+    return job
+
+
+def _editable(job: ImportJob):
+    if job.status not in ("ready", "failed", "cancelled"):
+        raise HTTPException(409, "请先等待处理完成；已入库的任务不能再次修改")
+
+
+def _normalized(text: str) -> str:
+    return re.sub(r"[\W_]+", "", unicodedata.normalize("NFKC", text)).casefold()
+
+
+def _duplicates(db: Session) -> dict[str, int]:
+    return {
+        _normalized(title): cid
+        for cid, title in db.execute(
+            select(Content.id, Content.title).where(
+                Content.kind.in_(["question", "note"]), Content.deleted_at.is_(None)
+            )
+        )
+    }
+
+
+def job_out(job: ImportJob, db: Session, *, detail: bool = True) -> dict:
+    attachment = db.get(Attachment, job.attachment_id)
+    result = {
+        "id": job.id,
+        "attachment_id": job.attachment_id,
+        "filename": attachment.name if attachment else "源文件已删除",
+        "status": job.status,
+        "progress": job.progress,
+        "error": job.error,
+        "created_at": job.created_at,
+        "updated_at": job.updated_at,
+        "result_ids": job.result_ids,
+        "page_count": len(job.pages or []),
+        "options": job.options,
+    }
+    if detail:
+        result.update(
+            raw_text=job.raw_text, corrected_text=job.corrected_text, pages=job.pages, drafts=job.drafts
+        )
+    return result
+
+
+@router.get("")
+@router.get("/")
+def list_imports(
+    db: Session = Depends(get_db), limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0)
+):
+    total = db.scalar(select(func.count()).select_from(ImportJob))
+    jobs = db.scalars(select(ImportJob).order_by(ImportJob.id.desc()).offset(offset).limit(limit))
+    return {"items": [job_out(j, db, detail=False) for j in jobs], "total": total}
+
+
+@router.post("")
+@router.post("/")
+async def enqueue_import(file: UploadFile = File(...), db: Session = Depends(get_db)):
+    from .files import store_upload
+
+    attachment = await store_upload(db, file)
+    previous = db.scalar(
+        select(ImportJob)
+        .where(ImportJob.attachment_id == attachment.id)
+        .order_by(ImportJob.id.desc())
+        .limit(1)
+    )
+    if previous:
+        db.commit()
+        return {**job_out(previous, db), "duplicate": True}
+    job = ImportJob(
+        attachment_id=attachment.id, status="queued", options={"engine": "RapidOCR/ONNX Runtime CPU"}
+    )
+    db.add(job)
+    db.flush()
+    from .common import audit
+
+    audit(db, "import.enqueue", "import", job.id, {"attachment_id": attachment.id})
+    db.commit()
+    return {**job_out(job, db), "duplicate": False}
+
+
+@router.get("/{job_id}")
+def read_import(job_id: int, db: Session = Depends(get_db)):
+    return job_out(_job(db, job_id), db)
+
+
+@router.get("/{job_id}/pages/{number}")
+def preview_page(job_id: int, number: int, db: Session = Depends(get_db)):
+    job = _job(db, job_id)
+    if number < 1 or number > MAX_PDF_PAGES or not any(p["number"] == number for p in job.pages):
+        raise HTTPException(404, "页面不存在")
+    path = UPLOAD_DIR / f"import-{job.id}" / f"page-{number}.png"
+    if not path.is_file():
+        raise HTTPException(404, "该文档无图像预览")
+    return FileResponse(
+        path,
+        media_type="image/png",
+        headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"},
+    )
+
+
+@router.patch("/{job_id}")
+def correct_import(job_id: int, data: CorrectIn, db: Session = Depends(get_db)):
+    job = _job(db, job_id)
+    _editable(job)
+    history = list(job.options.get("correction_history", []))
+    history.append({"text": job.corrected_text, "at": str(job.updated_at)})
+    job.options = {**job.options, "correction_history": history[-15:]}
+    if data.pages is not None:
+        corrected = {}
+        for page in data.pages:
+            number = page.get("number")
+            text = page.get("corrected_text")
+            if not isinstance(number, int) or not isinstance(text, str) or len(text) > 500_000:
+                raise HTTPException(422, "页面校对需要 number 和 corrected_text")
+            corrected[number] = text
+        job.pages = [
+            {
+                **page,
+                "corrected_text": corrected.get(page["number"], page.get("corrected_text", page["text"])),
+            }
+            for page in job.pages
+        ]
+        job.corrected_text = "\n\n".join(page["corrected_text"] for page in job.pages)
+    if data.corrected_text is not None:
+        job.corrected_text = data.corrected_text
+    db.commit()
+    return job_out(job, db)
+
+
+def split_document(
+    text: str, mode: str, pattern: str | None = None, pages: list[dict] | None = None
+) -> list[dict]:
+    """Deterministic structural splitting with bounded regex execution.
+
+    It is intentionally reviewable: a preview is never silently imported.
+    """
+    text = text.strip()
+    if not text:
+        return []
+    if mode in ("note", "manual"):
+        spans = [(0, len(text))]
+    else:
+        patterns = {
+            "heading": r"(?m)^#{1,6}\s+.+$",
+            "numbered": r"(?m)^\s*(?:\d{1,4}\s*[.、)）]|[一二三四五六七八九十百]+[、.]|第\s*\d+\s*题[:：]?)\s*\S.*$",
+            "number": r"(?m)^\s*(?:\d{1,4}\s*[.、)）]|[一二三四五六七八九十百]+[、.])\s*\S.*$",
+            "qa": r"(?mi)^\s*(?:Q(?:uestion)?\s*\d*\s*[:：.]|问(?:题)?\s*\d*\s*[:：])\s*.+$",
+        }
+        expression = pattern if mode == "regex" else patterns[mode]
+        if not expression:
+            raise ValueError("自定义模式需要分隔正则表达式")
+        try:
+            starts = [m.start() for m in regex.finditer(expression, text, timeout=0.2)]
+        except (regex.error, TimeoutError) as exc:
+            raise ValueError("正则无效或处理超时，请简化规则") from exc
+        starts = sorted(set(starts))
+        if not starts:
+            spans = [(0, len(text))]
+        else:
+            spans = list(zip(starts, starts[1:] + [len(text)]))
+        if len(spans) > 1000:
+            raise ValueError("拆分超过 1000 条，请分批导入")
+    offsets = []
+    cursor = 0
+    for page in pages or []:
+        offsets.append((cursor, int(page["number"])))
+        cursor += len(page.get("corrected_text", page["text"])) + 2
+    drafts = []
+    for start, end in spans:
+        segment = text[start:end].strip()
+        if not segment:
+            continue
+        first, _, remaining = segment.partition("\n")
+        title = re.sub(
+            r"^(?:#{1,6}\s*|\d{1,4}\s*[.、)）]\s*|(?:Q(?:uestion)?\s*\d*|问题?)\s*[:：.]\s*)",
+            "",
+            first,
+            flags=re.IGNORECASE,
+        ).strip()
+        # A recognizable answer marker separates prose from the prompt.
+        answer_match = re.search(r"(?mi)^\s*(?:A(?:nswer)?|答(?:案)?)\s*[:：]\s*", remaining)
+        if answer_match:
+            body = remaining[: answer_match.start()].strip()
+            answer = remaining[answer_match.end() :].strip()
+        else:
+            body, answer = remaining.strip(), ""
+        page_number = 1
+        for offset, number in offsets:
+            if offset <= start:
+                page_number = number
+        drafts.append(
+            {
+                "title": (title or "未命名题目")[:500],
+                "body": segment if mode == "note" else body,
+                "answer": answer,
+                "source_page": page_number,
+                "category_id": None,
+                "tags": [],
+                "difficulty": "medium",
+                "visibility": "private",
+                "kind": "note" if mode == "note" else "question",
+                "duplicate_id": None,
+                "action": "new",
+            }
+        )
+    return drafts
+
+
+@router.post("/{job_id}/split")
+def split_import(job_id: int, data: SplitIn, db: Session = Depends(get_db)):
+    job = _job(db, job_id)
+    _editable(job)
+    text = data.text if data.text is not None else job.corrected_text or job.raw_text
+    try:
+        drafts = split_document(text, data.mode, data.pattern, job.pages)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    duplicate_titles = _duplicates(db)
+    for draft in drafts:
+        draft["duplicate_id"] = duplicate_titles.get(_normalized(draft["title"]))
+    job.drafts = drafts
+    job.options = {**job.options, "split_mode": data.mode, "split_pattern": data.pattern}
+    db.commit()
+    return job_out(job, db)
+
+
+@router.patch("/{job_id}/drafts")
+def edit_drafts(job_id: int, data: DraftsIn, db: Session = Depends(get_db)):
+    job = _job(db, job_id)
+    _editable(job)
+    known = _duplicates(db)
+    drafts = []
+    for item in data.drafts:
+        draft = item.model_dump()
+        draft["duplicate_id"] = item.duplicate_id or known.get(_normalized(item.title))
+        if any(len(tag) > 80 for tag in item.tags):
+            raise HTTPException(422, "标签长度不能超过 80")
+        drafts.append(draft)
+    job.drafts = drafts
+    db.commit()
+    return job_out(job, db)
+
+
+@router.post("/{job_id}/confirm")
+def confirm_import(job_id: int, data: ConfirmIn, db: Session = Depends(get_db)):
+    from .common import audit
+    from .content import create_content, update_content
+    from .schemas import ContentIn, ContentPatch
+
+    job = _job(db, job_id)
+    if job.status == "imported":
+        return {"id": job.id, "status": "imported", "result_ids": job.result_ids, "idempotent": True}
+    _editable(job)
+    if not job.drafts:
+        raise HTTPException(422, "请先拆分并检查导入预览")
+    claimed = db.execute(
+        update(ImportJob)
+        .where(ImportJob.id == job.id, ImportJob.status.in_(["ready", "failed", "cancelled"]))
+        .values(status="importing")
+    )
+    if not claimed.rowcount:
+        raise HTTPException(409, "该任务正在入库，请刷新")
+    known = _duplicates(db)
+    result_ids = []
+    skipped = 0
+    for raw in job.drafts:
+        draft = DraftIn.model_validate(raw)
+        if draft.action == "skip":
+            skipped += 1
+            continue
+        category_id = draft.category_id or data.category_id
+        if category_id is not None and not db.get(Category, category_id):
+            raise HTTPException(422, "分类不存在，未写入任何题目")
+        duplicate_id = draft.duplicate_id or known.get(_normalized(draft.title))
+        if duplicate_id and draft.action != "update" and data.skip_duplicates:
+            skipped += 1
+            continue
+        content = None
+        if draft.action == "update":
+            content = db.get(Content, duplicate_id) if duplicate_id else None
+            if not content or content.deleted_at is not None or content.kind not in ("question", "note"):
+                raise HTTPException(422, "更新目标不存在，未写入任何题目")
+        fields = {
+            "title": draft.title,
+            "body": draft.body,
+            "answer": draft.answer,
+            "category_id": category_id,
+            "tags": list(dict.fromkeys(draft.tags + data.tags)),
+            "difficulty": draft.difficulty,
+            "source": f"导入附件 #{job.attachment_id}，第 {draft.source_page} 页",
+            "extra": {
+                "attachment_ids": [job.attachment_id],
+                "source_page": draft.source_page,
+                "import_job_id": job.id,
+            },
+            "attachment_ids": [job.attachment_id],
+        }
+        if content is None:
+            content = create_content(
+                db,
+                ContentIn(
+                    kind="note" if draft.kind == "note" or data.kind == "note" else "question",
+                    visibility=draft.visibility,
+                    status="draft",
+                    **fields,
+                ),
+                reason="import",
+            )
+        else:
+            fields["extra"] = {**content.extra, **fields["extra"]}
+            fields["attachment_ids"] = list(
+                set(fields["attachment_ids"])
+                | set(
+                    db.scalars(
+                        select(AttachmentReference.attachment_id).where(
+                            AttachmentReference.content_id == content.id
+                        )
+                    )
+                )
+            )
+            update_content(db, content, ContentPatch(**fields), reason="import-update")
+        existing_ref = db.scalar(
+            select(AttachmentReference).where(
+                AttachmentReference.attachment_id == job.attachment_id,
+                AttachmentReference.content_id == content.id,
+            )
+        )
+        if existing_ref is None:
+            db.add(AttachmentReference(attachment_id=job.attachment_id, content_id=content.id, public=False))
+        result_ids.append(content.id)
+        known[_normalized(content.title)] = content.id
+    job.status = "imported"
+    job.result_ids = list(dict.fromkeys(result_ids))
+    job.options = {**job.options, "skipped_count": skipped}
+    audit(
+        db,
+        "import.confirm",
+        "import",
+        job.id,
+        {"created_or_updated": len(job.result_ids), "skipped": skipped},
+    )
+    db.commit()
+    return {
+        "id": job.id,
+        "status": job.status,
+        "result_ids": job.result_ids,
+        "skipped": skipped,
+        "idempotent": False,
+    }
+
+
+@router.post("/{job_id}/cancel")
+def cancel_import(job_id: int, db: Session = Depends(get_db)):
+    job = _job(db, job_id)
+    if job.status == "imported":
+        raise HTTPException(409, "已入库任务不可取消")
+    job.status = "cancelled"
+    db.commit()
+    return job_out(job, db)
+
+
+@router.post("/{job_id}/retry")
+def retry_import(job_id: int, data: RetryIn | None = None, db: Session = Depends(get_db)):
+    job = _job(db, job_id)
+    _editable(job)
+    pages = data.pages if data else []
+    if any(page < 1 or page > MAX_PDF_PAGES for page in pages):
+        raise HTTPException(422, "页码超出允许范围")
+    if pages and job.pages and any(page > len(job.pages) for page in pages):
+        raise HTTPException(422, "该页不存在")
+    job.options = {
+        **job.options,
+        "force_pages": sorted(set(pages)),
+        "retry_count": int(job.options.get("retry_count", 0)) + 1,
+    }
+    job.status = "queued"
+    job.progress = 0
+    job.error = ""
+    db.commit()
+    return job_out(job, db)

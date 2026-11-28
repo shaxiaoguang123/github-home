@@ -1,0 +1,28 @@
+# Local secrets and personal runtime data
+.env
+.env.*
+!.env.example
+.venv/
+**/__pycache__/
+**/.pytest_cache/
+**/.ruff_cache/
+**/*.pyc
+**/*.db
+**/*.db-*
+**/*.sqlite*
+data/
+backups/
+models/
+node_modules/
+frontend/dist/
+dist/
+coverage/
+playwright-report/
+test-results/
+*.log
+.DS_Store
+.openai/
+
+# Compiler and local acceptance runner caches
+*.tsbuildinfo
+docs/testing/playwright-results.json

@@ -1,0 +1,67 @@
+"""Create original, reproducible OCR acceptance materials (no third-party documents)."""
+from pathlib import Path
+
+from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont
+from reportlab.lib.utils import ImageReader
+from reportlab.pdfgen import canvas
+
+
+def generate(destination: Path):
+    destination.mkdir(parents=True, exist_ok=True)
+    fonts = [
+        Path('/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc'),
+        Path('/System/Library/Fonts/PingFang.ttc'),
+        Path('/mnt/c/Windows/Fonts/msyh.ttc'),
+    ]
+    font_path = next((path for path in fonts if path.exists()), None)
+    if font_path is None:
+        raise RuntimeError('Install fonts-noto-cjk to generate the Chinese OCR fixtures')
+    font = ImageFont.truetype(str(font_path), 48)
+    lines = [
+        '1. 什么是 RAII？',
+        '答：资源获取即初始化。',
+        '2. TCP 如何保证可靠传输？',
+        '答：使用序号、确认和重传。',
+        '3. C++ 智能指针用于什么？',
+        '答：管理对象生命周期。',
+    ]
+    mixed = Image.new('RGB', (1500, 850), 'white')
+    draw = ImageDraw.Draw(mixed)
+    for index, text in enumerate(lines):
+        draw.text((80, 65 + index * 115), text, fill='#111111', font=font)
+    mixed.save(destination / 'mixed-questions.png')
+    chinese = Image.new('RGB', (1400, 400), 'white')
+    draw = ImageDraw.Draw(chinese)
+    draw.text((70, 70), '什么是操作系统中的虚拟内存？', fill='black', font=font)
+    draw.text((70, 200), '虚拟内存为进程提供独立的地址空间。', fill='black', font=font)
+    chinese.save(destination / 'chinese.png')
+    blurred = ImageEnhance.Contrast(mixed.filter(ImageFilter.GaussianBlur(1.8))).enhance(0.6)
+    blurred.save(destination / 'low-quality.jpg', quality=38)
+    rotated = mixed.rotate(180)
+    rotated.save(destination / 'rotated.png')
+    native = canvas.Canvas(str(destination / 'native.pdf'), pagesize=(650, 600))
+    native.setFont('Helvetica', 18)
+    for i, text in enumerate(['1. What is RAII?', 'Answer: Resource Acquisition Is Initialization.', '2. How does TCP provide reliability?', 'Answer: Sequence numbers, acknowledgements and retransmission.']):
+        native.drawString(40, 530 - i * 70, text)
+    native.save()
+    scanned = canvas.Canvas(str(destination / 'scan.pdf'), pagesize=(750, 425))
+    scanned.drawImage(ImageReader(mixed), 0, 0, 750, 425)
+    scanned.save()
+    multi = canvas.Canvas(str(destination / 'multi-page.pdf'), pagesize=(750, 425))
+    multi.setFont('Helvetica', 18)
+    multi.drawString(40, 350, '1. Explain a mutex.')
+    multi.drawString(40, 290, 'Answer: A mutex provides mutual exclusion.')
+    multi.showPage()
+    multi.drawImage(ImageReader(mixed), 0, 0, 750, 425)
+    multi.save()
+    (destination / 'corrupt.pdf').write_bytes(b'%PDF-1.7\nThis is deliberately not a PDF object graph.\n')
+    (destination / 'numbered.md').write_text('# Synthetic import fixture\n\n1. 什么是 RAII？\n答：资源获取即初始化。\n\n2. TCP 如何保证可靠传输？\n答：使用序号、确认和重传。\n', encoding='utf-8')
+    return destination
+
+
+if __name__ == '__main__':
+    import argparse
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--output', type=Path, default=Path(__file__).with_name('generated'))
+    generate(parser.parse_args().output)

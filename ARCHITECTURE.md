@@ -1,0 +1,83 @@
+# Margin · Personal Knowledge & Interview Workspace
+
+## Runtime boundary
+
+A single administrator owns a local database and upload directory. The public website and private learning workspace are two views over the same persisted content, with distinct API response schemas. In production FastAPI serves the Vite bundle and `/api` on one origin. Development uses Vite's API proxy. Native startup binds loopback by default; publication of content is an application permission, not an instruction to expose a listening port.
+
+```mermaid
+flowchart TD
+    Browser["React application"] --> Public["Public projection API"]
+    Browser --> Private["Session + CSRF guarded API"]
+    Public --> SQL["SQLite / SQLAlchemy 2"]
+    Private --> SQL
+    Private --> Uploads["Private attachment store"]
+    Worker["Single CPU OCR worker"] --> SQL
+    Worker --> Uploads
+    Backup["Validated backup / recovery"] --> SQL
+    Backup --> Uploads
+```
+
+## Domain model
+
+The implementation consolidates articles, notes, projects, questions, algorithms, interviews and custom pages into `Content`. Common publication, revision, categorization, attachment and deletion behavior is shared. Long text is stored in Markdown columns; typed common properties are regular columns. Module-specific structured values such as algorithm solutions or project gallery entries live in the `extra` JSON field. That flexibility does not change the public field allowlist.
+
+Private learning state lives in `PersonalState`, `ReviewCard`, `ReviewLog`, `PracticeSession`, `PracticeAnswer` and `StudySession`. A public question never implicitly publishes these records. Interview source records are kept private; a separately editable article is created for a publishable interview summary.
+
+```mermaid
+erDiagram
+    AdminUser ||--o{ AuthSession : authenticates
+    Category o|--o{ Category : parent
+    Category o|--o{ Content : classifies
+    Content ||--o{ ContentRevision : versions
+    Content ||--o| PersonalState : personalizes
+    Content ||--o| ReviewCard : schedules
+    Content o|--o{ ReviewLog : reviews
+    PracticeSession ||--o{ PracticeAnswer : contains
+    Content o|--o{ PracticeAnswer : answers
+    Content ||--o{ AttachmentReference : references
+    Attachment ||--o{ AttachmentReference : referenced_by
+    Attachment ||--o{ ImportJob : source
+    Plan o|--o{ Plan : decomposes
+    Plan o|--o{ Task : contains
+    Task o|--o{ Task : decomposes
+    Task o|--o{ StudySession : studies
+    Category o|--o{ StudySession : groups
+    Content o|--o{ LearningEvent : records
+    Task o|--o{ LearningEvent : completes
+```
+
+The diagram describes actual SQLAlchemy model relationships in `backend/app/models.py`; JSON references such as practice question order and import drafts are not drawn as enforced foreign keys. Tags are centrally managed vocabulary with per-content JSON names. Site configuration, daily reflections, login attempts and audit records are additional tables.
+
+## Integrity, time and deletion
+
+All persisted timestamps are UTC. Calendar dates and daily boundaries use the configured IANA timezone (initially Asia/Shanghai). SQLite uses foreign keys, WAL and busy timeout. Mutations run in transactions. Category and goal moves must reject cycles. Soft deletion hides content from public, practice and ordinary private listings; explicit trash restoration retains history. Permanent deletion uses foreign-key strategies to preserve historical counts while removing private content.
+
+Content edits have an expected version counter to detect concurrent editing. Revisions store a recoverable snapshot before changes. Every external request is validated by Pydantic and bounded. Audit records contain operation metadata, not passwords or session tokens.
+
+## Authentication and authorization
+
+The single administrator is initialized explicitly; there is no default password or public registration. Passwords use Argon2id. Cookie sessions are server-side, HttpOnly and SameSite; mutating authenticated requests also supply the session's CSRF token. Login failures are limited, logout revokes the session, account changes require the current password. The maintenance CLI resets the password interactively with `getpass`.
+
+An anonymous content request must satisfy all of: correct content kind; module publicly enabled; item `visibility=public`; item `status=published`; item not deleted. Responses are generated through dedicated safe projections. Search and related content reuse the same policy. Attachment access also checks explicit public attachment status and its eligible content references. Private API responses are not shared-cacheable.
+
+## Search
+
+SQLite FTS5 provides indexed text search. Chinese, technical punctuation and very short queries require the supported short-query fallback; the search test matrix includes 中文、单字、两字、English、mixed terms and C++. Permission filtering happens before results are returned. Search highlights are text offsets, not server-generated untrusted HTML.
+
+## Review and study measurements
+
+Py-FSRS owns the scheduling algorithm. Full serialized card state, due date, historical rating, scheduler parameters and review log are retained. Explicit four-level mastery is presented separately from the algorithm's internal state. Forgotten answers mark the wrong-question collection. Retried feedback has an idempotency key and practice answers have a session/question uniqueness constraint.
+
+Learning events, completed tasks, review rows and timed study sessions produce statistics. Activity count, review count, unique reviewed questions, elapsed study time and task completion are separate measures. No population counters or completion rates are generated in the browser. Paused intervals and cross-day sessions require correct elapsed-time aggregation, not wall-clock time since opening the page.
+
+## OCR transaction pipeline
+
+Uploads are content-validated and privately stored under generated names. SHA-256 detects duplicate files. A durable `ImportJob` is processed by a separate worker; web requests enqueue and poll jobs. Native PDF text is evaluated page by page; absent or unusable text triggers rendering and CPU OCR. Original text, correction, pages, confidence and text boxes remain available.
+
+The administrator reviews and splits text before confirming the import. Import drafts can be edited and assigned metadata. Confirmation writes content and source references in one transaction; confirmed jobs retain result IDs and subsequent confirmation is idempotent. Cancellation is checked between processing units, retries remain explicit, and interrupted work is recovered at startup.
+
+## Backup and deployment
+
+Backups contain the SQLite snapshot, attachment bytes and a versioned integrity manifest. Restore validates paths, checksums, expected entries and schema before writing. A current-data safety snapshot is required before applying restoration. Real database files, uploaded documents, model weights and backup archives are excluded from Git.
+
+`docs/architecture/API_CONTRACT.md` is the detailed endpoint contract. `README.md` covers install, migration, administrator initialization, development, production, backup and restoration. `docs/testing/` contains observed verification results and remaining limits; this architecture is a design description and does not itself certify a test has passed.

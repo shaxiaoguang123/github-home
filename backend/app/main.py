@@ -1,0 +1,166 @@
+"""Single-origin FastAPI application and local production SPA serving."""
+
+import asyncio
+import os
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError, OperationalError
+from sqlalchemy.orm.exc import StaleDataError
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+
+from . import (
+    admin,
+    analytics,
+    auth,
+    backup,
+    content,
+    files,
+    imports,
+    planning,
+    public,
+    reviews,
+    search,
+    settings,
+    taxonomy,
+)
+from .aliases import collection_router
+from .bootstrap import initialize_database
+from .config import ROOT
+from .db import SessionLocal
+from .middleware import BodySizeLimitMiddleware
+from .ocr_worker import start_worker, stop_worker
+
+
+@asynccontextmanager
+async def lifespan(app):
+    if os.getenv("WORKSPACE_TESTING") != "1":
+        initialize_database()
+    start_worker()
+    yield
+    stop_worker()
+
+
+app = FastAPI(
+    title="Margin Knowledge Workspace",
+    version="1.0.0",
+    description="Local-first single-admin knowledge, active recall, OCR and learning workspace.",
+    lifespan=lifespan,
+    docs_url="/api/docs",
+    openapi_url="/api/openapi.json",
+)
+api_lock = asyncio.Lock()
+
+
+@app.middleware("http")
+async def request_guard(request: Request, call_next):
+    if request.url.path.startswith("/api/"):
+        if request.method not in ("GET", "HEAD", "OPTIONS"):
+            length = request.headers.get("content-length")
+            if length and (not length.isdigit() or int(length) > 520 * 1024 * 1024):
+                return JSONResponse({"detail": "请求体过大"}, status_code=413)
+            origin = request.headers.get("origin")
+            allowed = {
+                f"{request.url.scheme}://{request.headers.get('host', '')}",
+                *os.getenv("TRUSTED_ORIGINS", "http://127.0.0.1:5173,http://localhost:5173").split(","),
+            }
+            if origin and origin.rstrip("/") not in allowed:
+                return JSONResponse({"detail": "请求来源不受信任"}, status_code=403)
+        # Serialize the single user's API transactions. This also fences restore
+        # against in-flight writes; long CPU OCR work runs in a separate process.
+        async with api_lock:
+            response = await call_next(request)
+        response.headers["Cache-Control"] = "no-store"
+    else:
+        response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+    return response
+
+
+@app.exception_handler(IntegrityError)
+async def integrity_error(request, exc):
+    return JSONResponse({"detail": "记录冲突或关联记录已变化，请刷新后重试"}, status_code=409)
+
+
+@app.exception_handler(StaleDataError)
+async def stale_error(request, exc):
+    return JSONResponse({"detail": "内容已在其他窗口更新，请重新加载"}, status_code=409)
+
+
+@app.exception_handler(OperationalError)
+async def database_error(request, exc):
+    return JSONResponse(
+        {"detail": "数据库暂时忙碌，请稍后重试"}, status_code=503, headers={"Retry-After": "1"}
+    )
+
+
+@app.get("/api/health", tags=["health"])
+def health():
+    with SessionLocal() as db:
+        db.execute(text("SELECT 1"))
+    return {"status": "ok", "version": "1.0.0", "database": "ready"}
+
+
+for router in (
+    auth.router,
+    content.router,
+    taxonomy.router,
+    files.router,
+    imports.router,
+    reviews.router,
+    planning.router,
+    analytics.router,
+    settings.router,
+    public.router,
+    search.router,
+    admin.router,
+    backup.router,
+):
+    app.include_router(router)
+
+for route, kind in [
+    ("questions", "question"),
+    ("notes", "note"),
+    ("algorithms", "algorithm"),
+    ("interviews", "interview"),
+]:
+    app.include_router(collection_router(route, kind))
+
+app.add_middleware(BodySizeLimitMiddleware)
+app.add_middleware(
+    TrustedHostMiddleware,
+    allowed_hosts=[
+        host.strip()
+        for host in os.getenv("ALLOWED_HOSTS", "localhost,127.0.0.1,[::1],testserver").split(",")
+        if host.strip()
+    ],
+    www_redirect=False,
+)
+
+static_root = ROOT / "frontend/dist"
+if (static_root / "assets").is_dir():
+    app.mount("/assets", StaticFiles(directory=static_root / "assets"), name="assets")
+
+
+@app.get("/{path:path}", include_in_schema=False)
+def spa(path: str):
+    if path.startswith("api/") or path == "api":
+        raise HTTPException(404, "接口不存在")
+    candidate = (static_root / path).resolve()
+    if not candidate.is_relative_to(static_root.resolve()):
+        raise HTTPException(404, "文件不存在")
+    if candidate.is_file():
+        return FileResponse(candidate)
+    index = static_root / "index.html"
+    if index.exists():
+        return FileResponse(index, headers={"Cache-Control": "no-cache"})
+    return JSONResponse(
+        {"message": "Frontend build missing. Run pnpm --dir frontend build.", "api_docs": "/api/docs"},
+        status_code=503,
+    )

@@ -1,0 +1,34 @@
+# Margin design system
+
+## Purpose
+
+Public pages express a personal reading and writing space. Private screens support repeated learning operations without decorative interruptions. The same paper, ink, emerald accent, typography and interaction vocabulary connect both areas.
+
+The design borrows principles, not identity, from EXIST-D's editorial hierarchy, Shiro's reading surfaces, Nim's restrained component motion and Linear's dense navigation. Actual source evidence and license observations are recorded in docs/research/.
+
+## Color and hierarchy
+
+- Light page: #FBFAF7; surfaces: white; ink: #1F1D1A; border: #E8E4DC; accent: #2F7A63.
+- Dark page: #141413; surfaces: #1B1B19; ink: #ECEBE6; border: #2B2A27; accent: #6CC3A5.
+- Do not use accent alone to distinguish a state. Text and icons identify status.
+- Use a consistent 4/8px rhythm with larger 24/32/48/64px section spacing.
+- Body text is normally at least 16px; practical labels normally 14px. Secondary metadata may be 12–13px.
+- Chinese uses available system CJK fonts; English uses the chosen system/local sans family; editorial headings may use a serif family. Code uses a system monospace stack. Core use must not require external font requests.
+
+## Layout
+
+The public homepage has a large typographic lead, a small marginal annotation and an asymmetric index of real projects/writing. Content sections may use lists, ruled rows and typographic metadata; do not render every section as a card grid.
+
+The private workspace has a stable sidebar, compact top navigation, a meaningful page title and local actions. Knowledge browsing uses a tree, result list and detail reading panel when width permits. On small screens these become sequential views. Editors keep toolbar actions reachable and contain long code/tables within horizontal scroll regions.
+
+## Input and states
+
+Every clickable control must perform a real action or navigate to a real destination. Controls share border radius, focus treatment, height and icon sizing. Button copy states an action. Empty states explain how to create the first record. Loading skeletons preserve layout. Error messages preserve user input and expose a retry path. Confirmations identify the actual content affected.
+
+Content is rendered through the shared Markdown renderer. External embedded images remain opt-in. Long headings wrap. Repeated actions are guarded against double submissions. Dialogs manage focus and have keyboard closure and mobile-safe sizing. Destructive changes expose impact or confirmation.
+
+## Responsive and review gates
+
+Review 1920×1080, 1440×900, 1366×768, 768×1024 and 390×844. Every major route needs desktop/mobile light/dark evidence. Check readability, density, alignment, visible focus, overflow, dialogs, form labels, navigation and scroll behavior. Inspect screenshots as images; automated dimensions alone do not constitute visual review. Keep actual observations in docs/testing/VISUAL_REVIEW.md.
+
+Private user data and biography must never be fabricated to decorate a screen. Original demonstration records are explicitly labelled and removable.

@@ -1,0 +1,1105 @@
+import { useState, useRef, useEffect } from "react";
+import { useNavigate, useParams, Link } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
+import {
+  Upload,
+  FileText,
+  Check,
+  RotateCcw,
+  X,
+  ZoomIn,
+  ZoomOut,
+  Copy,
+  Split,
+  Trash2,
+  ChevronUp,
+  ChevronDown,
+  Plus,
+  Merge,
+  Save,
+  Scissors,
+} from "lucide-react";
+import { api, post, patch, upload, refresh } from "../lib/api";
+import { errorToast, toast } from "../lib/store";
+import { dateLabel } from "../lib/hooks";
+import {
+  Button,
+  IconButton,
+  PageHead,
+  Badge,
+  Empty,
+  Loading,
+  ErrorState,
+  Field,
+  Modal,
+  cn,
+} from "../components/ui";
+import { MarkdownEditor } from "../components/markdown/Editor";
+import type { Category, PageResult } from "../lib/types";
+const statusLabels: Record<string, string> = {
+  queued: "等待识别",
+  processing: "正在识别",
+  ready: "待校对",
+  failed: "处理失败",
+  cancelled: "已取消",
+  importing: "入库中",
+  imported: "已入库",
+};
+export default function ImportPage() {
+  const { id } = useParams(),
+    nav = useNavigate();
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [progress, setProgress] = useState(0),
+    [uploading, setUploading] = useState(""),
+    [drag, setDrag] = useState(false),
+    [pageIndex, setPageIndex] = useState(0),
+    [zoom, setZoom] = useState(100),
+    [texts, setTexts] = useState<Record<number, string>>({}),
+    [mode, setMode] = useState("numbered"),
+    [pattern, setPattern] = useState(""),
+    [manual, setManual] = useState(""),
+    [drafts, setDrafts] = useState<any[]>([]),
+    [category, setCategory] = useState(""),
+    [tags, setTags] = useState(""),
+    [skip, setSkip] = useState(true),
+    [busy, setBusy] = useState(false),
+    [step, setStep] = useState("correct"),
+    [confirm, setConfirm] = useState(false),
+    [findText, setFindText] = useState(""),
+    [replaceText, setReplaceText] = useState("");
+  const loaded = useRef("");
+  const uploadLock = useRef(false);
+  const jobs = useQuery({
+    queryKey: ["imports"],
+    queryFn: () => api("/import"),
+    refetchInterval: 3000,
+    enabled: !id,
+  });
+  const job = useQuery({
+    queryKey: ["import", id],
+    queryFn: () => api(`/import/${id}`),
+    enabled: !!id,
+    refetchInterval: (query) =>
+      ["queued", "processing", "importing"].includes(
+        (query.state.data as any)?.status,
+      )
+        ? 1500
+        : false,
+  });
+  const cats = useQuery<PageResult<Category>>({
+    queryKey: ["categories"],
+    queryFn: () => api("/categories"),
+  });
+  useEffect(() => {
+    loaded.current = "";
+    setPageIndex(0);
+    setZoom(100);
+    setTexts({});
+    setDrafts([]);
+    setStep("correct");
+    setMode("numbered");
+    setManual("");
+    setCategory("");
+    setTags("");
+  }, [id]);
+  useEffect(() => {
+    if (
+      !job.data ||
+      !id ||
+      ["queued", "processing", "importing"].includes(job.data.status)
+    )
+      return;
+    const signature = `${id}:${job.data.options?.retry_count || 0}:${job.data.status}`;
+    if (loaded.current === signature) return;
+    const t: Record<number, string> = {};
+    job.data.pages?.forEach(
+      (p: any) => (t[p.number] = p.corrected_text ?? p.text),
+    );
+    if (!Object.keys(t).length && job.data.corrected_text)
+      t[1] = job.data.corrected_text;
+    setTexts(t);
+    setDrafts(job.data.drafts || []);
+    setMode(job.data.options?.split_mode || "numbered");
+    setPageIndex(0);
+    loaded.current = signature;
+  }, [job.data, id]);
+  async function uploadFiles(files: FileList | File[]) {
+    if (uploadLock.current) return;
+    uploadLock.current = true;
+    try {
+      for (const f of Array.from(files)) {
+        if (f.size > 50 * 1024 * 1024) {
+          toast(`${f.name} 超过 50 MB`, true);
+          continue;
+        }
+        if (!/\.(pdf|png|jpe?g|webp|md|txt)$/i.test(f.name)) {
+          toast(`${f.name} 不支持此格式`, true);
+          continue;
+        }
+        setUploading(f.name);
+        setProgress(0);
+        try {
+          const data = await upload(f, "/import", setProgress);
+          toast(
+            data.duplicate
+              ? "检测到重复文件，已返回已有任务"
+              : "文件已上传，后台开始处理",
+          );
+          await refresh();
+        } catch (e) {
+          errorToast(e);
+        } finally {
+          setUploading("");
+        }
+      }
+    } finally {
+      uploadLock.current = false;
+    }
+  }
+  useEffect(() => {
+    function paste(e: ClipboardEvent) {
+      if (
+        id ||
+        uploading ||
+        (e.target as HTMLElement)?.closest?.(
+          "input,textarea,[contenteditable=true]",
+        )
+      )
+        return;
+      const image = Array.from(e.clipboardData?.files || []).filter((f) =>
+        f.type.startsWith("image/"),
+      );
+      if (image.length) {
+        e.preventDefault();
+        void uploadFiles(image);
+      }
+    }
+    window.addEventListener("paste", paste);
+    return () => window.removeEventListener("paste", paste);
+  }, [id, uploading]);
+  async function action(name: string, body?: any) {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await post(`/import/${id}/${name}`, body);
+      await refresh();
+      toast(name === "cancel" ? "任务已取消" : "任务已重新排队");
+    } catch (e) {
+      errorToast(e);
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function saveCorrection() {
+    if (!id) return;
+    await patch(`/import/${id}`, {
+      pages: Object.entries(texts).map(([number, corrected_text]) => ({
+        number: Number(number),
+        corrected_text,
+      })),
+      corrected_text: Object.entries(texts)
+        .sort(([a], [b]) => Number(a) - Number(b))
+        .map(([, text]) => text)
+        .join("\n\n"),
+    });
+    await refresh();
+  }
+  async function split() {
+    setBusy(true);
+    try {
+      await saveCorrection();
+      const result = await post(`/import/${id}/split`, {
+        mode,
+        pattern: mode === "regex" ? pattern : undefined,
+        text: mode === "manual" ? manual : undefined,
+      });
+      setDrafts(result.drafts || result.items || []);
+      setStep("preview");
+      toast("拆分结果已生成，请校对后确认入库");
+    } catch (e) {
+      errorToast(e);
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function saveDrafts() {
+    await patch(`/import/${id}/drafts`, {
+      drafts: drafts.map(
+        ({
+          title,
+          body,
+          answer,
+          category_id,
+          tags,
+          difficulty,
+          source_page,
+          duplicate_id,
+          action,
+          visibility,
+          kind,
+        }) => ({
+          title,
+          body,
+          answer,
+          category_id,
+          tags,
+          difficulty,
+          source_page,
+          duplicate_id,
+          action,
+          visibility,
+          kind,
+        }),
+      ),
+    });
+    await refresh();
+  }
+  async function confirmImport() {
+    setBusy(true);
+    try {
+      await saveDrafts();
+      const result = await post(`/import/${id}/confirm`, {
+        category_id: category ? Number(category) : null,
+        tags: tags
+          .split(/[,，]/)
+          .map((t) => t.trim())
+          .filter(Boolean),
+        skip_duplicates: skip,
+        kind: mode === "note" ? "note" : "question",
+      });
+      toast(`已保存 ${result.result_ids?.length || 0} 条内容`);
+      setConfirm(false);
+      await refresh();
+    } catch (e) {
+      errorToast(e);
+    } finally {
+      setBusy(false);
+    }
+  }
+  function changeDraft(i: number, key: string, value: any) {
+    setDrafts((d) => d.map((r, j) => (i === j ? { ...r, [key]: value } : r)));
+  }
+  function reorder(i: number, delta: number) {
+    const a = [...drafts];
+    const j = i + delta;
+    if (j < 0 || j >= a.length) return;
+    [a[i], a[j]] = [a[j], a[i]];
+    setDrafts(a);
+  }
+  if (!id)
+    return (
+      <>
+        <PageHead
+          eyebrow="FROM DOCUMENTS TO KNOWLEDGE"
+          title="把资料，变成自己的知识。"
+          description="上传 PDF、图片或 Markdown。识别、校对，再整理成笔记与题目。"
+        />
+        <div
+          className={cn("upload-zone", drag && "dragging")}
+          onDragOver={(e) => {
+            e.preventDefault();
+            setDrag(true);
+          }}
+          onDragLeave={() => setDrag(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setDrag(false);
+            void uploadFiles(e.dataTransfer.files);
+          }}
+        >
+          <Upload size={35} strokeWidth={1.3} />
+          <h2>把文件拖到这里，或点击上传</h2>
+          <p>支持 PDF、PNG、JPG、WebP、Markdown 与 TXT</p>
+          <input
+            type="file"
+            hidden
+            ref={fileRef}
+            aria-label="上传资料"
+            multiple
+            accept=".pdf,.png,.jpg,.jpeg,.webp,.md,.txt"
+            onChange={(e) => {
+              if (e.target.files) void uploadFiles(e.target.files);
+              e.target.value = "";
+            }}
+          />
+          <Button busy={!!uploading} onClick={() => fileRef.current?.click()}>
+            <Plus size={16} />
+            上传文件
+          </Button>
+          <small>单文件最多 50 MB · 支持粘贴图片 · 导入内容默认私有</small>
+          {uploading && (
+            <div className="upload-progress">
+              <p>
+                正在上传 {uploading} · {progress}%
+              </p>
+              <div className="progress-track">
+                <span style={{ width: progress + "%" }} />
+              </div>
+            </div>
+          )}
+        </div>
+        <section className="panel import-history">
+          <div className="panel-head">
+            <h2>导入记录</h2>
+            <span className="muted">{jobs.data?.total || 0} 份资料</span>
+          </div>
+          {jobs.isLoading ? (
+            <Loading />
+          ) : jobs.isError ? (
+            <ErrorState error={jobs.error} />
+          ) : jobs.data?.items?.length ? (
+            jobs.data.items.map((j: any) => (
+              <div className="import-row" key={j.id}>
+                <FileText size={24} strokeWidth={1.4} />
+                <div>
+                  <h3>{j.filename}</h3>
+                  <small>
+                    {dateLabel(j.created_at, true)} · {j.page_count || 0} 页
+                  </small>
+                  {["queued", "processing"].includes(j.status) && (
+                    <div className="progress-track">
+                      <span style={{ width: j.progress + "%" }} />
+                    </div>
+                  )}
+                  {j.error && <p className="form-error">{j.error}</p>}
+                </div>
+                <Badge
+                  tone={
+                    j.status === "ready" || j.status === "imported"
+                      ? "green"
+                      : j.status === "failed"
+                        ? "red"
+                        : "neutral"
+                  }
+                >
+                  {statusLabels[j.status]}
+                </Badge>
+                <div className="import-row-actions">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => nav(`/workspace/import/${j.id}`)}
+                  >
+                    {j.status === "imported" ? "查看结果" : "校对与拆分"}
+                  </Button>
+                  {["queued", "processing"].includes(j.status) && (
+                    <IconButton
+                      label="取消导入"
+                      onClick={async () => {
+                        try {
+                          await post(`/import/${j.id}/cancel`);
+                          await refresh();
+                        } catch (e) {
+                          errorToast(e);
+                        }
+                      }}
+                    >
+                      <X size={15} />
+                    </IconButton>
+                  )}
+                  {["failed", "cancelled"].includes(j.status) && (
+                    <IconButton
+                      label="重试导入"
+                      onClick={async () => {
+                        try {
+                          await post(`/import/${j.id}/retry`, {});
+                          await refresh();
+                        } catch (e) {
+                          errorToast(e);
+                        }
+                      }}
+                    >
+                      <RotateCcw size={15} />
+                    </IconButton>
+                  )}
+                </div>
+              </div>
+            ))
+          ) : (
+            <Empty
+              title="还没有导入资料"
+              description="从一份笔记、一张截图或一份面试 PDF 开始。"
+            />
+          )}
+        </section>
+      </>
+    );
+  if (job.isLoading) return <Loading />;
+  if (job.isError) return <ErrorState error={job.error} />;
+  const j = job.data,
+    page = j.pages?.[pageIndex],
+    editable = ["ready", "failed", "cancelled"].includes(j.status);
+  return (
+    <>
+      <PageHead
+        eyebrow="REVIEW BEFORE IMPORT"
+        title={j.filename}
+        description={`当前状态：${statusLabels[j.status]} · ${j.pages?.length || 0} 页资料`}
+        actions={
+          <>
+            <Button asChild variant="secondary">
+              <Link to="/workspace/import">返回导入中心</Link>
+            </Button>
+            {["queued", "processing"].includes(j.status) ? (
+              <Button variant="secondary" onClick={() => void action("cancel")}>
+                取消任务
+              </Button>
+            ) : (
+              j.status !== "imported" && (
+                <Button
+                  variant="secondary"
+                  onClick={() => void action("retry", {})}
+                >
+                  <RotateCcw size={15} />
+                  重新识别
+                </Button>
+              )
+            )}
+          </>
+        }
+      />
+      {j.error && <div className="inline-error">{j.error}</div>}
+      {j.status === "imported" ? (
+        <section className="panel">
+          <Empty
+            icon={<Check size={25} />}
+            title="这份资料已经整理入库"
+            description={`共 ${j.result_ids.length} 条内容，原始文件与导入记录已保留。`}
+            action={
+              <Button asChild>
+                <Link
+                  to={
+                    j.options?.split_mode === "note"
+                      ? "/workspace/content/note"
+                      : "/workspace/content/question"
+                  }
+                >
+                  {j.options?.split_mode === "note" ? "前往笔记" : "前往题库"}
+                </Link>
+              </Button>
+            }
+          />
+          <div className="session-list">
+            {j.result_ids.map((rid: number) => (
+              <Link
+                key={rid}
+                className="session-row"
+                to={`/workspace/editor/${rid}`}
+              >
+                <FileText size={17} />
+                <span>查看内容 #{rid}</span>
+              </Link>
+            ))}
+          </div>
+        </section>
+      ) : ["queued", "processing", "importing"].includes(j.status) ? (
+        <section className="panel">
+          <Empty
+            title={statusLabels[j.status]}
+            description="识别由独立后台进程执行，可以离开本页稍后回来。"
+          />
+          <div className="upload-progress" style={{ marginBottom: 30 }}>
+            <div className="progress-track">
+              <span style={{ width: j.progress + "%" }} />
+            </div>
+            <p className="muted" style={{ textAlign: "center", marginTop: 10 }}>
+              {j.progress}%
+            </p>
+          </div>
+        </section>
+      ) : (
+        <>
+          <div className="tabs">
+            <button
+              className={cn("tab", step === "correct" && "active")}
+              onClick={() => setStep("correct")}
+            >
+              文字校对
+            </button>
+            <button
+              className={cn("tab", step === "preview" && "active")}
+              onClick={() => setStep("preview")}
+            >
+              导入预览 <span>{drafts.length}</span>
+            </button>
+          </div>
+          {step === "correct" ? (
+            <>
+              <div className="import-workspace">
+                <section className="import-original">
+                  <div className="import-preview-toolbar">
+                    <select
+                      aria-label="原始资料页码"
+                      value={pageIndex}
+                      onChange={(e) => setPageIndex(Number(e.target.value))}
+                    >
+                      {j.pages?.map((p: any, i: number) => (
+                        <option key={p.number} value={i}>
+                          第 {p.number} 页 ·{" "}
+                          {p.method === "rapidocr-cpu" ? "OCR" : "原生文本"}
+                        </option>
+                      ))}
+                    </select>
+                    <IconButton
+                      label="缩小原图"
+                      onClick={() => setZoom((v) => Math.max(40, v - 20))}
+                    >
+                      <ZoomOut size={17} />
+                    </IconButton>
+                    <span>{zoom}%</span>
+                    <IconButton
+                      label="放大原图"
+                      onClick={() => setZoom((v) => Math.min(300, v + 20))}
+                    >
+                      <ZoomIn size={17} />
+                    </IconButton>
+                  </div>
+                  <div className="import-image-scroll">
+                    {page?.preview_url ? (
+                      <img
+                        src={page.preview_url}
+                        style={{ width: zoom + "%" }}
+                        alt={`原始资料第 ${page.number} 页`}
+                      />
+                    ) : page && j.filename.match(/\.(png|jpe?g|webp|pdf)$/i) ? (
+                      <img
+                        src={`/api/import/${id}/pages/${page.number}`}
+                        style={{ width: zoom + "%" }}
+                        alt={`原始资料第 ${page.number} 页`}
+                      />
+                    ) : (
+                      <pre className="ocr-original-text">
+                        {page?.text || j.raw_text || "此资料没有图片预览。"}
+                      </pre>
+                    )}
+                  </div>
+                  <div className="ocr-page-details">
+                    {page?.confidence !== undefined && page?.confidence !== null
+                      ? `平均置信度 ${Math.round(page.confidence * 100)}%`
+                      : "原生文本提取"}{" "}
+                    · {page?.blocks?.length || 0} 个文字块
+                  </div>
+                  {page?.blocks?.length > 0 && (
+                    <details className="ocr-page-details">
+                      <summary>查看文字块位置与置信度</summary>
+                      <div className="ocr-block-list">
+                        {page.blocks.map((b: any, i: number) => (
+                          <div key={i}>
+                            <span>
+                              {b.text}
+                              <br />
+                              <small>{JSON.stringify(b.box)}</small>
+                            </span>
+                            <strong>{Math.round(b.confidence * 100)}%</strong>
+                          </div>
+                        ))}
+                      </div>
+                    </details>
+                  )}
+                </section>
+                <section className="import-correction">
+                  <div className="panel-head" style={{ padding: "0 0 14px" }}>
+                    <h2>识别结果 · 可编辑</h2>
+                    <Badge>
+                      {page?.method === "rapidocr-cpu" ? "OCR" : "原生文本"}
+                    </Badge>
+                  </div>
+                  <MarkdownEditor
+                    value={texts[page?.number] ?? j.corrected_text ?? ""}
+                    onChange={(v) =>
+                      setTexts((t) => ({ ...t, [page?.number || 1]: v }))
+                    }
+                    label="校对文本"
+                    minHeight="350px"
+                    compact
+                  />
+                  <div className="ocr-text-controls">
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => {
+                        const text = texts[page?.number] || "";
+                        setTexts((t) => ({
+                          ...t,
+                          [page?.number || 1]: text.replace(
+                            /([^\n])\n([^\n#\d])/g,
+                            "$1 $2",
+                          ),
+                        }));
+                      }}
+                    >
+                      合并断行
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() =>
+                        navigator.clipboard
+                          .writeText(texts[page?.number] || "")
+                          .then(() => toast("校对文本已复制"))
+                          .catch(errorToast)
+                      }
+                    >
+                      <Copy size={14} />
+                      复制文本
+                    </Button>
+                    <Button
+                      size="sm"
+                      onClick={() =>
+                        void saveCorrection()
+                          .then(() => toast("校对结果已保存"))
+                          .catch(errorToast)
+                      }
+                    >
+                      <Save size={14} />
+                      保存校对
+                    </Button>
+                    {page && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() =>
+                          void action("retry", { pages: [page?.number || 1] })
+                        }
+                      >
+                        重新识别本页
+                      </Button>
+                    )}
+                  </div>
+                  <div className="form-row">
+                    <Field label="查找文本">
+                      <input
+                        value={findText}
+                        onChange={(e) => setFindText(e.target.value)}
+                      />
+                    </Field>
+                    <Field label="替换为">
+                      <input
+                        value={replaceText}
+                        onChange={(e) => setReplaceText(e.target.value)}
+                      />
+                    </Field>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      disabled={!findText}
+                      onClick={() =>
+                        setTexts((t) => ({
+                          ...t,
+                          [page?.number || 1]: (t[page?.number || 1] || "")
+                            .split(findText)
+                            .join(replaceText),
+                        }))
+                      }
+                    >
+                      全部替换
+                    </Button>
+                  </div>
+                  <details className="form-hint">
+                    <summary>对照原始识别结果</summary>
+                    <pre className="ocr-original-text">
+                      {page?.text || j.raw_text}
+                    </pre>
+                  </details>
+                </section>
+              </div>
+              <section className="split-controls">
+                <div className="panel-head" style={{ padding: "0 0 17px" }}>
+                  <h2>整理成题目或笔记</h2>
+                  <Split size={19} />
+                </div>
+                <div className="form-row">
+                  <Field label="拆分方式">
+                    <select
+                      value={mode}
+                      onChange={(e) => setMode(e.target.value)}
+                    >
+                      <option value="numbered">按编号拆分</option>
+                      <option value="heading">按 Markdown 标题拆分</option>
+                      <option value="qa">按问答格式拆分</option>
+                      <option value="regex">自定义正则规则</option>
+                      <option value="manual">手动选择文本</option>
+                      <option value="note">整篇保存为笔记</option>
+                    </select>
+                  </Field>
+                  <Button
+                    busy={busy}
+                    disabled={!editable}
+                    onClick={() => void split()}
+                  >
+                    <Scissors size={15} />
+                    拆分预览
+                  </Button>
+                </div>
+                {mode === "regex" && (
+                  <Field label="拆分正则表达式">
+                    <input
+                      value={pattern}
+                      onChange={(e) => setPattern(e.target.value)}
+                      placeholder="例如 (?m)^题目\s*\d+"
+                    />
+                  </Field>
+                )}
+                {mode === "manual" && (
+                  <Field label="选择需要建立题目的文本">
+                    <textarea
+                      rows={5}
+                      value={manual}
+                      onChange={(e) => setManual(e.target.value)}
+                    />
+                  </Field>
+                )}
+                <p className="form-hint">
+                  拆分只生成可编辑预览。检查答案、页码和分类后，再确认入库。
+                </p>
+              </section>
+            </>
+          ) : (
+            <>
+              <div className="panel" style={{ padding: 22 }}>
+                <div className="form-row">
+                  <Field label="批量分类">
+                    <select
+                      value={category}
+                      onChange={(e) => {
+                        setCategory(e.target.value);
+                        setDrafts((ds) =>
+                          ds.map((d) => ({
+                            ...d,
+                            category_id: e.target.value
+                              ? Number(e.target.value)
+                              : null,
+                          })),
+                        );
+                      }}
+                    >
+                      <option value="">未分类</option>
+                      {cats.data?.items.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+                  <Field label="批量标签">
+                    <input
+                      value={tags}
+                      onChange={(e) => {
+                        setTags(e.target.value);
+                        setDrafts((ds) =>
+                          ds.map((d) => ({
+                            ...d,
+                            tags: e.target.value
+                              .split(/[,，]/)
+                              .map((t) => t.trim())
+                              .filter(Boolean),
+                          })),
+                        );
+                      }}
+                      placeholder="逗号分隔"
+                    />
+                  </Field>
+                </div>
+                <label className="checkbox-field">
+                  <input
+                    type="checkbox"
+                    checked={skip}
+                    onChange={(e) => setSkip(e.target.checked)}
+                  />
+                  跳过重复题目
+                </label>
+                <div className="row-actions">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() =>
+                      setDrafts((d) => [
+                        ...d,
+                        {
+                          title: "新的题目",
+                          body: "",
+                          answer: "",
+                          category_id: category ? Number(category) : null,
+                          tags: [],
+                          difficulty: "medium",
+                          source_page: 1,
+                          action: "new",
+                          visibility: "private",
+                          kind: mode === "note" ? "note" : "question",
+                        },
+                      ])
+                    }
+                  >
+                    <Plus size={14} />
+                    手动添加题目
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() =>
+                      void saveDrafts()
+                        .then(() => toast("预览草稿已保存"))
+                        .catch(errorToast)
+                    }
+                  >
+                    保存预览草稿
+                  </Button>
+                </div>
+              </div>
+              <div className="draft-list">
+                {drafts.length ? (
+                  drafts.map((d, i) => (
+                    <div className="draft-row" key={i}>
+                      <div className="draft-row-head">
+                        <span className="draft-order">{i + 1}</span>
+                        <input
+                          aria-label={`题目 ${i + 1} 标题`}
+                          value={d.title}
+                          onChange={(e) =>
+                            changeDraft(i, "title", e.target.value)
+                          }
+                        />
+                        <div className="row-actions">
+                          <IconButton
+                            label="上移题目"
+                            disabled={i === 0}
+                            onClick={() => reorder(i, -1)}
+                          >
+                            <ChevronUp size={16} />
+                          </IconButton>
+                          <IconButton
+                            label="下移题目"
+                            disabled={i === drafts.length - 1}
+                            onClick={() => reorder(i, 1)}
+                          >
+                            <ChevronDown size={16} />
+                          </IconButton>
+                          <IconButton
+                            label="合并到上一题"
+                            disabled={i === 0}
+                            onClick={() => {
+                              const a = [...drafts];
+                              a[i - 1] = {
+                                ...a[i - 1],
+                                body:
+                                  a[i - 1].body +
+                                  "\n\n" +
+                                  a[i].title +
+                                  "\n" +
+                                  a[i].body,
+                                answer: a[i - 1].answer + "\n" + a[i].answer,
+                              };
+                              a.splice(i, 1);
+                              setDrafts(a);
+                            }}
+                          >
+                            <Merge size={15} />
+                          </IconButton>
+                          <IconButton
+                            label="拆分为两题"
+                            onClick={() => {
+                              const a = [...drafts],
+                                lines = d.body.split("\n"),
+                                half = Math.ceil(lines.length / 2);
+                              a[i] = {
+                                ...d,
+                                body: lines.slice(0, half).join("\n"),
+                              };
+                              a.splice(i + 1, 0, {
+                                ...d,
+                                title: d.title + "（续）",
+                                body: lines.slice(half).join("\n"),
+                                answer: "",
+                                duplicate_id: null,
+                                action: "new",
+                              });
+                              setDrafts(a);
+                            }}
+                          >
+                            <Split size={15} />
+                          </IconButton>
+                          <IconButton
+                            label="删除预览题目"
+                            onClick={() =>
+                              setDrafts((ds) =>
+                                ds.filter((_, index) => index !== i),
+                              )
+                            }
+                          >
+                            <Trash2 size={15} />
+                          </IconButton>
+                        </div>
+                      </div>
+                      <div className="form-row">
+                        <Field label={`题目 ${i + 1} 正文`}>
+                          <textarea
+                            rows={4}
+                            value={d.body}
+                            onChange={(e) =>
+                              changeDraft(i, "body", e.target.value)
+                            }
+                          />
+                        </Field>
+                        <Field label={`题目 ${i + 1} 答案`}>
+                          <textarea
+                            rows={4}
+                            value={d.answer}
+                            onChange={(e) =>
+                              changeDraft(i, "answer", e.target.value)
+                            }
+                          />
+                        </Field>
+                      </div>
+                      <div className="form-row">
+                        <Field label="分类">
+                          <select
+                            value={d.category_id || ""}
+                            onChange={(e) =>
+                              changeDraft(
+                                i,
+                                "category_id",
+                                Number(e.target.value) || null,
+                              )
+                            }
+                          >
+                            <option value="">未分类</option>
+                            {cats.data?.items.map((c) => (
+                              <option key={c.id} value={c.id}>
+                                {c.name}
+                              </option>
+                            ))}
+                          </select>
+                        </Field>
+                        <Field label="难度">
+                          <select
+                            value={d.difficulty}
+                            onChange={(e) =>
+                              changeDraft(i, "difficulty", e.target.value)
+                            }
+                          >
+                            <option value="easy">基础</option>
+                            <option value="medium">进阶</option>
+                            <option value="hard">深入</option>
+                          </select>
+                        </Field>
+                        <Field label="公开权限">
+                          <select
+                            value={d.visibility || "private"}
+                            onChange={(e) =>
+                              changeDraft(i, "visibility", e.target.value)
+                            }
+                          >
+                            <option value="private">私有</option>
+                            <option value="public">
+                              公开草稿（需另行发布）
+                            </option>
+                          </select>
+                        </Field>
+                        <Field label="来源页码">
+                          <input
+                            type="number"
+                            min="1"
+                            value={d.source_page}
+                            onChange={(e) =>
+                              changeDraft(
+                                i,
+                                "source_page",
+                                Number(e.target.value),
+                              )
+                            }
+                          />
+                        </Field>
+                        <Field label="处理方式">
+                          <select
+                            value={d.action}
+                            onChange={(e) =>
+                              changeDraft(i, "action", e.target.value)
+                            }
+                          >
+                            <option value="new">新建内容</option>
+                            <option value="skip">跳过</option>
+                            {d.duplicate_id && (
+                              <option value="update">更新重复内容</option>
+                            )}
+                          </select>
+                        </Field>
+                      </div>
+                      <Field label={`题目 ${i + 1} 标签`}>
+                        <input
+                          value={(d.tags || []).join(", ")}
+                          onChange={(e) =>
+                            changeDraft(
+                              i,
+                              "tags",
+                              e.target.value
+                                .split(/[,，]/)
+                                .map((t) => t.trim())
+                                .filter(Boolean),
+                            )
+                          }
+                        />
+                      </Field>
+                      <div className="draft-row-foot">
+                        <Badge>
+                          {d.kind === "note" ? "Markdown 笔记" : "八股题目"}
+                        </Badge>
+                        <Badge>
+                          {d.visibility === "public"
+                            ? "公开草稿（需另行发布）"
+                            : "私有"}
+                        </Badge>
+                        {d.duplicate_id && (
+                          <Badge tone="amber">重复内容 #{d.duplicate_id}</Badge>
+                        )}
+                        <span>{d.tags?.join(" · ")}</span>
+                      </div>
+                    </div>
+                  ))
+                ) : (
+                  <Empty
+                    title="还没有待导入内容"
+                    description="请返回校对页面进行拆分，或手动添加题目。"
+                  />
+                )}
+              </div>
+              {drafts.length > 0 && (
+                <div className="import-confirm-bar">
+                  <div>
+                    <strong>
+                      {drafts.filter((d) => d.action !== "skip").length}{" "}
+                      条内容准备入库
+                    </strong>
+                    <p>确认后保存到数据库，保留原始资料与来源页码。</p>
+                  </div>
+                  <Button
+                    busy={busy}
+                    disabled={drafts.some((d) => !d.title.trim())}
+                    onClick={() => setConfirm(true)}
+                  >
+                    <Check size={16} />
+                    确认入库
+                  </Button>
+                </div>
+              )}
+            </>
+          )}
+        </>
+      )}
+      <Modal
+        open={confirm}
+        onOpenChange={setConfirm}
+        title="确认导入这些内容？"
+        description={`将保存 ${drafts.filter((d) => d.action !== "skip").length} 条内容，默认私有。相同任务重复确认不会重复写入。`}
+      >
+        <div className="modal-actions">
+          <Button variant="secondary" onClick={() => setConfirm(false)}>
+            继续检查
+          </Button>
+          <Button busy={busy} onClick={() => void confirmImport()}>
+            确认保存到知识库
+          </Button>
+        </div>
+      </Modal>
+    </>
+  );
+}

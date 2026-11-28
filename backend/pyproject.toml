@@ -1,0 +1,26 @@
+[project]
+name = "folio-workspace-backend"
+version = "1.0.0"
+description = "Local personal knowledge and interview workspace"
+requires-python = ">=3.12,<3.14"
+dependencies = [
+  "fastapi>=0.115,<1", "uvicorn>=0.34,<1", "sqlalchemy>=2.0,<2.1",
+  "alembic>=1.14,<2", "pydantic>=2.10,<3", "argon2-cffi>=23,<26",
+  "python-multipart>=0.0.20", "fsrs>=6,<7", "python-dotenv>=1,<2",
+  "rapidocr-onnxruntime==1.4.4", "onnxruntime>=1.20,<2", "pypdf>=5,<7",
+  "pypdfium2>=4,<5", "Pillow>=11,<13", "regex>=2024.11"
+]
+[project.optional-dependencies]
+dev = ["pytest>=8,<10", "httpx>=0.28,<1", "ruff>=0.11", "reportlab>=4,<5"]
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["ocr: genuine CPU OCR integration against generated documents"]
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I"]
+[tool.ruff.lint.per-file-ignores]
+"migrations/*" = ["E402"]
+
+"**/conftest.py" = ["E402"]

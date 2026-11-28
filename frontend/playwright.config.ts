@@ -1,0 +1,47 @@
+import { defineConfig, devices } from "@playwright/test";
+export default defineConfig({
+  testDir: "./e2e",
+  timeout: 90000,
+  expect: { timeout: 12000 },
+  fullyParallel: false,
+  workers: 1,
+  retries: 0,
+  reporter: [
+    ["list"],
+    ["json", { outputFile: "../docs/testing/playwright-results.json" }],
+    ["html", { outputFolder: "../playwright-report", open: "never" }],
+  ],
+  webServer: process.env.E2E_BASE_URL
+    ? undefined
+    : {
+        command: "../.venv/bin/python ../scripts/e2e_server.py",
+        url: "http://127.0.0.1:8137/api/health",
+        timeout: 120000,
+        reuseExistingServer: false,
+        stdout: "ignore",
+        stderr: "pipe",
+      },
+  use: {
+    baseURL: process.env.E2E_BASE_URL || "http://127.0.0.1:8137",
+    trace: "on",
+    screenshot: "only-on-failure",
+    video: "retain-on-failure",
+    actionTimeout: 15000,
+    launchOptions: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE
+      ? {
+          executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE,
+          args: ["--no-sandbox"],
+        }
+      : undefined,
+  },
+  projects: [
+    {
+      name: "chromium",
+      use: {
+        ...devices["Desktop Chrome"],
+        viewport: { width: 1440, height: 900 },
+      },
+    },
+  ],
+  outputDir: "../test-results",
+});

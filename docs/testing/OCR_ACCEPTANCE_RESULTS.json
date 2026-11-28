@@ -1,0 +1,890 @@
+[
+  {
+    "fixture": "native.pdf",
+    "status": "ready",
+    "elapsed_seconds": 0.542,
+    "pages": [
+      {
+        "number": 1,
+        "text": "1. What is RAII?\nAnswer: Resource Acquisition Is Initialization.\n2. How does TCP provide reliability?\nAnswer: Sequence numbers, acknowledgements and retransmission.",
+        "corrected_text": "1. What is RAII?\nAnswer: Resource Acquisition Is Initialization.\n2. How does TCP provide reliability?\nAnswer: Sequence numbers, acknowledgements and retransmission.",
+        "method": "native-pdf",
+        "confidence": null,
+        "blocks": [],
+        "width": 1560,
+        "height": 1440,
+        "preview_url": "/api/import/1/pages/1",
+        "low_confidence": false
+      }
+    ],
+    "raw_text": "1. What is RAII?\nAnswer: Resource Acquisition Is Initialization.\n2. How does TCP provide reliability?\nAnswer: Sequence numbers, acknowledgements and retransmission.",
+    "error": ""
+  },
+  {
+    "fixture": "mixed-questions.png",
+    "status": "ready",
+    "elapsed_seconds": 1.36,
+    "pages": [
+      {
+        "number": 1,
+        "text": "1.什么是RAlI?\n答：资源获取即初始化。\n2.TCP如何保证可靠传输？\n答：使用序号、确认和重传。\n3.C++智能指针用于什么？\n答：管理对象生命周期。",
+        "corrected_text": "1.什么是RAlI?\n答：资源获取即初始化。\n2.TCP如何保证可靠传输？\n答：使用序号、确认和重传。\n3.C++智能指针用于什么？\n答：管理对象生命周期。",
+        "method": "rapidocr-cpu",
+        "confidence": 0.9726983333333333,
+        "blocks": [
+          {
+            "box": [
+              [
+                82.0,
+                82.0
+              ],
+              [
+                411.0,
+                82.0
+              ],
+              [
+                411.0,
+                127.0
+              ],
+              [
+                82.0,
+                127.0
+              ]
+            ],
+            "text": "1.什么是RAlI?",
+            "confidence": 0.9061
+          },
+          {
+            "box": [
+              [
+                82.0,
+                193.0
+              ],
+              [
+                575.0,
+                195.0
+              ],
+              [
+                574.0,
+                244.0
+              ],
+              [
+                82.0,
+                242.0
+              ]
+            ],
+            "text": "答：资源获取即初始化。",
+            "confidence": 0.99444
+          },
+          {
+            "box": [
+              [
+                81.0,
+                313.0
+              ],
+              [
+                647.0,
+                313.0
+              ],
+              [
+                647.0,
+                355.0
+              ],
+              [
+                81.0,
+                355.0
+              ]
+            ],
+            "text": "2.TCP如何保证可靠传输？",
+            "confidence": 0.98113
+          },
+          {
+            "box": [
+              [
+                82.0,
+                423.0
+              ],
+              [
+                674.0,
+                425.0
+              ],
+              [
+                674.0,
+                473.0
+              ],
+              [
+                82.0,
+                471.0
+              ]
+            ],
+            "text": "答：使用序号、确认和重传。",
+            "confidence": 0.99928
+          },
+          {
+            "box": [
+              [
+                80.0,
+                541.0
+              ],
+              [
+                644.0,
+                539.0
+              ],
+              [
+                644.0,
+                585.0
+              ],
+              [
+                80.0,
+                587.0
+              ]
+            ],
+            "text": "3.C++智能指针用于什么？",
+            "confidence": 0.95599
+          },
+          {
+            "box": [
+              [
+                83.0,
+                655.0
+              ],
+              [
+                574.0,
+                655.0
+              ],
+              [
+                574.0,
+                703.0
+              ],
+              [
+                83.0,
+                703.0
+              ]
+            ],
+            "text": "答：管理对象生命周期。",
+            "confidence": 0.99925
+          }
+        ],
+        "width": 1500,
+        "height": 850,
+        "preview_url": "/api/import/2/pages/1",
+        "low_confidence": false
+      }
+    ],
+    "raw_text": "1.什么是RAlI?\n答：资源获取即初始化。\n2.TCP如何保证可靠传输？\n答：使用序号、确认和重传。\n3.C++智能指针用于什么？\n答：管理对象生命周期。",
+    "error": ""
+  },
+  {
+    "fixture": "chinese.png",
+    "status": "ready",
+    "elapsed_seconds": 0.955,
+    "pages": [
+      {
+        "number": 1,
+        "text": "什么是操作系统中的虚拟内存？\n虚拟内存为进程提供独立的地址空间。",
+        "corrected_text": "什么是操作系统中的虚拟内存？\n虚拟内存为进程提供独立的地址空间。",
+        "method": "rapidocr-cpu",
+        "confidence": 0.998055,
+        "blocks": [
+          {
+            "box": [
+              [
+                74.0,
+                86.0
+              ],
+              [
+                730.0,
+                88.0
+              ],
+              [
+                729.0,
+                130.0
+              ],
+              [
+                74.0,
+                129.0
+              ]
+            ],
+            "text": "什么是操作系统中的虚拟内存？",
+            "confidence": 0.99682
+          },
+          {
+            "box": [
+              [
+                74.0,
+                215.0
+              ],
+              [
+                853.0,
+                216.0
+              ],
+              [
+                853.0,
+                261.0
+              ],
+              [
+                74.0,
+                260.0
+              ]
+            ],
+            "text": "虚拟内存为进程提供独立的地址空间。",
+            "confidence": 0.99929
+          }
+        ],
+        "width": 1400,
+        "height": 400,
+        "preview_url": "/api/import/3/pages/1",
+        "low_confidence": false
+      }
+    ],
+    "raw_text": "什么是操作系统中的虚拟内存？\n虚拟内存为进程提供独立的地址空间。",
+    "error": ""
+  },
+  {
+    "fixture": "scan.pdf",
+    "status": "ready",
+    "elapsed_seconds": 1.101,
+    "pages": [
+      {
+        "number": 1,
+        "text": "1.什么是RAII?\n答：资源获取即初始化。\n2.TCP如何保证可靠传输?\n答：使用序号、确认和重传。\n3.C++智能指针用于什么？\n答：管理对象生命周期。",
+        "corrected_text": "1.什么是RAII?\n答：资源获取即初始化。\n2.TCP如何保证可靠传输?\n答：使用序号、确认和重传。\n3.C++智能指针用于什么？\n答：管理对象生命周期。",
+        "method": "rapidocr-cpu",
+        "confidence": 0.9735766666666666,
+        "blocks": [
+          {
+            "box": [
+              [
+                100.0,
+                98.0
+              ],
+              [
+                490.0,
+                98.0
+              ],
+              [
+                490.0,
+                150.0
+              ],
+              [
+                100.0,
+                150.0
+              ]
+            ],
+            "text": "1.什么是RAII?",
+            "confidence": 0.92729
+          },
+          {
+            "box": [
+              [
+                100.0,
+                231.0
+              ],
+              [
+                685.0,
+                234.0
+              ],
+              [
+                685.0,
+                291.0
+              ],
+              [
+                99.0,
+                288.0
+              ]
+            ],
+            "text": "答：资源获取即初始化。",
+            "confidence": 0.98252
+          },
+          {
+            "box": [
+              [
+                97.0,
+                375.0
+              ],
+              [
+                776.0,
+                375.0
+              ],
+              [
+                776.0,
+                426.0
+              ],
+              [
+                97.0,
+                426.0
+              ]
+            ],
+            "text": "2.TCP如何保证可靠传输?",
+            "confidence": 0.96368
+          },
+          {
+            "box": [
+              [
+                99.0,
+                509.0
+              ],
+              [
+                811.0,
+                509.0
+              ],
+              [
+                811.0,
+                568.0
+              ],
+              [
+                99.0,
+                568.0
+              ]
+            ],
+            "text": "答：使用序号、确认和重传。",
+            "confidence": 0.99953
+          },
+          {
+            "box": [
+              [
+                98.0,
+                650.0
+              ],
+              [
+                775.0,
+                650.0
+              ],
+              [
+                775.0,
+                703.0
+              ],
+              [
+                98.0,
+                703.0
+              ]
+            ],
+            "text": "3.C++智能指针用于什么？",
+            "confidence": 0.97063
+          },
+          {
+            "box": [
+              [
+                100.0,
+                787.0
+              ],
+              [
+                685.0,
+                787.0
+              ],
+              [
+                685.0,
+                843.0
+              ],
+              [
+                100.0,
+                843.0
+              ]
+            ],
+            "text": "答：管理对象生命周期。",
+            "confidence": 0.99781
+          }
+        ],
+        "width": 1800,
+        "height": 1020,
+        "preview_url": "/api/import/4/pages/1",
+        "low_confidence": false
+      }
+    ],
+    "raw_text": "1.什么是RAII?\n答：资源获取即初始化。\n2.TCP如何保证可靠传输?\n答：使用序号、确认和重传。\n3.C++智能指针用于什么？\n答：管理对象生命周期。",
+    "error": ""
+  },
+  {
+    "fixture": "multi-page.pdf",
+    "status": "ready",
+    "elapsed_seconds": 0.976,
+    "pages": [
+      {
+        "number": 1,
+        "text": "1. Explain a mutex.\nAnswer: A mutex provides mutual exclusion.",
+        "corrected_text": "1. Explain a mutex.\nAnswer: A mutex provides mutual exclusion.",
+        "method": "native-pdf",
+        "confidence": null,
+        "blocks": [],
+        "width": 1800,
+        "height": 1020,
+        "preview_url": "/api/import/5/pages/1",
+        "low_confidence": false
+      },
+      {
+        "number": 2,
+        "text": "1.什么是RAII?\n答：资源获取即初始化。\n2.TCP如何保证可靠传输?\n答：使用序号、确认和重传。\n3.C++智能指针用于什么？\n答：管理对象生命周期。",
+        "corrected_text": "1.什么是RAII?\n答：资源获取即初始化。\n2.TCP如何保证可靠传输?\n答：使用序号、确认和重传。\n3.C++智能指针用于什么？\n答：管理对象生命周期。",
+        "method": "rapidocr-cpu",
+        "confidence": 0.9735766666666666,
+        "blocks": [
+          {
+            "box": [
+              [
+                100.0,
+                98.0
+              ],
+              [
+                490.0,
+                98.0
+              ],
+              [
+                490.0,
+                150.0
+              ],
+              [
+                100.0,
+                150.0
+              ]
+            ],
+            "text": "1.什么是RAII?",
+            "confidence": 0.92729
+          },
+          {
+            "box": [
+              [
+                100.0,
+                231.0
+              ],
+              [
+                685.0,
+                234.0
+              ],
+              [
+                685.0,
+                291.0
+              ],
+              [
+                99.0,
+                288.0
+              ]
+            ],
+            "text": "答：资源获取即初始化。",
+            "confidence": 0.98252
+          },
+          {
+            "box": [
+              [
+                97.0,
+                375.0
+              ],
+              [
+                776.0,
+                375.0
+              ],
+              [
+                776.0,
+                426.0
+              ],
+              [
+                97.0,
+                426.0
+              ]
+            ],
+            "text": "2.TCP如何保证可靠传输?",
+            "confidence": 0.96368
+          },
+          {
+            "box": [
+              [
+                99.0,
+                509.0
+              ],
+              [
+                811.0,
+                509.0
+              ],
+              [
+                811.0,
+                568.0
+              ],
+              [
+                99.0,
+                568.0
+              ]
+            ],
+            "text": "答：使用序号、确认和重传。",
+            "confidence": 0.99953
+          },
+          {
+            "box": [
+              [
+                98.0,
+                650.0
+              ],
+              [
+                775.0,
+                650.0
+              ],
+              [
+                775.0,
+                703.0
+              ],
+              [
+                98.0,
+                703.0
+              ]
+            ],
+            "text": "3.C++智能指针用于什么？",
+            "confidence": 0.97063
+          },
+          {
+            "box": [
+              [
+                100.0,
+                787.0
+              ],
+              [
+                685.0,
+                787.0
+              ],
+              [
+                685.0,
+                843.0
+              ],
+              [
+                100.0,
+                843.0
+              ]
+            ],
+            "text": "答：管理对象生命周期。",
+            "confidence": 0.99781
+          }
+        ],
+        "width": 1800,
+        "height": 1020,
+        "preview_url": "/api/import/5/pages/2",
+        "low_confidence": false
+      }
+    ],
+    "raw_text": "1. Explain a mutex.\nAnswer: A mutex provides mutual exclusion.\n\n1.什么是RAII?\n答：资源获取即初始化。\n2.TCP如何保证可靠传输?\n答：使用序号、确认和重传。\n3.C++智能指针用于什么？\n答：管理对象生命周期。",
+    "error": ""
+  },
+  {
+    "fixture": "low-quality.jpg",
+    "status": "ready",
+    "elapsed_seconds": 0.65,
+    "pages": [
+      {
+        "number": 1,
+        "text": "1.什么是RAII？\n答：资源获取即初始化。\n2.TCP如何保证可靠传输？\n答：使用序号、确认和重传。\n3.C++智能指针用于什么？\n答：管理对象生命周期。",
+        "corrected_text": "1.什么是RAII？\n答：资源获取即初始化。\n2.TCP如何保证可靠传输？\n答：使用序号、确认和重传。\n3.C++智能指针用于什么？\n答：管理对象生命周期。",
+        "method": "rapidocr-cpu",
+        "confidence": 0.9864716666666666,
+        "blocks": [
+          {
+            "box": [
+              [
+                82.0,
+                81.0
+              ],
+              [
+                411.0,
+                81.0
+              ],
+              [
+                411.0,
+                127.0
+              ],
+              [
+                82.0,
+                127.0
+              ]
+            ],
+            "text": "1.什么是RAII？",
+            "confidence": 0.95334
+          },
+          {
+            "box": [
+              [
+                81.0,
+                193.0
+              ],
+              [
+                576.0,
+                195.0
+              ],
+              [
+                575.0,
+                244.0
+              ],
+              [
+                81.0,
+                242.0
+              ]
+            ],
+            "text": "答：资源获取即初始化。",
+            "confidence": 0.99245
+          },
+          {
+            "box": [
+              [
+                79.0,
+                310.0
+              ],
+              [
+                650.0,
+                308.0
+              ],
+              [
+                650.0,
+                356.0
+              ],
+              [
+                79.0,
+                358.0
+              ]
+            ],
+            "text": "2.TCP如何保证可靠传输？",
+            "confidence": 0.99304
+          },
+          {
+            "box": [
+              [
+                81.0,
+                422.0
+              ],
+              [
+                674.0,
+                425.0
+              ],
+              [
+                674.0,
+                474.0
+              ],
+              [
+                81.0,
+                471.0
+              ]
+            ],
+            "text": "答：使用序号、确认和重传。",
+            "confidence": 0.99312
+          },
+          {
+            "box": [
+              [
+                79.0,
+                539.0
+              ],
+              [
+                646.0,
+                537.0
+              ],
+              [
+                646.0,
+                586.0
+              ],
+              [
+                79.0,
+                588.0
+              ]
+            ],
+            "text": "3.C++智能指针用于什么？",
+            "confidence": 0.99276
+          },
+          {
+            "box": [
+              [
+                82.0,
+                654.0
+              ],
+              [
+                575.0,
+                654.0
+              ],
+              [
+                575.0,
+                703.0
+              ],
+              [
+                82.0,
+                703.0
+              ]
+            ],
+            "text": "答：管理对象生命周期。",
+            "confidence": 0.99412
+          }
+        ],
+        "width": 1500,
+        "height": 850,
+        "preview_url": "/api/import/6/pages/1",
+        "low_confidence": false
+      }
+    ],
+    "raw_text": "1.什么是RAII？\n答：资源获取即初始化。\n2.TCP如何保证可靠传输？\n答：使用序号、确认和重传。\n3.C++智能指针用于什么？\n答：管理对象生命周期。",
+    "error": ""
+  },
+  {
+    "fixture": "rotated.png",
+    "status": "ready",
+    "elapsed_seconds": 1.81,
+    "pages": [
+      {
+        "number": 1,
+        "text": "1.什么是RAlI?\n答：资源获取即初始化。\n2.TCP如何保证可靠传输？\n答：使用序号、确认和重传。\n3.C++智能指针用于什么？\n答：管理对象生命周期。",
+        "corrected_text": "1.什么是RAlI?\n答：资源获取即初始化。\n2.TCP如何保证可靠传输？\n答：使用序号、确认和重传。\n3.C++智能指针用于什么？\n答：管理对象生命周期。",
+        "method": "rapidocr-cpu",
+        "confidence": 0.9726983333333333,
+        "blocks": [
+          {
+            "box": [
+              [
+                82.0,
+                82.0
+              ],
+              [
+                411.0,
+                82.0
+              ],
+              [
+                411.0,
+                127.0
+              ],
+              [
+                82.0,
+                127.0
+              ]
+            ],
+            "text": "1.什么是RAlI?",
+            "confidence": 0.9061
+          },
+          {
+            "box": [
+              [
+                82.0,
+                193.0
+              ],
+              [
+                575.0,
+                195.0
+              ],
+              [
+                574.0,
+                244.0
+              ],
+              [
+                82.0,
+                242.0
+              ]
+            ],
+            "text": "答：资源获取即初始化。",
+            "confidence": 0.99444
+          },
+          {
+            "box": [
+              [
+                81.0,
+                313.0
+              ],
+              [
+                647.0,
+                313.0
+              ],
+              [
+                647.0,
+                355.0
+              ],
+              [
+                81.0,
+                355.0
+              ]
+            ],
+            "text": "2.TCP如何保证可靠传输？",
+            "confidence": 0.98113
+          },
+          {
+            "box": [
+              [
+                82.0,
+                423.0
+              ],
+              [
+                674.0,
+                425.0
+              ],
+              [
+                674.0,
+                473.0
+              ],
+              [
+                82.0,
+                471.0
+              ]
+            ],
+            "text": "答：使用序号、确认和重传。",
+            "confidence": 0.99928
+          },
+          {
+            "box": [
+              [
+                80.0,
+                541.0
+              ],
+              [
+                644.0,
+                539.0
+              ],
+              [
+                644.0,
+                585.0
+              ],
+              [
+                80.0,
+                587.0
+              ]
+            ],
+            "text": "3.C++智能指针用于什么？",
+            "confidence": 0.95599
+          },
+          {
+            "box": [
+              [
+                83.0,
+                655.0
+              ],
+              [
+                574.0,
+                655.0
+              ],
+              [
+                574.0,
+                703.0
+              ],
+              [
+                83.0,
+                703.0
+              ]
+            ],
+            "text": "答：管理对象生命周期。",
+            "confidence": 0.99925
+          }
+        ],
+        "width": 1500,
+        "height": 850,
+        "rotation": 180,
+        "preview_url": "/api/import/7/pages/1",
+        "low_confidence": false
+      }
+    ],
+    "raw_text": "1.什么是RAlI?\n答：资源获取即初始化。\n2.TCP如何保证可靠传输？\n答：使用序号、确认和重传。\n3.C++智能指针用于什么？\n答：管理对象生命周期。",
+    "error": ""
+  },
+  {
+    "fixture": "numbered.md",
+    "status": "ready",
+    "elapsed_seconds": 0.008,
+    "pages": [
+      {
+        "number": 1,
+        "text": "# Synthetic import fixture\n\n1. 什么是 RAII？\n答：资源获取即初始化。\n\n2. TCP 如何保证可靠传输？\n答：使用序号、确认和重传。\n",
+        "corrected_text": "# Synthetic import fixture\n\n1. 什么是 RAII？\n答：资源获取即初始化。\n\n2. TCP 如何保证可靠传输？\n答：使用序号、确认和重传。\n",
+        "method": "text",
+        "confidence": null,
+        "blocks": [],
+        "preview_url": null
+      }
+    ],
+    "raw_text": "# Synthetic import fixture\n\n1. 什么是 RAII？\n答：资源获取即初始化。\n\n2. TCP 如何保证可靠传输？\n答：使用序号、确认和重传。\n",
+    "error": ""
+  }
+]

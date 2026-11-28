@@ -1,0 +1,201 @@
+"""Real document import tests; none of these tests mocks OCR output."""
+
+import importlib.util
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+from app.config import DATA_DIR
+from app.db import engine
+from app.imports import split_document
+from app.models import Attachment, AttachmentReference, Content, ImportJob
+from app.ocr_worker import process_job
+from sqlalchemy import func, select
+
+
+@pytest.fixture(scope="session")
+def materials(tmp_path_factory):
+    script = Path(__file__).resolve().parents[2] / "tests/fixtures/make_ocr_fixtures.py"
+    spec = importlib.util.spec_from_file_location("ocr_fixtures", script)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.generate(tmp_path_factory.mktemp("ocr-originals"))
+
+
+def upload(client, materials, filename, mime="application/pdf"):
+    response = client.post(
+        "/api/import", files={"file": (filename, (materials / filename).read_bytes(), mime)}
+    )
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+@pytest.mark.parametrize(
+    ("mode", "text", "pattern"),
+    [
+        ("heading", "# Alpha\nAnswer: One\n# Beta\nAnswer: Two", None),
+        ("numbered", "1. Alpha\n答：One\n2. Beta\n答：Two", None),
+        ("qa", "Q: Alpha\nA: One\nQ: Beta\nA: Two", None),
+        ("regex", "START Alpha\nOne\nSTART Beta\nTwo", r"(?m)^START "),
+    ],
+)
+def test_structural_split(mode, text, pattern):
+    items = split_document(text, mode, pattern)
+    assert len(items) == 2
+    assert all(item["visibility"] == "private" for item in items)
+    assert "Alpha" in items[0]["title"]
+
+
+def test_manual_note_and_regex_validation():
+    assert split_document("a\nb\nc", "note")[0]["body"] == "a\nb\nc"
+    assert len(split_document("1. one\n2. two", "manual")) == 1
+    with pytest.raises(ValueError, match="正则"):
+        split_document("source", "regex", "[")
+    with pytest.raises(ValueError, match="超时"):
+        split_document("a" * 100_000 + "!", "regex", "(a+)+$")
+
+
+def test_private_import_and_corrupt_upload(admin_client, materials):
+    from fastapi.testclient import TestClient
+
+    anonymous = TestClient(admin_client.app)
+    assert anonymous.get("/api/import").status_code in (401, 403)
+    bad = admin_client.post(
+        "/api/import",
+        files={"file": ("corrupt.pdf", (materials / "corrupt.pdf").read_bytes(), "application/pdf")},
+    )
+    assert bad.status_code == 422
+    spoof = admin_client.post(
+        "/api/import", files={"file": ("picture.png", b'<svg onload="alert(1)"></svg>', "image/png")}
+    )
+    assert spoof.status_code in (415, 422)
+
+
+def test_native_pdf_to_reviewed_questions_is_idempotent(admin_client, materials, db):
+    job = upload(admin_client, materials, "native.pdf")
+    duplicate = upload(admin_client, materials, "native.pdf")
+    assert duplicate["duplicate"] is True and duplicate["id"] == job["id"]
+    process_job(job["id"])
+    ready = admin_client.get(f"/api/import/{job['id']}").json()
+    assert ready["status"] == "ready"
+    assert ready["pages"][0]["method"] == "native-pdf"
+    assert "Resource Acquisition" in ready["raw_text"]
+    assert admin_client.get(ready["pages"][0]["preview_url"]).status_code == 200
+    from fastapi.testclient import TestClient
+
+    assert TestClient(admin_client.app).get(ready["pages"][0]["preview_url"]).status_code in (401, 403)
+    changed = ready["corrected_text"].replace("What is RAII?", "Explain C++ RAII")
+    assert admin_client.patch(f"/api/import/{job['id']}", json={"corrected_text": changed}).status_code == 200
+    preview = admin_client.post(f"/api/import/{job['id']}/split", json={"mode": "numbered"}).json()
+    assert len(preview["drafts"]) == 2
+    assert preview["drafts"][0]["answer"].startswith("Resource Acquisition")
+    assert db.scalar(select(func.count()).select_from(Content)) == 0
+    confirmed = admin_client.post(f"/api/import/{job['id']}/confirm", json={"tags": ["导入测试"]})
+    assert confirmed.status_code == 200, confirmed.text
+    ids = confirmed.json()["result_ids"]
+    assert len(ids) == 2
+    again = admin_client.post(f"/api/import/{job['id']}/confirm", json={}).json()
+    assert again["idempotent"] and again["result_ids"] == ids
+    db.expire_all()
+    rows = list(db.scalars(select(Content)))
+    assert len(rows) == 2
+    assert rows[0].visibility == "private"
+    assert rows[0].status == "draft"
+    assert rows[0].tags == ["导入测试"]
+    assert db.scalar(select(func.count()).select_from(AttachmentReference)) == 2
+
+
+def test_preview_edit_reorder_skip_and_atomic_rollback(admin_client, materials, db):
+    job = upload(admin_client, materials, "numbered.md", "text/markdown")
+    process_job(job["id"])
+    preview = admin_client.post(f"/api/import/{job['id']}/split", json={"mode": "numbered"}).json()
+    drafts = list(reversed(preview["drafts"]))
+    drafts[0]["title"] = "Edited TCP question"
+    drafts[1]["category_id"] = 999999
+    assert admin_client.patch(f"/api/import/{job['id']}/drafts", json={"drafts": drafts}).status_code == 200
+    assert admin_client.post(f"/api/import/{job['id']}/confirm", json={}).status_code == 422
+    db.expire_all()
+    assert db.scalar(select(func.count()).select_from(Content)) == 0
+    assert db.get(ImportJob, job["id"]).status == "ready"
+    drafts[1]["action"] = "skip"
+    assert admin_client.patch(f"/api/import/{job['id']}/drafts", json={"drafts": drafts}).status_code == 200
+    result = admin_client.post(f"/api/import/{job['id']}/confirm", json={}).json()
+    assert len(result["result_ids"]) == 1 and result["skipped"] == 1
+
+
+def test_cancel_retry_failure_and_worker_process(admin_client, materials, db):
+    job = upload(admin_client, materials, "numbered.md", "text/markdown")
+    assert admin_client.post(f"/api/import/{job['id']}/cancel").json()["status"] == "cancelled"
+    process_job(job["id"])
+    assert admin_client.get(f"/api/import/{job['id']}").json()["status"] == "cancelled"
+    assert admin_client.post(f"/api/import/{job['id']}/retry", json={}).json()["status"] == "queued"
+    env = {**os.environ, "WORKSPACE_DATA_DIR": str(DATA_DIR), "DATABASE_URL": str(engine.url)}
+    result = subprocess.run(
+        [sys.executable, "-m", "app.ocr_worker", "--once"],
+        cwd=Path(__file__).resolve().parents[1],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=40,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert admin_client.get(f"/api/import/{job['id']}").json()["status"] == "ready"
+    # A genuine missing-source failure is recoverable; no fake failure endpoint.
+    db.expire_all()
+    attachment = db.get(Attachment, job["attachment_id"])
+    from app.ocr_worker import safe_source_path
+
+    path = safe_source_path(attachment)
+    raw = path.read_bytes()
+    path.unlink()
+    admin_client.post(f"/api/import/{job['id']}/retry", json={})
+    process_job(job["id"])
+    assert admin_client.get(f"/api/import/{job['id']}").json()["status"] == "failed"
+    path.write_bytes(raw)
+    admin_client.post(f"/api/import/{job['id']}/retry", json={})
+    process_job(job["id"])
+    assert admin_client.get(f"/api/import/{job['id']}").json()["status"] == "ready"
+
+
+@pytest.mark.ocr
+@pytest.mark.parametrize(
+    ("filename", "mime", "expected", "pages"),
+    [
+        ("mixed-questions.png", "image/png", "TCP", 1),
+        ("chinese.png", "image/png", "虚拟内存", 1),
+        ("scan.pdf", "application/pdf", "TCP", 1),
+        ("multi-page.pdf", "application/pdf", "mutual exclusion", 2),
+        ("low-quality.jpg", "image/jpeg", "TCP", 1),
+        ("rotated.png", "image/png", "TCP", 1),
+    ],
+)
+def test_actual_cpu_ocr(admin_client, materials, filename, mime, expected, pages):
+    job = upload(admin_client, materials, filename, mime)
+    process_job(job["id"])
+    result = admin_client.get(f"/api/import/{job['id']}").json()
+    assert result["status"] == "ready", result["error"]
+    assert expected in result["raw_text"]
+    assert len(result["pages"]) == pages
+    scanned = [p for p in result["pages"] if p["method"] == "rapidocr-cpu"]
+    assert scanned and all(p["blocks"] for p in scanned)
+    assert all(0 <= b["confidence"] <= 1 and len(b["box"]) == 4 for p in scanned for b in p["blocks"])
+    if filename == "rotated.png":
+        assert result["pages"][0]["rotation"] == 180
+        assert result["raw_text"].startswith("1.")
+
+
+@pytest.mark.ocr
+def test_reocr_selected_page_preserves_native_page(admin_client, materials):
+    job = upload(admin_client, materials, "multi-page.pdf")
+    process_job(job["id"])
+    before = admin_client.get(f"/api/import/{job['id']}").json()
+    assert before["pages"][0]["method"] == "native-pdf"
+    response = admin_client.post(f"/api/import/{job['id']}/retry", json={"pages": [2]})
+    assert response.status_code == 200
+    process_job(job["id"])
+    after = admin_client.get(f"/api/import/{job['id']}").json()
+    assert after["pages"][0] == before["pages"][0]
+    assert after["pages"][1]["method"] == "rapidocr-cpu"

@@ -1,0 +1,33 @@
+name: Real CPU OCR integration
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ocr:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      WORKSPACE_DATA_DIR: ${{ github.workspace }}/data/ocr-ci
+      OCR_WORKER_ENABLED: '0'
+      PYTHONPATH: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install CPU dependencies and Chinese fixture fonts
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y fonts-noto-cjk libgl1
+          python -m venv .venv
+          .venv/bin/pip install -r backend/requirements.lock
+      - name: Real engine and generated original documents
+        run: .venv/bin/pytest backend/tests -m ocr -v --junitxml=ocr-results.xml
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: real-ocr-evidence
+          path: |
+            ocr-results.xml
+            docs/testing/OCR_TEST_REPORT.md

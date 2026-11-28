@@ -1,0 +1,1654 @@
+import { useEffect, useRef, useState } from "react";
+import { Link, useNavigate, useParams } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
+import {
+  useReactTable,
+  getCoreRowModel,
+  flexRender,
+  type ColumnDef,
+} from "@tanstack/react-table";
+import { AnimatePresence, motion } from "motion/react";
+import {
+  Plus,
+  Search,
+  Star,
+  Trash2,
+  Download,
+  Edit3,
+  History,
+  Save,
+  Check,
+  Copy,
+  Eye,
+  BookOpen,
+  ChevronRight,
+  ChevronDown,
+  PanelLeftClose,
+  PanelLeftOpen,
+  X,
+  Upload,
+  FileText,
+  Pin,
+} from "lucide-react";
+import {
+  api,
+  post,
+  patch,
+  del,
+  download,
+  refresh,
+  upload,
+  params,
+} from "../lib/api";
+import { dateLabel, useDebounce } from "../lib/hooks";
+import { toast, errorToast, useUI } from "../lib/store";
+import {
+  kindLabels,
+  difficultyLabels,
+  masteryLabels,
+  type Kind,
+  type Content,
+  type Category,
+  type PageResult,
+} from "../lib/types";
+import {
+  Button,
+  IconButton,
+  PageHead,
+  Empty,
+  Loading,
+  ErrorState,
+  Badge,
+  Modal,
+  Field,
+  Tabs,
+  cn,
+} from "../components/ui";
+import { Markdown } from "../components/markdown/Renderer";
+import { MarkdownEditor } from "../components/markdown/Editor";
+const kindDescriptions: Record<Kind, string> = {
+  question: "把知识串成体系，把答案变成自己的表达。",
+  note: "记录值得留下的理解，连接每一次新的发现。",
+  article: "整理思路，写给未来的自己，也分享给同路人。",
+  algorithm: "记录思路、多个解法与每一次灵光乍现。",
+  interview: "复盘真实经历，把薄弱点变成下一步行动。",
+  project: "记录从想法到实现的每个重要细节。",
+  page: "用 Markdown 创建属于自己的独立页面。",
+};
+function CategoryNode({
+  cat,
+  all,
+  selected,
+  onSelect,
+  depth = 0,
+}: {
+  cat: Category;
+  all: Category[];
+  selected: number | null;
+  onSelect: (id: number | null) => void;
+  depth?: number;
+}) {
+  const [open, setOpen] = useState(true);
+  const children = all.filter((c) => c.parent_id === cat.id);
+  return (
+    <div>
+      <div
+        className={cn("category-node", selected === cat.id && "active")}
+        style={{ paddingLeft: 12 + depth * 13 }}
+      >
+        {children.length ? (
+          <button
+            className="tree-expander"
+            aria-label={open ? "收起分类" : "展开分类"}
+            onClick={() => setOpen(!open)}
+          >
+            {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+          </button>
+        ) : (
+          <span
+            className="category-dot"
+            style={{ background: cat.color || "var(--accent)" }}
+          />
+        )}
+        <button className="category-name" onClick={() => onSelect(cat.id)}>
+          {cat.name}
+        </button>
+        <small>{cat.count ?? cat.question_count ?? ""}</small>
+      </div>
+      <AnimatePresence>
+        {open && children.length > 0 && (
+          <motion.div
+            initial={{ opacity: 0, height: 0 }}
+            animate={{ opacity: 1, height: "auto" }}
+            exit={{ opacity: 0, height: 0 }}
+          >
+            {children.map((c) => (
+              <CategoryNode
+                key={c.id}
+                cat={c}
+                all={all}
+                selected={selected}
+                onSelect={onSelect}
+                depth={depth + 1}
+              />
+            ))}
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
+export default function ContentList({
+  forcedKind,
+  filter,
+}: {
+  forcedKind?: Kind;
+  filter?: "favorite" | "wrong";
+}) {
+  const { kind: routeKind } = useParams();
+  const kind = (forcedKind || routeKind || "note") as Kind;
+  const [q, setQ] = useState(""),
+    [category, setCategory] = useState<number | null>(null),
+    [difficulty, setDifficulty] = useState(""),
+    [status, setStatus] = useState(""),
+    [visibility, setVisibility] = useState(""),
+    [sort, setSort] = useState("updated_at"),
+    [page, setPage] = useState(1),
+    [selected, setSelected] = useState<number[]>([]),
+    [detail, setDetail] = useState<Content | null>(null),
+    [answerTab, setAnswerTab] = useState("answer"),
+    [tree, setTree] = useState(true),
+    [trash, setTrash] = useState(false),
+    [batchOpen, setBatchOpen] = useState(false),
+    [batchCategory, setBatchCategory] = useState(""),
+    [batchVisibility, setBatchVisibility] = useState(""),
+    [batchTags, setBatchTags] = useState(""),
+    [deleteOpen, setDeleteOpen] = useState(false);
+  const nav = useNavigate();
+  const search = useDebounce(q);
+  const query = useQuery<PageResult<Content>>({
+    queryKey: [
+      "content",
+      kind,
+      search,
+      category,
+      difficulty,
+      status,
+      visibility,
+      sort,
+      page,
+      filter,
+      trash,
+    ],
+    queryFn: () =>
+      api(
+        `/content?${params({ kind, q: search, category_id: category, difficulty, status, visibility, sort, page, page_size: 30, favorite: filter === "favorite" ? true : undefined, wrong: filter === "wrong" ? true : undefined, deleted: trash })}`,
+      ),
+  });
+  const cats = useQuery<PageResult<Category>>({
+    queryKey: ["categories"],
+    queryFn: () => api("/categories"),
+  });
+  useEffect(() => {
+    setSelected([]);
+    setDetail(null);
+    setPage(1);
+  }, [kind, filter]);
+  const list = query.data?.items || [];
+  async function batch(action: string, changes?: any) {
+    try {
+      await post("/content/batch", { ids: selected, action, changes });
+      await refresh();
+      toast("批量操作已保存");
+      setSelected([]);
+      setBatchOpen(false);
+      setDeleteOpen(false);
+    } catch (e) {
+      errorToast(e);
+    }
+  }
+  async function favorite(c: Content) {
+    try {
+      await patch(`/content/${c.id}/personal`, { favorite: !c.favorite });
+      await refresh();
+      if (detail?.id === c.id) setDetail({ ...c, favorite: !c.favorite });
+    } catch (e) {
+      errorToast(e);
+    }
+  }
+  const columns: ColumnDef<Content>[] = [
+    {
+      id: "selection",
+      header: () => (
+        <input
+          type="checkbox"
+          aria-label="选择全部内容"
+          checked={!!list.length && selected.length === list.length}
+          onChange={(e) =>
+            setSelected(e.target.checked ? list.map((c) => c.id) : [])
+          }
+        />
+      ),
+      cell: ({ row }) => (
+        <input
+          type="checkbox"
+          aria-label={`选择 ${row.original.title}`}
+          checked={selected.includes(row.original.id)}
+          onChange={(e) =>
+            setSelected((s) =>
+              e.target.checked
+                ? [...s, row.original.id]
+                : s.filter((id) => id !== row.original.id),
+            )
+          }
+        />
+      ),
+    },
+    {
+      accessorKey: "title",
+      header: "标题",
+      cell: ({ row }) => (
+        <button
+          className="content-title-cell"
+          onClick={() =>
+            kind === "question"
+              ? setDetail(row.original)
+              : nav(`/workspace/editor/${row.original.id}`)
+          }
+        >
+          <strong>
+            {row.original.pinned && <Pin size={13} />} {row.original.title}
+          </strong>
+          <small>{row.original.tags?.join(" · ") || kindLabels[kind]}</small>
+        </button>
+      ),
+    },
+    {
+      accessorKey: "status",
+      header: "状态",
+      cell: ({ row }) => (
+        <Badge tone={row.original.status === "published" ? "green" : "neutral"}>
+          {row.original.status === "published"
+            ? "已发布"
+            : row.original.status === "archived"
+              ? "归档"
+              : "草稿"}
+        </Badge>
+      ),
+    },
+    {
+      accessorKey: "visibility",
+      header: "权限",
+      cell: ({ row }) => (
+        <span className="muted">
+          {row.original.visibility === "public" ? "公开" : "私有"}
+        </span>
+      ),
+    },
+    {
+      accessorKey: "updated_at",
+      header: "更新于",
+      cell: ({ row }) => (
+        <span className="muted">{dateLabel(row.original.updated_at)}</span>
+      ),
+    },
+    {
+      id: "actions",
+      header: "",
+      cell: ({ row }) => (
+        <div className="row-actions">
+          <IconButton
+            label={row.original.favorite ? "取消收藏" : "收藏"}
+            onClick={() => void favorite(row.original)}
+          >
+            <Star
+              size={16}
+              fill={row.original.favorite ? "currentColor" : "none"}
+            />
+          </IconButton>
+          <IconButton
+            label="编辑内容"
+            onClick={() => nav(`/workspace/editor/${row.original.id}`)}
+          >
+            <Edit3 size={16} />
+          </IconButton>
+        </div>
+      ),
+    },
+  ];
+  const table = useReactTable({
+    data: list,
+    columns,
+    getCoreRowModel: getCoreRowModel(),
+  });
+  const title =
+    filter === "favorite"
+      ? "收藏夹"
+      : filter === "wrong"
+        ? "错题本"
+        : kindLabels[kind];
+  return (
+    <>
+      <PageHead
+        eyebrow="YOUR KNOWLEDGE, CONNECTED"
+        title={title}
+        description={kindDescriptions[kind]}
+        actions={
+          <>
+            <Button
+              variant="secondary"
+              onClick={() =>
+                download(
+                  `/content/export?${params({ kind, category_id: category, format: "markdown" })}`,
+                  `${kind}-export.zip`,
+                ).catch(errorToast)
+              }
+            >
+              <Download size={16} />
+              导出
+            </Button>
+            <Button asChild>
+              <Link to={`/workspace/new/${kind}`}>
+                <Plus size={16} />
+                新建{kind === "question" ? "题目" : kindLabels[kind]}
+              </Link>
+            </Button>
+          </>
+        }
+      />
+      <div className="content-browser">
+        <aside className={cn("knowledge-tree", !tree && "hidden")}>
+          <div className="knowledge-tree-head">
+            <strong>知识分类</strong>
+            <IconButton label="隐藏分类" onClick={() => setTree(false)}>
+              <PanelLeftClose size={15} />
+            </IconButton>
+          </div>
+          <button
+            className={cn("category-all", category === null && "active")}
+            onClick={() => {
+              setCategory(null);
+              setPage(1);
+            }}
+          >
+            <BookOpen size={16} />
+            全部内容
+          </button>
+          {cats.data?.items
+            ?.filter((c) => !c.parent_id)
+            .map((c) => (
+              <CategoryNode
+                key={c.id}
+                cat={c}
+                all={cats.data.items}
+                selected={category}
+                onSelect={(id) => {
+                  setCategory(id);
+                  setPage(1);
+                }}
+              />
+            ))}
+          <Link to="/workspace/categories" className="manage-category">
+            <Plus size={14} />
+            管理分类与标签
+          </Link>
+        </aside>
+        <section className="content-center">
+          <div className="list-toolbar">
+            {!tree && (
+              <IconButton label="显示分类" onClick={() => setTree(true)}>
+                <PanelLeftOpen size={18} />
+              </IconButton>
+            )}
+            <div className="search-field">
+              <Search size={17} />
+              <input
+                aria-label="搜索内容"
+                value={q}
+                placeholder="搜索题目、笔记或标签…"
+                onChange={(e) => {
+                  setQ(e.target.value);
+                  setPage(1);
+                }}
+              />
+            </div>
+            <select
+              aria-label="排序方式"
+              value={sort}
+              onChange={(e) => setSort(e.target.value)}
+            >
+              <option value="updated_at">最近更新</option>
+              <option value="created_at">创建时间</option>
+              <option value="title">标题排序</option>
+              <option value="sort_order">自定义排序</option>
+            </select>
+          </div>
+          <div className="filter-row">
+            <select
+              aria-label="难度筛选"
+              value={difficulty}
+              onChange={(e) => {
+                setDifficulty(e.target.value);
+                setPage(1);
+              }}
+            >
+              <option value="">所有难度</option>
+              {Object.entries(difficultyLabels).map(([k, v]) => (
+                <option key={k} value={k}>
+                  {v}
+                </option>
+              ))}
+            </select>
+            <select
+              aria-label="发布状态筛选"
+              value={status}
+              onChange={(e) => {
+                setStatus(e.target.value);
+                setPage(1);
+              }}
+            >
+              <option value="">所有状态</option>
+              <option value="draft">草稿</option>
+              <option value="published">已发布</option>
+              <option value="archived">归档</option>
+            </select>
+            <select
+              aria-label="权限筛选"
+              value={visibility}
+              onChange={(e) => {
+                setVisibility(e.target.value);
+                setPage(1);
+              }}
+            >
+              <option value="">全部权限</option>
+              <option value="private">私有</option>
+              <option value="public">公开</option>
+            </select>
+            <button
+              className={cn("filter-chip", trash && "active")}
+              onClick={() => {
+                setTrash(!trash);
+                setPage(1);
+              }}
+            >
+              <Trash2 size={13} />
+              回收站
+            </button>
+            <span className="muted filter-total">
+              {query.data?.total || 0} 条
+            </span>
+          </div>
+          {selected.length > 0 && (
+            <div className="batch-toolbar">
+              <span>已选 {selected.length} 条</span>
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => setBatchOpen(true)}
+              >
+                批量修改
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() =>
+                  trash ? void batch("restore") : setDeleteOpen(true)
+                }
+              >
+                {trash ? "恢复所选" : "移至回收站"}
+              </Button>
+              <button onClick={() => setSelected([])}>取消选择</button>
+            </div>
+          )}
+          {query.isLoading ? (
+            <Loading />
+          ) : query.isError ? (
+            <ErrorState error={query.error} />
+          ) : !list.length ? (
+            <Empty
+              title={trash ? "回收站是空的" : "从第一条记录开始"}
+              description="可以手动创建，也可以从 PDF、图片或 Markdown 导入。"
+              action={
+                <Button asChild variant="secondary">
+                  <Link to="/workspace/import">
+                    <Upload size={16} />
+                    导入资料
+                  </Link>
+                </Button>
+              }
+            />
+          ) : kind === "question" ? (
+            <div className="question-list" data-testid="question-list">
+              {list.map((c) => (
+                <div
+                  key={c.id}
+                  className={cn(
+                    "question-row",
+                    detail?.id === c.id && "selected",
+                  )}
+                >
+                  <input
+                    type="checkbox"
+                    aria-label={`选择 ${c.title}`}
+                    checked={selected.includes(c.id)}
+                    onChange={(e) =>
+                      setSelected((s) =>
+                        e.target.checked
+                          ? [...s, c.id]
+                          : s.filter((id) => id !== c.id),
+                      )
+                    }
+                  />
+                  <button
+                    className="question-open"
+                    onClick={() => {
+                      setDetail(c);
+                      setAnswerTab("answer");
+                    }}
+                  >
+                    <span className="question-title">{c.title}</span>
+                    <span className="question-meta">
+                      <Badge
+                        tone={c.difficulty === "hard" ? "amber" : "neutral"}
+                      >
+                        {difficultyLabels[c.difficulty || "easy"]}
+                      </Badge>
+                      <span>{masteryLabels[c.mastery || 0]}</span>
+                      <span>{c.tags?.slice(0, 2).join(" · ")}</span>
+                    </span>
+                  </button>
+                  <IconButton
+                    label={c.favorite ? "取消收藏" : "收藏"}
+                    onClick={() => void favorite(c)}
+                  >
+                    <Star
+                      size={16}
+                      fill={c.favorite ? "currentColor" : "none"}
+                    />
+                  </IconButton>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="data-table-wrap">
+              <table className="data-table">
+                <thead>
+                  {table.getHeaderGroups().map((h) => (
+                    <tr key={h.id}>
+                      {h.headers.map((header) => (
+                        <th key={header.id}>
+                          {flexRender(
+                            header.column.columnDef.header,
+                            header.getContext(),
+                          )}
+                        </th>
+                      ))}
+                    </tr>
+                  ))}
+                </thead>
+                <tbody>
+                  {table.getRowModel().rows.map((row) => (
+                    <tr key={row.id}>
+                      {row.getVisibleCells().map((cell) => (
+                        <td key={cell.id}>
+                          {flexRender(
+                            cell.column.columnDef.cell,
+                            cell.getContext(),
+                          )}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          <div className="pagination">
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={page === 1}
+              onClick={() => setPage((p) => p - 1)}
+            >
+              上一页
+            </Button>
+            <span>第 {page} 页</span>
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={page * 30 >= (query.data?.total || 0)}
+              onClick={() => setPage((p) => p + 1)}
+            >
+              下一页
+            </Button>
+          </div>
+        </section>
+        {kind === "question" && detail && (
+          <aside className="question-detail">
+            <div className="question-detail-top">
+              <Badge>{difficultyLabels[detail.difficulty || "easy"]}</Badge>
+              <div>
+                <IconButton
+                  label="编辑题目"
+                  onClick={() => nav(`/workspace/editor/${detail.id}`)}
+                >
+                  <Edit3 size={16} />
+                </IconButton>
+                <IconButton
+                  label="关闭题目详情"
+                  onClick={() => setDetail(null)}
+                >
+                  <X size={17} />
+                </IconButton>
+              </div>
+            </div>
+            <h2>{detail.title}</h2>
+            <div className="tag-list">
+              {detail.tags?.map((t) => (
+                <Badge key={t}>{t}</Badge>
+              ))}
+            </div>
+            <Markdown content={detail.body} />
+            <Tabs
+              value={answerTab}
+              onChange={setAnswerTab}
+              items={[
+                { value: "answer", label: "标准答案" },
+                { value: "oral_answer", label: "口述版" },
+                { value: "followups", label: "追问" },
+                { value: "personal_notes", label: "我的笔记" },
+                { value: "explanation", label: "原理" },
+                { value: "code", label: "代码" },
+                { value: "pitfalls", label: "易错点" },
+              ]}
+            />
+            <Markdown
+              content={
+                (detail as any)[answerTab] ||
+                "*这部分还没有记录，点击编辑逐步完善。*"
+              }
+            />
+            <div className="question-detail-foot">
+              <small>掌握程度</small>
+              <select
+                aria-label="掌握程度"
+                value={detail.mastery || 0}
+                onChange={async (e) => {
+                  try {
+                    const mastery = Number(e.target.value);
+                    await patch(`/content/${detail.id}/personal`, { mastery });
+                    setDetail({ ...detail, mastery });
+                    await refresh();
+                  } catch (err) {
+                    errorToast(err);
+                  }
+                }}
+              >
+                {masteryLabels.map((l, i) => (
+                  <option value={i} key={l}>
+                    {l}
+                  </option>
+                ))}
+              </select>
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => nav(`/workspace/practice?question=${detail.id}`)}
+              >
+                练习这道题
+              </Button>
+            </div>
+          </aside>
+        )}
+      </div>
+      <Modal open={batchOpen} onOpenChange={setBatchOpen} title="批量修改内容">
+        <Field label="移动到分类">
+          <select
+            value={batchCategory}
+            onChange={(e) => setBatchCategory(e.target.value)}
+          >
+            <option value="">保持原分类</option>
+            {cats.data?.items?.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Field label="公开权限">
+          <select
+            value={batchVisibility}
+            onChange={(e) => setBatchVisibility(e.target.value)}
+          >
+            <option value="">保持原权限</option>
+            <option value="private">私有</option>
+            <option value="public">公开</option>
+          </select>
+        </Field>
+        <Field label="替换标签（逗号分隔）">
+          <input
+            value={batchTags}
+            onChange={(e) => setBatchTags(e.target.value)}
+          />
+        </Field>
+        <Button
+          onClick={() =>
+            void batch("update", {
+              ...(batchCategory ? { category_id: Number(batchCategory) } : {}),
+              ...(batchVisibility ? { visibility: batchVisibility } : {}),
+              ...(batchTags
+                ? {
+                    tags: batchTags
+                      .split(/[,，]/)
+                      .map((t) => t.trim())
+                      .filter(Boolean),
+                  }
+                : {}),
+            })
+          }
+        >
+          应用到所选内容
+        </Button>
+      </Modal>
+      <Modal
+        open={deleteOpen}
+        onOpenChange={setDeleteOpen}
+        title="移至回收站？"
+        description={`将移动 ${selected.length} 条内容。复习历史保留，可以恢复内容。`}
+      >
+        <div className="modal-actions">
+          <Button variant="secondary" onClick={() => setDeleteOpen(false)}>
+            取消
+          </Button>
+          <Button variant="danger" onClick={() => void batch("delete")}>
+            确认移至回收站
+          </Button>
+        </div>
+      </Modal>
+    </>
+  );
+}
+function blank(kind: Kind): any {
+  return {
+    kind,
+    title: "",
+    body: "",
+    answer: "",
+    oral_answer: "",
+    explanation: "",
+    followups: "",
+    code: "",
+    personal_notes: "",
+    pitfalls: "",
+    category_id: null,
+    tags: [],
+    difficulty: "easy",
+    frequency: 3,
+    source: "",
+    visibility: "private",
+    status: "draft",
+    pinned: false,
+    sort_order: 0,
+    extra: {},
+    attachment_ids: [],
+  };
+}
+const questionFields = [
+  ["body", "题目正文"],
+  ["answer", "标准答案"],
+  ["oral_answer", "口述答案"],
+  ["explanation", "原理解释"],
+  ["followups", "高频追问"],
+  ["code", "代码示例"],
+  ["personal_notes", "学习笔记"],
+  ["pitfalls", "易错点"],
+];
+export function ContentEditor() {
+  const { id, kind: routeKind } = useParams();
+  const nav = useNavigate(),
+    [draft, setDraft] = useState<any>(blank((routeKind || "note") as Kind)),
+    [dirty, setDirty] = useState(false),
+    [busy, setBusy] = useState(false),
+    [savedAt, setSavedAt] = useState(""),
+    [tab, setTab] = useState("body"),
+    [history, setHistory] = useState(false),
+    [preview, setPreview] = useState(false),
+    [remove, setRemove] = useState(false),
+    [convert, setConvert] = useState<"question" | "task" | "summary" | null>(
+      null,
+    ),
+    [convertTitle, setConvertTitle] = useState(""),
+    [convertBody, setConvertBody] = useState("");
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  const fileInput = useRef<HTMLInputElement>(null);
+  const loadedId = useRef("");
+  const kind = draft.kind as Kind;
+  const { setFocus, focus } = useUI();
+  const query = useQuery<Content>({
+    queryKey: ["content-detail", id],
+    queryFn: () => api(`/content/${id}`),
+    enabled: !!id,
+  });
+  const cats = useQuery<PageResult<Category>>({
+    queryKey: ["categories"],
+    queryFn: () => api("/categories"),
+  });
+  const revisions = useQuery({
+    queryKey: ["revisions", id],
+    queryFn: () => api(`/content/${id}/revisions`),
+    enabled: !!id && history,
+  });
+  useEffect(() => {
+    if (id && query.data && loadedId.current !== id) {
+      setDraft(query.data);
+      loadedId.current = id;
+      setDirty(false);
+    }
+    if (!id) {
+      setDraft(blank((routeKind || "note") as Kind));
+      loadedId.current = "";
+      setDirty(false);
+    }
+  }, [id, query.data, routeKind]);
+  function change(key: string, value: any) {
+    setDraft((s: any) => ({ ...s, [key]: value }));
+    setDirty(true);
+  }
+  function extra(key: string, value: any) {
+    setDraft((s: any) => ({ ...s, extra: { ...s.extra, [key]: value } }));
+    setDirty(true);
+  }
+  async function save(auto = false) {
+    if (busy || !draft.title.trim()) return;
+    setBusy(true);
+    const snapshot = JSON.stringify(draft);
+    try {
+      const payload: any = Object.fromEntries(
+        Object.keys(blank(kind))
+          .filter((k) => k !== "kind")
+          .map((k) => [k, draft[k]]),
+      );
+      if (id) payload.version = draft.version;
+      else payload.kind = kind;
+      const data = await (id
+        ? patch(`/content/${id}`, payload)
+        : post("/content", payload));
+      if (JSON.stringify(draftRef.current) === snapshot) {
+        setDraft(data);
+        setDirty(false);
+      } else {
+        setDraft((current: any) => ({ ...current, version: data.version }));
+        setDirty(true);
+      }
+      setSavedAt(
+        new Date().toLocaleTimeString("zh-CN", {
+          hour: "2-digit",
+          minute: "2-digit",
+        }),
+      );
+      if (!auto) toast("内容已保存");
+      await refresh();
+      if (!id) nav(`/workspace/editor/${data.id}`, { replace: true });
+    } catch (e) {
+      errorToast(e);
+    } finally {
+      setBusy(false);
+    }
+  }
+  const saveRef = useRef(save);
+  saveRef.current = save;
+  useEffect(() => {
+    if (id && dirty && draft.title.trim()) {
+      const timeout = setTimeout(() => void saveRef.current(true), 2500);
+      return () => clearTimeout(timeout);
+    }
+  }, [draft, dirty, id, busy]);
+  useEffect(() => {
+    const handler = (e: BeforeUnloadEvent) => {
+      if (dirty) {
+        e.preventDefault();
+        e.returnValue = "";
+      }
+    };
+    const navigateAway = (e: MouseEvent) => {
+      const anchor = (e.target as HTMLElement).closest("a");
+      if (
+        !dirty ||
+        !anchor ||
+        anchor.target === "_blank" ||
+        anchor.getAttribute("href")?.startsWith("#")
+      )
+        return;
+      const url = new URL(anchor.href, window.location.href);
+      if (
+        url.pathname !== window.location.pathname &&
+        !window.confirm("还有未保存的更改，确定离开当前编辑页面？")
+      ) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    };
+    window.addEventListener("beforeunload", handler);
+    document.addEventListener("click", navigateAway, true);
+    return () => {
+      window.removeEventListener("beforeunload", handler);
+      document.removeEventListener("click", navigateAway, true);
+    };
+  }, [dirty]);
+  async function attach(file: File) {
+    try {
+      const result = await upload(file);
+      change("attachment_ids", [...draft.attachment_ids, result.id]);
+      toast("附件已关联，保存后生效");
+    } catch (e) {
+      errorToast(e);
+    }
+  }
+  async function convertAction() {
+    if (!id) return;
+    try {
+      const path =
+        convert === "question"
+          ? "convert-question"
+          : convert === "task"
+            ? "create-task"
+            : "publish-summary";
+      const result = await post(`/interviews/${id}/${path}`, {
+        title: convertTitle,
+        body: convertBody,
+        category_id: draft.category_id,
+      });
+      await refresh();
+      toast("已创建并建立关联");
+      setConvert(null);
+      if (convert !== "task") nav(`/workspace/editor/${result.id}`);
+    } catch (e) {
+      errorToast(e);
+    }
+  }
+  if (id && query.isLoading) return <Loading />;
+  if (id && query.isError) return <ErrorState error={query.error} />;
+  return (
+    <div className="content-editor-page">
+      <div className="editor-page-head">
+        <Link to={`/workspace/content/${kind}`} className="back-link">
+          {kindLabels[kind]}
+        </Link>
+        <div className="editor-save-status">
+          {busy ? (
+            <span>保存中…</span>
+          ) : dirty ? (
+            <span className="unsaved-dot">尚未保存</span>
+          ) : savedAt ? (
+            <span>
+              <Check size={14} />
+              已保存 {savedAt}
+            </span>
+          ) : (
+            <span>Markdown 编辑器</span>
+          )}
+        </div>
+        <div className="editor-head-actions">
+          <IconButton
+            label={focus ? "退出专注" : "专注编辑"}
+            onClick={() => setFocus(!focus)}
+          >
+            <BookOpen size={17} />
+          </IconButton>
+          <IconButton label="预览内容" onClick={() => setPreview(!preview)}>
+            <Eye size={17} />
+          </IconButton>
+          {id && (
+            <>
+              <IconButton label="历史版本" onClick={() => setHistory(true)}>
+                <History size={17} />
+              </IconButton>
+              <IconButton
+                label="导出 Markdown"
+                onClick={() =>
+                  download(`/content/${id}/export`, `${draft.title}.md`).catch(
+                    errorToast,
+                  )
+                }
+              >
+                <Download size={17} />
+              </IconButton>
+              <IconButton
+                label="复制内容"
+                onClick={async () => {
+                  try {
+                    const c = await post(`/content/${id}/duplicate`);
+                    nav(`/workspace/editor/${c.id}`);
+                    toast("副本已创建");
+                  } catch (e) {
+                    errorToast(e);
+                  }
+                }}
+              >
+                <Copy size={17} />
+              </IconButton>
+            </>
+          )}
+          <Button
+            busy={busy}
+            disabled={!draft.title.trim()}
+            onClick={() => void save()}
+          >
+            <Save size={16} />
+            保存
+          </Button>
+        </div>
+      </div>
+      <div className="editor-main-grid">
+        <section className="editor-main">
+          <input
+            className="title-input"
+            aria-label="标题"
+            placeholder={
+              kind === "question" ? "写下你的问题…" : "为这篇记录起一个标题…"
+            }
+            value={draft.title}
+            onChange={(e) => change("title", e.target.value)}
+            maxLength={300}
+          />
+          <div className="editor-content-meta">
+            <Badge>{kindLabels[kind]}</Badge>
+            <span>
+              {draft.visibility === "private" ? "仅自己可见" : "公开内容"}
+            </span>
+            {draft.updated_at && (
+              <span>更新于 {dateLabel(draft.updated_at)}</span>
+            )}
+          </div>
+          {kind === "question" && (
+            <Tabs
+              value={tab}
+              onChange={setTab}
+              items={questionFields.map(([value, label]) => ({ value, label }))}
+            />
+          )}{" "}
+          {preview ? (
+            <Markdown content={draft[tab] || draft.body} toc />
+          ) : (
+            <MarkdownEditor
+              value={draft[kind === "question" ? tab : "body"] || ""}
+              onChange={(v) => change(kind === "question" ? tab : "body", v)}
+              label={
+                kind === "question"
+                  ? questionFields.find((f) => f[0] === tab)?.[1]
+                  : "Markdown 正文"
+              }
+              onSave={() => void saveRef.current()}
+              minHeight="420px"
+            />
+          )}
+          {kind === "algorithm" && (
+            <section className="rich-module-fields">
+              <div className="panel-head">
+                <h2>解法与复杂度</h2>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() =>
+                    extra("solutions", [
+                      ...(draft.extra.solutions || []),
+                      {
+                        title: "新解法",
+                        language: "cpp",
+                        approach: "",
+                        code: "",
+                        time_complexity: "",
+                        space_complexity: "",
+                      },
+                    ])
+                  }
+                >
+                  <Plus size={15} />
+                  添加解法
+                </Button>
+              </div>
+              {(draft.extra.solutions || []).map((solution: any, i: number) => {
+                function setSolution(k: string, v: any) {
+                  const solutions = [...draft.extra.solutions];
+                  solutions[i] = { ...solutions[i], [k]: v };
+                  extra("solutions", solutions);
+                }
+                return (
+                  <div className="solution-editor" key={i}>
+                    <div className="form-row">
+                      <Field label={`解法 ${i + 1} 名称`}>
+                        <input
+                          value={solution.title}
+                          onChange={(e) => setSolution("title", e.target.value)}
+                        />
+                      </Field>
+                      <Field label="代码语言">
+                        <select
+                          value={solution.language}
+                          onChange={(e) =>
+                            setSolution("language", e.target.value)
+                          }
+                        >
+                          <option value="cpp">C++</option>
+                          <option value="python">Python</option>
+                          <option value="javascript">JavaScript</option>
+                          <option value="rust">Rust</option>
+                          <option value="java">Java</option>
+                        </select>
+                      </Field>
+                      <IconButton
+                        label="删除解法"
+                        onClick={() =>
+                          extra(
+                            "solutions",
+                            draft.extra.solutions.filter(
+                              (_: any, j: number) => j !== i,
+                            ),
+                          )
+                        }
+                      >
+                        <Trash2 size={16} />
+                      </IconButton>
+                    </div>
+                    <Field label="解题思路">
+                      <textarea
+                        rows={4}
+                        value={solution.approach}
+                        onChange={(e) =>
+                          setSolution("approach", e.target.value)
+                        }
+                      />
+                    </Field>
+                    <Field label="代码">
+                      <textarea
+                        className="code-textarea"
+                        rows={8}
+                        value={solution.code}
+                        onChange={(e) => setSolution("code", e.target.value)}
+                      />
+                    </Field>
+                    <div className="form-row">
+                      <Field label="时间复杂度">
+                        <input
+                          value={solution.time_complexity}
+                          onChange={(e) =>
+                            setSolution("time_complexity", e.target.value)
+                          }
+                        />
+                      </Field>
+                      <Field label="空间复杂度">
+                        <input
+                          value={solution.space_complexity}
+                          onChange={(e) =>
+                            setSolution("space_complexity", e.target.value)
+                          }
+                        />
+                      </Field>
+                    </div>
+                  </div>
+                );
+              })}
+              {[
+                ["boundaries", "边界条件与常见错误"],
+                ["insights", "学习感悟与总结"],
+                ["optimization", "优化方向"],
+              ].map(([k, l]) => (
+                <Field key={k} label={l}>
+                  <MarkdownEditor
+                    compact
+                    value={draft.extra[k] || ""}
+                    onChange={(v) => extra(k, v)}
+                    minHeight="130px"
+                  />
+                </Field>
+              ))}
+            </section>
+          )}
+          {kind === "interview" && (
+            <section className="rich-module-fields">
+              <div className="panel-head">
+                <h2>面试复盘</h2>
+                {id && (
+                  <div className="row-actions">
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => {
+                        setConvert("question");
+                        setConvertTitle("");
+                        setConvertBody(draft.extra.questions || "");
+                      }}
+                    >
+                      转为八股题目
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => {
+                        setConvert("task");
+                        setConvertTitle("");
+                        setConvertBody(draft.extra.weaknesses || "");
+                      }}
+                    >
+                      创建学习任务
+                    </Button>
+                  </div>
+                )}
+              </div>
+              {[
+                ["questions", "实际提问"],
+                ["my_answers", "我的回答"],
+                ["unanswered", "未回答的问题"],
+                ["feedback", "面试反馈"],
+                ["weaknesses", "技术薄弱点"],
+                ["insights", "个人感悟"],
+                ["next_steps", "后续改进计划"],
+              ].map(([k, l]) => (
+                <Field key={k} label={l}>
+                  <MarkdownEditor
+                    compact
+                    label={l}
+                    value={draft.extra[k] || ""}
+                    onChange={(v) => extra(k, v)}
+                    minHeight="130px"
+                  />
+                </Field>
+              ))}
+              {id && (
+                <Button
+                  variant="secondary"
+                  onClick={() => {
+                    setConvert("summary");
+                    setConvertTitle("");
+                    setConvertBody("");
+                  }}
+                >
+                  整理为独立公开经验
+                </Button>
+              )}
+              <p className="form-hint">
+                面试原始记录保持私有。公开经验单独编辑，只包含主动填写的标题与正文。
+              </p>
+            </section>
+          )}
+        </section>
+        <aside className="editor-properties">
+          <h3>内容设置</h3>
+          <Field label="发布状态">
+            <select
+              value={draft.status}
+              onChange={(e) => change("status", e.target.value)}
+            >
+              <option value="draft">草稿</option>
+              <option value="published">已发布</option>
+              <option value="archived">归档</option>
+            </select>
+          </Field>
+          <Field label="公开权限">
+            <select
+              value={draft.visibility}
+              disabled={kind === "interview"}
+              onChange={(e) => change("visibility", e.target.value)}
+            >
+              <option value="private">私有</option>
+              <option value="public">公开</option>
+            </select>
+          </Field>
+          <Field label="所属分类">
+            <select
+              value={draft.category_id || ""}
+              onChange={(e) =>
+                change(
+                  "category_id",
+                  e.target.value ? Number(e.target.value) : null,
+                )
+              }
+            >
+              <option value="">未分类</option>
+              {cats.data?.items.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="标签" hint="多个标签用逗号分隔">
+            <input
+              value={draft.tags?.join(", ")}
+              onChange={(e) =>
+                change(
+                  "tags",
+                  e.target.value
+                    .split(/[,，]/)
+                    .map((t) => t.trim())
+                    .filter(Boolean),
+                )
+              }
+            />
+          </Field>
+          {["question", "algorithm"].includes(kind) && (
+            <Field label="难度">
+              <select
+                value={draft.difficulty}
+                onChange={(e) => change("difficulty", e.target.value)}
+              >
+                {Object.entries(difficultyLabels).map(([k, v]) => (
+                  <option key={k} value={k}>
+                    {v}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          )}
+          {kind === "question" && (
+            <>
+              <Field label="面试频率">
+                <select
+                  value={draft.frequency}
+                  onChange={(e) => change("frequency", Number(e.target.value))}
+                >
+                  {[1, 2, 3, 4, 5].map((n) => (
+                    <option key={n} value={n}>
+                      {n} · {n === 5 ? "非常高频" : n === 1 ? "较少" : "常见"}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <Field label="来源页码">
+                <input
+                  type="number"
+                  min="1"
+                  value={draft.extra.source_page || ""}
+                  onChange={(e) =>
+                    extra("source_page", Number(e.target.value) || null)
+                  }
+                />
+              </Field>
+              <Field label="关联知识 ID" hint="多个题目或笔记 ID 用逗号分隔">
+                <input
+                  value={(draft.extra.related_ids || []).join(",")}
+                  onChange={(e) =>
+                    extra(
+                      "related_ids",
+                      e.target.value.split(",").map(Number).filter(Boolean),
+                    )
+                  }
+                />
+              </Field>
+            </>
+          )}
+          <Field label="资料来源">
+            <input
+              value={draft.source || ""}
+              onChange={(e) => change("source", e.target.value)}
+              placeholder="资料名称或链接"
+            />
+          </Field>
+          {kind === "project" &&
+            [
+              ["github_url", "GitHub 链接"],
+              ["demo_url", "在线体验链接"],
+              ["project_status", "项目状态"],
+              ["cover", "封面图片地址"],
+              ["tech_stack", "技术栈"],
+            ].map(([k, l]) => (
+              <Field label={l} key={k}>
+                <input
+                  value={
+                    k === "tech_stack"
+                      ? (draft.extra[k] || []).join(",")
+                      : draft.extra[k] || ""
+                  }
+                  onChange={(e) =>
+                    extra(
+                      k,
+                      k === "tech_stack"
+                        ? e.target.value.split(",")
+                        : e.target.value,
+                    )
+                  }
+                />
+              </Field>
+            ))}
+          {kind === "project" && (
+            <Field label="项目图片（每行一个本地附件地址）">
+              <textarea
+                rows={3}
+                value={(draft.extra.images || []).join("\n")}
+                onChange={(e) =>
+                  extra("images", e.target.value.split("\n").filter(Boolean))
+                }
+              />
+            </Field>
+          )}
+          {kind === "algorithm" &&
+            [
+              ["problem_url", "题目链接"],
+              ["problem_number", "题目编号"],
+            ].map(([k, l]) => (
+              <Field label={l} key={k}>
+                <input
+                  value={draft.extra[k] || ""}
+                  onChange={(e) => extra(k, e.target.value)}
+                />
+              </Field>
+            ))}
+          {kind === "interview" &&
+            [
+              ["company", "公司名称"],
+              ["position", "应聘岗位"],
+              ["date", "面试日期"],
+              ["round", "面试轮次"],
+              ["format", "面试形式"],
+              ["result", "面试结果"],
+            ].map(([k, l]) => (
+              <Field label={l} key={k}>
+                <input
+                  type={k === "date" ? "date" : "text"}
+                  value={draft.extra[k] || ""}
+                  onChange={(e) => extra(k, e.target.value)}
+                />
+              </Field>
+            ))}
+          <label className="checkbox-field">
+            <input
+              type="checkbox"
+              checked={draft.pinned}
+              onChange={(e) => change("pinned", e.target.checked)}
+            />
+            置顶展示
+          </label>
+          <Field label="排序值">
+            <input
+              type="number"
+              value={draft.sort_order || 0}
+              onChange={(e) => change("sort_order", Number(e.target.value))}
+            />
+          </Field>
+          <div className="property-divider" />
+          <h3>关联附件</h3>
+          {draft.attachment_ids?.map((aid: number) => (
+            <div className="attachment-row" key={aid}>
+              <a
+                href={`/api/files/${aid}/download`}
+                target="_blank"
+                rel="noreferrer"
+              >
+                <FileText size={14} />
+                附件 #{aid}
+              </a>
+              <IconButton
+                label="取消关联附件"
+                onClick={() =>
+                  change(
+                    "attachment_ids",
+                    draft.attachment_ids.filter((a: number) => a !== aid),
+                  )
+                }
+              >
+                <X size={13} />
+              </IconButton>
+            </div>
+          ))}
+          <input
+            type="file"
+            hidden
+            ref={fileInput}
+            accept=".pdf,.png,.jpg,.jpeg,.webp,.md,.txt"
+            onChange={(e) =>
+              e.target.files?.[0] && void attach(e.target.files[0])
+            }
+          />
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => fileInput.current?.click()}
+          >
+            <Upload size={14} />
+            上传附件
+          </Button>
+          {id && (
+            <>
+              <div className="property-divider" />
+              {draft.deleted_at ? (
+                <>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={async () => {
+                      try {
+                        await post(`/content/${id}/restore-trash`);
+                        toast("内容已恢复");
+                        nav(`/workspace/content/${kind}`);
+                      } catch (e) {
+                        errorToast(e);
+                      }
+                    }}
+                  >
+                    从回收站恢复
+                  </Button>
+                  <Button
+                    variant="danger"
+                    size="sm"
+                    onClick={() => setRemove(true)}
+                  >
+                    永久删除
+                  </Button>
+                </>
+              ) : (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setRemove(true)}
+                >
+                  <Trash2 size={14} />
+                  移至回收站
+                </Button>
+              )}
+            </>
+          )}
+        </aside>
+      </div>
+      <Modal open={history} onOpenChange={setHistory} title="历史版本" wide>
+        <div className="revision-list">
+          {revisions.isLoading ? (
+            <Loading />
+          ) : (
+            (revisions.data?.items || []).map((r: any) => (
+              <div className="revision-row" key={r.id}>
+                <div>
+                  <strong>版本 {r.version || r.id}</strong>
+                  <small>{dateLabel(r.created_at, true)}</small>
+                  <p>
+                    {r.title ||
+                      r.snapshot?.title ||
+                      r.data?.title ||
+                      draft.title}
+                  </p>
+                </div>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={async () => {
+                    try {
+                      const c = await post(`/content/${id}/restore/${r.id}`);
+                      setDraft(c);
+                      setDirty(false);
+                      setHistory(false);
+                      await refresh();
+                      toast("历史版本已恢复");
+                    } catch (e) {
+                      errorToast(e);
+                    }
+                  }}
+                >
+                  恢复此版本
+                </Button>
+              </div>
+            ))
+          )}
+        </div>
+      </Modal>
+      <Modal
+        open={remove}
+        onOpenChange={setRemove}
+        title={draft.deleted_at ? "永久删除内容？" : "移至回收站？"}
+        description={
+          draft.deleted_at
+            ? "永久删除后无法恢复，请确认已备份。"
+            : "内容会从公开页面和复习队列移除，历史记录保留。"
+        }
+      >
+        <div className="modal-actions">
+          <Button variant="secondary" onClick={() => setRemove(false)}>
+            取消
+          </Button>
+          <Button
+            variant="danger"
+            onClick={async () => {
+              try {
+                await del(
+                  `/content/${id}${draft.deleted_at ? "/purge?confirm=true" : ""}`,
+                );
+                await refresh();
+                nav(`/workspace/content/${kind}`);
+                toast(draft.deleted_at ? "内容已永久删除" : "内容已移至回收站");
+              } catch (e) {
+                errorToast(e);
+              }
+            }}
+          >
+            {draft.deleted_at ? "确认永久删除" : "确认移至回收站"}
+          </Button>
+        </div>
+      </Modal>
+      <Modal
+        open={!!convert}
+        onOpenChange={(v) => !v && setConvert(null)}
+        title={
+          convert === "question"
+            ? "转换为八股题目"
+            : convert === "task"
+              ? "创建关联学习任务"
+              : "整理公开经验"
+        }
+        wide
+      >
+        <Field label="新内容标题">
+          <input
+            value={convertTitle}
+            onChange={(e) => setConvertTitle(e.target.value)}
+          />
+        </Field>
+        <MarkdownEditor value={convertBody} onChange={setConvertBody} compact />
+        <Button
+          disabled={!convertTitle.trim()}
+          onClick={() => void convertAction()}
+        >
+          确认创建
+        </Button>
+      </Modal>
+    </div>
+  );
+}
