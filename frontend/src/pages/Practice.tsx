@@ -261,7 +261,6 @@ export function PracticePage() {
       setAnswerStatus("已保存");
       if (rating) {
         setFeedback({ ...result, rating });
-        toast("复习反馈已保存");
         await refresh();
       }
       return true;
@@ -502,7 +501,7 @@ export function PracticePage() {
                     </>
                   )}
                   {feedback ? (
-                    <div className="recall-hint">
+                    <div className="recall-hint" role="status">
                       <Check size={16} /> 已记录：{ratings[feedback.rating - 1]}
                       {(feedback.due ||
                         feedback.review?.due ||

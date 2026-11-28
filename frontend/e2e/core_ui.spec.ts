@@ -29,6 +29,10 @@ test("C UI · detailed question fields, natural tag typing, search and batch cat
   for (const [tab, value] of [
     ["标准答案", "让资源的生命周期跟随对象。"],
     ["口述答案", "构造时获取，析构时释放。"],
+    ["原理解释", "栈展开会调用已构造对象的析构函数。"],
+    ["代码示例", "std::unique_ptr<int> item = std::make_unique<int>(42);"],
+    ["学习笔记", "私人复习提醒：区分所有权与借用。"],
+    ["易错点", "不要把裸指针的别名当作资源所有者。"],
     ["高频追问", "异常栈展开时会发生什么？"],
   ]) {
     await page.getByRole("tab", { name: tab, exact: true }).click();
@@ -50,11 +54,16 @@ test("C UI · detailed question fields, natural tag typing, search and batch cat
   expect(question).toMatchObject({
     answer: "让资源的生命周期跟随对象。",
     oral_answer: "构造时获取，析构时释放。",
+    explanation: "栈展开会调用已构造对象的析构函数。",
+    code: "std::unique_ptr<int> item = std::make_unique<int>(42);",
+    personal_notes: "私人复习提醒：区分所有权与借用。",
+    pitfalls: "不要把裸指针的别名当作资源所有者。",
     followups: "异常栈展开时会发生什么？",
     difficulty: "hard",
     frequency: 5,
   });
   expect(question.tags).toEqual(["C++", "RAII"]);
+  await expect(page).toHaveURL(new RegExp(`/workspace/editor/${question.id}$`));
   await page.reload();
   await page.getByRole("tab", { name: "口述答案", exact: true }).click();
   await expect(page.locator(".cm-content").first()).toContainText("构造时获取");
@@ -140,7 +149,16 @@ test("E UI · category/random session, autosaved answer, rating, pause/resume, w
         ).wrong,
     )
     .toBe(true);
-  await page.getByRole("button", { name: "下一题", exact: true }).click();
+  await expect(page.getByRole("status").filter({ hasText: "已记录" })).toBeVisible();
+  const nextQuestion = page.getByRole("button", { name: "下一题", exact: true });
+  await expect(nextQuestion).toBeEnabled();
+  await nextQuestion.scrollIntoViewIfNeeded();
+  expect(await nextQuestion.evaluate((button) => {
+    const rect = button.getBoundingClientRect();
+    const target = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+    return target === button || button.contains(target);
+  })).toBe(true);
+  await nextQuestion.click();
   const draft = "这是一段暂停后仍然保留的独立回答。";
   await fillEditor(page, draft);
   await page.getByRole("button", { name: "稍后继续", exact: true }).click();
@@ -159,7 +177,7 @@ test("E UI · category/random session, autosaved answer, rating, pause/resume, w
   await expect(page.locator(".cm-content").first()).toContainText(draft);
   await page.getByRole("button", { name: /^显示答案/ }).click();
   await page.getByRole("button", { name: /^基本掌握/ }).click();
-  await page.getByRole("button", { name: "完成本轮练习", exact: true }).click();
+  // Rating the final unanswered question completes the persisted session.
   await expect(
     page.getByRole("heading", {
       name: "又一次，把知识握得更牢。",

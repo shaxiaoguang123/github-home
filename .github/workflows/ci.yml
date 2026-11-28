@@ -2,7 +2,9 @@ name: Verify application
 on:
   push:
     branches: [main]
+    paths-ignore: ['docs/**', '**/*.md']
   pull_request:
+    paths-ignore: ['docs/**', '**/*.md']
   workflow_dispatch:
 permissions:
   contents: read
@@ -40,16 +42,6 @@ jobs:
           .venv/bin/pip install -r backend/requirements.lock
           pnpm --dir frontend install --frozen-lockfile
           pnpm --dir frontend exec playwright install --with-deps chromium
-      - name: Package verified browser runtime for local verification
-        if: matrix.suite == 'flows'
-        run: tar -C "$HOME/.cache" -czf /tmp/playwright-browser-runtime.tar.gz ms-playwright
-      - name: Preserve browser runtime
-        if: matrix.suite == 'flows'
-        uses: actions/upload-artifact@v4
-        with:
-          name: playwright-browser-runtime
-          path: /tmp/playwright-browser-runtime.tar.gz
-          retention-days: 1
       - name: Backend lint and tests
         run: |
           .venv/bin/ruff check backend
@@ -79,7 +71,7 @@ jobs:
           if [ "$E2E_SUITE" = "visual" ]; then
             pnpm --dir frontend exec playwright test e2e/visual.spec.ts
           else
-            pnpm --dir frontend exec playwright test e2e/workspace.spec.ts e2e/core_ui.spec.ts e2e/advanced.spec.ts
+            pnpm --dir frontend exec playwright test e2e/workspace.spec.ts e2e/core_ui.spec.ts e2e/advanced.spec.ts e2e/usability.spec.ts
           fi
       - name: Preserve test evidence
         if: always()

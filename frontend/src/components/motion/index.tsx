@@ -47,7 +47,8 @@ export function TextReveal({
   const low = useUI((s) => s.motion) === "low";
   const reduce = preferred || low;
   return (
-    <span className={className} aria-label={text}>
+    <span className={className}>
+      <span className="sr-only">{text}</span>
       {[...text].map((char, i) => (
         <span className="char-mask" aria-hidden="true" key={i}>
           <motion.span

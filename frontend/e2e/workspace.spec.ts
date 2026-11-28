@@ -92,6 +92,8 @@ test("B · Markdown creation, real preview, refresh, revision and export", async
   await expect(page.locator(".editor-preview table")).toBeVisible();
   await expect(page.locator(".editor-preview .katex").first()).toBeVisible();
   await expect(page.getByRole("img", { name: "Mermaid 图表" })).toBeVisible();
+  await expect(page.locator(".editor-preview .mermaid-diagram svg")).toBeVisible();
+  await expect(page.locator(".editor-preview .mermaid-diagram svg")).toContainText("学习");
   const saved = page.waitForResponse(
     (r) => r.url().endsWith("/api/content") && r.request().method() === "POST",
   );
@@ -205,13 +207,13 @@ test("D · genuine text PDF correction, metadata, confirmation and duplicate saf
     .toBe("ready");
   await page
     .locator(".import-row")
-    .filter({ hasText: "native.pdf" })
+    .filter({ has: page.getByRole("heading", { name: job.filename, exact: true }) })
     .getByRole("button", { name: "校对与拆分", exact: true })
     .click();
   await expect(page).toHaveURL(new RegExp(`/workspace/import/${job.id}$`));
   await expect(page.locator(".cm-content").first()).toBeVisible();
   await expect(
-    page.getByRole("img", { name: "原始资料第 1 页" }),
+    page.locator(".import-original").getByRole("img", { name: "原始资料第 1 页", exact: true }),
   ).toBeVisible();
   const title = unique("C++ RAII 是什么");
   const correction = `1. ${title}\n答案：使用对象生命周期管理资源。\n\n2. ${unique("TCP 为什么三次握手")}\n答案：双方确认各自收发能力。`;
@@ -235,6 +237,7 @@ test("D · genuine text PDF correction, metadata, confirmation and duplicate saf
       r.request().method() === "POST",
   );
   await page
+    .getByRole("dialog", { name: "确认导入这些内容？", exact: true })
     .getByRole("button", { name: "确认保存到知识库", exact: true })
     .click();
   const confirmation = await confirmed;
@@ -242,7 +245,7 @@ test("D · genuine text PDF correction, metadata, confirmation and duplicate saf
   const result = await confirmation.json();
   expect(result.result_ids).toHaveLength(2);
   await expect(
-    page.getByText("这份资料已经整理入库", { exact: true }),
+    page.getByRole("heading", { name: "这份资料已经整理入库", exact: true }),
   ).toBeVisible();
   for (const id of result.result_ids) {
     const row = await (await page.request.get(`/api/content/${id}`)).json();
@@ -293,12 +296,23 @@ test("D2 @ocr · real image/scan cancellation, retry, page results and failed-fi
     const response = await uploaded;
     expect(response.ok()).toBeTruthy();
     const job = await response.json();
-    // Cancellation is a real authenticated request and remains valid if a fast
-    // local CPU completed the page before the browser received the upload.
-    await mutate(page, `/import/${job.id}/cancel`, "POST");
+    // The visual tests may already have recognized this identical image. Start
+    // a genuine retry from its ready screen, then cancel using the actual UI.
+    await expect.poll(async () =>
+      (await (await page.request.get(`/api/import/${job.id}`)).json()).status,
+      { timeout: 90_000 },
+    ).toBe("ready");
     await page.goto(`/workspace/import/${job.id}`);
-    await expect(page.getByText(/当前状态：已取消/)).toBeVisible();
-    await page.getByRole("button", { name: "重新识别", exact: true }).click();
+    const jobHeader = page.locator(".page-head");
+    const requeued = page.waitForResponse(r => r.url().endsWith(`/api/import/${job.id}/retry`) && r.request().method() === "POST");
+    await jobHeader.getByRole("button", { name: "重新识别", exact: true }).click();
+    expect((await requeued).ok()).toBeTruthy();
+    await expect(jobHeader.getByText(/当前状态：(等待识别|正在识别)/)).toBeVisible();
+    const cancelled = page.waitForResponse(r => r.url().endsWith(`/api/import/${job.id}/cancel`) && r.request().method() === "POST");
+    await jobHeader.getByRole("button", { name: "取消任务", exact: true }).click();
+    expect((await cancelled).ok()).toBeTruthy();
+    await expect(jobHeader.getByText(/当前状态：已取消/)).toBeVisible();
+    await jobHeader.getByRole("button", { name: "重新识别", exact: true }).click();
     await expect
       .poll(
         async () =>
@@ -319,12 +333,12 @@ test("D2 @ocr · real image/scan cancellation, retry, page results and failed-fi
     expect(result.pages[0].blocks[0].confidence).toBeGreaterThanOrEqual(0);
     expect(result.pages[0].blocks[0].confidence).toBeLessThanOrEqual(1);
     await expect(
-      page.getByRole("img", { name: "原始资料第 1 页" }),
+      page.locator(".import-original").getByRole("img", { name: "原始资料第 1 页", exact: true }),
     ).toBeVisible({ timeout: 90_000 });
-    await page.getByText("查看文字块位置与置信度", { exact: true }).click();
+    await page.locator(".import-original summary").filter({ hasText: /^查看文字块位置与置信度$/ }).click();
     await expect(page.locator(".ocr-block-list")).toBeVisible();
     await page.getByRole("button", { name: "放大原图", exact: true }).click();
-    await expect(page.getByText("120%", { exact: true })).toBeVisible();
+    await expect(page.locator(".import-preview-toolbar").getByText("120%", { exact: true })).toBeVisible();
     await page
       .getByRole("button", { name: "重新识别本页", exact: true })
       .click();
@@ -364,7 +378,7 @@ test("D2 @ocr · real image/scan cancellation, retry, page results and failed-fi
     )
     .toBe("failed");
   await page.goto(`/workspace/import/${broken.id}`);
-  await expect(page.getByText(/PdfStreamError/)).toBeVisible();
+  await expect(page.locator(".inline-error")).toContainText("PdfStreamError");
   await page.getByRole("button", { name: "重新识别", exact: true }).click();
   await expect
     .poll(async () => {
@@ -386,6 +400,7 @@ test("D2 @ocr · real image/scan cancellation, retry, page results and failed-fi
       r.request().method() === "POST",
   );
   await page
+    .getByRole("dialog", { name: "确认导入这些内容？", exact: true })
     .getByRole("button", { name: "确认保存到知识库", exact: true })
     .click();
   const recoveredResult = await (await recovered).json();
@@ -551,9 +566,16 @@ test("I · anonymous browser, original attachment and module privacy agree", asy
 }) => {
   await login(page);
   const settings = await (await page.request.get("/api/settings")).json();
-  await mutate(page, "/settings", "PATCH", {
-    modules: { ...settings.modules, notes: true, questions: true },
-  });
+  async function setModuleVisibility(notes: boolean, questions: boolean) {
+    await page.goto("/workspace/settings");
+    await page.getByRole("tab", { name: "公开权限", exact: true }).click();
+    await page.getByRole("checkbox", { name: "公开技术笔记", exact: true }).setChecked(notes);
+    await page.getByRole("checkbox", { name: "公开八股知识库", exact: true }).setChecked(questions);
+    const saved = page.waitForResponse(r => r.url().endsWith("/api/settings") && r.request().method() === "PATCH");
+    await page.getByRole("button", { name: "保存设置", exact: true }).click();
+    expect((await saved).ok()).toBeTruthy();
+  }
+  await setModuleVisibility(true, true);
   const attachmentText = unique("原创附件私有内容");
   const upload = await page.request.post("/api/files", {
     headers: { "X-CSRF-Token": await csrf(page) },
@@ -602,7 +624,7 @@ test("I · anonymous browser, original attachment and module privacy agree", asy
   try {
     await visitor.goto(origin + `/content/${publicNote.id}`);
     await expect(
-      visitor.getByRole("heading", { name: publicNote.title, exact: true }),
+      visitor.getByRole("heading", { name: publicNote.title, level: 1, exact: true }),
     ).toBeVisible();
     expect(
       (
@@ -648,20 +670,20 @@ test("I · anonymous browser, original attachment and module privacy agree", asy
         r.url().endsWith(`/api/files/${attachment.id}`) &&
         r.request().method() === "PATCH",
     );
-    await page
-      .getByRole("checkbox", {
+    const attachmentPermission = page.getByRole("checkbox", {
         name: `公开附件${attachment.name}`,
         exact: true,
-      })
-      .check();
+      });
+    // This checkbox follows the persisted query, so wait for its asynchronous
+    // save/refetch instead of check()'s immediate native-state assertion.
+    await attachmentPermission.click();
     expect((await permissionSaved).ok()).toBeTruthy();
+    await expect(attachmentPermission).toBeChecked();
     const available = await visitor.request.get(origin + attachment.url);
     expect(available.ok()).toBeTruthy();
     expect(await available.text()).toBe(attachmentText);
 
-    await mutate(page, "/settings", "PATCH", {
-      modules: { ...settings.modules, notes: false, questions: true },
-    });
+    await setModuleVisibility(false, true);
     expect(
       (
         await visitor.request.get(
@@ -683,7 +705,7 @@ test("I · anonymous browser, original attachment and module privacy agree", asy
     await visitor.goto(origin + "/");
     await expect(visitor.locator('a[href="/notes"]')).toHaveCount(0);
   } finally {
-    await mutate(page, "/settings", "PATCH", { modules: settings.modules });
+    await setModuleVisibility(Boolean(settings.modules.notes), Boolean(settings.modules.questions));
     await anon.close();
   }
 });
@@ -707,7 +729,7 @@ test("J · settings persist and propagate to anonymous public appearance", async
   await mutate(page, "/settings", "PATCH", { site_name: "Margin" });
 });
 
-test("search · Chinese one/two characters, English, C++ and title/tag/body", async ({
+test("search · Chinese/English/C++ fields and Ctrl+K ArrowDown Enter navigation", async ({
   page,
 }) => {
   await login(page);
@@ -715,6 +737,10 @@ test("search · Chinese one/two characters, English, C++ and title/tag/body", as
     title: unique("锁与 C++"),
     body: "这里解释智能指针和 Linux epoll 的原理。",
     tags: ["事务"],
+  });
+  const other = await create(page, "note", {
+    title: `${doc.title} · 深入说明`,
+    body: "用于验证两个真实搜索结果之间的键盘选择。",
   });
   for (const term of ["锁", "指针", "C++", "Linux", "事务"]) {
     const result = await (
@@ -726,7 +752,37 @@ test("search · Chinese one/two characters, English, C++ and title/tag/body", as
     ).toBeTruthy();
   }
   await page.keyboard.press("Control+k");
-  await expect(page.getByRole("dialog")).toBeVisible();
+  const dialog = page.getByRole("dialog", {
+    name: "搜索与快捷操作",
+    exact: true,
+  });
+  await expect(dialog).toBeVisible();
+  const input = dialog.getByRole("combobox", { name: "全局搜索", exact: true });
+  await input.fill(doc.title);
+  const options = dialog.getByRole("option");
+  await expect(options).toHaveCount(2);
+  await expect(options.first()).toHaveAttribute("aria-selected", "true");
+  await expect(dialog.getByRole("listbox")).toHaveAttribute(
+    "aria-busy",
+    "false",
+  );
+  const secondTitle = await options.nth(1).locator("strong").innerText();
+  const selected = [doc, other].find((item) => item.title === secondTitle);
+  expect(selected).toBeTruthy();
+  await input.press("ArrowDown");
+  await expect(options.nth(1)).toHaveAttribute("aria-selected", "true");
+  await expect(input).toHaveAttribute(
+    "aria-activedescendant",
+    (await options.nth(1).getAttribute("id")) as string,
+  );
+  await input.press("Enter");
+  await expect(page).toHaveURL(new RegExp(`/workspace/editor/${selected.id}$`));
+  await expect(page.getByLabel("标题", { exact: true })).toHaveValue(
+    selected.title,
+  );
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await page.keyboard.press("Control+k");
+  await expect(dialog).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).toHaveCount(0);
 });
@@ -867,14 +923,15 @@ test("K · browser backup, integrity validation, actual restore and reauthentica
     ),
   ).toBe(true);
   await page
-    .getByLabel("输入 RESTORE 确认恢复", { exact: true })
+    .locator(".backup-validation")
+    .getByRole("textbox", { name: "输入 RESTORE 确认恢复", exact: true })
     .fill("RESTORE");
   const restored = page.waitForResponse(
     (r) =>
       r.url().endsWith("/api/backup/restore") &&
       r.request().method() === "POST",
   );
-  await page.getByRole("button", { name: "恢复此备份", exact: true }).click();
+  await page.locator(".backup-validation").getByRole("button", { name: "恢复此备份", exact: true }).click();
   const restoreResponse = await restored;
   expect(restoreResponse.ok()).toBeTruthy();
   const restoration = await restoreResponse.json();

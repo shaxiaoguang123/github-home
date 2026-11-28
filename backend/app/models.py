@@ -6,7 +6,6 @@ from sqlalchemy import (
     JSON,
     Boolean,
     CheckConstraint,
-    DateTime,
     ForeignKey,
     Index,
     Integer,
@@ -17,6 +16,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .db import Base
+from .db_types import UTCDateTime
 
 
 def utcnow():
@@ -24,8 +24,8 @@ def utcnow():
 
 
 class Timestamp:
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, onupdate=utcnow)
 
 
 class AdminUser(Base, Timestamp):
@@ -41,15 +41,15 @@ class AuthSession(Base):
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("admin_users.id", ondelete="CASCADE"))
     csrf_token: Mapped[str] = mapped_column(String(128))
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+    expires_at: Mapped[datetime] = mapped_column(UTCDateTime(), index=True)
 
 
 class LoginAttempt(Base):
     __tablename__ = "login_attempts"
     id: Mapped[int] = mapped_column(primary_key=True)
     key: Mapped[str] = mapped_column(String(128), index=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, index=True)
 
 
 class SiteSetting(Base):
@@ -104,7 +104,7 @@ class Content(Base, Timestamp):
     pinned: Mapped[bool] = mapped_column(Boolean, default=False)
     sort_order: Mapped[int] = mapped_column(default=0)
     extra: Mapped[dict] = mapped_column(JSON, default=dict)
-    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    deleted_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
     version: Mapped[int] = mapped_column(default=1)
     __mapper_args__ = {"version_id_col": version}
 
@@ -115,7 +115,7 @@ class ContentRevision(Base):
     content_id: Mapped[int] = mapped_column(ForeignKey("contents.id", ondelete="CASCADE"), index=True)
     snapshot: Mapped[dict] = mapped_column(JSON)
     reason: Mapped[str] = mapped_column(String(80), default="save")
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
 
 
 class PersonalState(Base, Timestamp):
@@ -131,7 +131,7 @@ class ReviewCard(Base, Timestamp):
     __tablename__ = "review_cards"
     content_id: Mapped[int] = mapped_column(ForeignKey("contents.id", ondelete="CASCADE"), primary_key=True)
     card: Mapped[dict] = mapped_column(JSON)
-    due: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    due: Mapped[datetime] = mapped_column(UTCDateTime(), index=True)
     suspended: Mapped[bool] = mapped_column(Boolean, default=False)
     lapse_count: Mapped[int] = mapped_column(default=0)
     review_count: Mapped[int] = mapped_column(default=0)
@@ -146,12 +146,12 @@ class ReviewLog(Base):
     rating: Mapped[int] = mapped_column(Integer)
     duration_seconds: Mapped[int] = mapped_column(default=0)
     answer: Mapped[str] = mapped_column(Text, default="")
-    due_before: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    due_after: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    due_before: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    due_after: Mapped[datetime] = mapped_column(UTCDateTime())
     algorithm_log: Mapped[dict] = mapped_column(JSON, default=dict)
     parameters: Mapped[dict] = mapped_column(JSON, default=dict)
     request_id: Mapped[str | None] = mapped_column(String(120), unique=True, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, index=True)
 
 
 class PracticeSession(Base, Timestamp):
@@ -162,7 +162,7 @@ class PracticeSession(Base, Timestamp):
     position: Mapped[int] = mapped_column(default=0)
     status: Mapped[str] = mapped_column(String(20), default="active", index=True)
     filters: Mapped[dict] = mapped_column(JSON, default=dict)
-    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
 
 
 class PracticeAnswer(Base):
@@ -178,7 +178,7 @@ class PracticeAnswer(Base):
     answer: Mapped[str] = mapped_column(Text, default="")
     rating: Mapped[int | None] = mapped_column(nullable=True)
     duration_seconds: Mapped[int] = mapped_column(default=0)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
 
 
 class Plan(Base, Timestamp):
@@ -221,7 +221,7 @@ class Task(Base, Timestamp):
     estimated_minutes: Mapped[int] = mapped_column(default=25)
     recurrence: Mapped[str | None] = mapped_column(String(20), nullable=True)
     sort_order: Mapped[int] = mapped_column(default=0)
-    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    completed_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
     repeat_from_id: Mapped[int | None] = mapped_column(
         ForeignKey("tasks.id", ondelete="SET NULL"), nullable=True, unique=True
     )
@@ -240,11 +240,11 @@ class StudySession(Base, Timestamp):
     )
     status: Mapped[str] = mapped_column(String(20), default="running", index=True)
     elapsed_seconds: Mapped[int] = mapped_column(default=0)
-    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    started_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
     last_resumed_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), default=utcnow, nullable=True
+        UTCDateTime(), default=utcnow, nullable=True
     )
-    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    ended_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
     note: Mapped[str] = mapped_column(Text, default="")
     segments: Mapped[list] = mapped_column(JSON, default=list)
 
@@ -268,7 +268,7 @@ class LearningEvent(Base):
     )
     duration_seconds: Mapped[int] = mapped_column(default=0)
     data: Mapped[dict] = mapped_column(JSON, default=dict)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, index=True)
 
 
 class Attachment(Base, Timestamp):
@@ -313,4 +313,4 @@ class AuditLog(Base):
     entity: Mapped[str] = mapped_column(String(60))
     entity_id: Mapped[str] = mapped_column(String(80), default="")
     details: Mapped[dict] = mapped_column(JSON, default=dict)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, index=True)

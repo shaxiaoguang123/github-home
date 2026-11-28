@@ -23,11 +23,11 @@ if (!fs.existsSync(credentialsFile) && !process.env.E2E_PASSWORD)
     mode: 0o600,
   });
 const sizes = [
-  { width: 1920, height: 1080 },
-  { width: 1440, height: 900 },
-  { width: 1366, height: 768 },
-  { width: 768, height: 1024 },
   { width: 390, height: 844 },
+  { width: 768, height: 1024 },
+  { width: 1366, height: 768 },
+  { width: 1440, height: 900 },
+  { width: 1920, height: 1080 },
 ];
 const themes = ["light", "dark"] as const;
 async function login(page: Page) {
@@ -310,6 +310,27 @@ test("interaction · rapid menus, dialogs, keyboard tabs and reduced motion", as
   await expect(page.getByRole("tab", { name: "公开权限" })).toBeFocused();
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/");
+  await expect(page.locator(".hero h1")).toBeVisible();
+  // In reduced motion, characters are fully present on the first readable frame.
+  const reducedCharacters = await page
+    .locator(".hero .char-mask > span")
+    .evaluateAll((nodes) =>
+      nodes.map((node) => {
+        const style = getComputedStyle(node);
+        const transform =
+          style.transform === "none"
+            ? new DOMMatrix()
+            : new DOMMatrix(style.transform);
+        return { opacity: Number(style.opacity), offsetY: transform.m42 };
+      }),
+    );
+  expect(reducedCharacters.length).toBeGreaterThan(0);
+  expect(
+    reducedCharacters.every(
+      (character) =>
+        character.opacity === 1 && Math.abs(character.offsetY) < 0.01,
+    ),
+  ).toBe(true);
   await settle(page);
   expect(
     await page.evaluate(
@@ -329,6 +350,7 @@ test("interaction · task drag, keyboard alternative and reduced-motion continui
   const title = `原创交互验收任务 ${Date.now()}`;
   const task = await write(page, "/tasks", { title, status: "todo" });
   await page.goto("/workspace/tasks");
+  await page.getByRole("tab", { name: "全部任务", exact: true }).click();
   await page.getByRole("button", { name: "看板视图", exact: true }).click();
   const card = page
     .locator(".kanban-card")
@@ -360,6 +382,7 @@ test("interaction · task drag, keyboard alternative and reduced-motion continui
     .toBe("doing");
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.reload();
+  await page.getByRole("tab", { name: "全部任务", exact: true }).click();
   await page.getByRole("button", { name: "看板视图", exact: true }).click();
   await page
     .getByLabel(`移动任务 ${title}`, { exact: true })

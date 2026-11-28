@@ -98,6 +98,42 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("OCR correction state", () => {
+  it("keeps retry and cancel unavailable until the previous action finishes refreshing", async () => {
+    let finishRefresh!: () => void;
+    mocks.refresh.mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        finishRefresh = resolve;
+      }),
+    );
+    const job = sample();
+    const client = mount(job);
+    const retry = await screen.findByRole("button", {
+      name: "重新识别",
+    });
+    fireEvent.click(retry);
+    await waitFor(() => expect(mocks.refresh).toHaveBeenCalledOnce());
+    expect(retry).toBeDisabled();
+    expect(screen.getByRole("button", { name: "重新识别本页" })).toBeDisabled();
+
+    // The refetch can publish a queued job before the entire refresh resolves.
+    // The new Cancel button must reflect the same pending action, so a real
+    // click is never silently swallowed by the handler's busy guard.
+    act(() =>
+      client.setQueryData(["import", "1"], { ...job, status: "queued" }),
+    );
+    const cancel = await screen.findByRole("button", { name: "取消任务" });
+    expect(cancel).toBeDisabled();
+    fireEvent.click(cancel);
+    expect(mocks.post).toHaveBeenCalledTimes(1);
+    await act(async () => finishRefresh());
+    await waitFor(() => expect(cancel).toBeEnabled());
+    fireEvent.click(cancel);
+    await waitFor(() =>
+      expect(mocks.post).toHaveBeenLastCalledWith("/import/1/cancel", undefined),
+    );
+    expect(mocks.post).toHaveBeenCalledTimes(2);
+  });
+
   it("keeps the current source page when manually creating a question", async () => {
     mount();
     fireEvent.change(await screen.findByLabelText("原始资料页码"), {

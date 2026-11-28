@@ -462,7 +462,7 @@ export default function ContentList({
             细线表示已标记掌握内容的比例。
           </p>
         </aside>
-        <section className="content-center">
+        <section className="content-results">
           <div className="list-toolbar">
             {!tree && (
               <IconButton label="显示分类" onClick={() => setTree(true)}>

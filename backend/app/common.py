@@ -1,8 +1,9 @@
-from datetime import UTC, date, datetime
+from datetime import date, datetime
 
 from fastapi import HTTPException
 from sqlalchemy import select
 
+from .db_types import as_utc
 from .models import AuditLog, SiteSetting
 
 DEFAULT_SETTINGS = {
@@ -69,7 +70,7 @@ KIND_MODULE = {
 
 
 def aware(value):
-    return value.replace(tzinfo=UTC) if value and value.tzinfo is None else value
+    return as_utc(value)
 
 
 def serialize(obj, exclude=()):

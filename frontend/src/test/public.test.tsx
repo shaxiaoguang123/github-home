@@ -2,8 +2,9 @@ import { render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import * as Tooltip from "@radix-ui/react-tooltip";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { PublicDetail } from "../pages/Public";
+import { TextReveal } from "../components/motion";
 describe("public article navigation", () => {
   it("uses server-provided eligible neighbors even when they are not in the recommendation list", async () => {
     const client = new QueryClient({
@@ -44,5 +45,27 @@ describe("public article navigation", () => {
       "href",
       "/notes/20",
     );
+  });
+});
+
+describe("animated headline accessibility", () => {
+  it("exposes the complete heading once while decorative character spans stay hidden", () => {
+    vi.spyOn(window, "matchMedia").mockReturnValue({
+      matches: false,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    } as unknown as MediaQueryList);
+    const { container } = render(
+      <h1>
+        <TextReveal text="让知识沉淀，让成长可见。" />
+      </h1>,
+    );
+    expect(screen.getByRole("heading", { level: 1 })).toHaveAccessibleName(
+      "让知识沉淀，让成长可见。",
+    );
+    expect(container.querySelector("span[aria-label]:not([role])")).toBeNull();
+    expect(
+      container.querySelectorAll(".char-mask[aria-hidden=true]"),
+    ).toHaveLength(12);
   });
 });

@@ -68,7 +68,7 @@ export function Brand() {
     queryFn: () => api("/public/settings"),
   });
   return (
-    <span className="brand">
+    <span className="brand" title={data?.site_name || "页间"}>
       {data?.logo?.startsWith("/api/files/") ? (
         <img className="brand-logo" src={data.logo} alt="" />
       ) : (

@@ -469,13 +469,18 @@ export default function ImportPage() {
               <Link to="/workspace/import">返回导入中心</Link>
             </Button>
             {["queued", "processing"].includes(j.status) ? (
-              <Button variant="secondary" onClick={() => void action("cancel")}>
+              <Button
+                variant="secondary"
+                disabled={busy}
+                onClick={() => void action("cancel")}
+              >
                 取消任务
               </Button>
             ) : (
               j.status !== "imported" && (
                 <Button
                   variant="secondary"
+                  disabled={busy}
                   onClick={() => void action("retry", {})}
                 >
                   <RotateCcw size={15} />
@@ -686,6 +691,7 @@ export default function ImportPage() {
                       <Button
                         variant="ghost"
                         size="sm"
+                        disabled={busy}
                         onClick={() =>
                           void action("retry", { pages: [pageNumber] })
                         }

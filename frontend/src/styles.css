@@ -422,6 +422,29 @@ kbd {
   position: relative;
   z-index: 40;
 }
+.public-header > a {
+  min-width: 0;
+  flex: 0 1 auto;
+  overflow: hidden;
+}
+.public-header .brand,
+.public-header .brand > span:last-child {
+  min-width: 0;
+}
+.public-header .brand > span:last-child {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.public-header .brand-en {
+  margin-inline-start: 9px;
+}
+.public-header .brand-mark,
+.public-header .brand-logo,
+.public-header .header-tools,
+.public-header .header-tools > .button-icon {
+  flex-shrink: 0;
+}
 .public-nav {
   display: flex;
   align-items: center;
@@ -596,6 +619,10 @@ kbd {
 }
 .char-mask > span {
   display: inline-block;
+}
+.hero h1 .char-mask {
+  letter-spacing: 0;
+  margin-inline-end: -0.06em;
 }
 .hero-italic {
   position: relative;
@@ -1250,13 +1277,31 @@ kbd {
   justify-content: space-between;
   padding: 0 20px;
 }
+.sidebar-brand > a {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+}
 .sidebar-brand .brand {
+  min-width: 0;
   font-size: 19px;
+}
+.sidebar-brand .brand > span:last-child {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sidebar-brand .brand-mark,
+.sidebar-brand .brand-logo {
+  flex-shrink: 0;
 }
 .sidebar-brand .brand-en {
   display: none;
 }
 .sidebar-brand .button {
+  flex-shrink: 0;
+  margin-left: 4px;
   color: var(--text-muted);
 }
 .sidebar-search {
@@ -1652,7 +1697,7 @@ a.stat-detail:hover {
 }
 .focus-card-top .eyebrow {
   font-size: 9px;
-  color: #698060;
+  color: #526b48;
 }
 .focus-card h2 {
   font-size: 25px;
@@ -1664,7 +1709,7 @@ a.stat-detail:hover {
 .focus-card p {
   font-size: 12px;
   line-height: 1.8;
-  color: #6b7965;
+  color: #52624c;
 }
 .focus-card > .button {
   align-self: flex-start;
@@ -1674,7 +1719,7 @@ a.stat-detail:hover {
 }
 .focus-card-footer {
   font-size: 10px;
-  color: #728267;
+  color: #53664a;
 }
 .focus-card > .button {
   font-size: 12px;
@@ -2215,6 +2260,8 @@ mark {
   padding: 12px 6px;
   resize: horizontal;
   overflow: auto;
+  max-height: clamp(360px, calc(100dvh - 250px), 780px);
+  overscroll-behavior: contain;
   min-width: 150px;
   max-width: 300px;
 }
@@ -2288,16 +2335,16 @@ mark {
   padding: 14px 7px;
   margin-top: 15px;
 }
-.content-center {
+.content-results {
   min-width: 0;
   flex: 1;
   padding: 0 18px;
 }
-.content-center .list-toolbar {
+.content-results .list-toolbar {
   gap: 7px;
 }
-.content-center .list-toolbar input,
-.content-center .list-toolbar select {
+.content-results .list-toolbar input,
+.content-results .list-toolbar select {
   font-size: 12px;
 }
 .filter-row {
@@ -3361,7 +3408,7 @@ mark {
   display: flex;
   gap: 7px;
   flex-shrink: 0;
-  flex: 0 !important;
+  flex: 0 0 auto !important;
 }
 .import-workspace {
   display: grid;
@@ -4060,7 +4107,7 @@ mark {
     width: 165px;
     min-width: 145px;
   }
-  .content-center {
+  .content-results {
     padding: 0 13px;
   }
   .question-detail {
@@ -4418,6 +4465,10 @@ mark {
   .public-header {
     height: 78px;
     padding: 0 22px;
+    gap: 12px;
+  }
+  .public-header .brand-en {
+    display: none;
   }
   .brand {
     font-size: 19px;
@@ -4454,6 +4505,9 @@ mark {
     margin: 19px 0 25px;
     letter-spacing: -0.05em;
   }
+  .hero h1 .char-mask {
+    margin-inline-end: -0.05em;
+  }
   .hero-kicker {
     font-size: 9px;
   }
@@ -4475,12 +4529,11 @@ mark {
   }
   .paper-art {
     height: 365px;
-    transform: scale(0.77);
+    transform: translateX(-50%) scale(0.77);
     width: 420px;
     max-width: none;
     margin: -10px auto -30px;
     left: 50%;
-    translate: -50% 0;
     transform-origin: center center;
   }
   .home-index {
@@ -4889,20 +4942,20 @@ mark {
     border-radius: 7px;
     min-height: 500px;
   }
-  .content-center {
+  .content-results {
     padding: 0 12px;
     width: 100%;
   }
-  .content-center .list-toolbar {
+  .content-results .list-toolbar {
     flex-wrap: nowrap;
   }
-  .content-center .list-toolbar > .search-field {
+  .content-results .list-toolbar > .search-field {
     padding: 0 8px;
   }
-  .content-center .list-toolbar input {
+  .content-results .list-toolbar input {
     font-size: 12px;
   }
-  .content-center .list-toolbar > select {
+  .content-results .list-toolbar > select {
     max-width: 99px;
     font-size: 10px;
     padding: 7px !important;
