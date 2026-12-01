@@ -65,6 +65,8 @@ def main():
         os.environ.pop('WORKSPACE_TESTING', None)
         sys.path.insert(0, str(project / 'backend'))
 
+        from app.answers import save_answer
+        from app.v2_models import ProjectLink
         from app.content import create_content
         from app.db import SessionLocal, engine
         from app.main import app
@@ -91,12 +93,17 @@ def main():
             seed_start = time.perf_counter()
             with SessionLocal() as db:
                 category_ids = list(db.scalars(select(Category.id).where(Category.parent_id.is_(None))))
+                pid = create_content(db, ContentIn(kind="project",title="合成项目档案")).id
                 question_ids = []
                 topics = ['C++ 内存管理与锁', 'TCP 可靠传输', '操作系统虚拟内存', 'Linux epoll 网络编程', 'ROS2 Topic 通信', '动态规划与二分查找', '嵌入式中断与实时性', 'Agent 上下文管理']
                 for index in range(args.questions):
                     topic = topics[index % len(topics)]
                     question = create_content(db, ContentIn(kind='question', title=f'原创合成测试 {index:04d} · {topic}', body=f'# 测试问题 {index}\n\n这是性能验收合成素材，不是个人笔记。\n\n技术关键词：{topic}。测试正文 sentinel_body_{index}。\n\n| 字段 | 值 |\n| --- | --- |\n| 编号 | {index} |', answer=f'仅用于测试数据保存和查询的原创回答 {index}。', category_id=category_ids[index % len(category_ids)], tags=['合成测试', 'tag-fts-special' if index % 5 == 0 else '学习笔记'], difficulty=['easy', 'medium', 'hard'][index % 3], status='published', visibility='public' if index % 10 == 0 else 'private'), reason='benchmark')
                     question_ids.append(question.id)
+                    if index % 5 == 0:
+                        db.add(ProjectLink(project_id=pid, question_id=question.id, target=True, confirmed=True))
+                        rev = save_answer(db, question.id, "personal", f"初稿 {index}")
+                        save_answer(db, question.id, "personal", f"复习后修订 {index}", entry_id=rev.answer_entry_id, expected_revision=1)
                 for index in range(80):
                     create_content(db, ContentIn(kind='note', title=f'原创合成 Markdown 笔记 {index}', body=f'# 合成笔记\n\n仅用于性能验收 {index}。\n\n```cpp\nint sample = {index};\n```', category_id=category_ids[index % len(category_ids)], tags=['合成笔记']), reason='benchmark')
                 db.commit()
@@ -106,6 +113,8 @@ def main():
             seed_seconds = time.perf_counter() - seed_start
 
             cases = [
+                ('project_training', f'/api/v2/projects/{pid}/training', {}),
+                ('answer_library', f'/api/answers/{question_ids[0]}', {}),
                 ('questions_first_page', '/api/content', {'kind': 'question', 'page': 1, 'page_size': 40}),
                 ('questions_page_25', '/api/content', {'kind': 'question', 'page': 25, 'page_size': 40}),
                 ('search_chinese_two_characters', '/api/search', {'q': '内存'}),
@@ -145,7 +154,8 @@ def main():
             assert client.post('/api/auth/logout').status_code == 200
             assert client.get('/api/content').status_code == 401
         engine.dispose()
-        report = {'generated_at': datetime.now(UTC).isoformat(), 'method': 'Real same-process ASGI HTTP calls through FastAPI TestClient and a temporary on-disk SQLite database; one first call, two warm-ups, then measured requests per case. Login/session/CSRF are real. Transport over TCP and frontend rendering are outside this measurement.', 'environment': environment, 'dataset': counts, 'seed_seconds': round(seed_seconds, 3), 'login_ms': round(login_ms, 3), 'samples_per_case': args.samples, 'warmup_requests_per_case': 2, 'peak_process_rss_kib': resource.getrusage(resource.RUSAGE_SELF).ru_maxrss, 'results': results}
+        counts.update(project_links=len(question_ids[::5]), personal_answer_versions=2*len(question_ids[::5]))
+        report = {'generated_at': datetime.now(UTC).isoformat(), 'method': 'Real same-process ASGI HTTP calls through FastAPI TestClient and a temporary on-disk SQLite database; one first call, two warm-ups, then measured requests per case. Login/session/CSRF are real. Transport over TCP and frontend rendering are outside this measurement.', 'environment': environment, 'dataset': counts, 'seed_seconds': round(seed_seconds, 3), 'login_ms': round(login_ms, 3), 'samples_per_case': args.samples, 'warmup_requests_per_case': 2, 'peak_process_rss_kib': resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / (1024 if sys.platform == 'darwin' else 1), 'results': results}
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
         print(f'Wrote {args.output}; isolated database removed on exit.', flush=True)

@@ -235,6 +235,22 @@ def create_practice(payload: PracticeIn, db: Session = Depends(get_db)):
         .outerjoin(ReviewCard, Content.id == ReviewCard.content_id)
         .where(Content.kind == "question", Content.deleted_at.is_(None), Content.status != "archived")
     )
+    if payload.project_id is not None:
+        from .projects import training
+
+        items = training(payload.project_id, db)["items"]
+        permitted = [
+            x["question_id"]
+            for x in items
+            if x["confirmed"]
+            and (
+                payload.project_answer == "any"
+                or (payload.project_answer == "approved" and x["has_approved_answer"])
+                or (payload.project_answer == "missing" and not x["has_answer"])
+                or (payload.project_answer == "weak" and x["mastery"] < 2)
+            )
+        ]
+        stmt = stmt.where(Content.id.in_(permitted))
     if payload.question_ids:
         stmt = stmt.where(Content.id.in_(payload.question_ids))
     if payload.category_ids:

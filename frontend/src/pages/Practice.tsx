@@ -26,6 +26,7 @@ import {
   Tabs,
   cn,
 } from "../components/ui";
+import { AnswerLibrary } from "../components/AnswerLibrary";
 import { Markdown } from "../components/markdown/Renderer";
 import { MarkdownEditor } from "../components/markdown/Editor";
 import {
@@ -45,6 +46,15 @@ const ratings = ["完全忘记", "回答困难", "基本掌握", "熟练掌握"]
 export function PracticePage() {
   const [search, setSearch] = useSearchParams();
   const sessionId = search.get("session");
+  const [projectId, setProjectId] = useState(
+    Number(search.get("project")) || 0,
+  );
+  const [projectAnswer, setProjectAnswer] = useState("any");
+  const projects = useQuery<PageResult<Content>>({
+    queryKey: ["practice-projects"],
+    queryFn: () => api("/content?kind=project&page_size=200"),
+    enabled: !sessionId,
+  });
   const selectedQuestion = Number(search.get("question")) || null;
   const { setFocus } = useUI();
   const [mode, setMode] = useState("recall"),
@@ -227,6 +237,8 @@ export function PracticePage() {
       const data = await post("/practice", {
         mode,
         limit,
+        project_id: projectId || null,
+        project_answer: projectAnswer,
         question_ids: selectedQuestion ? [selectedQuestion] : [],
         category_ids: selectedCats,
         difficulty: difficulty || undefined,
@@ -482,23 +494,13 @@ export function PracticePage() {
                   exit={{ height: 0, opacity: 0 }}
                 >
                   <h3>参考答案</h3>
-                  <Markdown
-                    content={
-                      question?.answer ||
-                      "*这道题尚未填写参考答案，可以在题库中逐步补充。*"
-                    }
-                  />
-                  {question?.oral_answer && (
-                    <>
-                      <h3>口述版</h3>
-                      <Markdown content={question.oral_answer} />
-                    </>
-                  )}
-                  {question?.followups && (
-                    <>
-                      <h3>高频追问</h3>
-                      <Markdown content={question.followups} />
-                    </>
+                  {question && (
+                    <AnswerLibrary
+                      key={question.id}
+                      questionId={question.id}
+                      practiceId={Number(sessionId)}
+                      projectId={s.filters?.project_id}
+                    />
                   )}
                   {feedback ? (
                     <div className="recall-hint" role="status">
@@ -590,6 +592,32 @@ export function PracticePage() {
               </button>
             ))}
           </div>
+          <Field label="专项项目">
+            <select
+              value={projectId}
+              onChange={(e) => setProjectId(+e.target.value)}
+            >
+              <option value={0}>全部项目与知识点</option>
+              {projects.data?.items?.map((p) => (
+                <option value={p.id} key={p.id}>
+                  {p.title}
+                </option>
+              ))}
+            </select>
+          </Field>
+          {!!projectId && (
+            <Field label="项目答案筛选">
+              <select
+                value={projectAnswer}
+                onChange={(e) => setProjectAnswer(e.target.value)}
+              >
+                <option value="any">所有已确认关联</option>
+                <option value="approved">已有确认答案</option>
+                <option value="missing">缺少项目答案</option>
+                <option value="weak">薄弱知识点</option>
+              </select>
+            </Field>
+          )}
           <Field label="知识范围">
             <div className="category-checks">
               {cats.data?.items
@@ -895,7 +923,9 @@ export function ReviewsPage() {
               exit={{ height: 0, opacity: 0 }}
               className="practice-answer"
             >
-              <Markdown content={active?.answer || "*暂无参考答案*"} />
+              {active && (
+                <AnswerLibrary key={active.id} questionId={active.id} />
+              )}
               <div className="rating-buttons">
                 {ratings.map((r, i) => (
                   <button

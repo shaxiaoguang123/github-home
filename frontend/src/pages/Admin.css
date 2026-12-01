@@ -360,3 +360,7 @@
     flex-wrap: wrap;
   }
 }
+.dossier-forms { display:grid; gap:.8rem; min-width:0; }
+.dossier-forms > h3 { margin-top:1.2rem; }
+.dossier-forms details { overflow-wrap:anywhere; min-width:0; }
+.dossier-forms pre { max-height:18rem; overflow:auto; white-space:pre-wrap; }

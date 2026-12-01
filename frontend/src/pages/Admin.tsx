@@ -1,3 +1,5 @@
+import { ProjectDossier } from "../components/ProjectDossier";
+import { AIStudio } from "../components/AIStudio";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "react-router-dom";
@@ -340,6 +342,8 @@ export function SettingsPage() {
     { value: "privacy", label: "公开权限" },
     { value: "appearance", label: "外观与导航" },
     { value: "review", label: "复习设置" },
+    { value: "ai", label: "AI 与提示词" },
+    { value: "dossiers", label: "项目档案" },
     { value: "account", label: "账号与安全" },
     { value: "backup", label: "备份恢复" },
     { value: "audit", label: "操作记录" },
@@ -369,6 +373,8 @@ export function SettingsPage() {
       />
       <Tabs items={tabs} value={tab} onChange={setTab} />
       <div className="settings-content">
+        {tab === "ai" && <AIStudio />}
+        {tab === "dossiers" && <ProjectDossier />}
         {tab === "site" && (
           <>
             <Section
