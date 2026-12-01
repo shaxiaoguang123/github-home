@@ -309,3 +309,106 @@ pre.solution-code {
     padding-bottom: 8px;
   }
 }
+@media (max-width: 680px) {
+  .content-results .collection-table {
+    display: block;
+    min-width: 0;
+    width: 100%;
+    white-space: normal;
+  }
+  .collection-table :is(thead, tbody) {
+    display: block;
+  }
+  .collection-table tr {
+    display: grid;
+    grid-template-columns: 20px auto auto minmax(0, 1fr) auto;
+    grid-template-areas: "select title title title title" ". status visibility updated actions";
+    align-items: center;
+    column-gap: 5px;
+    border-bottom: 1px solid var(--border);
+    padding: 0.45rem 0;
+  }
+  .collection-table tr > :is(td, th) {
+    padding: 0.15rem 0;
+    border: 0;
+    min-width: 0;
+  }
+  .collection-table [data-column="selection"] {
+    grid-area: select;
+  }
+  .collection-table [data-column="title"] {
+    grid-area: title;
+  }
+  .collection-table [data-column="status"] {
+    grid-area: status;
+  }
+  .collection-table [data-column="visibility"] {
+    grid-area: visibility;
+  }
+  .collection-table [data-column="updated_at"] {
+    grid-area: updated;
+  }
+  .collection-table [data-column="actions"] {
+    grid-area: actions;
+  }
+  .collection-table th:not([data-column="selection"], [data-column="title"]) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .collection-table .content-title-cell {
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+  .collection-table .row-actions {
+    gap: 0;
+  }
+  .collection-table .row-actions .button-icon {
+    min-width: 36px;
+    min-height: 44px;
+  }
+}
+.public-project-index {
+  margin-top: 1.5rem;
+  border-top: 1px solid var(--border);
+}
+.public-project-index > a {
+  display: grid;
+  grid-template-columns: minmax(5rem, 9rem) minmax(0, 1fr);
+  gap: 1.4rem;
+  padding: 1.2rem 0;
+  border-bottom: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.public-project-index h2 {
+  font-size: 1.3rem;
+}
+.public-project-index a:hover h2 {
+  color: var(--accent-strong);
+}
+.public-project-index p {
+  margin: 0.35rem 0;
+  max-width: 72ch;
+}
+.public-project-index small,
+.project-index-meta {
+  color: var(--text-muted);
+  font-size: 0.8rem;
+}
+.project-index-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+@media (max-width: 580px) {
+  .public-project-index > a {
+    grid-template-columns: 1fr;
+    gap: 0.45rem;
+  }
+  .project-index-meta {
+    flex-direction: row;
+    gap: 1rem;
+  }
+}

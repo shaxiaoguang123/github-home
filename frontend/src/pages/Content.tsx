@@ -57,6 +57,8 @@ import { dateLabel, useDebounce } from "../lib/hooks";
 import { toast, errorToast, useUI } from "../lib/store";
 import {
   kindLabels,
+  kindModules,
+  type Settings,
   difficultyLabels,
   masteryLabels,
   type Kind,
@@ -420,46 +422,92 @@ export default function ContentList({
     columns,
     getCoreRowModel: getCoreRowModel(),
   });
+  const settings = useQuery<Settings>({
+    queryKey: ["settings"],
+    queryFn: () => api("/settings"),
+  });
   const title =
     filter === "favorite"
       ? "收藏夹"
       : filter === "wrong"
         ? "错题本"
-        : kindLabels[kind];
+        : settings.data?.page_titles?.[kindModules[kind]] ||
+          (kind === "question" ? "个人题库" : kindLabels[kind]);
+  const narrowed = !!(
+    q ||
+    category ||
+    difficulty ||
+    mastery ||
+    frequency ||
+    tag ||
+    status ||
+    visibility ||
+    page > 1
+  );
+  const empty = trash
+    ? { title: "回收站是空的", label: "返回列表", to: location.pathname }
+    : narrowed
+      ? { title: "没有匹配的内容", label: "清除筛选", to: location.pathname }
+      : filter === "favorite"
+        ? {
+            title: "还没有收藏的题目",
+            description: "在题库点亮星标，便可回到这里复习。",
+            label: "浏览题库",
+            to: "/workspace/content/question",
+          }
+        : filter === "wrong"
+          ? {
+              title: "还没有错题",
+              description: "练习中评为“完全忘记”或“回答困难”的题目会进入这里。",
+              label: "前往练习",
+              to: "/workspace/practice",
+            }
+          : kind === "question"
+            ? {
+                title: "题库还是空的",
+                label: "导入资料",
+                to: "/workspace/import",
+              }
+            : {
+                title: `还没有${kindLabels[kind]}`,
+                label: `新建${kindLabels[kind]}`,
+                to: `/workspace/new/${kind}`,
+              };
   return (
     <>
       <PageHead
-        eyebrow="YOUR KNOWLEDGE, CONNECTED"
         title={title}
-        description={kindDescriptions[kind]}
+        description={filter ? undefined : kindDescriptions[kind]}
         actions={
-          <>
-            <Button
-              variant="secondary"
-              onClick={() =>
-                download(
-                  `/content/export?${params({ kind, category_id: category, format: "markdown" })}`,
-                  `${kind}-export.zip`,
-                ).catch(errorToast)
-              }
-            >
-              <Download size={16} />
-              导出
-            </Button>
-            <Button asChild>
-              <Link
-                to={`/workspace/new/${kind}`}
-                state={{
-                  collection: location.pathname + location.search,
-                  collectionKey: location.key,
-                }}
-                onClick={remember}
+          !filter && (
+            <>
+              <Button
+                variant="secondary"
+                onClick={() =>
+                  download(
+                    `/content/export?${params({ kind, category_id: category, format: "markdown" })}`,
+                    `${kind}-export.zip`,
+                  ).catch(errorToast)
+                }
               >
-                <Plus size={16} />
-                新建{kind === "question" ? "题目" : kindLabels[kind]}
-              </Link>
-            </Button>
-          </>
+                <Download size={16} />
+                导出
+              </Button>
+              <Button asChild>
+                <Link
+                  to={`/workspace/new/${kind}`}
+                  state={{
+                    collection: location.pathname + location.search,
+                    collectionKey: location.key,
+                  }}
+                  onClick={remember}
+                >
+                  <Plus size={16} />
+                  新建{kind === "question" ? "题目" : kindLabels[kind]}
+                </Link>
+              </Button>
+            </>
+          )
         }
       />
       <div className="content-browser">
@@ -710,14 +758,13 @@ export default function ContentList({
             <ErrorState error={query.error} />
           ) : !list.length ? (
             <Empty
-              title={trash ? "回收站是空的" : "从第一条记录开始"}
-              description="可以手动创建，也可以从 PDF、图片或 Markdown 导入。"
+              title={empty.title}
+              description={
+                "description" in empty ? empty.description : undefined
+              }
               action={
                 <Button asChild variant="secondary">
-                  <Link to="/workspace/import">
-                    <Upload size={16} />
-                    导入资料
-                  </Link>
+                  <Link to={empty.to}>{empty.label}</Link>
                 </Button>
               }
             />
@@ -775,12 +822,16 @@ export default function ContentList({
             </div>
           ) : (
             <div className="data-table-wrap">
-              <table className="data-table">
+              <table className="data-table collection-table">
                 <thead>
                   {table.getHeaderGroups().map((h) => (
                     <tr key={h.id}>
                       {h.headers.map((header) => (
-                        <th key={header.id}>
+                        <th
+                          key={header.id}
+                          scope="col"
+                          data-column={header.column.id}
+                        >
                           {flexRender(
                             header.column.columnDef.header,
                             header.getContext(),
@@ -794,7 +845,7 @@ export default function ContentList({
                   {table.getRowModel().rows.map((row) => (
                     <tr key={row.id}>
                       {row.getVisibleCells().map((cell) => (
-                        <td key={cell.id}>
+                        <td key={cell.id} data-column={cell.column.id}>
                           {flexRender(
                             cell.column.columnDef.cell,
                             cell.getContext(),

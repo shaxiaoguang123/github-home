@@ -1084,27 +1084,6 @@ kbd {
   color: var(--text-muted);
   font-size: 11px;
 }
-.public-project {
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 24px;
-  background: var(--surface);
-  height: 100%;
-  margin-top: 30px;
-}
-.public-project h2 {
-  font-size: 19px;
-  margin: 16px 0 10px;
-}
-.public-project p {
-  font-size: 13px;
-  color: var(--text-muted);
-  margin-bottom: 18px;
-}
-.project-symbol {
-  padding: 35px 0;
-  color: var(--accent);
-}
 .article-detail {
   max-width: 1120px;
 }
@@ -3027,7 +3006,7 @@ mark {
 .mermaid-diagram {
   overflow: auto;
   max-width: 100%;
-  background: #fafbf6;
+  background: var(--surface);
   border-radius: 5px;
 }
 .mermaid-diagram svg {
@@ -5519,7 +5498,7 @@ mark {
   *:after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
+    transition-duration: 0s !important;
     scroll-behavior: auto !important;
   }
 }
@@ -5528,7 +5507,7 @@ html[data-motion="low"] *:before,
 html[data-motion="low"] *:after {
   animation-duration: 0.01ms !important;
   animation-iteration-count: 1 !important;
-  transition-duration: 0.01ms !important;
+  transition-duration: 0s !important;
 }
 html[data-motion="low"] .paper-back,
 html[data-motion="low"] .paper-front {

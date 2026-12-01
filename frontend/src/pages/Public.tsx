@@ -11,7 +11,6 @@ import {
   ExternalLink,
   Clock,
   FolderOpen,
-  GitBranch,
 } from "lucide-react";
 import { api, params } from "../lib/api";
 import { useDebounce, dateLabel, safeUrl } from "../lib/hooks";
@@ -444,31 +443,46 @@ export function PublicList({ kind }: { kind: Kind }) {
           title="还没有公开内容"
           description="新的记录会慢慢出现在这里。"
         />
+      ) : kind === "project" ? (
+        <div className="public-project-index">
+          {query.data.items.map((item) => (
+            <Link key={item.id} to={`/projects/${item.id}`}>
+              <div className="project-index-meta">
+                <span>{dateLabel(item.updated_at)}</span>
+                {typeof item.extra.project_status === "string" && (
+                  <span>{item.extra.project_status}</span>
+                )}
+              </div>
+              <div>
+                <h2>{item.title}</h2>
+                <p>
+                  {(typeof item.extra.summary === "string" &&
+                    item.extra.summary.trim()) ||
+                    markdownExcerpt(item.body, 160)}
+                </p>
+                {Array.isArray(item.extra.tech_stack) && (
+                  <small>
+                    {item.extra.tech_stack
+                      .filter((t) => typeof t === "string")
+                      .join(" · ")}
+                  </small>
+                )}
+              </div>
+            </Link>
+          ))}
+        </div>
       ) : (
-        <div
-          className={
-            kind === "project" ? "project-grid" : "public-article-list"
-          }
-        >
+        <div className="public-article-list">
           {query.data.items.map((item, i) => (
             <Reveal key={item.id} delay={i * 0.03}>
               <Link
-                className={
-                  kind === "project"
-                    ? "project-card public-project"
-                    : "public-article"
-                }
+                className="public-article"
                 to={`/${publicPaths[kind]}/${item.id}`}
               >
                 <div className="article-list-meta">
                   <span>{dateLabel(item.created_at)}</span>
                   <span>{item.tags?.[0] || kindLabels[kind]}</span>
                 </div>
-                {kind === "project" && (
-                  <div className="project-symbol">
-                    <GitBranch size={52} strokeWidth={1} />
-                  </div>
-                )}
                 <h2>{item.title}</h2>
                 <p>{markdownExcerpt(item.body, 160)}</p>
                 <div className="tag-list">

@@ -224,7 +224,7 @@ for (const length of [50000, 200000]) {
     await page.goto("/workspace/editor/" + note.id);
     const region = page.getByRole("group", { name: "Markdown 正文编辑区" });
     await expect(
-      region.getByRole("button", { name: "编辑模式", exact: true }),
+      region.getByRole("button", { name: "左右分栏", exact: true }),
     ).toHaveAttribute("aria-pressed", "true");
     const line = region.locator(".cm-line").first();
     await expect(line).toContainText("开头");

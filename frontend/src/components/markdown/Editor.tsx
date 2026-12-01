@@ -1,4 +1,4 @@
-import { useState, useRef, useMemo } from "react";
+import { useEffect, useState, useRef, useMemo } from "react";
 import CodeMirror from "@uiw/react-codemirror";
 import { markdown } from "@codemirror/lang-markdown";
 import { EditorView, keymap } from "@codemirror/view";
@@ -22,17 +22,26 @@ import { SelectionAssistant, type NoteScope } from "./SelectionAssistant";
 import { Markdown } from "./Renderer";
 import { Button, IconButton, cn } from "../ui";
 import { useResolvedTheme, errorToast, toast } from "../../lib/store";
-import { useDebounce } from "../../lib/hooks";
 import { upload } from "../../lib/api";
 function EditorPreview({ value, split }: { value: string; split: boolean }) {
-  const delayed = useDebounce(value, value.length >= 50000 ? 800 : 160);
+  const [delayed, setDelayed] = useState<string | null>(() =>
+    split && value.length >= 50000 ? null : value,
+  );
+  useEffect(() => {
+    if (!split) return;
+    const timer = setTimeout(
+      () => setDelayed(value),
+      value.length >= 50000 ? 800 : 160,
+    );
+    return () => clearTimeout(timer);
+  }, [split, value]);
   const shown = split ? delayed : value;
   return (
     <div className="editor-preview" aria-busy={shown !== value}>
       {shown !== value && (
         <span className="muted preview-pending">预览待更新</span>
       )}
-      <Markdown content={shown || "*预览会显示在这里。*"} />
+      {shown !== null && <Markdown content={shown || "*预览会显示在这里。*"} />}
     </div>
   );
 }
@@ -54,9 +63,9 @@ export function MarkdownEditor({
   compact?: boolean;
   noteScope?: NoteScope;
 }) {
-  const [preferredMode, setMode] = useState<"edit" | "split" | "preview">();
-  const mode =
-    preferredMode || (compact || value.length >= 50000 ? "edit" : "split");
+  const [mode, setMode] = useState<"edit" | "split" | "preview">(
+    compact ? "edit" : "split",
+  );
   const [fullscreen, setFullscreen] = useState(false);
   const [selected, setSelected] = useState<{
     start: number;
