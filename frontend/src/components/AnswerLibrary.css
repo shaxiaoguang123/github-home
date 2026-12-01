@@ -39,3 +39,8 @@
 .answer-reflection small {
   display: block;
 }
+.question-sources {border-bottom: 1px solid var(--border); padding: .5rem 0; font-size: .875rem;}
+.question-sources summary {cursor: pointer; font-weight: 600;}
+.question-source-entry {padding: .75rem 0; overflow-wrap: anywhere;}
+.question-source-entry small {margin-inline-start: .75em; color: var(--text-muted);}
+.question-source-entry a {color: var(--accent); text-decoration: underline; text-underline-offset: .18em;}

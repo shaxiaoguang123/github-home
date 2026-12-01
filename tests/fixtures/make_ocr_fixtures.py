@@ -44,6 +44,14 @@ def generate(destination: Path):
     blurred.save(destination / 'low-quality.jpg', quality=38)
     rotated = mixed.rotate(180)
     rotated.save(destination / 'rotated.png')
+    cross = canvas.Canvas(str(destination / 'review-spread.pdf'), pagesize=(440, 260), invariant=1)
+    cross.setFont('Helvetica', 15)
+    cross.drawString(24, 206, 'How can a study note be recovered')
+    cross.showPage()
+    cross.setFont('Helvetica', 15)
+    for index, line in enumerate(['after closing the editor?', 'Answer: Restore the saved draft.', 'Which key opens search?']):
+        cross.drawString(24, 214 - 52 * index, line)
+    cross.save()
     native = canvas.Canvas(str(destination / 'native.pdf'), pagesize=(650, 600), invariant=1)
     native.setFont('Helvetica', 18)
     for i, text in enumerate(['1. What is RAII?', 'Answer: Resource Acquisition Is Initialization.', '2. How does TCP provide reliability?', 'Answer: Sequence numbers, acknowledgements and retransmission.']):

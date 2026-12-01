@@ -1,6 +1,7 @@
 import { useRecoverableChanges } from "../components/DraftNavigation";
 import { readDraft, clearDraft, writeDraft } from "../lib/privateDrafts";
 import { invalidateContent } from "../lib/contentApi";
+import { PageImageReview } from "../components/PageImageReview";
 import { ImportReview } from "../components/ImportReview";
 import { useState, useRef, useEffect } from "react";
 import {
@@ -181,7 +182,17 @@ export default function ImportPage() {
     setTexts(recovered?.texts ?? t);
     setDrafts(recovered?.drafts ?? savedDrafts);
     setManual(recovered?.manual || "");
-    if (recovered?.drafts) setStep("preview");
+    setStep(
+      recovered?.drafts
+        ? "preview"
+        : recovered?.texts ||
+            recovered?.manual ||
+            savedDrafts.length ||
+            job.data.status !== "ready" ||
+            !job.data.options?.document_version
+          ? "correct"
+          : "smart",
+    );
     setMode(job.data.options?.split_mode || "numbered");
     setPageIndex(0);
     loaded.current = signature;
@@ -424,11 +435,14 @@ export default function ImportPage() {
   }
   if (!id)
     return (
-      <>
+      <div className="import-center">
         <PageHead
-          eyebrow="FROM DOCUMENTS TO KNOWLEDGE"
-          title="把资料，变成自己的知识。"
-          description="上传 PDF、图片或 Markdown。识别、校对，再整理成笔记与题目。"
+          title="资料导入"
+          actions={
+            <Button asChild variant="secondary">
+              <Link to="/workspace/content/question">我的题库</Link>
+            </Button>
+          }
         />
         <div
           className={cn("upload-zone", drag && "dragging")}
@@ -443,9 +457,11 @@ export default function ImportPage() {
             void uploadFiles(e.dataTransfer.files);
           }}
         >
-          <Upload size={35} strokeWidth={1.3} />
-          <h2>把文件拖到这里，或点击上传</h2>
-          <p>支持 PDF、PNG、JPG、WebP、Markdown、TXT 与 DOCX</p>
+          <Upload size={27} strokeWidth={1.6} aria-hidden="true" />
+          <div>
+            <h2>拖入资料，或粘贴图片</h2>
+            <p>PDF、图片、Markdown、TXT、DOCX · 每份最多 50 MB</p>
+          </div>
           <input
             type="file"
             hidden
@@ -462,7 +478,7 @@ export default function ImportPage() {
             <Plus size={16} />
             上传文件
           </Button>
-          <small>单文件最多 50 MB · 支持粘贴图片 · 导入内容默认私有</small>
+
           {uploading && (
             <div className="upload-progress">
               <p>
@@ -579,7 +595,7 @@ export default function ImportPage() {
             </div>
           )}
         </section>
-      </>
+      </div>
     );
   if (job.isLoading) return <Loading />;
   if (job.isError) return <ErrorState error={job.error} />;
@@ -591,6 +607,7 @@ export default function ImportPage() {
     if (ir.isError) return <ErrorState error={ir.error} />;
     if (!ir.data) return <Loading />;
     const anchor = citation.get("block");
+    const fromQuestion = Number(citation.get("question"));
     const selected = ir.data.blocks.find((b) => b.id === anchor);
     if (anchor && !selected) return <Empty title="此版本中没有对应文字块" />;
     const sourcePage =
@@ -602,7 +619,13 @@ export default function ImportPage() {
           description={`原文引用 · 第 ${sourcePage.page} 页`}
           actions={
             <Button asChild variant="secondary">
-              <Link to={`/workspace/import/${id}`}>返回导入记录</Link>
+              {Number.isSafeInteger(fromQuestion) && fromQuestion > 0 ? (
+                <Link to={`/workspace/content/question?item=${fromQuestion}`}>
+                  返回题目
+                </Link>
+              ) : (
+                <Link to={`/workspace/import/${id}`}>返回导入记录</Link>
+              )}
             </Button>
           }
         />
@@ -613,7 +636,11 @@ export default function ImportPage() {
             selectedIds={anchor ? [anchor] : []}
             onSelect={(block) =>
               setCitation(
-                { version: citationVersion, block },
+                {
+                  ...Object.fromEntries(citation),
+                  version: citationVersion,
+                  block,
+                },
                 { replace: true },
               )
             }
@@ -622,10 +649,57 @@ export default function ImportPage() {
       </>
     );
   }
-  return (
+  const results: {
+    id: number;
+    kind: string;
+    title: string;
+    status?: string;
+  }[] = j.result_items || [];
+  const questions = results.filter(
+    (item) => item.kind === "question" && item.status !== "archived",
+  );
+  const practiceIds = questions.slice(0, 200).map((item) => item.id);
+  const resultLinks = (
     <>
+      {practiceIds.length > 0 && (
+        <div className="sr-result-practice">
+          <Button
+            busy={busy}
+            onClick={() =>
+              void saveOnly(async () => {
+                const session = await post<{ id: number }>("/practice", {
+                  mode: "recall",
+                  question_ids: practiceIds,
+                  limit: practiceIds.length,
+                });
+                await qc.invalidateQueries({ queryKey: ["practice"] });
+                nav("/workspace/practice?session=" + session.id);
+              }, "练习已创建")
+            }
+          >
+            练习本次导入的
+            {questions.length > 200 ? "前 " : " "}
+            {practiceIds.length} 道题
+          </Button>
+        </div>
+      )}
+      <div className="session-list">
+        {results.map((item) => (
+          <Link
+            key={item.id}
+            className="session-row"
+            to={`/workspace/content/${item.kind}?item=${item.id}`}
+          >
+            <FileText size={17} aria-hidden="true" />
+            <span>{item.title}</span>
+          </Link>
+        ))}
+      </div>
+    </>
+  );
+  return (
+    <div className="import-detail">
       <PageHead
-        eyebrow="REVIEW BEFORE IMPORT"
         title={j.filename}
         description={`当前状态：${statusLabels[j.status]} · ${j.pages?.length || 0} 页资料`}
         actions={
@@ -688,6 +762,12 @@ export default function ImportPage() {
           人工校对有未保存修改
         </p>
       )}
+      {j.status === "ready" && results.length > 0 && (
+        <details className="sr-alternative">
+          <summary>本次已入库 {results.length} 条</summary>
+          {resultLinks}
+        </details>
+      )}
       {j.status === "imported" ? (
         <section className="panel">
           <Empty
@@ -708,18 +788,7 @@ export default function ImportPage() {
               </Button>
             }
           />
-          <div className="session-list">
-            {j.result_ids.map((rid: number) => (
-              <Link
-                key={rid}
-                className="session-row"
-                to={`/workspace/editor/${rid}`}
-              >
-                <FileText size={17} />
-                <span>查看内容 #{rid}</span>
-              </Link>
-            ))}
-          </div>
+          {resultLinks}
         </section>
       ) : ["queued", "processing", "importing"].includes(j.status) ? (
         <section className="panel">
@@ -832,6 +901,14 @@ export default function ImportPage() {
                         </pre>
                       )}
                     </div>
+                  )}
+                  {ir.data?.pages[pageIndex]?.preview_url && (
+                    <PageImageReview
+                      key={version + ":" + pageNumber}
+                      jid={Number(id)}
+                      version={version}
+                      page={pageNumber}
+                    />
                   )}
                   <div className="ocr-page-details">
                     {page?.confidence !== undefined && page?.confidence !== null
@@ -1361,6 +1438,6 @@ export default function ImportPage() {
           </Button>
         </div>
       </Modal>
-    </>
+    </div>
   );
 }

@@ -41,6 +41,7 @@ for (const width of [390, 768, 1366, 1440, 1920]) {
         .toBe("ready");
       const ir = await (await page.request.get(`/api/import/${id}/ir`)).json();
       await page.goto(`/workspace/import/${id}`);
+  await page.getByRole("button", {name: "文字校对", exact: true}).click();
       const polygon = page.locator(".document-sheet polygon").first();
       await expect(polygon).toBeVisible();
       await page

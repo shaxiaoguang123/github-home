@@ -225,6 +225,7 @@ test("OCR corrections and rule drafts restore after leaving the document", async
     )
     .toBe("ready");
   await page.goto("/workspace/import/" + id);
+  await page.getByRole("button", {name: "文字校对", exact: true}).click();
   const edit = page.locator(".cm-content").first();
   await edit.fill("1. " + title + "\nAnswer: revised answer");
   page.once("dialog", (d) => d.accept());

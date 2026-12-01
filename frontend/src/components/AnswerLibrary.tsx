@@ -5,6 +5,7 @@ import { api, download, patch, post } from "../lib/api";
 import { errorToast, toast } from "../lib/store";
 import { Button, ErrorState, Loading, Tabs, tabPanel } from "./ui";
 import { Markdown, MarkdownEditor } from "./markdown/Deferred";
+import { QuestionSources } from "./QuestionSources";
 import "./AnswerLibrary.css";
 
 const labels = {
@@ -246,6 +247,7 @@ export function AnswerLibrary({
   if (library.isError) return <ErrorState error={library.error} />;
   return (
     <section className="answer-library" aria-label="答案库">
+      <QuestionSources key={questionId} questionId={questionId} />
       <Tabs
         group={panelGroup}
         value={activeType}
@@ -337,7 +339,7 @@ export function AnswerLibrary({
                   </select>
                 )}
                 <Link
-                  to={`/workspace/import/${sourceJob}?version=${encodeURIComponent(source.document_version)}&block=${encodeURIComponent(sourceBlock || sourceBlocks[0] || "")}`}
+                  to={`/workspace/import/${sourceJob}?version=${encodeURIComponent(source.document_version)}&question=${questionId}&block=${encodeURIComponent(sourceBlock || sourceBlocks[0] || "")}`}
                 >
                   查看原文位置
                 </Link>

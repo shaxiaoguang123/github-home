@@ -50,7 +50,7 @@ export function DocumentPage({
     setPicked(id);
     onSelect?.(id);
   };
-  const active = local.find((b) => ids.includes(b.id));
+  const active = local.find((b) => b.id === ids[0]) || local.find((b) => ids.includes(b.id));
   return (
     <div className="document-reader">
       <div className="import-image-scroll">
@@ -110,6 +110,7 @@ export function DocumentPage({
         <label className="document-block-choice">
           原文定位
           <select
+            aria-label="原文定位"
             value={active?.id || ""}
             onChange={(e) => choose(e.target.value)}
           >

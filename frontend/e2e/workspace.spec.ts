@@ -211,6 +211,7 @@ test("D · genuine text PDF correction, metadata, confirmation and duplicate saf
     .getByRole("button", { name: "校对与拆分", exact: true })
     .click();
   await expect(page).toHaveURL(new RegExp(`/workspace/import/${job.id}$`));
+  await page.getByRole("button", {name: "文字校对", exact: true}).click();
   await expect(page.locator(".cm-content").first()).toBeVisible();
   await expect(
     page.locator(".import-original").getByRole("img", { name: "原始资料第 1 页", exact: true }),
@@ -332,6 +333,7 @@ test("D2 @ocr · real image/scan cancellation, retry, page results and failed-fi
     expect(result.pages[0].blocks[0].box).toHaveLength(4);
     expect(result.pages[0].blocks[0].confidence).toBeGreaterThanOrEqual(0);
     expect(result.pages[0].blocks[0].confidence).toBeLessThanOrEqual(1);
+    await page.getByRole("button", { name: "文字校对", exact: true }).click();
     await expect(
       page.locator(".import-original").getByRole("img", { name: "原始资料第 1 页", exact: true }),
     ).toBeVisible({ timeout: 90_000 });

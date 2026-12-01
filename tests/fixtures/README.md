@@ -26,6 +26,7 @@ structure and recognized content rather than identical binary hashes.
 
 | File | Intended case |
 | --- | --- |
+| `review-spread.pdf` | Two pages of original text with a split question stem, separate answer and unanswered second question. |
 | `native.pdf` | Valid PDF with an English text layer; native extraction should avoid OCR. |
 | `scan.pdf` | An original Chinese/English question image embedded in a PDF; real OCR is necessary. |
 | `multi-page.pdf` | Native first page plus scanned second page; page-specific extraction and retry. |

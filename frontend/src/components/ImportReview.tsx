@@ -1,33 +1,36 @@
 import { useRecoverableChanges } from "./DraftNavigation";
-import { readDraft, clearDraft } from "../lib/privateDrafts";
+import { readDraft, clearDraft, writeDraft } from "../lib/privateDrafts";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link } from "react-router-dom";
+import { ExtractionControls, ImportAsContent } from "./ImportOptions";
 import { api, patch, post } from "../lib/api";
 import { useDebounce } from "../lib/hooks";
 import { errorToast, toast } from "../lib/store";
 import type { Category } from "../lib/types";
 import { Button, ErrorState, Field, Loading, Modal } from "./ui";
+import { invalidateContent } from "../lib/contentApi";
+import { ReviewQueue, type ReviewDraft as Draft } from "./ReviewQueue";
+import { PageImageReview } from "./PageImageReview";
+import { ReviewGaps } from "./ReviewGaps";
+import { DelimitedInput } from "./DelimitedInput";
 import { MarkdownEditor } from "./markdown/Editor";
 import { Markdown } from "./markdown/Renderer";
 import { DocumentPage, type DocumentIR } from "./DocumentPage";
 import "./ImportReview.css";
 
-type Draft = {
-  id: string;
-  title: string;
-  question_block_ids: string[];
-  answer_block_ids: string[];
-  answer: string;
-  category_id: number | null;
-  tags: string[];
-  flags?: string[];
-  chapter?: string;
-  duplicate_id?: number | null;
-};
 type Review = {
   version: number;
   document_version?: string;
+  latest_extraction_job_id?: number | null;
+  jobs_document_version?: string;
+  review_effort?: {
+    saves: number;
+    drafts_added: number;
+    drafts_removed: number;
+    title_changes: number;
+    answer_changes: number;
+    blocks_reassigned: number;
+  };
   drafts: Draft[];
   unassigned: string[];
   ignored: { id: string; reason: string }[];
@@ -37,6 +40,18 @@ type Job = {
   status: string;
   progress_done: number;
   progress_total: number;
+  calls: number;
+  max_calls: number;
+  tokens: number | null;
+  token_budget: number;
+  prompt_version: number;
+  model: string;
+  runs: {
+    index: number;
+    status: string;
+    error_code?: string;
+    latency_ms?: number;
+  }[];
   error_code: string;
   results: { body_md?: string }[];
 };
@@ -62,16 +77,12 @@ const labels: Record<Decision["action"], string> = {
   skip: "跳过此条",
   defer: "暂缓处理",
 };
-const flagLabels: Record<string, string> = {
-  uncertain_boundary: "边界待核对",
-  answer_mismatch: "答案可能错配",
-  code_truncated: "代码不完整",
-  unresolved_image: "图片待核对",
-  unresolved_table: "表格待核对",
-  duplicate_candidate: "可能重复",
-};
 const emptyDecision = (d: Draft): Decision => ({
-  action: d.duplicate_id ? "append_source_answer" : "create_question",
+  action: d.duplicate_id
+    ? d.answer_block_ids.length
+      ? "append_source_answer"
+      : "link_existing"
+    : "create_question",
   target_question_id: d.duplicate_id || null,
 });
 function editable(d: Draft) {
@@ -137,7 +148,7 @@ function Workbench({
 }: Props & { review: Review }) {
   const qc = useQueryClient(),
     path = `/v2/import/${jid}`,
-    storageKey = `margin.import-task.${jid}`;
+    storageKey = `import-task:${jid}:${ir.document_version}`;
   const reviewKey = `review:${jid}:${ir.document_version}`;
   const [recovery] = useState(() =>
     readDraft<{ base: number; rows: Draft[]; ignored: string[] }>(reviewKey),
@@ -146,34 +157,87 @@ function Workbench({
       recovery ? { base: recovery.base, rows: recovery.rows } : null,
     ),
     rows = edits?.rows || review.drafts;
-  const [selected, setSelected] = useState(""),
+  const contextKey = reviewKey + ":queue";
+  const [context] = useState(() => {
+    const stored = readDraft<{
+      revision: number;
+      selected: string;
+      checked: string[];
+      actions: Record<string, Decision>;
+    }>(contextKey);
+    return stored?.revision === review.version ? stored : null;
+  });
+  const [selected, setSelected] = useState(context?.selected || ""),
     [block, setBlock] = useState(""),
-    [page, setPage] = useState(1),
+    [page, setPage] = useState(
+      () =>
+        ir.blocks.find(
+          (b) =>
+            b.id ===
+            (rows.find((d) => d.id === context?.selected) || rows[0])
+              ?.question_block_ids[0],
+        )?.page || 1,
+    ),
     [part, setPart] = useState<"question" | "answer">("question"),
     [zoom, setZoom] = useState(100);
-  const [mode, setMode] = useState("standard"),
-    [start, setStart] = useState(1),
-    [end, setEnd] = useState(ir.pages.length),
-    [model, setModel] = useState("");
-  const [task, setTask] = useState<Task | null>(() => {
-    try {
-      return JSON.parse(sessionStorage.getItem(storageKey) || "null");
-    } catch {
-      return null;
-    }
-  });
-  const [filter, setFilter] = useState(false),
-    [checked, setChecked] = useState<string[]>([]),
-    [actions, setActions] = useState<Record<string, Decision>>({}),
+  const [trackedTask, setTask] = useState<Task | null>(() =>
+    readDraft<Task>(storageKey),
+  );
+  const latestExtraction =
+    review.jobs_document_version === ir.document_version
+      ? review.latest_extraction_job_id
+      : null;
+  const task = useMemo(
+    () =>
+      latestExtraction && latestExtraction > (trackedTask?.id || 0)
+        ? { id: latestExtraction, purpose: "extract" }
+        : trackedTask,
+    [latestExtraction, trackedTask],
+  );
+  const [checked, setChecked] = useState<string[]>(context?.checked || []),
+    [actions, setActions] = useState<Record<string, Decision>>(
+      context?.actions || {},
+    ),
     [generate, setGenerate] = useState(false);
+  const selectionRevision = useRef(review.version);
+  const savedRevision = useRef(0);
+  useEffect(() => {
+    if (selectionRevision.current !== review.version) {
+      selectionRevision.current = review.version;
+      if (savedRevision.current !== review.version) {
+        setChecked([]);
+        setActions({});
+        setDialog(false);
+        clearDraft(contextKey);
+        return;
+      }
+    }
+    const ids = new Set(rows.map((d) => d.id));
+    if (!checked.length && !selected && !Object.keys(actions).length) {
+      clearDraft(contextKey);
+      return;
+    }
+    writeDraft(contextKey, {
+      revision: edits?.base ?? review.version,
+      selected,
+      checked: checked.filter((id) => ids.has(id)),
+      actions: Object.fromEntries(
+        Object.entries(actions).filter(([id]) => ids.has(id)),
+      ),
+    });
+  }, [
+    checked,
+    selected,
+    actions,
+    review.version,
+    edits?.base,
+    contextKey,
+    rows,
+  ]);
   const [target, setTarget] = useState(""),
     [ignored, setIgnored] = useState<string[]>(recovery?.ignored || []),
     [dialog, setDialog] = useState(false),
-    [analyzeAgain, setAnalyzeAgain] = useState(false),
     [pending, setPending] = useState(false);
-  const [kind, setKind] = useState("note"),
-    [title, setTitle] = useState(filename),
-    [created, setCreated] = useState(0);
   const lock = useRef(false),
     receipt = useRef({ body: "", key: "" }),
     seen = useRef<number | null>(null);
@@ -204,6 +268,7 @@ function Workbench({
     () =>
       new Set([
         ...review.unassigned,
+        ...review.ignored.map((i) => i.id),
         ...review.drafts.flatMap((d) => [
           ...d.question_block_ids,
           ...d.answer_block_ids,
@@ -216,13 +281,13 @@ function Workbench({
       rows.flatMap((d) => [...d.question_block_ids, ...d.answer_block_ids]),
     );
     return [...allowed].filter(
-      (id) => !assigned.has(id) && !ignored.includes(id),
+      (id) =>
+        !assigned.has(id) &&
+        !ignored.includes(id) &&
+        !review.ignored.some((i) => i.id === id),
     );
-  }, [rows, allowed, ignored]);
-  const config = useQuery<{
-    models: { id: string; model_id: string }[];
-    roles: Record<string, string>;
-  }>({ queryKey: ["ai-config-import"], queryFn: () => api("/ai/config") });
+  }, [rows, allowed, ignored, review.ignored]);
+  const remainingIds = useMemo(() => new Set(remaining), [remaining]);
   const job = useQuery<Job>({
     queryKey: ["import-task", task?.id],
     queryFn: () => api(`/ai/jobs/${task?.id}`),
@@ -244,7 +309,7 @@ function Workbench({
   }, [task, job.data?.status, qc, jid]);
   function track(next: Task) {
     setTask(next);
-    sessionStorage.setItem(storageKey, JSON.stringify(next));
+    writeDraft(storageKey, next);
   }
   async function run(fn: () => Promise<void>) {
     if (lock.current) return;
@@ -293,12 +358,22 @@ function Workbench({
       (a, b) => blocks.get(a)!.order - blocks.get(b)!.order,
     );
   }
-  function moveBlock(to: string, asQuestion = false) {
-    if (!allowed.has(block) || ignored.includes(block)) return;
+  function moveBlock(
+    to: string,
+    role: "new" | "question" | "answer" | "unassigned",
+  ) {
+    if (!allowed.has(block)) return;
     const dest = byId.get(to),
       owner = rows.find((d) => shape(d).includes(block));
-    if (!asQuestion && !dest) return;
-    if (owner?.id === to && owner.answer_block_ids.includes(block)) return;
+    if ((role === "question" || role === "answer") && !dest) return;
+    if (
+      owner?.id === to &&
+      (role === "answer"
+        ? owner.answer_block_ids
+        : owner.question_block_ids
+      ).includes(block)
+    )
+      return;
     if (
       owner?.question_block_ids.length === 1 &&
       owner.question_block_ids[0] === block
@@ -310,10 +385,11 @@ function Workbench({
       if (d.id !== owner?.id && d.id !== to) return d;
       const q = d.question_block_ids.filter((b) => b !== block),
         a = d.answer_block_ids.filter((b) => b !== block);
-      if (d.id === to) a.push(block);
+      if (d.id === to && role === "answer") a.push(block);
+      if (d.id === to && role === "question") q.push(block);
       return {
         ...d,
-        question_block_ids: q,
+        question_block_ids: ordered(q),
         answer_block_ids: ordered(a),
         answer:
           d.answer === source(d.answer_block_ids)
@@ -321,7 +397,8 @@ function Workbench({
             : d.answer,
       };
     });
-    if (asQuestion) {
+    setIgnored((ids) => ids.filter((id) => id !== block));
+    if (role === "new") {
       const newRow: Draft = {
         id: crypto.randomUUID(),
         title: source([block]).slice(0, 500),
@@ -333,13 +410,33 @@ function Workbench({
       };
       next.push(newRow);
       show(newRow);
-    } else setSelected(to);
+    } else if (dest) {
+      setSelected(to);
+      setPart(role === "question" ? "question" : "answer");
+    }
     edit(next);
   }
   function merge() {
     const dest = byId.get(target);
     if (!row || !dest || dest.id === row.id) return;
-    const a = ordered(dest.answer_block_ids.concat(shape(row)));
+    const stems = ordered([
+      ...dest.question_block_ids,
+      ...row.question_block_ids,
+    ]);
+    const answers = ordered([
+      ...dest.answer_block_ids,
+      ...row.answer_block_ids,
+    ]);
+    const both = [dest, row].sort(
+      (a, b) =>
+        blocks.get(a.question_block_ids[0])!.order -
+        blocks.get(b.question_block_ids[0])!.order,
+    );
+    const mergedTitle = both.map((d) => d.title).join(" ");
+    if (mergedTitle.length > 500) {
+      toast("合并后题名超过 500 字，请先调整题名。原文块会完整保留。", true);
+      return;
+    }
     edit(
       rows
         .filter((d) => d.id !== row.id)
@@ -347,10 +444,17 @@ function Workbench({
           d.id === dest.id
             ? {
                 ...d,
-                answer_block_ids: a,
-                answer: [d.answer, row.title, row.answer]
-                  .filter(Boolean)
-                  .join("\n\n"),
+                question_block_ids: stems,
+                answer_block_ids: answers,
+                title: mergedTitle,
+                answer: both.every(
+                  (r) => r.answer === source(r.answer_block_ids),
+                )
+                  ? source(answers)
+                  : both
+                      .map((r) => r.answer)
+                      .filter(Boolean)
+                      .join("\n\n"),
               }
             : d,
         ),
@@ -375,6 +479,8 @@ function Workbench({
       drafts: rows.map(editable),
       ...(ignored.length ? { ignored_block_ids: ignored } : {}),
     });
+    void qc.invalidateQueries({ queryKey: ["import", String(jid)] });
+    savedRevision.current = saved.version;
     qc.setQueryData(["import-review", jid], saved);
     if (latest.current.edits !== edits || latest.current.ignored !== ignored) {
       setEdits({
@@ -389,20 +495,6 @@ function Workbench({
     setIgnored([]);
     return saved.version;
   }
-  const analyze = () =>
-    run(async () => {
-      setAnalyzeAgain(false);
-      if (start < 1 || end < start || end > ir.pages.length)
-        throw new Error("请选择有效的页码范围");
-      const r = await post(path + "/analyze", {
-        mode,
-        model_id: model || null,
-        first_page: start,
-        last_page: end,
-        expected_revision: review.version,
-      });
-      track({ id: r.job_id, purpose: "extract" });
-    });
   async function inspect(purpose: string) {
     if (!row) return;
     const rev = await save();
@@ -415,6 +507,19 @@ function Workbench({
   }
   async function confirm() {
     const version = await save();
+    const fresh = qc.getQueryData<Review>(["import-review", jid]);
+    if (
+      dirty &&
+      fresh?.drafts.some(
+        (d) =>
+          checked.includes(d.id) &&
+          !actions[d.id] &&
+          (d.duplicate_id ?? null) !== (byId.get(d.id)?.duplicate_id ?? null),
+      )
+    ) {
+      setDialog(false);
+      throw new Error("保存后题库匹配已更新，请核对入库方式再确认");
+    }
     const items = rows
       .filter((d) => checked.includes(d.id))
       .map((d) => ({ draft_id: d.id, ...(actions[d.id] || emptyDecision(d)) }));
@@ -442,7 +547,13 @@ function Workbench({
     setDialog(false);
     setChecked([]);
     await qc.invalidateQueries({ queryKey: ["import-review", jid] });
-    await qc.invalidateQueries({ queryKey: ["import", String(jid)] });
+    await Promise.all([
+      qc.invalidateQueries({ queryKey: ["import", String(jid)] }),
+      qc.invalidateQueries({ queryKey: ["imports"] }),
+
+      qc.invalidateQueries({ queryKey: ["question-document-sources"] }),
+      invalidateContent(qc),
+    ]);
     toast(`已处理 ${r.confirmed_draft_ids.length} 条草稿`);
   }
   const tones: Record<string, "question" | "answer" | "code"> = {};
@@ -452,175 +563,107 @@ function Workbench({
   const choice = (d: Decision) => {
     if (row) setActions({ ...actions, [row.id]: d });
   };
-  const filtered = rows.filter(
-    (d) =>
-      !filter ||
-      !!d.flags?.length ||
-      !d.answer_block_ids.length ||
-      !!d.duplicate_id,
+  const selections = rows.filter((d) => checked.includes(d.id));
+  const assignedIds = new Set(rows.flatMap(shape));
+  const ignoredRows = review.ignored.filter((i) => !assignedIds.has(i.id));
+  const settingsPanel = (
+    <section className="sr-setup">
+      <ExtractionControls
+        jid={jid}
+        documentVersion={ir.document_version}
+        pageCount={ir.pages.length}
+        revision={review.version}
+        disabled={running || pending}
+        dirty={dirty}
+        run={run}
+        onTrack={(id) => track({ id, purpose: "extract" })}
+      />
+      {task && (
+        <div className="sr-controls" role="status">
+          <strong>任务 #{task.id}</strong>
+          {job.isError ? (
+            <ErrorState error={job.error} />
+          ) : (
+            <span>
+              {jobLabels[job.data?.status || "queued"]} ·{" "}
+              {job.data?.progress_done || 0}/{job.data?.progress_total || 1}{" "}
+              {job.data?.error_code}
+            </span>
+          )}
+          {job.data && (
+            <details className="sr-run">
+              <summary>
+                执行记录 · {job.data.calls}/{job.data.max_calls} 次调用
+              </summary>
+              <p>
+                {job.data.model} · 提示词 v{job.data.prompt_version} · Token{" "}
+                {job.data.tokens ?? "用量未返回"} / {job.data.token_budget}
+              </p>
+              <ol>
+                {job.data.runs.map((r, i) => (
+                  <li key={i}>
+                    第 {r.index + 1} 段 · {r.error_code || r.status}
+                    {r.latency_ms != null &&
+                      ` · ${(r.latency_ms / 1000).toFixed(1)} 秒`}
+                  </li>
+                ))}
+              </ol>
+            </details>
+          )}
+          {job.data &&
+            ["running", "queued", "failed", "interrupted", "paused"].includes(
+              job.data.status,
+            ) &&
+            (activeJob(job.data.status)
+              ? ["pause", "cancel"]
+              : ["resume", "cancel"]
+            ).map((a) => (
+              <Button
+                variant="ghost"
+                key={a}
+                disabled={pending}
+                onClick={() =>
+                  void run(async () => {
+                    await post(`/ai/jobs/${task.id}/${a}`);
+                    await job.refetch();
+                  })
+                }
+              >
+                {{ pause: "暂停", cancel: "取消", resume: "继续" }[a]}
+              </Button>
+            ))}
+        </div>
+      )}
+    </section>
   );
   return (
     <div className="smart-review">
-      <section className="panel sr-panel">
-        <h2>智能拆题</h2>
-        <div className="sr-controls">
-          <Field label="提取策略">
-            <select value={mode} onChange={(e) => setMode(e.target.value)}>
-              <option value="fast">快速</option>
-              <option value="standard">标准</option>
-              <option value="precise">精细分块</option>
-            </select>
-          </Field>
-          <Field label="提取模型">
-            <select value={model} onChange={(e) => setModel(e.target.value)}>
-              <option value="">
-                文本角色 · {config.data?.roles.text || "尚未配置"}
-              </option>
-              {config.data?.models.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.model_id} · {m.id}
-                </option>
-              ))}
-            </select>
-          </Field>
-          <Field label="起始页">
-            <input
-              type="number"
-              min="1"
-              max={ir.pages.length}
-              value={start}
-              onChange={(e) => setStart(+e.target.value)}
-            />
-          </Field>
-          <Field label="结束页">
-            <input
-              type="number"
-              min={start}
-              max={ir.pages.length}
-              value={end}
-              onChange={(e) => setEnd(+e.target.value)}
-            />
-          </Field>
-          <Button
-            disabled={
-              running || dirty || pending || !config.data?.models.length
-            }
-            onClick={() =>
-              review.version ? setAnalyzeAgain(true) : void analyze()
-            }
-          >
-            提交智能拆题
-          </Button>
-          {!review.version && (
-            <Button
-              variant="secondary"
-              disabled={running || pending}
-              onClick={() =>
-                void run(async () => {
-                  await post(path + "/review", {
-                    document_version: ir.document_version,
-                  });
-                  await qc.invalidateQueries({
-                    queryKey: ["import-review", jid],
-                  });
-                })
-              }
-            >
-              手动分配原文
-            </Button>
-          )}
-        </div>
-        {!config.data?.models.length && (
-          <p className="muted">
-            可在「设置与管理」配置文本模型，或手动分配原文。
-          </p>
-        )}
-        {task && (
-          <div className="sr-controls" role="status">
-            <strong>任务 #{task.id}</strong>
-            {job.isError ? (
-              <ErrorState error={job.error} />
-            ) : (
-              <span>
-                {jobLabels[job.data?.status || "queued"]} ·{" "}
-                {job.data?.progress_done || 0}/{job.data?.progress_total || 1}{" "}
-                {job.data?.error_code}
-              </span>
-            )}
-            {job.data &&
-              ["running", "queued", "failed", "interrupted", "paused"].includes(
-                job.data.status,
-              ) &&
-              (activeJob(job.data.status)
-                ? ["pause", "cancel"]
-                : ["resume", "cancel"]
-              ).map((a) => (
-                <Button
-                  variant="ghost"
-                  key={a}
-                  disabled={pending}
-                  onClick={() =>
-                    void run(async () => {
-                      await post(`/ai/jobs/${task.id}/${a}`);
-                      await job.refetch();
-                    })
-                  }
-                >
-                  {{ pause: "暂停", cancel: "取消", resume: "继续" }[a]}
-                </Button>
-              ))}
-          </div>
-        )}
-      </section>
-      <details className="panel sr-panel">
-        <summary>导入为内容草稿</summary>
-        <div className="sr-controls">
-          <Field label="内容类型">
-            <select value={kind} onChange={(e) => setKind(e.target.value)}>
-              {Object.entries({
-                article: "博客",
-                note: "技术笔记",
-                algorithm: "算法笔记",
-                interview: "面试总结",
-              }).map(([v, n]) => (
-                <option key={v} value={v}>
-                  {n}
-                </option>
-              ))}
-            </select>
-          </Field>
-          <Field label="内容标题">
-            <input
-              maxLength={500}
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-            />
-          </Field>
-          <Button
-            disabled={!title.trim() || pending}
-            onClick={() =>
-              void run(async () => {
-                const r = await post(path + "/content", {
-                  kind,
-                  title: title.trim(),
-                  document_version: ir.document_version,
-                });
-                setCreated(r.id);
-              })
-            }
-          >
-            创建私有草稿
-          </Button>
-          {created > 0 && (
-            <Link to={`/workspace/editor/${created}`}>打开内容草稿</Link>
-          )}
-        </div>
-      </details>
+      {(!review.version || running) && settingsPanel}
       {review.version > 0 && (
         <>
+          <nav className="sr-jump" aria-label="复核面板">
+            <a href="#review-source">查看原文</a>
+            <a href="#review-editor">编辑草稿</a>
+            <a href="#review-actions">处理所选</a>
+          </nav>
           <div className="sr-workbench">
-            <section className="panel sr-panel">
-              <h2>原文</h2>
+            <ReviewQueue
+              rows={rows}
+              checked={checked}
+              active={draftId}
+              setChecked={setChecked}
+              show={show}
+              available={remainingIds}
+              pageFor={(id) => blocks.get(id)?.page}
+            />
+
+            <section id="review-source" className="sr-panel sr-source">
+              <h2>
+                原文{" "}
+                <small>
+                  第 {currentPage.page} / {ir.pages.length} 页
+                </small>
+              </h2>
               <div className="sr-controls">
                 <Field label="阅读页码">
                   <select
@@ -655,6 +698,14 @@ function Workbench({
                 selectedIds={[...new Set([block, ...(marked || [])])]}
                 onSelect={pick}
               />
+              {currentPage.preview_url && (
+                <PageImageReview
+                  key={ir.document_version + ":" + currentPage.page}
+                  jid={jid}
+                  version={ir.document_version}
+                  page={currentPage.page}
+                />
+              )}
               {!!remaining.length && (
                 <Field label={`未归属原文（${remaining.length}）`}>
                   <select
@@ -674,10 +725,34 @@ function Workbench({
                 <div className="sr-controls">
                   <Button
                     variant="secondary"
-                    onClick={() => moveBlock("", true)}
+                    onClick={() => moveBlock("", "new")}
                   >
                     以此块拆出新题
                   </Button>
+                  {row && !row.question_block_ids.includes(block) && (
+                    <Button
+                      variant="secondary"
+                      onClick={() => moveBlock(row.id, "question")}
+                    >
+                      接到本题题干
+                    </Button>
+                  )}
+                  {row && !row.answer_block_ids.includes(block) && (
+                    <Button
+                      variant="secondary"
+                      onClick={() => moveBlock(row.id, "answer")}
+                    >
+                      接到本题答案
+                    </Button>
+                  )}
+                  {assignedIds.has(block) && (
+                    <Button
+                      variant="ghost"
+                      onClick={() => moveBlock("", "unassigned")}
+                    >
+                      退回待分配
+                    </Button>
+                  )}
                   {remaining.includes(block) && (
                     <Button
                       variant="ghost"
@@ -688,11 +763,11 @@ function Workbench({
                   )}
                 </div>
               )}
-              {review.ignored.length > 0 && (
+              {ignoredRows.length > 0 && (
                 <details>
-                  <summary>已忽略 {review.ignored.length} 块</summary>
+                  <summary>已忽略 {ignoredRows.length} 块</summary>
                   <div className="sr-scroll">
-                    {review.ignored.map((v) => (
+                    {ignoredRows.map((v) => (
                       <button key={v.id} onClick={() => jump(v.id)}>
                         {v.id} · {v.reason}
                       </button>
@@ -701,69 +776,10 @@ function Workbench({
                 </details>
               )}
             </section>
-            <section className="panel sr-panel">
-              <h2>识别结果 · {rows.length}</h2>
-              <label>
-                <input
-                  type="checkbox"
-                  checked={filter}
-                  onChange={(e) => setFilter(e.target.checked)}
-                />{" "}
-                仅看待复核
-              </label>
-              <Button
-                variant="ghost"
-                onClick={() =>
-                  setChecked(
-                    rows
-                      .filter(
-                        (d) =>
-                          !d.flags?.length &&
-                          !d.duplicate_id &&
-                          d.answer_block_ids.length,
-                      )
-                      .map((d) => d.id),
-                  )
-                }
-              >
-                选择正常结果
-              </Button>
-              <div className="sr-scroll">
-                {filtered.map((d) => (
-                  <div className="sr-item" key={d.id}>
-                    <input
-                      type="checkbox"
-                      aria-label={`选择草稿 ${d.title}`}
-                      checked={checked.includes(d.id)}
-                      onChange={(e) =>
-                        setChecked(
-                          e.target.checked
-                            ? [...checked, d.id]
-                            : checked.filter((id) => id !== d.id),
-                        )
-                      }
-                    />
-                    <button
-                      aria-pressed={draftId === d.id}
-                      onClick={() => show(d)}
-                    >
-                      {d.title}
-                      <small>
-                        {[
-                          ...(d.flags || []).map((f) => flagLabels[f] || f),
-                          ...(!d.answer_block_ids.length ? ["无原始答案"] : []),
-                        ].join(" · ")}
-                      </small>
-                    </button>
-                  </div>
-                ))}
-              </div>
-              {!filtered.length && (
-                <p className="muted">没有符合条件的草稿。</p>
-              )}
-            </section>
-            <section className="panel sr-panel">
-              <h2>草稿审查</h2>
+            <section id="review-editor" className="sr-panel">
+              <h2>
+                草稿审查 <small>{dirty ? "修改待保存" : "已同步"}</small>
+              </h2>
               {row && action ? (
                 <div key={row.id} className="sr-editor">
                   {(!!row.chapter ||
@@ -819,6 +835,18 @@ function Workbench({
                       无原始答案，可直接入库或从原文分配答案块。
                     </p>
                   )}
+                  <ReviewGaps
+                    draft={row}
+                    blocks={blocks}
+                    available={remainingIds}
+                    change={change}
+                    locate={(id) => {
+                      jump(id);
+                      document
+                        .getElementById("review-source")
+                        ?.scrollIntoView({ block: "start" });
+                    }}
+                  />
                   <Field label="知识分类">
                     <select
                       value={row.category_id ?? ""}
@@ -863,18 +891,40 @@ function Workbench({
                       </Button>
                     )}
                   <Field label="标签（逗号分隔）">
-                    <input
-                      key={row.id + "tags"}
-                      defaultValue={row.tags.join("，")}
-                      onBlur={(e) => {
-                        const tags = e.target.value
-                          .split(/[,，]/)
-                          .map((v) => v.trim())
-                          .filter(Boolean);
-                        if (tags.join() !== row.tags.join()) change({ tags });
-                      }}
+                    <DelimitedInput
+                      value={row.tags}
+                      onChange={(tags) => change({ tags })}
                     />
                   </Field>
+                  {!!row.similar_questions?.length && (
+                    <fieldset className="sr-similar">
+                      <legend>可能相似的已有题目</legend>
+                      {row.similar_questions.map((q) => (
+                        <label key={q.id}>
+                          <input
+                            type="radio"
+                            name={`similar-${row.id}`}
+                            checked={
+                              action.target_question_id === q.id &&
+                              [
+                                "link_existing",
+                                "append_source_answer",
+                              ].includes(action.action)
+                            }
+                            onChange={() =>
+                              choice({
+                                action: "link_existing",
+                                target_question_id: q.id,
+                              })
+                            }
+                          />
+                          <span>
+                            关联 #{q.id} · {q.title}
+                          </span>
+                        </label>
+                      ))}
+                    </fieldset>
+                  )}
                   <Field label="入库方式">
                     <select
                       value={action.action}
@@ -969,7 +1019,14 @@ function Workbench({
                       <Button
                         variant="secondary"
                         disabled={!target || !block || !allowed.has(block)}
-                        onClick={() => moveBlock(target)}
+                        onClick={() => moveBlock(target, "question")}
+                      >
+                        将选中块接到目标题干
+                      </Button>
+                      <Button
+                        variant="secondary"
+                        disabled={!target || !block || !allowed.has(block)}
+                        onClick={() => moveBlock(target, "answer")}
                       >
                         将选中块移为目标答案
                       </Button>
@@ -986,7 +1043,6 @@ function Workbench({
                     {Object.entries({
                       normalize: "整理 Markdown",
                       review: "复核答案",
-                      vision: "视觉复核",
                     }).map(([p, n]) => (
                       <Button
                         key={p}
@@ -1021,7 +1077,7 @@ function Workbench({
               )}
             </section>
           </div>
-          <div className="panel sr-panel sr-controls">
+          <div id="review-actions" className="sr-controls sr-actions">
             <Button
               variant="secondary"
               disabled={!dirty || pending || conflict}
@@ -1051,14 +1107,6 @@ function Workbench({
                 服务器版本已改变，请撤销本地修改后重新核对。
               </span>
             )}
-            <label>
-              <input
-                type="checkbox"
-                checked={generate}
-                onChange={(e) => setGenerate(e.target.checked)}
-              />{" "}
-              入库后生成 AI 参考答案
-            </label>
             <Button
               disabled={
                 pending || conflict || !checked.some((k) => byId.has(k))
@@ -1068,21 +1116,62 @@ function Workbench({
               确认入库（{checked.filter((k) => byId.has(k)).length}）
             </Button>
           </div>
+          {review.review_effort && review.review_effort.saves > 0 && (
+            <details className="sr-alternative">
+              <summary>
+                人工校对记录 · 保存 {review.review_effort.saves} 次
+              </summary>
+              <p>
+                新增 {review.review_effort.drafts_added ?? 0} 题 · 移除{" "}
+                {review.review_effort.drafts_removed ?? 0} 题 · 题名修改{" "}
+                {review.review_effort.title_changes ?? 0} 次 · 答案修改{" "}
+                {review.review_effort.answer_changes ?? 0} 次 · 原文归属变更{" "}
+                {review.review_effort.blocks_reassigned ?? 0} 块次
+              </p>
+            </details>
+          )}
         </>
       )}
+      {review.version > 0 && !running && settingsPanel}
+      <ImportAsContent
+        jid={jid}
+        filename={filename}
+        documentVersion={ir.document_version}
+        pending={pending}
+        run={run}
+      />
       <Modal open={dialog} onOpenChange={setDialog} title="确认所选草稿">
-        <p>将按每条草稿的入库方式处理，未选择的草稿保留。</p>
+        <ul className="sr-confirm-counts">
+          {Object.entries(labels).map(([key, label]) => {
+            const count = selections.filter(
+              (d) => (actions[d.id] || emptyDecision(d)).action === key,
+            ).length;
+            return (
+              count > 0 && (
+                <li key={key}>
+                  {label}
+                  <strong>{count} 条</strong>
+                </li>
+              )
+            );
+          })}
+        </ul>
+        <p>
+          其余 {rows.length - selections.length} 条草稿和 {remaining.length}{" "}
+          个未分配原文块保留在这里。
+        </p>
+        <label>
+          <input
+            type="checkbox"
+            checked={generate}
+            onChange={(e) => setGenerate(e.target.checked)}
+          />{" "}
+          入库后生成 AI 参考答案
+        </label>
+
         <Button busy={pending} onClick={() => void run(confirm)}>
           确认处理所选草稿
         </Button>
-      </Modal>
-      <Modal
-        open={analyzeAgain}
-        onOpenChange={setAnalyzeAgain}
-        title="重新拆题"
-      >
-        <p>完成后，新结果将替换当前待复核草稿。</p>
-        <Button onClick={() => void analyze()}>重新提交拆题</Button>
       </Modal>
     </div>
   );
