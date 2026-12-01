@@ -372,8 +372,14 @@ test("interaction · task drag, keyboard alternative and reduced-motion continui
     path: path.join(evidence, "motion-task-completed.png"),
   });
   const statusControl = page.getByLabel(`移动任务 ${title}`, { exact: true });
-  await statusControl.focus();
-  await statusControl.press("ArrowUp");
+  // macOS opens an OS-owned picker on arrows. Native select type-ahead works on all Chromium hosts.
+  const input = await page.context().newCDPSession(page);
+  const selectByFirstCharacter = async (key: string) => {
+    await statusControl.focus();
+    await input.send("Input.dispatchKeyEvent", {type: "keyDown", key, text: key});
+    await input.send("Input.dispatchKeyEvent", {type: "keyUp", key});
+  };
+  await selectByFirstCharacter("进");
   await expect(statusControl).toHaveValue("doing");
   await expect
     .poll(
@@ -391,8 +397,7 @@ test("interaction · task drag, keyboard alternative and reduced-motion continui
   await page.reload();
   await page.getByRole("tab", { name: "全部任务", exact: true }).click();
   await page.getByRole("button", { name: "看板视图", exact: true }).click();
-  await statusControl.focus();
-  await statusControl.press("ArrowDown");
+  await selectByFirstCharacter("已");
   await expect(statusControl).toHaveValue("done");
   await expect
     .poll(
