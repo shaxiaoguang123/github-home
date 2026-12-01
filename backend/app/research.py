@@ -10,8 +10,9 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
-from pydantic import Field
-from sqlalchemy import case, func, select
+from pydantic import Field, StringConstraints
+from sqlalchemy import case, delete, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from . import ai, ai_config
@@ -38,8 +39,7 @@ from .research_sources import (
 from .schemas import ContentIn
 
 router = APIRouter(prefix="/api/research", tags=["research"], dependencies=[Depends(require_admin)])
-Question = Annotated[str, Field(min_length=1, max_length=360)]
-Short = Annotated[str, Field(min_length=1, max_length=800)]
+Question = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=360)]
 MAX_SOURCES = 24
 
 
@@ -89,7 +89,7 @@ class Start(Scope):
 
 
 class NoteIn(Strict):
-    expected_version: int
+    expected_version: int = Field(ge=1)
 
 
 def required_run(db, rid):
@@ -216,10 +216,15 @@ def library(q: str = Query(min_length=1, max_length=160), db: Session = Depends(
     return {"items": local_search(db, q)}
 
 
+def active_link_content(db, ident):
+    content = db.get(Content, ident)
+    if not content or content.deleted_at:
+        raise HTTPException(404, "关联内容不存在")
+    return content
+
+
 def link_view(db, cid):
-    c = db.get(Content, cid)
-    if not c or c.deleted_at:
-        raise HTTPException(404, "内容不存在")
+    source = active_link_content(db, cid)
     pairs = db.scalars(
         select(ContentReference).where(
             (ContentReference.source_id == cid) | (ContentReference.target_id == cid)
@@ -234,7 +239,7 @@ def link_view(db, cid):
             "title": other.title,
             "deleted": bool(other.deleted_at),
             "bound_version": x.target_version,
-            "changed": x.target_version != (other.version if x.source_id == cid else c.version),
+            "changed": x.target_version != (other.version if x.source_id == cid else source.version),
         }
         for x in pairs
         if (other := targets.get(x.target_id if x.source_id == cid else x.source_id))
@@ -249,27 +254,34 @@ def links(cid: int, db: Session = Depends(get_db)):
 def add_ref(db, cid, target_id):
     if cid == target_id:
         raise HTTPException(422, "不能引用自身")
-    for id in (cid, target_id):
-        c = db.get(Content, id)
-        if not c or c.deleted_at:
-            raise HTTPException(404, "关联内容不存在")
+    active_link_content(db, cid)
+    target = active_link_content(db, target_id)
     if not db.get(ContentReference, (cid, target_id)):
-        db.add(ContentReference(source_id=cid, target_id=target_id, target_version=c.version))
+        db.add(ContentReference(source_id=cid, target_id=target_id, target_version=target.version))
 
 
 @router.put("/links/{cid}/{target_id}")
 def link(cid: int, target_id: int, db: Session = Depends(get_db)):
-    add_ref(db, cid, target_id)
-    db.commit()
+    try:
+        add_ref(db, cid, target_id)
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        # A concurrent PUT can win after our read. Its original bound revision is authoritative.
+        if db.get(ContentReference, (cid, target_id)) is None:
+            raise
     return links(cid, db)
 
 
 @router.delete("/links/{cid}/{target_id}")
 def unlink(cid: int, target_id: int, db: Session = Depends(get_db)):
-    ref = db.get(ContentReference, (cid, target_id))
-    if ref:
-        db.delete(ref)
-        db.commit()
+    active_link_content(db, cid)
+    db.execute(
+        delete(ContentReference).where(
+            ContentReference.source_id == cid, ContentReference.target_id == target_id
+        )
+    )
+    db.commit()
     return links(cid, db)
 
 
@@ -659,7 +671,16 @@ def keep_partial(rid: int, data: NoteIn, db: Session = Depends(get_db)):
     if not j.results:
         raise HTTPException(422, "还没有已核验的研究结果")
     sources = {s.id: s for s in db.scalars(select(ResearchSource).where(ResearchSource.run_id == rid))}
-    r.report = make_report(r, j.results, [], ["研究在综合前停止；以下仅为已核查的引文摘录。"], sources)
+    r.report = make_report(
+        r,
+        j.results,
+        [],
+        [
+            *(g for batch in j.results for g in batch.get("gaps", [])),
+            "研究在综合前停止；以下仅为已核查的引文摘录。",
+        ],
+        sources,
+    )
     log_event(db, rid, "report.partial", finished_steps=len(j.results))
     db.commit()
     return read_run(rid, db)

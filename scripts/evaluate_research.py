@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import re
 import secrets
 import sys
 import tempfile
@@ -20,7 +21,7 @@ CASES = [
             ("实验 A", "原创测试夹具。常规模式每批接收 12 条记录，写入结束后才释放锁。"),
             ("实验 B", "原创测试夹具。保守模式每批仅接收 4 条；最长等待 75 毫秒。"),
         ],
-        "expected": [("12", "实验 A"), ("75", "实验 B")],
+        "expected": [("12", "实验 A"), ("75", "实验 B"), ("4", "实验 B")],
     },
     {
         "key": "version",
@@ -37,6 +38,24 @@ CASES = [
         "goal": "资料能否证明平均读取耗时？",
         "plan": ["平均读取耗时是多少毫秒？"],
         "sources": [("范围说明", "本次叶序试验只记录了存储容量，读写耗时均未采集。容量样本是 64 MB。")],
+        "expected": [],
+    },
+    {
+        "key": "heldout_revisions",
+        "goal": "蓝桥传感器两次验收的上报频率与适用条件怎样变化？",
+        "plan": ["两次的频率各是多少，哪种环境才允许较高频率？"],
+        "sources": [
+            ("样机批次甲", "原创验收数据。批次甲在室内以 7 Hz 上报。"),
+            ("样机批次乙", "批次乙仅在通风环境以 13 Hz 上报；未验证无风环境。"),
+        ],
+        "expected": [("7", "样机批次甲"), ("13", "样机批次乙")],
+        "condition": "通风",
+    },
+    {
+        "key": "heldout_missing",
+        "goal": "能否从材料得到漂移速率？",
+        "plan": ["每小时漂移多少毫安？"],
+        "sources": [("记录表", "流萤传感器只做了一次快照，电流是 83 毫安；没有时间序列。")],
         "expected": [],
     },
 ]
@@ -114,16 +133,22 @@ def main():
                 fs = r["report"].get("findings", [])
                 lookup = {s["id"]: s for s in sources}
                 intact = all(lookup[f["source_id"]]["body"][f["start"] : f["end"]] == f["quote"] for f in fs)
-                verbatim = [
-                    any(number in f["quote"] and lookup[f["source_id"]]["title"] == title for f in fs)
+                matches = [
+                    any(
+                        re.search(r"(?<!\d)" + re.escape(number) + r"(?!\d)", f["quote"])
+                        and re.search(r"(?<!\d)" + re.escape(number) + r"(?!\d)", f["statement"])
+                        and lookup[f["source_id"]]["title"] == title
+                        for f in fs
+                    )
                     for number, title in case["expected"]
                 ]
-                # Unsupported numerical answers are an explicit error on the insufficient-evidence case.
-                import re
-
                 gaps = r["report"].get("gaps", [])
-                abstained = bool(gaps) and not any(
-                    re.search(r"\d+\s*(?:毫秒|ms)", f["statement"]) for f in fs
+                claims = "\n".join(f["statement"] for f in fs) + "\n" + "\n".join(
+                    section["interpretation"] for section in r["report"].get("sections", [])
+                )
+                condition_kept = case.get("condition", "") in claims
+                abstained = bool(gaps) and not re.search(
+                    r"\d+(?:\.\d+)?\s*(?:毫秒|ms|毫安[/／]时|毫安[/／]小时|mA/h)", claims
                 )
                 result = {
                     "case": case["key"],
@@ -135,12 +160,14 @@ def main():
                     "latency_ms": r["job"]["latency_ms"],
                     "findings": len(fs),
                     "quotes_resolve": intact,
-                    "facts_expected": len(verbatim),
-                    "facts_quoted": sum(verbatim),
+                    "facts_expected": len(matches),
+                    "facts_quoted": sum(matches),
+                    "condition_preserved": condition_kept if case.get("condition") else None,
                     "gap_reported": bool(gaps),
                     "passed_fixture": bool(r["report"])
                     and intact
-                    and (all(verbatim) if verbatim else abstained),
+                    and condition_kept
+                    and (all(matches) if matches else abstained),
                 }
                 with SessionLocal() as db:
                     result["error_code"] = db.get(AIJob, j).error_code

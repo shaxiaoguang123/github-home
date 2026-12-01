@@ -302,6 +302,53 @@ def validate_source_snapshots(conn, archive, manifest):
                 raise ValueError("预览地址无效")
 
 
+def validate_research_snapshots(conn):
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='research_runs'").fetchone():
+        return
+    for rid, selected_json, report_json, job_id in conn.execute(
+        "SELECT id,selected,report,job_id FROM research_runs"
+    ):
+        selected = json.loads(selected_json)
+        report = json.loads(report_json)
+        sources = {}
+        for sid, body, digest in conn.execute(
+            "SELECT id,body,digest FROM research_sources WHERE run_id=?", (rid,)
+        ):
+            if hashlib.sha256(body.encode("utf-8")).hexdigest() != digest:
+                raise ValueError("研究来源快照的哈希不一致")
+            sources[sid] = (body, digest)
+        if (
+            not isinstance(selected, list)
+            or not set(selected) <= sources.keys()
+            or len(selected) != len(set(selected))
+        ):
+            raise ValueError("研究授权来源不完整")
+        if job_id:
+            kind, payload = conn.execute("SELECT kind,payload FROM ai_jobs WHERE id=?", (job_id,)).fetchone()
+            if kind != "research" or json.loads(payload)["run_id"] != rid:
+                raise ValueError("研究任务归属不一致")
+        if not isinstance(report, dict):
+            raise ValueError("研究报告格式无效")
+        seen = set()
+        for f in report.get("findings", []):
+            sid = f["source_id"]
+            if sid not in selected or f["id"] in seen:
+                raise ValueError("研究报告引用了未选来源或重复发现")
+            body, digest = sources[sid]
+            a, b = f["start"], f["end"]
+            if (
+                type(a) is not int
+                or type(b) is not int
+                or not 0 <= a < b <= len(body)
+                or f["digest"] != digest
+                or body[a:b] != f["quote"]
+            ):
+                raise ValueError("研究引句无法定位到快照")
+            seen.add(f["id"])
+        if any(not set(section["finding_ids"]) <= seen for section in report.get("sections", [])):
+            raise ValueError("研究结论缺少来源引用")
+
+
 def validate_backup(raw):
     if len(raw) > MAX_BACKUP_BYTES:
         raise HTTPException(413, "备份文件过大")
@@ -377,6 +424,7 @@ def validate_backup(raw):
                     raise ValueError("数据库迁移版本不兼容")
                 if manifest["version"] == FORMAT_VERSION:
                     validate_source_snapshots(conn, archive, expected)
+                    validate_research_snapshots(conn)
                 for storage_key, size, digest in conn.execute(
                     "SELECT storage_key,size,sha256 FROM attachments"
                 ):
@@ -507,6 +555,10 @@ def _replace_staged(stage, staged_uploads, old_db, old_uploads, journal, AIJob):
             db.execute(delete(AuthSession))
             for job in db.query(AIJob).filter(AIJob.status.in_(("queued", "running"))):
                 job.status = "interrupted"
+                if job.kind == "research":
+                    from .research import job_event
+
+                    job_event(db, job, "run.interrupted", reason="backup_restored")
             for job in db.query(ImportJob).filter(ImportJob.status == "processing"):
                 job.status = "queued"
                 job.progress = 0

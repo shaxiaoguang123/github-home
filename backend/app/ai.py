@@ -578,11 +578,10 @@ def worker():
     try:
         with FileLock(str(DATA_DIR / ".ai-worker.lock"), timeout=0):
             with SessionLocal() as db:
-                db.execute(
-                    update(AIJob)
-                    .where(AIJob.status == "running")
-                    .values(status="interrupted", error_code="process_interrupted")
-                )
+                interrupted = db.scalars(select(AIJob).where(AIJob.status == "running")).all()
+                for job in interrupted:
+                    job.status, job.error_code = "interrupted", "process_interrupted"
+                    research_event(db, job, "run.interrupted", reason="process_interrupted")
                 db.commit()
             while True:
                 if not run_next():

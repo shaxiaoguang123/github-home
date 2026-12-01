@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Annotated, Literal
 
 from pydantic import Field
@@ -14,6 +15,9 @@ from .research_models import ResearchRun, ResearchSource
 from .research_sources import checksum
 
 Text = Annotated[str, Field(min_length=1, max_length=900)]
+# A model may also cite evidence in prose. Plain technical names such as resistor R1 are not citations.
+_EVIDENCE_ID = r"(?:F[1-9]\d*\.[1-9]\d*|R[1-9]\d*)(?![A-Za-z0-9_]|\.\d)"
+_CITATION_MENTION = re.compile(r"(?:〔|【|\[|(?:见|证据|引文|引用|补充)\s*[：:]?\s*)(" + _EVIDENCE_ID + r")")
 
 
 class Finding(Strict):
@@ -35,7 +39,12 @@ class Section(Strict):
     finding_ids: list[str] = Field(min_length=1, max_length=10)
 
 
+class Supplement(Finding):
+    question_number: int = Field(ge=1, le=5)
+
+
 class Synthesis(Strict):
+    supplements: list[Supplement] = Field(default_factory=list, max_length=5)
     sections: list[Section] = Field(max_length=8)
     gaps: list[Text] = Field(max_length=8)
 
@@ -58,7 +67,8 @@ def build_units(question, plan, sources):
             "stage": "synthesis",
             "goal": question,
             "subquestions": plan,
-            "_contract": "比较 findings 中的实际发现，对条件、局限和矛盾分别说明。在每个 section 的 finding_ids 中列出支持该解释的原样 ID，有缺口就写进 gaps。找不到支持时不建立该节。不要输出 Markdown 引用标记、URL 或新的来源。",
+            "sources": excerpts,
+            "_contract": "复查全部选定 sources，再综合 findings。逐项检查 known_gaps 是否真的缺少证据。原文已回答但 findings 遗漏的重要事实，放入 supplements，逐字引用并标明从 1 起的 question_number；依次使用 R1、R2 等 ID。sections 中每个事实都应由 finding_ids 支持，区分测量值和推断。gaps 仅保留复查所有资料后仍存在的缺口，不要称未选取的事实为不存在，也不要为填满报告而发明缺口。",
             "output_schema": Synthesis.model_json_schema(),
         }
     )
@@ -88,8 +98,23 @@ def checked_sources(db, r):
 
 
 def prepare(db, job, index):
-    checked_sources(db, db.get(ResearchRun, job.payload["run_id"]))
+    run = db.get(ResearchRun, job.payload["run_id"])
+    if not run or run.job_id != job.id or run.approved_hash != job.payload.get("approved_hash"):
+        raise ValueError("invalid_approval")
+    sources = {s.id: s for s in checked_sources(db, run)}
     unit = job.units[index]
+    proposed = unit.get("sources", [])
+    if (
+        len(proposed) != len(sources)
+        or {s["id"] for s in proposed} != set(sources)
+        or any(
+            s["text"] != sources[s["id"]].body
+            or s["title"] != sources[s["id"]].title
+            or s["kind"] != sources[s["id"]].kind
+            for s in proposed
+        )
+    ):
+        raise ValueError("approval_scope_changed")
     if unit["stage"] == "synthesis":
         return {
             **unit,
@@ -138,19 +163,27 @@ def make_report(r, batches, sections, gaps, sources):
     evidence = {f["id"]: f for f in findings}
     incomplete = [q for i, q in enumerate(r.plan) if i >= len(batches) or not batches[i]["findings"]]
     for section in sections:
-        if not set(section["finding_ids"]).issubset(evidence) or len(section["finding_ids"]) != len(
-            set(section["finding_ids"])
-        ):
+        ids = section["finding_ids"]
+        mentioned = _CITATION_MENTION.findall(section["title"] + "\n" + section["interpretation"])
+        if not set([*ids, *mentioned]).issubset(evidence) or len(ids) != len(set(ids)):
             raise ValueError("unresolved_claim")
-    gaps = list(
-        dict.fromkeys(
-            [*(g for b in batches for g in b["gaps"]), *gaps, *[f"缺少直接证据：{q}" for q in incomplete]]
-        )
-    )
+        section["finding_ids"] = list(dict.fromkeys([*ids, *mentioned]))
+    gaps = list(dict.fromkeys([*gaps, *[f"缺少直接证据：{q}" for q in incomplete]]))
     if not findings and not gaps:
         raise ValueError("empty_report")
     if findings and not sections and not gaps:
         raise ValueError("missing_synthesis")
+    cited = {fid for section in sections for fid in section["finding_ids"]}
+    additional = [f for f in findings if f["id"].startswith("R") and f["id"] not in cited]
+    if additional:
+        sections = [
+            *sections,
+            {
+                "title": "复核补充的原文",
+                "interpretation": "\n".join("「" + f["quote"] + "」" for f in additional),
+                "finding_ids": [f["id"] for f in additional],
+            },
+        ]
     md = [f"# {r.question}", ""]
     for s in sections:
         md.extend(
@@ -181,7 +214,7 @@ def make_report(r, batches, sections, gaps, sources):
         "findings": findings,
         "gaps": gaps,
         "unanswered": incomplete,
-        "partial": bool(incomplete or not sections),
+        "partial": bool(gaps or incomplete or not sections),
         "markdown": "\n".join(md),
     }
 
@@ -205,7 +238,18 @@ def apply(db, job, index, result):
         )
     else:
         output = Synthesis.model_validate(result)
-        r.report = make_report(
-            r, job.results, [s.model_dump() for s in output.sections], output.gaps, sources
-        )
+        batches = [{"findings": list(b["findings"]), "gaps": b["gaps"]} for b in job.results]
+        for n, supplement in enumerate(output.supplements, 1):
+            i = supplement.question_number - 1
+            if i >= len(r.plan):
+                raise ValueError("invalid_subquestion")
+            checked = verify_batch(
+                {"subquestion": r.plan[i], "sources": job.units[index]["sources"]},
+                {"findings": [supplement.model_dump(exclude={"question_number"})], "gaps": []},
+                i,
+            )
+            evidence = checked["findings"][0]
+            evidence["id"] = f"R{n}"
+            batches[i]["findings"].append(evidence)
+        r.report = make_report(r, batches, [s.model_dump() for s in output.sections], output.gaps, sources)
         log_event(db, r.id, "report.verified", claims=len(r.report["findings"]), partial=r.report["partial"])
