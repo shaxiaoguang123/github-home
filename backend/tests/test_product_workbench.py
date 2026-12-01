@@ -111,6 +111,7 @@ def test_research_from_difficult_review_uses_only_selected_self_assessment(admin
 def test_upgrade_snapshot_includes_wal_and_original_revision(tmp_path):
     import sqlite3
     from contextlib import closing
+
     from app.backup import snapshot_before_upgrade
 
     original = tmp_path / "db.sqlite3"
