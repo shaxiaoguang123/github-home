@@ -1,5 +1,9 @@
 # Margin design system
 
+## 私有工作台
+
+侧栏按个人题库、知识笔记、AI 研究与学习分组，低频目的地折叠。顶部路径用链接返回实际集合或上级任务；长文标题保留在独立阅读区。首页以三行真实资料作为继续入口，统计放在其后。桌面导入把题目、原文与编辑分区；手机一次专注于一个区域。沿用现有纸色、前景与强调色变量，中文界面使用系统字形，图标采用现有 Lucide。研究报告证据与答案版本独立展现。[设计依据](docs/iterations/PRODUCT_WORKSPACE.md)
+
 ## Purpose
 
 Public pages express a personal reading and writing space. Private screens support repeated learning operations without decorative interruptions. The same paper, ink, emerald accent, typography and interaction vocabulary connect both areas.

@@ -1,5 +1,9 @@
 # Margin · Personal Knowledge & Interview Workspace
 
+## 个人题库、笔记与研究
+
+私有 /api/analytics/workbench 只投影最近待校资料、活跃笔记和研究记录的 ID 与标题。模拟面试从当前题名与作答创建独立 AIJob，服务端固定模型配置和提示词，逐字校验被引用的回答。按日期和分类统计的困难自评可作为研究来源，建草稿仅存题名、时间和人工评分。联网执行仍须显式选择来源并确认预算。[工作流与回滚](docs/iterations/PRODUCT_WORKSPACE.md)
+
 ## Runtime boundary
 
 A single administrator owns a local database and upload directory. The public website and private learning workspace are two views over the same persisted content, with distinct API response schemas. In production FastAPI serves the Vite bundle and `/api` on one origin. Development uses Vite's API proxy. Native startup binds loopback by default; publication of content is an application permission, not an instruction to expose a listening port.

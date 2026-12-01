@@ -1,5 +1,9 @@
 # 执行状态
 
+## 三条学习主线重构
+
+本轮基线、用户研究包、导航取舍、数据回滚与待决定事项见[产品工作台](docs/iterations/PRODUCT_WORKSPACE.md)。验收以[本次交付](docs/testing/PRODUCT_RELEASE.md)为准。
+
 ## 研究报告驱动的本地迭代
 
 本轮从 V2 提交 `3a25252` 开发。P0 编辑及发布、P1 执行与学习可靠性、P2 知识引用与受限研究均已落到生产入口。各项测试、仍待授权的质量评估、公开快照及保留期限见[本轮任务与决策](docs/iterations/RESEARCH_NEXT.md)。[本机完整门禁](docs/testing/NEXT_RELEASE.md)和[真实 api2 评测](docs/testing/NEXT_RESEARCH.md)分别记录产品回归与模型结果。下方日期和数值属于历史交付快照。

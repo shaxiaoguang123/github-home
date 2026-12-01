@@ -252,3 +252,9 @@ docs/testing/       真实测试结果、视觉审查、交互审查和交付报
 新增功能前先阅读 [AGENTS.md](AGENTS.md)、[架构](ARCHITECTURE.md)、[接口约定](docs/architecture/API_CONTRACT.md)、[视觉规范](DESIGN.md)和[动效规范](MOTION.md)。数据库变更必须增加迁移；公开 API 必须保持字段白名单；私有状态不得通过内容发布、附件、搜索或统计泄露。
 
 完整原始需求保留在 [任务书](docs/REQUIREMENTS.zh-CN.md)，持续状态保留在 [TASKS.md](TASKS.md)。
+
+## 产品工作台分支
+
+进入 `/workspace` 后，可以从首页继续校对资料、续写上次编辑的技术笔记，或打开最近的研究。资料上传后，在“智能拆题与复核”中逐题对照原文，检查跨页块及无答案项，选择确认的题目后入库。确认结果提供资料来源与针对本次资料的练习。自测中的 AI 追问、笔记选区建议和研究执行均有独立的发送动作。
+
+已有空间升级前可先在设置中生成完整备份。启动应用执行旧版 SQLite 迁移时还会生成一份数据库快照。[产品结构与回滚](docs/iterations/PRODUCT_WORKSPACE.md) · [测试与质量数据](docs/testing/PRODUCT_RELEASE.md)
