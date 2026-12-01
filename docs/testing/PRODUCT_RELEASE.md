@@ -16,15 +16,17 @@
 
 ## 整站验收
 
-从 Git 单独解出 f3bb039，离线安装锁定依赖、执行生产构建及 `uv run python scripts/content_contract.py --check`。功能组及两个视觉组分别使用临时 SQLite、独立端口、单个 Chromium 工作者，Playwright 重试为 0。环境为 macOS arm64、Python 3.12.15、SQLite 3.53.1、Chromium 159.0.8154.6。
+最终全站冻结点为 a15f496，包含旧备份恢复修复、定向视觉转写、PDF 上标脚注与人工归属校验。此前 f3bb039 的全站验收单独保存在 tmp/product-release。此次从 Git 单独解出 a15f496，离线安装锁定依赖、执行生产构建及 `uv run python scripts/content_contract.py --check`。功能组及两个视觉组分别使用临时 SQLite、独立端口、单个 Chromium 工作者，Playwright 重试为 0。环境为 macOS arm64、Python 3.12.15、SQLite 3.53.1、Chromium 159.0.8154.6。
 
 | 门禁 | 观察结果 |
 |---|---|
-| `scripts/test.sh --ocr` | 后端非 OCR 201 通过、独立 OCR 10 通过；Ruff、TypeScript、ESLint 通过；Vitest 61 通过；生产构建通过 |
-| Chromium 功能组 | 85 通过，两个明确 opt-in 的真实供应商用例跳过。它们已分别在 api2 专项运行 |
+| `scripts/test.sh --ocr` | 后端非 OCR 210 通过、独立 OCR 10 通过；Ruff、TypeScript、ESLint 通过；Vitest 62 通过；生产构建通过 |
+| Chromium 功能组 | 85 通过，3 个明确 opt-in 的真实供应商用例跳过（笔记选区、通用页图、定向公式表格）。这三条浏览器路径已分别在 api2 专项运行 |
 | Chromium 视觉、交互与无障碍 | 浅色与交互 8 通过，深色 5 通过。六个主要页面的 axe 严重/关键发现为 0 |
 | 截图人工检查 | 51 种页面或状态，五种指定尺寸，两种主题，共 510 张。清单中意外文档横向溢出均为 0，脚本异常均为 0。另检视了含真实草稿的逐题校对画面、长笔记分栏、FSRS 按钮与暗色 Mermaid。矩阵中的智能复核截图是尚未分配块的初始状态 |
-| 本机离线截图索引 | `tmp/product-release/index.html`。另用 Chromium 打开索引并切换三种页面/主题/尺寸，图片均按对应原始宽度载入 |
+| 本机离线截图索引 | `tmp/product-final/index.html`。另用 Chromium 打开索引并切换三种页面/主题/尺寸，图片均按对应原始宽度载入 |
+
+db6a80a 对未配置提取模型时的选项文字作了最后一处调整。使用实际服务与图片导入，在 5 种尺寸 × 2 种主题重拍了 10 张校对入口。768 px 平板的 140 px 选择框容纳 118 px 的文字、边距和箭头，全部主题及尺寸均无截字或文档溢出。离线索引用这十张补拍呈现该入口，原矩阵图片仍独立保留。全站、专项与补拍门禁分别记录；原生日志位于 tmp/product-final。
 
 首轮功能回归发现任务到日历入口隐藏、跨午夜秒数被截短、设置切页打断未保存编辑、长笔记默认预览消失、首页到计时入口隐藏。修正后保留原有业务断言进行冻结重跑。首轮两处完整性问题还来自截图本身：复核与文字校对原先截成同一视图，深色 Mermaid 的白底掩盖连线。现已分别定位、重拍并实际打开检查。[手机与笔记本](PRODUCT_VISUAL_COMPACT.md) · [平板与宽屏](PRODUCT_VISUAL_WIDE.md)
 
@@ -49,3 +51,7 @@
 正式工作树位于 margin-product。运行环境与原目录中 8000 / 5173 的开发服务分离。全站验证使用独立数据库和原创演示记录。研究与面试真实调用使用指定 api2；浏览器故障注入与 CI provider 替身只用于协议回归。提供的 PDF、模型配置、草稿、测试浏览器 trace、账户与数据库都留在 Git 之外。
 
 旧工作区发生热重启时已观测版本为 0006。此次取得的在线快照晚于热重启。另已重建并用旧版 3a25252 启动验证 V2 兼容副本；33 张旧版业务表的共同字段逐行一致。完整操作记录与回滚边界见[产品工作台](../iterations/PRODUCT_WORKSPACE.md)。
+
+## 本地交付
+
+分支 codex/margin-product-workspace，应用修订 db6a80a。使用 scripts/start.sh --host 127.0.0.1 --port 28180 运行在独立的新空间，真实浏览器验证公开首页、三个入口与首次管理员创建页。原服务 8000 可用。GitHub 原有四个远端分支保留原提交，本轮发布验收在 macOS 本机完成。Linux 托管 CI、真人校对工时与手机原生输入法尚未在本次发布中测量。
