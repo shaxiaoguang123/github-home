@@ -1,4 +1,5 @@
 """Private project evidence and import review records."""
+
 from sqlalchemy import JSON, ForeignKey, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -50,7 +51,9 @@ class ProjectSnapshot(Base, Timestamp):
 class Evidence(Base):
     __tablename__ = "project_evidence"
     id: Mapped[int] = mapped_column(primary_key=True)
-    snapshot_id: Mapped[int] = mapped_column(ForeignKey("project_snapshots.id", ondelete="CASCADE"), index=True)
+    snapshot_id: Mapped[int] = mapped_column(
+        ForeignKey("project_snapshots.id", ondelete="CASCADE"), index=True
+    )
     path: Mapped[str] = mapped_column(String(512))
     line_start: Mapped[int]
     line_end: Mapped[int]
@@ -67,3 +70,15 @@ class ProjectLink(Base):
     confirmed: Mapped[bool] = mapped_column(default=False)
     target: Mapped[bool] = mapped_column(default=False)
     evidence_ids: Mapped[list] = mapped_column(JSON, default=list)
+
+
+class QuestionDocumentSource(Base):
+    """Reviewed source ranges also survive when a question has no source answer."""
+
+    __tablename__ = "question_document_sources"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    question_id: Mapped[int] = mapped_column(ForeignKey("contents.id", ondelete="CASCADE"), index=True)
+    import_id: Mapped[int] = mapped_column(ForeignKey("import_jobs.id", ondelete="RESTRICT"))
+    document_version: Mapped[str] = mapped_column(String(100))
+    question_block_ids: Mapped[list] = mapped_column(JSON)
+    answer_block_ids: Mapped[list] = mapped_column(JSON)

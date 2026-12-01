@@ -281,6 +281,18 @@ def validate_source_snapshots(conn, archive, manifest):
         ids = required.setdefault((provenance["document_id"], provenance["document_version"]), set())
         ids.update(provenance["question_block_ids"])
         ids.update(provenance["block_ids"])
+    if (
+        manifest
+        and conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='question_document_sources'"
+        ).fetchone()
+    ):
+        for jid, version, question, answer in conn.execute(
+            "SELECT import_id,document_version,question_block_ids,answer_block_ids FROM question_document_sources"
+        ):
+            ids = required.setdefault((jid, version), set())
+            ids.update(json.loads(question))
+            ids.update(json.loads(answer))
     for (jid, version), ids in required.items():
         if not re.fullmatch(r"[a-f0-9]{32}", version):
             raise ValueError("文档版本无效")
@@ -386,6 +398,7 @@ def validate_backup(raw):
             (1, "0001_initial"),
             (2, "0004_projects"),
             (2, "0005_integrity"),
+            (2, "0006_research"),
             (FORMAT_VERSION, SCHEMA_VERSION),
         ):
             raise ValueError("不兼容的备份版本")

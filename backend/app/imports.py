@@ -111,6 +111,20 @@ def job_out(job: ImportJob, db: Session, *, detail: bool = True) -> dict:
         "options": job.options,
     }
     if detail:
+        ids = job.result_ids or []
+        items = (
+            {
+                cid: {"id": cid, "kind": kind, "title": title}
+                for cid, kind, title in db.execute(
+                    select(Content.id, Content.kind, Content.title).where(
+                        Content.id.in_(ids), Content.deleted_at.is_(None)
+                    )
+                )
+            }
+            if ids
+            else {}
+        )
+        result["result_items"] = [items[cid] for cid in ids if cid in items]
         result.update(
             raw_text=job.raw_text, corrected_text=job.corrected_text, pages=job.pages, drafts=job.drafts
         )

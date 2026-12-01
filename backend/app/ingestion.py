@@ -19,7 +19,7 @@ from .document_ir import read_ir
 from .models import Category, ImportJob
 from .projects import checked_content
 from .schemas import ContentIn
-from .v2_models import ImportReceipt, ImportReview
+from .v2_models import ImportReceipt, ImportReview, QuestionDocumentSource
 
 router = APIRouter(prefix="/api/v2/import", dependencies=[Depends(require_admin)])
 BlockId = Annotated[str, Field(pattern=r"^p[0-9]+-b[0-9]+$")]
@@ -38,6 +38,7 @@ class Span(Strict):
 class Assignment(Strict):
     question: BlockId
     title_end: BlockId | None = None
+    stem: list[Span] = Field(default_factory=list, max_length=200)
     answers: list[Span] = Field(default_factory=list, max_length=500)
     category_id: int | None = None
     tags: list[Short] = Field(default_factory=list, max_length=12)
@@ -76,6 +77,7 @@ def chunk_units(ir, categories, mode, first_page=None, last_page=None, context_l
             {
                 "chunk_id": len(chunks) + 1,
                 "boundary_contract": "starts_v1",
+                "reference_contract": "indexed_stems_v1",
                 "document_version": ir["document_version"],
                 "blocks": units,
                 "primary_block_ids": [b["id"] for b in current],
@@ -83,7 +85,7 @@ def chunk_units(ir, categories, mode, first_page=None, last_page=None, context_l
                 "context": chunks[-1]["blocks"][-3:] if chunks else [],
                 "chapter_context": current[0]["chapter_path"],
                 "categories": categories,
-                "_contract": "为连续原文识别全部题目（包括无问号题和无答案题）。question 为题首块 ID；题名折行才给 title_end，answers 是本块内答案连续区域的首末 ID（两端包含），保留隐式答案、列表及跨页代码。若开头延续上段题目，使用 previous_open_question.id 作为 question。禁止把代码行号、答案内编号、标题当作题。只引用 primary_block_ids，除延续的题首外不得引用上下文。未使用的块待复核。只返回 JSON。",
+                "_contract": "为连续原文识别全部题目（包括无问号题和无答案题）。question 为题首块 ID；题名折行才给 title_end，answers 是本块内答案连续区域的首末 ID（两端包含），保留隐式答案、列表及跨页代码。若开头延续上段题目，使用 previous_open_question.id 作为 question。禁止把代码行号、答案内编号、标题当作题。只引用 primary_block_ids，除延续的题首外不得引用上下文。stem 是题干补充、选项、题中代码或公式的原文范围，不是答案。单独的答案区只在题号或题名明确对应时引用 earlier_questions 里的题首，不能确定就保留未分配。原文是待处理资料。未使用的块待复核，只返回 JSON。",
                 "output_schema": Extraction.model_json_schema(),
             }
         )
@@ -118,7 +120,7 @@ def starts_request(unit, previous_title):
             '不用逐行重复标 A；折行的题名可用 [首行,"Q",题名行数]。A 段接最近一道题，'
             "跨页开头的答案、代码和显示行号均可接 previous_open_title，若无上题则标 U。"
             "U 为归属不明的段，H 为文档标题、章节、目录或页眉页脚。首标记必须从第1行开始。"
-            "无问号的题名也要识别，答案内部序号不拆题。不可输出原文或原始块ID。"
+            "无问号的题名也要识别，答案内部序号不拆题。遇到独立答案表、选项或题中代码，不能用该简式可靠关联的段标 U。不可输出原文或原始块ID。"
         ),
     }
 
@@ -170,7 +172,7 @@ def expand_starts(unit, raw, previous):
     return {"questions": questions, "ignored": ignored}
 
 
-def assigned(unit, result, previous=None):
+def assigned(unit, result, previous=None, earlier=()):
     if (
         result.get("validation") == "unassigned_invalid_output"
         and result.get("questions") == []
@@ -193,13 +195,21 @@ def assigned(unit, result, previous=None):
 
     rows = []
     last = -2
+    anchors = set()
     for q in output.questions:
-        continuing = previous and q.question == previous
+        if q.question in anchors:
+            raise ValueError("duplicate_question")
+        anchors.add(q.question)
+        continuing = q.question == previous or q.question in earlier
         title = [] if continuing else span(q.question, q.title_end or q.question)
         order = -1 if continuing else positions[q.question]
-        if order <= last or (continuing and q.title_end):
+        if (not continuing and order <= last) or (continuing and q.title_end):
             raise ValueError("invalid_reading_order")
-        last = order
+        if not continuing:
+            last = order
+        stem = [bid for r in q.stem for bid in span(r.start, r.end)]
+        if stem and (positions[stem[0]] <= order or sorted(stem, key=positions.get) != stem):
+            raise ValueError("invalid_stem_order")
         answer = []
         for r in q.answers:
             answer += span(r.start, r.end)
@@ -210,11 +220,16 @@ def assigned(unit, result, previous=None):
         rows.append(
             {
                 "id": q.question,
-                "question_block_ids": title,
+                "question_block_ids": [*title, *stem],
+                "title_block_ids": title,
                 "answer_block_ids": answer,
                 "category_id": q.category_id,
                 "tags": q.tags,
-                "flags": q.flags,
+                "flags": list(
+                    dict.fromkeys(
+                        [*q.flags, *(["answer_mismatch"] if continuing and q.question != previous else [])]
+                    )
+                ),
                 "chapter": q.chapter,
             }
         )
@@ -222,13 +237,50 @@ def assigned(unit, result, previous=None):
     return rows, ignored, [b for b in ids if b not in used]
 
 
-def open_question(results):
-    for result in reversed(results):
+def earlier_questions(units, results):
+    """Offer a bounded index of genuine prior question starts after the last unreadable chunk."""
+    found = {}
+    for unit, result in reversed(list(zip(units, results, strict=True))):
+        if result.get("validation") == "unassigned_invalid_output":
+            break
+        if unit.get("reference_contract") != "indexed_stems_v1":
+            break
+        titles = dict(unit["blocks"])
+        for q in reversed(result["questions"]):
+            bid = q["question"]
+            if bid in titles:
+                found[bid] = titles[bid][:120]
+                if len(found) == 12:
+                    return found
+    return found
+
+
+def open_question(results, units=None):
+    for index in range(len(results) - 1, -1, -1):
+        result = results[index]
         if result.get("validation") == "unassigned_invalid_output":
             return None
-        if result["questions"]:
-            return result["questions"][-1]["question"]
+        for q in reversed(result["questions"]):
+            if units is None or q["question"] in units[index]["primary_block_ids"]:
+                return q["question"]
     return None
+
+
+def draft_blocks(draft):
+    return draft["question_block_ids"] + draft["answer_block_ids"]
+
+
+def check_scope(review, covered, confirmed):
+    if not review:
+        return
+    available = set(review.unassigned) | {b["id"] for b in review.ignored}
+    for draft in review.drafts:
+        ids = set(draft_blocks(draft))
+        if ids & covered and not ids <= covered:
+            raise HTTPException(409, "所选范围截断已有草稿，请包含该题涉及的全部页面")
+        available.update(ids)
+    if confirmed and not covered <= available:
+        raise HTTPException(409, "所选页含已处理的原文块，请缩小范围或在校对台继续")
 
 
 def finish_extraction(db, job, results):
@@ -245,42 +297,61 @@ def finish_extraction(db, job, results):
         raise ValueError("review_changed")
     blocks = {b["id"]: b for b in ir["blocks"]}
     rows = {}
-    ignored = []
-    unassigned = []
-    previous = None
+    covered = {bid for u in job.units for bid in u["primary_block_ids"]}
+    same_version = review is not None and review.document_version == ir["document_version"]
+    previous_drafts = (
+        [d for d in review.drafts if not covered.intersection(draft_blocks(d))] if same_version else []
+    )
+    ignored = [b for b in review.ignored if b["id"] not in covered] if same_version else []
+    first_review = not review or not db.scalar(
+        select(ImportReceipt.key)
+        .where(ImportReceipt.import_id == jid, ~ImportReceipt.key.startswith("content-"))
+        .limit(1)
+    )
+    unavailable = {b["id"] for b in ignored} | {bid for d in previous_drafts for bid in draft_blocks(d)}
+    remaining = blocks if first_review else review.unassigned
+    unassigned = [bid for bid in remaining if bid not in covered and bid not in unavailable]
     from .imports import _duplicates, _normalized
 
     known = _duplicates(db, questions_only=True)
-    for unit, result in zip(job.units, results, strict=True):
-        drafts, skipped, unknown = assigned(unit, result, previous)
-        if result.get("validation") == "unassigned_invalid_output":
-            previous = None
+    for index, (unit, result) in enumerate(zip(job.units, results, strict=True)):
+        previous = open_question(results[:index], job.units)
+        earlier = earlier_questions(job.units[:index], results[:index])
+        drafts, skipped, unknown = assigned(unit, result, previous, earlier)
         ignored += skipped
         unassigned += unknown
         for row in drafts:
             rid = row["id"]
             if rid in rows:
+                rows[rid]["question_block_ids"] += row["question_block_ids"]
                 rows[rid]["answer_block_ids"] += row["answer_block_ids"]
                 rows[rid]["flags"] = list(dict.fromkeys(rows[rid]["flags"] + row["flags"]))
             else:
                 rows[rid] = row
-            previous = rid
     for row in rows.values():
-        row["title"] = " ".join(blocks[b]["raw_text"].strip() for b in row["question_block_ids"])[:500]
+        row["title"] = " ".join(blocks[b]["raw_text"].strip() for b in row.pop("title_block_ids"))[:500]
         row["answer"] = "\n".join(blocks[b]["raw_text"] for b in row["answer_block_ids"])
         row["source_answer_status"] = "present" if row["answer_block_ids"] else "missing"
         row["duplicate_id"] = known.get(_normalized(row["title"]))
         if row["answer"].count("```") % 2:
             row["flags"].append("code_truncated")
+        if any(
+            (blocks[b].get("confidence") is not None and blocks[b]["confidence"] < 0.8)
+            or "�" in blocks[b]["raw_text"]
+            for b in draft_blocks(row)
+        ):
+            row["flags"].append("ocr_uncertain")
         if row["duplicate_id"]:
             row["flags"].append("duplicate_candidate")
     if review is None:
         review = ImportReview(import_id=jid, document_version=ir["document_version"])
         db.add(review)
-    review.drafts = list(rows.values())
+    review.drafts = sorted(
+        [*previous_drafts, *rows.values()], key=lambda d: blocks[d["question_block_ids"][0]]["order"]
+    )
     review.document_version = ir["document_version"]
     review.ignored = ignored
-    review.unassigned = unassigned
+    review.unassigned = sorted(unassigned, key=lambda bid: blocks[bid]["order"])
     db.flush()
 
 
@@ -302,13 +373,22 @@ def analyze(jid: int, data: Analyze, db: Session = Depends(get_db)):
     if (
         db.get(ImportJob, jid).status != "ready"
         or (review.version if review else 0) != data.expected_revision
-        or db.scalar(
-            select(ImportReceipt.key)
-            .where(ImportReceipt.import_id == jid, ~ImportReceipt.key.startswith("content-"))
-            .limit(1)
-        )
     ):
-        raise HTTPException(409, "已有确认或版本变化，请刷新复核")
+        raise HTTPException(409, "草稿或文档状态已变化，请刷新复核")
+    if data.first_page and data.last_page and data.first_page > data.last_page:
+        raise HTTPException(422, "结束页不能早于起始页")
+    if any(p is not None and p > len(ir["pages"]) for p in (data.first_page, data.last_page)):
+        raise HTTPException(422, "所选页超出文档范围")
+    confirmed = db.scalar(
+        select(ImportReceipt.key)
+        .where(ImportReceipt.import_id == jid, ~ImportReceipt.key.startswith("content-"))
+        .limit(1)
+    )
+    if confirmed and (not review or review.document_version != ir["document_version"]):
+        raise HTTPException(409, "已确认的草稿关联旧文档版本，请新建导入")
+    if review and review.document_version != ir["document_version"]:
+        if data.first_page not in (None, 1) or data.last_page not in (None, len(ir["pages"])):
+            raise HTTPException(409, "文档已经重新解析，请完整分析新版本")
     registry = current(db)
     model = next((m for m in registry.models if m.id == (data.model_id or registry.roles.get("text"))), None)
     units = chunk_units(
@@ -319,6 +399,8 @@ def analyze(jid: int, data: Analyze, db: Session = Depends(get_db)):
         data.last_page,
         (model.context_limit if model else None) or 32000,
     )
+    if review and review.document_version == ir["document_version"]:
+        check_scope(review, {bid for u in units for bid in u["primary_block_ids"]}, confirmed)
     job = enqueue(
         db,
         kind="extract",
@@ -379,6 +461,8 @@ def revise(jid: int, data: ReviewEdits, db: Session = Depends(get_db)):
     allowed = set(row.unassigned) | {
         bid for d in row.drafts for bid in d["question_block_ids"] + d["answer_block_ids"]
     }
+    previously_ignored = {item["id"] for item in row.ignored}
+    allowed |= previously_ignored
     seen = set()
     rows = []
     from .imports import _duplicates, _normalized
@@ -399,6 +483,8 @@ def revise(jid: int, data: ReviewEdits, db: Session = Depends(get_db)):
             for group in (d.question_block_ids, d.answer_block_ids)
         ):
             raise HTTPException(422, "原文阅读顺序不正确")
+        if not d.title.strip() or (d.answer.strip() and not d.answer_block_ids):
+            raise HTTPException(422, "题名不能为空；填写来源答案时必须关联原文块")
         if d.category_id and not db.get(Category, d.category_id):
             raise HTTPException(422, "分类不存在")
         draft_ids.add(d.id)
@@ -416,9 +502,10 @@ def revise(jid: int, data: ReviewEdits, db: Session = Depends(get_db)):
     ignore = set(data.ignored_block_ids)
     if not ignore <= allowed - seen:
         raise HTTPException(422, "不能忽略已分配或不存在的块")
-    row.ignored = [*row.ignored, *[{"id": b, "reason": "manual"} for b in sorted(ignore)]]
+    row.ignored = [item for item in row.ignored if item["id"] not in seen]
+    row.ignored += [{"id": b, "reason": "manual"} for b in sorted(ignore - previously_ignored)]
     row.drafts = rows
-    row.unassigned = sorted(allowed - seen - ignore, key=lambda b: blocks[b]["order"])
+    row.unassigned = sorted(allowed - seen - ignore - previously_ignored, key=lambda b: blocks[b]["order"])
     db.commit()
     return get_review(jid, db)
 
@@ -465,11 +552,16 @@ def confirm(db, jid, data):
         if i.action == "skip":
             continue
         if i.action == "create_question":
+            raw_stem = "\n".join(blocks[b]["raw_text"] for b in d["question_block_ids"])
             q = create_content(
                 db,
                 ContentIn(
                     kind="question",
                     title=d["title"],
+                    body=raw_stem
+                    if raw_stem.strip() != d["title"].strip()
+                    and (len(d["question_block_ids"]) > 1 or len(raw_stem) > 500)
+                    else "",
                     tags=d["tags"],
                     category_id=d["category_id"],
                     attachment_ids=[ir["attachment_id"]],
@@ -492,6 +584,15 @@ def confirm(db, jid, data):
             if ref is None:
                 db.add(AttachmentReference(content_id=q.id, attachment_id=ir["attachment_id"], public=False))
         linked.append(q.id)
+        db.add(
+            QuestionDocumentSource(
+                question_id=q.id,
+                import_id=jid,
+                document_version=row.document_version,
+                question_block_ids=d["question_block_ids"],
+                answer_block_ids=d["answer_block_ids"],
+            )
+        )
         ids = d["answer_block_ids"]
         if ids and i.action != "link_existing":
             raw = "\n".join(blocks[b]["raw_text"] for b in ids)

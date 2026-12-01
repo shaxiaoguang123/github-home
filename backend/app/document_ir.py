@@ -208,6 +208,7 @@ def build_ir(job_id, version, file_hash, pages, attachment_id):
                     "order": len(blocks) + 1,
                     "page": n,
                     "kind": kind,
+                    **({"confidence": item["confidence"]} if "confidence" in item else {}),
                     "raw_text": raw,
                     "chapter_path": list(chapter),
                     "regions": [{"page": n, "preview_id": preview_id, "polygon": poly}] if poly else [],

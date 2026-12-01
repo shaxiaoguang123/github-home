@@ -7,7 +7,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
 from pydantic import Field
-from sqlalchemy import and_, select, update
+from sqlalchemy import and_, func, select, update
 from sqlalchemy.orm import Session
 
 from .answer_models import AnswerEntry, AnswerRevision, QuestionReflection
@@ -15,8 +15,9 @@ from .auth import require_admin
 from .common import serialize
 from .db import get_db
 from .file_usage import inline_ids, record_files
-from .models import Content, PracticeSession, ReviewLog
+from .models import Attachment, Content, ImportJob, PracticeSession, ReviewLog
 from .schemas import StrictModel
+from .v2_models import QuestionDocumentSource
 
 router = APIRouter(prefix="/api/answers", tags=["answers"], dependencies=[Depends(require_admin)])
 AnswerType = Literal["source", "ai", "project", "personal"]
@@ -49,6 +50,41 @@ def entries_stmt(qid):
         )
         .where(AnswerEntry.question_id == qid)
     )
+
+
+@router.get("/{qid}/document-sources")
+def document_sources(
+    qid: int,
+    offset: int = Query(0, ge=0),
+    limit: int = Query(20, ge=1, le=100),
+    db: Session = Depends(get_db),
+):
+    require_content(db, qid, "question")
+    source = QuestionDocumentSource
+    rows = db.execute(
+        select(source, Attachment)
+        .join(ImportJob, ImportJob.id == source.import_id)
+        .join(Attachment, Attachment.id == ImportJob.attachment_id)
+        .where(source.question_id == qid)
+        .order_by(source.id.desc())
+        .offset(offset)
+        .limit(limit)
+    )
+    items = [
+        {
+            "document_id": s.import_id,
+            "document_version": s.document_version,
+            "attachment_id": a.id,
+            "file_sha256": a.sha256,
+            "filename": a.name,
+            "question_block_ids": s.question_block_ids,
+            "answer_block_ids": s.answer_block_ids,
+            "pages": sorted({int(b.split("-")[0][1:]) for b in s.question_block_ids + s.answer_block_ids}),
+        }
+        for s, a in rows
+    ]
+    total = db.scalar(select(func.count(source.id)).where(source.question_id == qid))
+    return {"items": items, "total": total}
 
 
 def get_entry(db, qid, ident):

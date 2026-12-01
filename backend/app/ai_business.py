@@ -15,7 +15,14 @@ from .answer_models import AnswerEntry, QuestionReflection
 from .answers import get_entry, save_answer
 from .auth import require_admin
 from .db import get_db
-from .ingestion import assigned, expand_starts, finish_extraction, open_question, starts_request
+from .ingestion import (
+    assigned,
+    earlier_questions,
+    expand_starts,
+    finish_extraction,
+    open_question,
+    starts_request,
+)
 from .models import Content
 from .projects import checked_content, evidence_query
 from .v2_models import Evidence, ProjectLink, ProjectProfile
@@ -211,13 +218,16 @@ def prepare_unit(db, job, index):
         return prepare(db, job, index)
     unit = job.units[index]
     if job.kind == "extract":
-        previous = open_question(job.results)
+        previous = open_question(job.results, job.units)
         line = next(
             (value for u in reversed(job.units[:index]) for k, value in u["blocks"] if k == previous), None
         )
         if use_starts(job, index):
             return starts_request(unit, line)
-        return {**unit, "previous_open_question": {"id": previous, "title": line} if previous else None}
+        request = {**unit, "previous_open_question": {"id": previous, "title": line} if previous else None}
+        if unit.get("reference_contract") == "indexed_stems_v1":
+            request["earlier_questions"] = earlier_questions(job.units[:index], job.results)
+        return request
     return unit
 
 
@@ -228,12 +238,12 @@ def apply_unit(db, job, index, result):
         return apply(db, job, index, result)
     if job.kind == "extract":
         try:
-            previous = open_question(job.results)
+            previous = open_question(job.results, job.units)
             if use_starts(job, index):
                 expanded = expand_starts(job.units[index], result, previous)
                 result.clear()
                 result.update(expanded)
-            assigned(job.units[index], result, previous)
+            assigned(job.units[index], result, previous, earlier_questions(job.units[:index], job.results))
         except ValueError:
             # After a rejected response and one fresh attempt, keep this whole chunk for human review.
             if not any(
