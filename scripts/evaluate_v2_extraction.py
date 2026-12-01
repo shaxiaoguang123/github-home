@@ -78,7 +78,9 @@ def score(predictions, blocks, anchors):
     code_ids = {b["id"] for b in blocks if b.get("kind") == "code"}
     return {
         "code_gold": sum(len(ids & code_ids) for ids in gold.values()),
-        "code_assigned_correctly": sum(len(ids & code_ids & predicted.get(k, set())) for k, ids in gold.items()),
+        "code_assigned_correctly": sum(
+            len(ids & code_ids & predicted.get(k, set())) for k, ids in gold.items()
+        ),
         "titles": len(predictions),
         "correct_titles": len(matched),
         "gold_titles": len(keys),
@@ -118,7 +120,7 @@ def main():
     methods = {"A": score(map_text(split_document(original, "numbered"), blocks), blocks, gold)}
     plain = read(a.plain)
     units = read(a.units)
-    if len(units) != len(plain):
+    if len(units) != len(plain) or any(row is None for row in plain):
         raise ValueError("Plain-model run incomplete")
     predictions = []
     for unit, r in zip(units, plain, strict=True):
