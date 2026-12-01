@@ -13,7 +13,7 @@
 
 ## 运行
 
-在「设置 → AI 与提示词 → AI 模型 → 能力检测」勾选模型与「Responses 流式首段与关流」。只运行这项测试时取消预选的「文本」。后台每次处理一个请求，客户端绝对时限为 45 秒。非 Responses 协议在提交时标记为不适用。空流或超时记为未确认。
+在「设置 → AI 与提示词 → AI 模型 → 能力检测」勾选模型与「Responses 流式首段与关流」。只运行这项测试时取消预选的「文本」。后台每次处理一个请求，客户端绝对时限为 45 秒。非 Responses 协议在提交时标记为不适用，跳过操作无需该模型的凭据。空流或超时记为未确认。
 
 命令行复验显式指定私有配置文件和真实请求开关。程序匹配 api2、Luna、Responses 三项，输出 JSON 仅含测量字段。
 
@@ -31,4 +31,4 @@ scripts/build.sh
 pnpm --dir frontend exec playwright test e2e/next_stream_probe.spec.ts --reporter=line
 ```
 
-服务端 23 项通过（9.43 秒），Chromium 浏览器验收 1 项通过（7.0 秒）。前端类型检查、ESLint 和生产构建通过，构建用时 12.67 秒。本机的脱敏实测记录在 `tmp/next-stream-api2.json`，其余日志及浏览器截图在 `tmp/stream-probe/`。
+服务端 23 项通过（9.67 秒，包含三个未配置凭据的其他协议），Chromium 浏览器验收 1 项通过（7.0 秒）。前端类型检查、ESLint 和生产构建通过，构建用时 12.67 秒。本机的脱敏实测记录在 `tmp/next-stream-api2.json`，其余日志及浏览器截图在 `tmp/stream-probe/`。

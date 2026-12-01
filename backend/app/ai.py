@@ -256,11 +256,13 @@ class Probe(Strict):
 
 @router.post("/probe")
 def probe(req: Probe, db: Session = Depends(get_db)):
+    conf = cfg.current(db)
+    other_protocols = {p.id for p in conf.providers if p.protocol != "openai_responses"}
+    ineligible = {m.id for m in conf.models if m.provider_id in other_protocols}
     ids, skipped = [], []
     for model in dict.fromkeys(req.models):
-        profile = profile_for(db, "text", model)
         for mode in dict.fromkeys(req.tests):
-            if mode == "stream_close" and profile["provider"]["protocol"] != "openai_responses":
+            if mode == "stream_close" and model in ineligible:
                 skipped.append({"model_id": model, "test": mode, "status": "not_applicable"})
                 continue
             j = enqueue(

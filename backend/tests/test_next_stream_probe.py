@@ -71,9 +71,16 @@ def registry(endpoint):
     }
 
 
-def test_stream_probe_uses_one_request_and_closes_without_reading_the_remainder(admin_client, endpoint):
+def test_stream_probe_uses_one_request_and_closes_without_reading_the_remainder(
+    admin_client, endpoint, monkeypatch
+):
+    data = registry(endpoint)
+    monkeypatch.delenv("STREAM_FIXTURE_UNUSED_API_KEY", raising=False)
+    for provider in data["providers"]:
+        if provider["protocol"] != "openai_responses":
+            provider["credential_ref"] = "env:STREAM_FIXTURE_UNUSED_API_KEY"
     with SessionLocal() as db:
-        ai_config.put_private(db, "ai_registry", registry(endpoint))
+        ai_config.put_private(db, "ai_registry", data)
         db.commit()
     response = admin_client.post(
         "/api/ai/probe", json={"models": ["chat", "claude", "gem", "responses"], "tests": ["stream_close"]}
