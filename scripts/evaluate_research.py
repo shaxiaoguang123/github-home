@@ -1,0 +1,157 @@
+"""Run an explicit api2 evidence-research pilot on original, non-personal acceptance material."""
+
+import argparse
+import json
+import os
+import secrets
+import sys
+import tempfile
+from pathlib import Path
+from uuid import uuid4
+
+ROOT = Path(__file__).resolve().parents[1]
+# Expected quantities/versions are specified before calling the model; never passed to it as labels.
+CASES = [
+    {
+        "key": "window",
+        "goal": "栖木收件箱的两种写入模式有什么代价？",
+        "plan": ["常规模式每批接收几条记录？", "保守模式的等待上限是多少？"],
+        "sources": [
+            ("实验 A", "原创测试夹具。常规模式每批接收 12 条记录，写入结束后才释放锁。"),
+            ("实验 B", "原创测试夹具。保守模式每批仅接收 4 条；最长等待 75 毫秒。"),
+        ],
+        "expected": [("12", "实验 A"), ("75", "实验 B")],
+    },
+    {
+        "key": "version",
+        "goal": "两版归档协议的保留期应如何区分？",
+        "plan": ["旧版与新版的保留期分别是多少？"],
+        "sources": [
+            ("手册 v1", "青莓归档协议第一版会在 5 天后清理临时副本。此条目仅描述第一版。"),
+            ("手册 v2", "青莓归档协议第二版将临时副本保留期改为 19 天，从升级日起生效。"),
+        ],
+        "expected": [("5", "手册 v1"), ("19", "手册 v2")],
+    },
+    {
+        "key": "insufficient",
+        "goal": "资料能否证明平均读取耗时？",
+        "plan": ["平均读取耗时是多少毫秒？"],
+        "sources": [("范围说明", "本次叶序试验只记录了存储容量，读写耗时均未采集。容量样本是 64 MB。")],
+        "expected": [],
+    },
+]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--api-file", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--live-api2", action="store_true", required=True)
+    args = parser.parse_args()
+    args.output = args.output.resolve()
+    args.output.mkdir(parents=True, exist_ok=False)
+    with tempfile.TemporaryDirectory(prefix="margin-research-evaluation-") as directory:
+        os.environ.update(
+            WORKSPACE_DATA_DIR=directory,
+            DATABASE_URL=f"sqlite:///{directory}/evaluation.sqlite3",
+            WORKSPACE_TESTING="1",
+            OCR_WORKER_ENABLED="0",
+            AI_WORKER_ENABLED="0",
+        )
+        sys.path.insert(0, str(ROOT / "backend"))
+        from fastapi.testclient import TestClient
+
+        from app import ai, ai_config
+        from app.ai_models import AIJob
+        from app.bootstrap import initialize_database
+        from app.db import SessionLocal
+        from app.main import app
+
+        ai_config.LOCAL_API = args.api_file.resolve(strict=True)
+        initialize_database()
+        summary = []
+        with TestClient(app) as c:
+
+            def post(path, body):
+                res = c.post("/api" + path, json=body)
+                res.raise_for_status()
+                return res.json()
+
+            c.headers["X-CSRF-Token"] = post(
+                "/auth/setup", {"username": "evaluation", "password": secrets.token_urlsafe(24)}
+            )["csrf_token"]
+            pending = post("/ai/config/preview", {"source": "local"})
+            registry = post(
+                "/ai/config/confirm", {"source": "local", "preview_hash": pending["preview_hash"]}
+            )
+            model = next(
+                m
+                for m in registry["models"]
+                if m["provider_id"] == "local-api2" and m["model_id"] == "gpt-6-luna"
+            )
+            for case in CASES:
+                rid = post(
+                    "/research", {"request_key": str(uuid4()), "question": case["goal"], "plan": case["plan"]}
+                )["id"]
+                base = f"/research/{rid}"
+                sources = [
+                    post(base + "/sources/excerpt", {"title": title, "body": text})
+                    for title, text in case["sources"]
+                ]
+                scope = {
+                    "model_id": model["id"],
+                    "source_ids": [s["id"] for s in sources],
+                    "max_calls": 2 * (len(case["plan"]) + 1),
+                    "token_budget": 100000,
+                }
+                preview = post(base + "/preview", scope)
+                if preview["provider"] != "local-api2" or preview["model"] != "gpt-6-luna":
+                    raise RuntimeError("Evaluation requires the designated api2 Luna endpoint")
+                j = post(base + "/start", {**scope, "approved_hash": preview["approved_hash"]})["job"]["id"]
+                while ai.run_next():
+                    pass
+                r = c.get("/api" + base).json()
+                fs = r["report"].get("findings", [])
+                lookup = {s["id"]: s for s in sources}
+                intact = all(lookup[f["source_id"]]["body"][f["start"] : f["end"]] == f["quote"] for f in fs)
+                verbatim = [
+                    any(number in f["quote"] and lookup[f["source_id"]]["title"] == title for f in fs)
+                    for number, title in case["expected"]
+                ]
+                # Unsupported numerical answers are an explicit error on the insufficient-evidence case.
+                import re
+
+                gaps = r["report"].get("gaps", [])
+                abstained = bool(gaps) and not any(
+                    re.search(r"\d+\s*(?:毫秒|ms)", f["statement"]) for f in fs
+                )
+                result = {
+                    "case": case["key"],
+                    "status": r["status"],
+                    "endpoint": preview["provider"],
+                    "model": preview["model"],
+                    "calls": r["job"]["calls"],
+                    "reported_tokens": r["job"]["tokens"],
+                    "latency_ms": r["job"]["latency_ms"],
+                    "findings": len(fs),
+                    "quotes_resolve": intact,
+                    "facts_expected": len(verbatim),
+                    "facts_quoted": sum(verbatim),
+                    "gap_reported": bool(gaps),
+                    "passed_fixture": bool(r["report"])
+                    and intact
+                    and (all(verbatim) if verbatim else abstained),
+                }
+                with SessionLocal() as db:
+                    result["error_code"] = db.get(AIJob, j).error_code
+                (args.output / (case["key"] + ".json")).write_text(
+                    json.dumps(r, ensure_ascii=False, indent=2), encoding="utf-8"
+                )
+                summary.append(result)
+                (args.output / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+                print(json.dumps(result, ensure_ascii=False), flush=True)
+        return 0 if all(r["passed_fixture"] for r in summary) else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

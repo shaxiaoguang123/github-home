@@ -379,7 +379,10 @@ def create_content(db, payload, reason="create"):
     audit(db, f"content.{reason}", c.kind, c.id, {"title": c.title})
     db.add(
         LearningEvent(
-            kind="content_created", content_id=c.id, category_id=c.category_id, data={"kind": c.kind}
+            kind="content_created",
+            content_id=c.id,
+            category_id=c.category_id,
+            data={"kind": c.kind, "actor": "user", "origin": reason},
         )
     )
     return c

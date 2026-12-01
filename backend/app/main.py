@@ -1,6 +1,5 @@
 """Single-origin FastAPI application and local production SPA serving."""
 
-import asyncio
 import os
 from contextlib import asynccontextmanager
 
@@ -29,6 +28,7 @@ from . import (
     project_scheduler,
     projects,
     public,
+    research,
     reviews,
     search,
     settings,
@@ -38,23 +38,26 @@ from .aliases import collection_router
 from .bootstrap import initialize_database
 from .config import ROOT
 from .db import SessionLocal
+from .maintenance import MaintenanceMiddleware, RequestBarrier, service_lock
 from .middleware import BodySizeLimitMiddleware
 from .ocr_worker import start_worker, stop_worker
 
 
 @asynccontextmanager
 async def lifespan(app):
-    if os.getenv("WORKSPACE_TESTING") != "1":
-        initialize_database()
-    start_worker()
-    ai.start_worker()
-    project_scheduler.start_worker()
-    try:
-        yield
-    finally:
-        project_scheduler.stop_worker()
-        ai.stop_worker()
-        stop_worker()
+    with service_lock():
+        app.state.request_barrier = RequestBarrier()
+        if os.getenv("WORKSPACE_TESTING") != "1":
+            initialize_database()
+        start_worker()
+        ai.start_worker()
+        project_scheduler.start_worker()
+        try:
+            yield
+        finally:
+            project_scheduler.stop_worker()
+            ai.stop_worker()
+            stop_worker()
 
 
 app = FastAPI(
@@ -65,7 +68,7 @@ app = FastAPI(
     docs_url="/api/docs",
     openapi_url="/api/openapi.json",
 )
-api_lock = asyncio.Lock()
+app.state.request_barrier = RequestBarrier()
 
 
 @app.middleware("http")
@@ -82,10 +85,7 @@ async def request_guard(request: Request, call_next):
             }
             if origin and origin.rstrip("/") not in allowed:
                 return JSONResponse({"detail": "请求来源不受信任"}, status_code=403)
-        # Serialize the single user's API transactions. This also fences restore
-        # against in-flight writes; long CPU OCR work runs in a separate process.
-        async with api_lock:
-            response = await call_next(request)
+        response = await call_next(request)
         response.headers["Cache-Control"] = "no-store"
     else:
         response = await call_next(request)
@@ -131,6 +131,7 @@ for router in (
     analytics.router,
     settings.router,
     public.router,
+    research.router,
     search.router,
     admin.router,
     ai.router,
@@ -151,6 +152,7 @@ for route, kind in [
 ]:
     app.include_router(collection_router(route, kind))
 
+app.add_middleware(MaintenanceMiddleware)
 app.add_middleware(BodySizeLimitMiddleware)
 app.add_middleware(
     TrustedHostMiddleware,

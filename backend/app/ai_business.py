@@ -205,6 +205,10 @@ def use_starts(job, index):
 
 
 def prepare_unit(db, job, index):
+    if job.kind == "research":
+        from .research_workflow import prepare
+
+        return prepare(db, job, index)
     unit = job.units[index]
     if job.kind == "extract":
         previous = open_question(job.results)
@@ -218,6 +222,10 @@ def prepare_unit(db, job, index):
 
 
 def apply_unit(db, job, index, result):
+    if job.kind == "research":
+        from .research_workflow import apply
+
+        return apply(db, job, index, result)
     if job.kind == "extract":
         try:
             previous = open_question(job.results)

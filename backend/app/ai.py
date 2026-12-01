@@ -220,6 +220,12 @@ def job_detail(id: int, db: Session = Depends(get_db)):
 @router.post("/jobs/{id}/{action}")
 def control(id: int, action: Literal["pause", "cancel", "resume", "retry"], db: Session = Depends(get_db)):
     j = require_job(db, id)
+    if j.kind == "research" and action in ("retry", "resume"):
+        from .research_models import ResearchRun
+
+        r = db.get(ResearchRun, j.payload["run_id"])
+        if r.report:
+            raise HTTPException(409, "研究结果已固定，请新建追研")
     if action in ("pause", "cancel"):
         allowed = ["queued", "running", "paused", "interrupted", "failed"]
         target = "paused" if action == "pause" else "cancelled"
