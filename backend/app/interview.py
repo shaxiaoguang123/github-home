@@ -95,7 +95,11 @@ def ask(sid: int, qid: int, data: InterviewRequest, db: Session = Depends(get_db
         raise HTTPException(422, "请先写下本轮回答")
     previous = latest_job(db, sid, qid)
     key = digest([q.version, data.answer, data.approval])
-    if previous and previous.payload["fingerprint"] == key:
+    if (
+        previous
+        and previous.payload["fingerprint"] == key
+        and previous.status not in ("cancelled", "budget_exceeded")
+    ):
         return view(previous)
     job = enqueue(
         db,

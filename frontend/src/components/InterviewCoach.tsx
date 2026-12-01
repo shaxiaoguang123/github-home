@@ -50,6 +50,9 @@ export function InterviewCoach({
         : false,
   });
   const { target, job } = query.data || {};
+  const sameAnswer = job?.submitted_answer === answer;
+  const reusable =
+    sameAnswer && job && !["cancelled", "budget_exceeded"].includes(job.status);
   async function act(action: "ask" | "cancel" | "resume") {
     setBusy(true);
     try {
@@ -86,12 +89,15 @@ export function InterviewCoach({
               disabled={
                 busy ||
                 !answer.trim() ||
+                !!reusable ||
                 answer.length > 5000 ||
                 !!(job && ["queued", "running"].includes(job.status))
               }
               onClick={() => void act("ask")}
             >
-              发送回答并生成追问
+              {sameAnswer && job?.status === "completed"
+                ? "已为当前回答生成追问"
+                : "发送回答并生成追问"}
             </Button>
           </>
         ) : (
