@@ -14,6 +14,13 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import (
     admin,
+    ai,
+    ai_business,
+    project_scheduler,
+    answers,
+    document_ir,
+    ingestion,
+    projects,
     analytics,
     auth,
     backup,
@@ -40,8 +47,14 @@ async def lifespan(app):
     if os.getenv("WORKSPACE_TESTING") != "1":
         initialize_database()
     start_worker()
-    yield
-    stop_worker()
+    ai.start_worker()
+    project_scheduler.start_worker()
+    try:
+        yield
+    finally:
+        project_scheduler.stop_worker()
+        ai.stop_worker()
+        stop_worker()
 
 
 app = FastAPI(
@@ -120,6 +133,12 @@ for router in (
     public.router,
     search.router,
     admin.router,
+    ai.router,
+    ai_business.router,
+    answers.router,
+    document_ir.router,
+    ingestion.router,
+    projects.router,
     backup.router,
 ):
     app.include_router(router)

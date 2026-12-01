@@ -14,8 +14,9 @@ from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from .auth import require_admin
-from .config import MAX_PDF_PAGES, UPLOAD_DIR
+from .config import MAX_PDF_PAGES
 from .db import get_db
+from .document_ir import preview_path
 from .models import Attachment, AttachmentReference, Category, Content, ImportJob
 
 router = APIRouter(prefix="/api/import", tags=["import"], dependencies=[Depends(require_admin)])
@@ -52,6 +53,7 @@ class DraftsIn(BaseModel):
 
 
 class ConfirmIn(BaseModel):
+    model_config = {"extra": "forbid"}
     category_id: int | None = None
     tags: list[str] = Field(default_factory=list, max_length=30)
     skip_duplicates: bool = True
@@ -159,7 +161,8 @@ def preview_page(job_id: int, number: int, db: Session = Depends(get_db)):
     job = _job(db, job_id)
     if number < 1 or number > MAX_PDF_PAGES or not any(p["number"] == number for p in job.pages):
         raise HTTPException(404, "页面不存在")
-    path = UPLOAD_DIR / f"import-{job.id}" / f"page-{number}.png"
+    page = next(p for p in job.pages if p["number"] == number)
+    path = preview_path(job_id, page)
     if not path.is_file():
         raise HTTPException(404, "该文档无图像预览")
     return FileResponse(
@@ -316,13 +319,21 @@ def edit_drafts(job_id: int, data: DraftsIn, db: Session = Depends(get_db)):
     return job_out(job, db)
 
 
+from .ingestion import Confirm as ReviewConfirm  # noqa: E402
+
 @router.post("/{job_id}/confirm")
-def confirm_import(job_id: int, data: ConfirmIn, db: Session = Depends(get_db)):
+def confirm_import(job_id: int, data: ReviewConfirm | ConfirmIn, db: Session = Depends(get_db)):
     from .common import audit
     from .content import create_content, update_content
     from .schemas import ContentIn, ContentPatch
 
     job = _job(db, job_id)
+    if isinstance(data, ReviewConfirm):
+        from .ingestion import confirm
+        return confirm(db, job_id, data)
+    from .v2_models import ImportReview
+    if db.get(ImportReview, job_id):
+        raise HTTPException(409, "此文件已有智能复核记录，请在智能复核中确认")
     if job.status == "imported":
         return {"id": job.id, "status": "imported", "result_ids": job.result_ids, "idempotent": True}
     _editable(job)
