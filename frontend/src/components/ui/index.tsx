@@ -111,6 +111,7 @@ export function Modal({
   wide?: boolean;
 }) {
   const contentRef = useRef<HTMLDivElement>(null);
+  const opener = useRef<HTMLElement | null>(null);
   return (
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
       <AnimatePresence>
@@ -128,6 +129,12 @@ export function Modal({
               asChild
               forceMount
               onOpenAutoFocus={(e) => {
+                const active = document.activeElement;
+                opener.current =
+                  active instanceof HTMLElement &&
+                  !contentRef.current?.contains(active)
+                    ? active
+                    : null;
                 const field = contentRef.current?.querySelector<HTMLElement>(
                   "input:not([type=hidden]),textarea,[contenteditable=true]",
                 );
@@ -136,11 +143,21 @@ export function Modal({
                   field.focus();
                 }
               }}
+              onCloseAutoFocus={(e) => {
+                const previous = opener.current;
+                if (
+                  previous?.isConnected &&
+                  (document.activeElement === document.body ||
+                    contentRef.current?.contains(document.activeElement))
+                ) {
+                  e.preventDefault();
+                  previous.focus({ preventScroll: true });
+                }
+              }}
               onEscapeKeyDown={(e) => {
                 e.preventDefault();
                 onOpenChange(false);
               }}
-              aria-describedby={description ? undefined : undefined}
             >
               <motion.div
                 ref={contentRef}
