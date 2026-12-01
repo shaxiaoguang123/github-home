@@ -24,6 +24,7 @@ import {
   Loading,
   ErrorState,
   Tabs,
+  tabPanel,
   cn,
 } from "../components/ui";
 import { AnswerLibrary } from "../components/AnswerLibrary";
@@ -771,6 +772,10 @@ export function ReviewsPage() {
     [due, setDue] = useState(""),
     [busy, setBusy] = useState(false),
     [answer, setAnswer] = useState("");
+  const intents = useRef(
+    new Map<number, { rating: number; answer: string; request_id: string }>(),
+  );
+  const pending = active ? intents.current.get(active.id) : undefined;
   const query = useQuery<PageResult<Content>>({
     queryKey: ["reviews", scope],
     queryFn: () => api(`/reviews?scope=${scope}&page_size=100`),
@@ -784,11 +789,14 @@ export function ReviewsPage() {
     if (!active || busy) return;
     setBusy(true);
     try {
-      const r = await post(`/reviews/${active.id}`, {
+      const payload = intents.current.get(active.id) || {
         rating,
         answer,
         request_id: crypto.randomUUID(),
-      });
+      };
+      intents.current.set(active.id, payload);
+      const r = await post(`/reviews/${active.id}`, payload);
+      intents.current.delete(active.id);
       toast(`已保存，下次复习 ${dateLabel(r.due, true)}`);
       await refresh();
       setActive(null);
@@ -813,6 +821,7 @@ export function ReviewsPage() {
         }
       />
       <Tabs
+        group="reviews"
         value={scope}
         onChange={setScope}
         items={[
@@ -823,84 +832,86 @@ export function ReviewsPage() {
           { value: "all", label: "全部卡片" },
         ]}
       />
-      {query.isLoading ? (
-        <Loading />
-      ) : query.isError ? (
-        <ErrorState error={query.error} />
-      ) : !query.data?.items.length ? (
-        <Empty
-          title="这个队列已经清空"
-          description="可以学习新题，或去记录新的知识。"
-          action={
-            <Button variant="secondary" onClick={() => setScope("new")}>
-              看看新题
-            </Button>
-          }
-        />
-      ) : (
-        <div className="review-list">
-          {query.data.items.map((c) => (
-            <div className="review-row" key={c.id}>
-              <div>
-                <Badge>{difficultyLabels[c.difficulty || "easy"]}</Badge>
-                <h3>{c.title}</h3>
-                <small>
-                  {c.review_due
-                    ? `计划复习 ${dateLabel(c.review_due, true)}`
-                    : "尚未开始复习"}
-                  {c.review_suspended ? " · 已暂停" : ""}
-                </small>
+      <div {...tabPanel("reviews", scope)}>
+        {query.isLoading ? (
+          <Loading />
+        ) : query.isError ? (
+          <ErrorState error={query.error} />
+        ) : !query.data?.items.length ? (
+          <Empty
+            title="这个队列已经清空"
+            description="可以学习新题，或去记录新的知识。"
+            action={
+              <Button variant="secondary" onClick={() => setScope("new")}>
+                看看新题
+              </Button>
+            }
+          />
+        ) : (
+          <div className="review-list">
+            {query.data.items.map((c) => (
+              <div className="review-row" key={c.id}>
+                <div>
+                  <Badge>{difficultyLabels[c.difficulty || "easy"]}</Badge>
+                  <h3>{c.title}</h3>
+                  <small>
+                    {c.review_due
+                      ? `计划复习 ${dateLabel(c.review_due, true)}`
+                      : "尚未开始复习"}
+                    {c.review_suspended ? " · 已暂停" : ""}
+                  </small>
+                </div>
+                <div className="review-controls">
+                  <IconButton
+                    label="查看复习历史"
+                    onClick={() => setHistoryId(c.id)}
+                  >
+                    <History size={16} />
+                  </IconButton>
+                  <IconButton
+                    label="调整复习日期"
+                    onClick={() => {
+                      setSchedule(c);
+                      setDue(c.review_due ? zonedInput(c.review_due) : "");
+                    }}
+                  >
+                    <CalendarDays size={16} />
+                  </IconButton>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={async () => {
+                      try {
+                        await patch(`/reviews/${c.id}`, {
+                          suspended: !c.review_suspended,
+                        });
+                        await refresh();
+                      } catch (e) {
+                        errorToast(e);
+                      }
+                    }}
+                  >
+                    {c.review_suspended ? "恢复" : "暂停"}
+                  </Button>
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      setActive(c);
+                      setShown(intents.current.has(c.id));
+                      setAnswer(intents.current.get(c.id)?.answer || "");
+                    }}
+                  >
+                    开始复习
+                  </Button>
+                </div>
               </div>
-              <div className="review-controls">
-                <IconButton
-                  label="查看复习历史"
-                  onClick={() => setHistoryId(c.id)}
-                >
-                  <History size={16} />
-                </IconButton>
-                <IconButton
-                  label="调整复习日期"
-                  onClick={() => {
-                    setSchedule(c);
-                    setDue(c.review_due ? zonedInput(c.review_due) : "");
-                  }}
-                >
-                  <CalendarDays size={16} />
-                </IconButton>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={async () => {
-                    try {
-                      await patch(`/reviews/${c.id}`, {
-                        suspended: !c.review_suspended,
-                      });
-                      await refresh();
-                    } catch (e) {
-                      errorToast(e);
-                    }
-                  }}
-                >
-                  {c.review_suspended ? "恢复" : "暂停"}
-                </Button>
-                <Button
-                  size="sm"
-                  onClick={() => {
-                    setActive(c);
-                    setShown(false);
-                    setAnswer("");
-                  }}
-                >
-                  开始复习
-                </Button>
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
+            ))}
+          </div>
+        )}
+      </div>
       <Modal
         open={!!active}
-        onOpenChange={(v) => !v && setActive(null)}
+        onOpenChange={(v) => !v && !busy && setActive(null)}
         title={active?.title || "复习"}
         wide
       >
@@ -908,6 +919,7 @@ export function ReviewsPage() {
         <Field label="我的回答">
           <textarea
             rows={4}
+            readOnly={busy || !!pending}
             value={answer}
             onChange={(e) => setAnswer(e.target.value)}
           />
@@ -923,14 +935,52 @@ export function ReviewsPage() {
               exit={{ height: 0, opacity: 0 }}
               className="practice-answer"
             >
-              {active && (
+              {active?.kind === "question" ? (
                 <AnswerLibrary key={active.id} questionId={active.id} />
+              ) : (
+                active && (
+                  <Markdown
+                    content={
+                      [
+                        active.answer,
+                        active.explanation,
+                        ...(active.extra?.solutions || []).map(
+                          (solution: {
+                            title?: string;
+                            approach?: string;
+                            language?: string;
+                            code?: string;
+                          }) =>
+                            [
+                              solution.title && "### " + solution.title,
+                              solution.approach,
+                              solution.code &&
+                                "\n```" +
+                                  (solution.language || "") +
+                                  "\n" +
+                                  solution.code +
+                                  "\n```",
+                            ]
+                              .filter(Boolean)
+                              .join("\n\n"),
+                        ),
+                      ]
+                        .filter(Boolean)
+                        .join("\n\n") || "*尚未记录解法。*"
+                    }
+                  />
+                )
+              )}
+              {pending && !busy && (
+                <p role="status">
+                  上次提交的结果尚未确认。再次提交同一评分即可核对。
+                </p>
               )}
               <div className="rating-buttons">
                 {ratings.map((r, i) => (
                   <button
                     key={r}
-                    disabled={busy}
+                    disabled={busy || (!!pending && pending.rating !== i + 1)}
                     onClick={() => void rate(i + 1)}
                   >
                     {r}

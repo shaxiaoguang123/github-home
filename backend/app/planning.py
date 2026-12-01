@@ -201,22 +201,32 @@ def delete_plan(id: int, db: Session = Depends(get_db)):
     return {"ok": True}
 
 
-def task_view(db, t):
-    data = serialize(t)
-    data["actual_minutes"] = round(
-        (
-            db.scalar(
-                select(func.coalesce(func.sum(StudySession.elapsed_seconds), 0)).where(
-                    StudySession.task_id == t.id, StudySession.status == "ended"
-                )
-            )
-            or 0
-        )
-        / 60,
-        1,
+def task_views(db, tasks):
+    if not tasks:
+        return []
+    elapsed = dict(
+        db.execute(
+            select(StudySession.task_id, func.sum(StudySession.elapsed_seconds))
+            .where(StudySession.task_id.in_([t.id for t in tasks]), StudySession.status == "ended")
+            .group_by(StudySession.task_id)
+        ).all()
     )
-    data["plan_title"] = db.get(Plan, t.plan_id).title if t.plan_id and db.get(Plan, t.plan_id) else None
-    return data
+    plan_ids = {t.plan_id for t in tasks if t.plan_id is not None}
+    titles = (
+        dict(db.execute(select(Plan.id, Plan.title).where(Plan.id.in_(plan_ids))).all()) if plan_ids else {}
+    )
+    return [
+        {
+            **serialize(t),
+            "actual_minutes": round(elapsed.get(t.id, 0) / 60, 1),
+            "plan_title": titles.get(t.plan_id),
+        }
+        for t in tasks
+    ]
+
+
+def task_view(db, t):
+    return task_views(db, [t])[0]
 
 
 def check_task_refs(db, values, id=None):
@@ -260,12 +270,19 @@ def list_tasks(
     status: str | None = None,
     plan_id: int | None = None,
     scope: str = "all",
+    start: date | None = None,
+    end: date | None = None,
     q: str = "",
     page: int = Query(1, ge=1),
     page_size: int = Query(100, ge=1, le=500),
     db: Session = Depends(get_db),
 ):
     stmt = select(Task)
+    check_dates(start, end)
+    if start is not None:
+        stmt = stmt.where(Task.due_date >= start.isoformat())
+    if end is not None:
+        stmt = stmt.where(Task.due_date <= end.isoformat())
     today = local_today(db).isoformat()
     if status:
         stmt = stmt.where(Task.status == status)
@@ -283,7 +300,7 @@ def list_tasks(
     rows = db.scalars(
         stmt.order_by(Task.sort_order, Task.due_date, Task.id).offset((page - 1) * page_size).limit(page_size)
     ).all()
-    return {"items": [task_view(db, t) for t in rows], "total": total}
+    return {"items": task_views(db, rows), "total": total}
 
 
 @router.post("/tasks", status_code=201)

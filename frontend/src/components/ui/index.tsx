@@ -13,6 +13,7 @@ import {
   isValidElement,
   cloneElement,
   type ReactElement,
+  type Ref,
   type ButtonHTMLAttributes,
   type ReactNode,
 } from "react";
@@ -63,7 +64,10 @@ export function IconButton({
   label,
   children,
   ...props
-}: ButtonHTMLAttributes<HTMLButtonElement> & { label: string }) {
+}: ButtonHTMLAttributes<HTMLButtonElement> & {
+  label: string;
+  ref?: Ref<HTMLButtonElement>;
+}) {
   return (
     <Tooltip label={label}>
       <Button variant="ghost" size="icon" aria-label={label} {...props}>
@@ -225,60 +229,80 @@ export function Badge({
 }) {
   return <span className={`badge badge-${tone}`}>{children}</span>;
 }
+export function tabPanel(group: string, value: string) {
+  return {
+    id: group + "-panel-" + value,
+    role: "tabpanel",
+    "aria-labelledby": group + "-tab-" + value,
+  };
+}
 export function Tabs({
   items,
   value,
+  group,
   onChange,
 }: {
   items: { value: string; label: string; count?: number }[];
+  group?: string;
   value: string;
   onChange: (v: string) => void;
 }) {
   const tabsId = useId();
   return (
-    <div className="tabs" role="tablist">
-      {items.map((item) => (
-        <button
-          type="button"
-          role="tab"
-          aria-selected={value === item.value}
-          key={item.value}
-          className={cn("tab", value === item.value && "active")}
-          onClick={() => onChange(item.value)}
-          onKeyDown={(e) => {
-            const index = items.findIndex((i) => i.value === item.value);
-            const next =
-              e.key === "ArrowRight"
-                ? (index + 1) % items.length
-                : e.key === "ArrowLeft"
-                  ? (index - 1 + items.length) % items.length
-                  : e.key === "Home"
-                    ? 0
-                    : e.key === "End"
-                      ? items.length - 1
-                      : -1;
-            if (next >= 0) {
-              e.preventDefault();
-              onChange(items[next].value);
-              (
-                e.currentTarget.parentElement?.querySelectorAll("button")[
-                  next
-                ] as HTMLButtonElement
-              )?.focus();
-            }
-          }}
-        >
-          {item.label}
-          {item.count !== undefined && <span>{item.count}</span>}
-          {value === item.value && (
-            <motion.span
-              className="tab-line"
-              layoutId={`active-tab-${tabsId}`}
-            />
-          )}
-        </button>
-      ))}
-    </div>
+    <>
+      <div className="tabs" role="tablist">
+        {items.map((item) => (
+          <button
+            type="button"
+            role="tab"
+            id={group ? group + "-tab-" + item.value : undefined}
+            aria-controls={group ? group + "-panel-" + item.value : undefined}
+            tabIndex={value === item.value ? 0 : -1}
+            aria-selected={value === item.value}
+            key={item.value}
+            className={cn("tab", value === item.value && "active")}
+            onClick={() => onChange(item.value)}
+            onKeyDown={(e) => {
+              const index = items.findIndex((i) => i.value === item.value);
+              const next =
+                e.key === "ArrowRight"
+                  ? (index + 1) % items.length
+                  : e.key === "ArrowLeft"
+                    ? (index - 1 + items.length) % items.length
+                    : e.key === "Home"
+                      ? 0
+                      : e.key === "End"
+                        ? items.length - 1
+                        : -1;
+              if (next >= 0) {
+                e.preventDefault();
+                onChange(items[next].value);
+                (
+                  e.currentTarget.parentElement?.querySelectorAll("button")[
+                    next
+                  ] as HTMLButtonElement
+                )?.focus();
+              }
+            }}
+          >
+            {item.label}
+            {item.count !== undefined && <span>{item.count}</span>}
+            {value === item.value && (
+              <motion.span
+                className="tab-line"
+                layoutId={`active-tab-${tabsId}`}
+              />
+            )}
+          </button>
+        ))}
+      </div>
+      {group &&
+        items
+          .filter((i) => i.value !== value)
+          .map((i) => (
+            <div key={i.value} hidden {...tabPanel(group, i.value)} />
+          ))}
+    </>
   );
 }
 export function Field({

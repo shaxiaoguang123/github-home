@@ -25,6 +25,7 @@ import {
   Loading,
   ErrorState,
   Tabs,
+  tabPanel,
 } from "../components/ui";
 import { MarkdownEditor } from "../components/markdown/Editor";
 import Heatmap from "../components/charts/Heatmap";
@@ -219,6 +220,7 @@ export function AnalyticsPage() {
         />
       </section>
       <Tabs
+        group="analytics-period"
         value={period}
         onChange={setPeriod}
         items={[
@@ -227,7 +229,10 @@ export function AnalyticsPage() {
           { value: "month", label: "按月汇总" },
         ]}
       />
-      <div className="analytics-charts">
+      <div
+        {...tabPanel("analytics-period", period)}
+        className="analytics-charts"
+      >
         <section className="panel">
           <div className="panel-head">
             <h2>专注学习时间</h2>

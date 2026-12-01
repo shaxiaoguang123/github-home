@@ -1,10 +1,10 @@
 """Database-derived statistics with explicit units and timezone-aware boundaries."""
 
 from collections import defaultdict
-from datetime import datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -23,9 +23,47 @@ from .models import (
     Task,
     utcnow,
 )
-from .planning import effective_segments, plan_view, task_view
+from .planning import effective_segments, plan_view, task_views
+from .reviews import reviewable_content
 
 router = APIRouter(prefix="/api/analytics", tags=["analytics"], dependencies=[Depends(require_admin)])
+
+
+def study_days(db, start, end, tz, now, category_ids=None):
+    lower = datetime.combine(start, time.min, tzinfo=tz).astimezone(UTC)
+    upper = datetime.combine(end + timedelta(days=1), time.min, tzinfo=tz).astimezone(UTC)
+    stmt = select(StudySession).where(
+        StudySession.started_at < upper,
+        StudySession.ended_at.is_(None) | (StudySession.ended_at >= lower),
+    )
+    if category_ids is not None:
+        stmt = stmt.where(StudySession.category_id.in_(category_ids))
+    days = defaultdict(lambda: {"seconds": 0, "study_sessions": 0})
+    by_category = defaultdict(int)
+    for session in db.scalars(stmt):
+        started = aware(session.started_at)
+        if lower <= started < upper:
+            days[started.astimezone(tz).date().isoformat()]["study_sessions"] += 1
+        for segment in effective_segments(session, now):
+            cursor = max(lower, aware(datetime.fromisoformat(segment["start"])).astimezone(UTC))
+            stop = min(upper, aware(datetime.fromisoformat(segment["end"])).astimezone(UTC))
+            while cursor < stop:
+                day = cursor.astimezone(tz).date()
+                midnight = datetime.combine(day + timedelta(days=1), time.min, tzinfo=tz).astimezone(UTC)
+                boundary = min(stop, midnight)
+                seconds = int((boundary - cursor).total_seconds())
+                days[day.isoformat()]["seconds"] += seconds
+                by_category[session.category_id] += seconds
+                cursor = boundary
+    return days, by_category
+
+
+@router.get("/study-days")
+def calendar_activity(start: date, end: date, db: Session = Depends(get_db)):
+    if not 0 <= (end - start).days < 62 or end == date.max:
+        raise HTTPException(422, "日期范围应为 1 至 62 天")
+    dates, _ = study_days(db, start, end, ZoneInfo(get_settings(db)["timezone"]), utcnow())
+    return dates
 
 
 def analytics_data(db, days=365, category_id=None):
@@ -80,29 +118,12 @@ def analytics_data(db, days=365, category_id=None):
             category_stats[c.category_id]["total"] += 1
             if level >= 2:
                 category_stats[c.category_id]["mastered"] += 1
-    sessions = db.scalars(
-        select(StudySession).where(StudySession.started_at >= lower - timedelta(days=1))
-    ).all()
-    for s in sessions:
-        if category_ids is not None and s.category_id not in category_ids:
-            continue
-        for segment in effective_segments(s, now):
-            seg_start = datetime.fromisoformat(segment["start"]).astimezone(tz)
-            seg_end = datetime.fromisoformat(segment["end"]).astimezone(tz)
-            cursor = seg_start
-            while cursor < seg_end:
-                next_midnight = datetime.combine(cursor.date() + timedelta(days=1), time.min, tzinfo=tz)
-                end = min(next_midnight, seg_end)
-                seconds = max(0, int((end - cursor).total_seconds()))
-                key = cursor.date().isoformat()
-                if key in per_day:
-                    per_day[key]["seconds"] += seconds
-                    if s.category_id in category_stats:
-                        category_stats[s.category_id]["seconds"] += seconds
-                cursor = end
-        key = aware(s.started_at).astimezone(tz).date().isoformat()
-        if key in per_day:
-            per_day[key]["study_sessions"] += 1
+    activity, seconds_by_category = study_days(db, start, today, tz, now, category_ids)
+    for day, counts in activity.items():
+        per_day[day].update(counts)
+    for cid, seconds in seconds_by_category.items():
+        if cid in category_stats:
+            category_stats[cid]["seconds"] = seconds
     events = db.scalars(
         select(LearningEvent)
         .where(LearningEvent.created_at >= lower)
@@ -141,7 +162,7 @@ def analytics_data(db, days=365, category_id=None):
             key = aware(t.completed_at).astimezone(tz).date().isoformat()
             if key in per_day:
                 per_day[key]["tasks"] += 1
-    all_cards = db.scalars(select(ReviewCard)).all()
+    all_cards = db.scalars(select(ReviewCard).join(Content).where(*reviewable_content())).all()
     reviewed_content_ids = {card.content_id for card in all_cards}
     cards = [card for card in all_cards if not card.suspended and card.content_id in content_ids]
     due_cards = [c for c in cards if aware(c.due) <= now]
@@ -174,7 +195,7 @@ def analytics_data(db, days=365, category_id=None):
         "wrong": sum(states[c.id].wrong for c in questions if c.id in states),
         "due": len(due_cards),
         "overdue": len(overdue),
-        "new_questions": sum(c.id not in reviewed_content_ids for c in questions),
+        "new_questions": sum(c.status != "archived" and c.id not in reviewed_content_ids for c in questions),
         "tasks_done": sum(t.status == "done" for t in tasks),
         "tasks_total": len(tasks),
         "today_seconds": per_day[today.isoformat()]["seconds"],
@@ -200,11 +221,12 @@ def analytics_data(db, days=365, category_id=None):
         "mastery": mastery,
         "goals": [plan_view(db, p) for p in goal_rows],
         "recent": [serialize(e) for e in events[:20]],
-        "tasks": [
-            task_view(db, t)
-            for t in tasks
-            if t.status != "done" and (not t.due_date or t.due_date <= today.isoformat())
-        ][:20],
+        "tasks": task_views(
+            db,
+            [t for t in tasks if t.status != "done" and (not t.due_date or t.due_date <= today.isoformat())][
+                :20
+            ],
+        ),
         "review_completion": {
             "done": len(today_reviewed),
             "due": len(due_ids),

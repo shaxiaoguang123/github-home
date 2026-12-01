@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from "react";
 import { create } from "zustand";
 type Theme = "light" | "dark" | "system";
 export function resolvedTheme(t: Theme) {
@@ -41,6 +42,15 @@ export const useUI = create<{
     set({ motion });
   },
 }));
+function subscribeSystemTheme(listener: () => void) {
+  const media = window.matchMedia("(prefers-color-scheme: dark)");
+  media.addEventListener("change", listener);
+  return () => media.removeEventListener("change", listener);
+}
+export function useResolvedTheme() {
+  const theme = useUI((s) => s.theme);
+  return useSyncExternalStore(subscribeSystemTheme, () => resolvedTheme(theme));
+}
 export const useToasts = create<{
   items: { id: number; text: string; error?: boolean }[];
   add: (text: string, error?: boolean) => void;

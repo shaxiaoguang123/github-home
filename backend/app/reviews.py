@@ -1,6 +1,8 @@
 """FSRS 6 scheduling and resumable, idempotent active-recall practice."""
 
 import random
+from datetime import datetime, time
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fsrs import Card, Rating, Scheduler
@@ -27,6 +29,14 @@ from .schemas import AnswerIn, PracticeIn, PracticePatch, ReviewIn, ReviewPatch
 router = APIRouter(prefix="/api", tags=["learning and review"], dependencies=[Depends(require_admin)])
 
 
+def reviewable_content():
+    return (
+        Content.kind.in_(("question", "algorithm")),
+        Content.deleted_at.is_(None),
+        Content.status != "archived",
+    )
+
+
 def review_view(db, c):
     data = content_view(db, c)
     card = db.get(ReviewCard, c.id)
@@ -42,8 +52,13 @@ def apply_review(db, c, payload, practice_id=None):
     if payload.request_id:
         existing = db.scalar(select(ReviewLog).where(ReviewLog.request_id == payload.request_id))
         if existing:
-            if existing.content_id != c.id:
-                raise HTTPException(409, "请求编号已用于其他题目")
+            if (existing.content_id, existing.rating, existing.answer, existing.duration_seconds) != (
+                c.id,
+                payload.rating,
+                payload.answer,
+                payload.duration_seconds,
+            ):
+                raise HTTPException(409, "请求编号已用于不同的复习提交")
             state = db.get(PersonalState, c.id)
             record = db.get(ReviewCard, c.id)
             return {
@@ -131,11 +146,7 @@ def reviews(
     stmt = (
         select(Content)
         .outerjoin(ReviewCard, Content.id == ReviewCard.content_id)
-        .where(
-            Content.kind.in_(["question", "algorithm"]),
-            Content.deleted_at.is_(None),
-            Content.status != "archived",
-        )
+        .where(*reviewable_content())
     )
     if scope == "suspended":
         stmt = stmt.where(ReviewCard.suspended.is_(True))
@@ -145,7 +156,11 @@ def reviews(
         stmt = stmt.where(Content.category_id.in_(descendants(db, Category, category_id)))
     if scope == "new":
         stmt = stmt.where(ReviewCard.content_id.is_(None))
-    elif scope in ("due", "overdue"):
+    elif scope == "overdue":
+        tz = ZoneInfo(get_settings(db)["timezone"])
+        midnight = datetime.combine(utcnow().astimezone(tz).date(), time.min, tzinfo=tz)
+        stmt = stmt.where(ReviewCard.due < midnight)
+    elif scope == "due":
         stmt = stmt.where(ReviewCard.due <= utcnow())
     elif scope == "difficult":
         stmt = stmt.where(ReviewCard.lapse_count > 0)

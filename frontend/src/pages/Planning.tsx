@@ -27,6 +27,7 @@ import {
   Loading,
   ErrorState,
   Tabs,
+  tabPanel,
   cn,
 } from "../components/ui";
 import { MarkdownEditor } from "../components/markdown/Editor";
@@ -155,6 +156,7 @@ export function PlansPage() {
         }
       />
       <Tabs
+        group="plans"
         value={kind}
         onChange={setKind}
         items={[
@@ -170,128 +172,135 @@ export function PlansPage() {
           },
         ]}
       />
-      {q.isLoading ? (
-        <Loading />
-      ) : q.isError ? (
-        <ErrorState error={q.error} />
-      ) : !filtered.length ? (
-        <Empty
-          title="从一个值得投入的目标开始"
-          description="为它设定周期，再拆成可以完成的小任务。"
-          action={
-            <Button variant="secondary" onClick={create}>
-              创建学习计划
-            </Button>
-          }
-        />
-      ) : (
-        <div className="plans-layout">
-          {filtered.map((p: any) => (
-            <motion.article layout key={p.id} className="plan-card">
-              <div className="plan-card-top">
-                <Target size={23} strokeWidth={1.4} />
-                <div className="row-actions">
-                  <Badge tone={p.status === "completed" ? "green" : "neutral"}>
-                    {p.status === "completed"
-                      ? "已完成"
-                      : p.status === "archived"
-                        ? "已归档"
-                        : "进行中"}
-                  </Badge>
-                  <IconButton label="编辑计划" onClick={() => setEdit(p)}>
-                    <Edit3 size={15} />
-                  </IconButton>
-                  <IconButton label="删除计划" onClick={() => setRemove(p.id)}>
-                    <Trash2 size={15} />
-                  </IconButton>
-                </div>
-              </div>
-              <h2>{p.title}</h2>
-              <p>
-                {p.body?.replace(/[#*`]/g, "").slice(0, 160) ||
-                  "把目标拆成小步骤，开始积累。"}
-              </p>
-              {p.parent_id && (
-                <small className="muted">
-                  上级目标：
-                  {plans.find((a: any) => a.id === p.parent_id)?.title || "—"}
-                </small>
-              )}
-              <div className="plan-card-progress">
-                <span>
-                  {p.total_tasks
-                    ? `${p.completed_tasks} / ${p.total_tasks} 项任务`
-                    : `${p.milestone_completed || 0} / ${p.milestone_total || 0} 个里程碑`}
-                </span>
-                <strong>{Math.round(p.progress || 0)}%</strong>
-              </div>
-              <div className="progress-track">
-                <span style={{ width: `${p.progress || 0}%` }} />
-              </div>
-              {normalizeMilestones(p.extra?.milestones).length > 0 && (
-                <ul className="milestone-list">
-                  {normalizeMilestones(p.extra?.milestones).map((item) => (
-                    <li
-                      key={item.id}
-                      className={item.completed ? "completed" : ""}
+      <div {...tabPanel("plans", kind)}>
+        {q.isLoading ? (
+          <Loading />
+        ) : q.isError ? (
+          <ErrorState error={q.error} />
+        ) : !filtered.length ? (
+          <Empty
+            title="从一个值得投入的目标开始"
+            description="为它设定周期，再拆成可以完成的小任务。"
+            action={
+              <Button variant="secondary" onClick={create}>
+                创建学习计划
+              </Button>
+            }
+          />
+        ) : (
+          <div className="plans-layout">
+            {filtered.map((p: any) => (
+              <motion.article layout key={p.id} className="plan-card">
+                <div className="plan-card-top">
+                  <Target size={23} strokeWidth={1.4} />
+                  <div className="row-actions">
+                    <Badge
+                      tone={p.status === "completed" ? "green" : "neutral"}
                     >
-                      <label>
-                        <input
-                          type="checkbox"
-                          checked={item.completed}
-                          disabled={milestoneBusy === p.id}
-                          onChange={(event) =>
-                            void toggleMilestone(
-                              p,
-                              item.id,
-                              event.target.checked,
-                            )
-                          }
-                        />
-                        <span>{item.title}</span>
-                      </label>
-                    </li>
-                  ))}
-                </ul>
-              )}
-              <RelatedContentLinks
-                ids={[
-                  ...new Set<number>([
-                    ...(p.extra?.related_note_ids || []),
-                    ...(p.extra?.related_question_ids || []),
-                    ...(p.extra?.related_content_ids || []),
-                  ]),
-                ]}
-              />
-              {p.reflection && (
-                <details className="plan-reflection">
-                  <summary>阅读阶段复盘</summary>
-                  <Markdown content={p.reflection} />
-                </details>
-              )}
-              <div className="plan-card-meta">
-                <Badge>{priorityLabels[p.priority]}</Badge>
-                <Badge>
-                  {p.visibility === "public" ? "公开路线" : "私人计划"}
-                </Badge>
-                {p.extra?.period && <Badge>{p.extra.period}</Badge>}
-              </div>
-              <div className="plan-card-footer">
-                <span>
-                  {p.start_date ? dateLabel(p.start_date) : "未设开始日期"} —{" "}
-                  {p.end_date ? dateLabel(p.end_date) : "持续学习"}
-                </span>
-                <Link
-                  className="text-link"
-                  to={`/workspace/tasks?plan=${p.id}`}
-                >
-                  查看任务
-                </Link>
-              </div>
-            </motion.article>
-          ))}
-        </div>
-      )}
+                      {p.status === "completed"
+                        ? "已完成"
+                        : p.status === "archived"
+                          ? "已归档"
+                          : "进行中"}
+                    </Badge>
+                    <IconButton label="编辑计划" onClick={() => setEdit(p)}>
+                      <Edit3 size={15} />
+                    </IconButton>
+                    <IconButton
+                      label="删除计划"
+                      onClick={() => setRemove(p.id)}
+                    >
+                      <Trash2 size={15} />
+                    </IconButton>
+                  </div>
+                </div>
+                <h2>{p.title}</h2>
+                <p>
+                  {p.body?.replace(/[#*`]/g, "").slice(0, 160) ||
+                    "把目标拆成小步骤，开始积累。"}
+                </p>
+                {p.parent_id && (
+                  <small className="muted">
+                    上级目标：
+                    {plans.find((a: any) => a.id === p.parent_id)?.title || "—"}
+                  </small>
+                )}
+                <div className="plan-card-progress">
+                  <span>
+                    {p.total_tasks
+                      ? `${p.completed_tasks} / ${p.total_tasks} 项任务`
+                      : `${p.milestone_completed || 0} / ${p.milestone_total || 0} 个里程碑`}
+                  </span>
+                  <strong>{Math.round(p.progress || 0)}%</strong>
+                </div>
+                <div className="progress-track">
+                  <span style={{ width: `${p.progress || 0}%` }} />
+                </div>
+                {normalizeMilestones(p.extra?.milestones).length > 0 && (
+                  <ul className="milestone-list">
+                    {normalizeMilestones(p.extra?.milestones).map((item) => (
+                      <li
+                        key={item.id}
+                        className={item.completed ? "completed" : ""}
+                      >
+                        <label>
+                          <input
+                            type="checkbox"
+                            checked={item.completed}
+                            disabled={milestoneBusy === p.id}
+                            onChange={(event) =>
+                              void toggleMilestone(
+                                p,
+                                item.id,
+                                event.target.checked,
+                              )
+                            }
+                          />
+                          <span>{item.title}</span>
+                        </label>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                <RelatedContentLinks
+                  ids={[
+                    ...new Set<number>([
+                      ...(p.extra?.related_note_ids || []),
+                      ...(p.extra?.related_question_ids || []),
+                      ...(p.extra?.related_content_ids || []),
+                    ]),
+                  ]}
+                />
+                {p.reflection && (
+                  <details className="plan-reflection">
+                    <summary>阅读阶段复盘</summary>
+                    <Markdown content={p.reflection} />
+                  </details>
+                )}
+                <div className="plan-card-meta">
+                  <Badge>{priorityLabels[p.priority]}</Badge>
+                  <Badge>
+                    {p.visibility === "public" ? "公开路线" : "私人计划"}
+                  </Badge>
+                  {p.extra?.period && <Badge>{p.extra.period}</Badge>}
+                </div>
+                <div className="plan-card-footer">
+                  <span>
+                    {p.start_date ? dateLabel(p.start_date) : "未设开始日期"} —{" "}
+                    {p.end_date ? dateLabel(p.end_date) : "持续学习"}
+                  </span>
+                  <Link
+                    className="text-link"
+                    to={`/workspace/tasks?plan=${p.id}`}
+                  >
+                    查看任务
+                  </Link>
+                </div>
+              </motion.article>
+            ))}
+          </div>
+        )}
+      </div>
       <Modal
         open={!!edit}
         onOpenChange={(v) => !v && setEdit(null)}
@@ -637,6 +646,7 @@ export function TasksPage() {
       )}
       <div className="task-views">
         <Tabs
+          group="tasks"
           value={scope}
           onChange={setScope}
           items={[
@@ -660,130 +670,134 @@ export function TasksPage() {
           ))}
         </select>
       </div>
-      {q.isLoading ? (
-        <Loading />
-      ) : q.isError ? (
-        <ErrorState error={q.error} />
-      ) : !tasks.length ? (
-        <Empty
-          title="给自己留一个清晰的下一步"
-          description="从一道题、一段阅读或一篇笔记开始。"
-          action={
-            <Button variant="secondary" onClick={create}>
-              创建今日任务
-            </Button>
-          }
-        />
-      ) : view === "list" ? (
-        <div className="task-work-list">
-          {tasks.map((t: any) => (
-            <motion.div
-              layout
-              key={t.id}
-              className={cn("task-row", t.status === "done" && "completed")}
-            >
-              <button
-                className="task-check"
-                aria-label={`完成任务 ${t.title}`}
-                onClick={() =>
-                  void status(t, t.status === "done" ? "todo" : "done")
-                }
+      <div {...tabPanel("tasks", scope)}>
+        {q.isLoading ? (
+          <Loading />
+        ) : q.isError ? (
+          <ErrorState error={q.error} />
+        ) : !tasks.length ? (
+          <Empty
+            title="给自己留一个清晰的下一步"
+            description="从一道题、一段阅读或一篇笔记开始。"
+            action={
+              <Button variant="secondary" onClick={create}>
+                创建今日任务
+              </Button>
+            }
+          />
+        ) : view === "list" ? (
+          <div className="task-work-list">
+            {tasks.map((t: any) => (
+              <motion.div
+                layout
+                key={t.id}
+                className={cn("task-row", t.status === "done" && "completed")}
               >
-                {t.status === "done" && <Check size={14} />}
-              </button>
-              <div>
-                <strong>{t.title}</strong>
-                <small>
-                  {t.due_date ? dateLabel(t.due_date) : "无截止日期"} ·{" "}
-                  {t.estimated_minutes} 分钟 · {priorityLabels[t.priority]}
-                  {t.recurrence
-                    ? ` · ${t.recurrence === "daily" ? "每天" : "每周"}重复`
-                    : ""}
-                  {t.parent_id ? " · 子任务" : ""}
-                </small>
-              </div>
-              <select
-                aria-label={`任务状态 ${t.title}`}
-                value={t.status}
-                onChange={(e) => void status(t, e.target.value)}
+                <button
+                  className="task-check"
+                  aria-label={`完成任务 ${t.title}`}
+                  onClick={() =>
+                    void status(t, t.status === "done" ? "todo" : "done")
+                  }
+                >
+                  {t.status === "done" && <Check size={14} />}
+                </button>
+                <div>
+                  <strong>{t.title}</strong>
+                  <small>
+                    {t.due_date ? dateLabel(t.due_date) : "无截止日期"} ·{" "}
+                    {t.estimated_minutes} 分钟 · {priorityLabels[t.priority]}
+                    {t.recurrence
+                      ? ` · ${t.recurrence === "daily" ? "每天" : "每周"}重复`
+                      : ""}
+                    {t.parent_id ? " · 子任务" : ""}
+                  </small>
+                </div>
+                <select
+                  aria-label={`任务状态 ${t.title}`}
+                  value={t.status}
+                  onChange={(e) => void status(t, e.target.value)}
+                >
+                  {Object.entries(statuses).map(([k, v]) => (
+                    <option key={k} value={k}>
+                      {v}
+                    </option>
+                  ))}
+                </select>
+                <div className="row-actions">
+                  <IconButton label="编辑任务" onClick={() => setEdit(t)}>
+                    <Edit3 size={15} />
+                  </IconButton>
+                  <IconButton label="删除任务" onClick={() => setRemove(t.id)}>
+                    <Trash2 size={15} />
+                  </IconButton>
+                </div>
+              </motion.div>
+            ))}
+          </div>
+        ) : (
+          <div className="kanban-board">
+            {Object.entries(statuses).map(([key, label]) => (
+              <section
+                key={key}
+                className="kanban-column"
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  const task = tasks.find((t: any) => t.id === dragId);
+                  if (task) void status(task, key);
+                  setDragId(null);
+                }}
               >
-                {Object.entries(statuses).map(([k, v]) => (
-                  <option key={k} value={k}>
-                    {v}
-                  </option>
-                ))}
-              </select>
-              <div className="row-actions">
-                <IconButton label="编辑任务" onClick={() => setEdit(t)}>
-                  <Edit3 size={15} />
-                </IconButton>
-                <IconButton label="删除任务" onClick={() => setRemove(t.id)}>
-                  <Trash2 size={15} />
-                </IconButton>
-              </div>
-            </motion.div>
-          ))}
-        </div>
-      ) : (
-        <div className="kanban-board">
-          {Object.entries(statuses).map(([key, label]) => (
-            <section
-              key={key}
-              className="kanban-column"
-              onDragOver={(e) => e.preventDefault()}
-              onDrop={(e) => {
-                e.preventDefault();
-                const task = tasks.find((t: any) => t.id === dragId);
-                if (task) void status(task, key);
-                setDragId(null);
-              }}
-            >
-              <div className="kanban-head">
-                <strong>{label}</strong>
-                <small>
-                  {tasks.filter((t: any) => t.status === key).length}
-                </small>
-              </div>
-              {tasks
-                .filter((t: any) => t.status === key)
-                .map((t: any) => (
-                  <motion.article
-                    layout
-                    className="kanban-card"
-                    key={t.id}
-                    draggable
-                    onDragStart={() => setDragId(t.id)}
-                    onDragEnd={() => setDragId(null)}
-                  >
-                    <h3>{t.title}</h3>
-                    <p>
-                      {dateLabel(t.due_date)} · {t.estimated_minutes} 分钟
-                    </p>
-                    <div className="row-actions">
-                      <Badge tone={t.priority === "high" ? "amber" : "neutral"}>
-                        {priorityLabels[t.priority]}
-                      </Badge>
-                      <select
-                        aria-label={`移动任务 ${t.title}`}
-                        value={t.status}
-                        onChange={(e) => void status(t, e.target.value)}
-                      >
-                        {Object.entries(statuses).map(([k, v]) => (
-                          <option key={k} value={k}>
-                            {v}
-                          </option>
-                        ))}
-                      </select>
-                      <IconButton label="编辑任务" onClick={() => setEdit(t)}>
-                        <Edit3 size={14} />
-                      </IconButton>
-                    </div>
-                  </motion.article>
-                ))}
-            </section>
-          ))}
-        </div>
-      )}
+                <div className="kanban-head">
+                  <strong>{label}</strong>
+                  <small>
+                    {tasks.filter((t: any) => t.status === key).length}
+                  </small>
+                </div>
+                {tasks
+                  .filter((t: any) => t.status === key)
+                  .map((t: any) => (
+                    <motion.article
+                      layout
+                      className="kanban-card"
+                      key={t.id}
+                      draggable
+                      onDragStart={() => setDragId(t.id)}
+                      onDragEnd={() => setDragId(null)}
+                    >
+                      <h3>{t.title}</h3>
+                      <p>
+                        {dateLabel(t.due_date)} · {t.estimated_minutes} 分钟
+                      </p>
+                      <div className="row-actions">
+                        <Badge
+                          tone={t.priority === "high" ? "amber" : "neutral"}
+                        >
+                          {priorityLabels[t.priority]}
+                        </Badge>
+                        <select
+                          aria-label={`移动任务 ${t.title}`}
+                          value={t.status}
+                          onChange={(e) => void status(t, e.target.value)}
+                        >
+                          {Object.entries(statuses).map(([k, v]) => (
+                            <option key={k} value={k}>
+                              {v}
+                            </option>
+                          ))}
+                        </select>
+                        <IconButton label="编辑任务" onClick={() => setEdit(t)}>
+                          <Edit3 size={14} />
+                        </IconButton>
+                      </div>
+                    </motion.article>
+                  ))}
+              </section>
+            ))}
+          </div>
+        )}
+      </div>
       <Modal
         open={!!edit}
         onOpenChange={(v) => !v && closeEditor()}
@@ -986,35 +1000,50 @@ export function CalendarPage() {
         ),
     ),
     [selected, setSelected] = useState<string | null>(null);
-  const tasks = useQuery({
-    queryKey: ["calendar-tasks"],
-    queryFn: () => api("/tasks?scope=all"),
-  });
-  const analytics = useQuery({
-    queryKey: ["analytics", 365],
-    queryFn: () => api("/analytics?days=365"),
-  });
-  const reflections = useQuery({
-    queryKey: ["reflections"],
-    queryFn: () => api("/study/reflections"),
-  });
   const first = new Date(month.getFullYear(), month.getMonth(), 1);
   first.setDate(first.getDate() - ((first.getDay() + 6) % 7));
-  const days = Array.from({ length: 42 }, (_, i) => {
+  const dates = Array.from({ length: 42 }, (_, i) => {
     const date = new Date(first);
     date.setDate(first.getDate() + i);
-    const iso = date.toLocaleDateString("sv-SE");
-    return {
-      date,
-      iso,
-      tasks: (tasks.data?.items || []).filter((t: any) => t.due_date === iso),
-      activity: analytics.data?.heatmap.find((h: any) => h.date === iso),
-    };
+    return { date, iso: date.toLocaleDateString("sv-SE") };
   });
-  const selectedTasks = (tasks.data?.items || []).filter(
-      (t: any) => t.due_date === selected,
-    ),
-    reflection = reflections.data?.items?.find((r: any) => r.date === selected);
+  const start = dates[0].iso,
+    end = dates[41].iso;
+  const range = params({ start, end });
+  const tasks = useQuery({
+    queryKey: ["calendar-tasks", start, end],
+    queryFn: async () => {
+      const rows = [];
+      for (let page = 1; ; page++) {
+        const batch = await api(`/tasks?${range}&page_size=500&page=${page}`);
+        rows.push(...batch.items);
+        if (rows.length >= batch.total || !batch.items.length) return rows;
+      }
+    },
+  });
+  const activity = useQuery({
+    queryKey: ["calendar-study", start, end],
+    queryFn: () => api("/analytics/study-days?" + range),
+  });
+  const reflections = useQuery({
+    queryKey: ["reflections", start, end],
+    queryFn: () => api("/study/reflections?" + range),
+  });
+  const byDate = new Map<string, NonNullable<typeof tasks.data>>();
+  for (const task of tasks.data || []) {
+    const group = byDate.get(task.due_date) || [];
+    group.push(task);
+    byDate.set(task.due_date, group);
+  }
+  const days = dates.map((d) => ({
+    ...d,
+    tasks: byDate.get(d.iso) || [],
+    activity: activity.data?.[d.iso],
+  }));
+  const selectedTasks = (selected && byDate.get(selected)) || [];
+  const reflection = reflections.data?.items?.find(
+    (r: any) => r.date === selected,
+  );
   return (
     <>
       <PageHead
@@ -1065,7 +1094,20 @@ export function CalendarPage() {
           </IconButton>
         </div>
       </div>
-      <div className="calendar-grid">
+      {(tasks.isError || activity.isError || reflections.isError) && (
+        <ErrorState
+          error={tasks.error || activity.error || reflections.error}
+          retry={() => {
+            void tasks.refetch();
+            void activity.refetch();
+            void reflections.refetch();
+          }}
+        />
+      )}
+      <div
+        className="calendar-grid"
+        aria-busy={tasks.isLoading || activity.isLoading}
+      >
         {["一", "二", "三", "四", "五", "六", "日"].map((d) => (
           <div key={d} className="calendar-weekday">
             {d}

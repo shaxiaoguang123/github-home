@@ -4,7 +4,16 @@ import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, post, put, download } from "../lib/api";
 import { errorToast, toast } from "../lib/store";
-import { Button, Empty, ErrorState, Field, Loading, Modal, Tabs } from "./ui";
+import {
+  Button,
+  Empty,
+  ErrorState,
+  Field,
+  Loading,
+  Modal,
+  Tabs,
+  tabPanel,
+} from "./ui";
 import { MarkdownEditor } from "./markdown/Editor";
 
 interface Provider {
@@ -811,6 +820,7 @@ export function AIStudio() {
   return (
     <section className="panel ai-stack">
       <Tabs
+        group="ai-studio"
         value={tab}
         onChange={setTab}
         items={[
@@ -819,17 +829,19 @@ export function AIStudio() {
           { value: "jobs", label: "AI 任务" },
         ]}
       />
-      {tab === "jobs" ? (
-        <JobsPanel />
-      ) : q.isError ? (
-        <ErrorState error={q.error} />
-      ) : !q.data ? (
-        <Loading />
-      ) : tab === "config" ? (
-        <ConfigPanel data={q.data} onJobs={() => setTab("jobs")} />
-      ) : (
-        <PromptPanel models={q.data.models} onJobs={() => setTab("jobs")} />
-      )}
+      <div {...tabPanel("ai-studio", tab)}>
+        {tab === "jobs" ? (
+          <JobsPanel />
+        ) : q.isError ? (
+          <ErrorState error={q.error} />
+        ) : !q.data ? (
+          <Loading />
+        ) : tab === "config" ? (
+          <ConfigPanel data={q.data} onJobs={() => setTab("jobs")} />
+        ) : (
+          <PromptPanel models={q.data.models} onJobs={() => setTab("jobs")} />
+        )}
+      </div>
     </section>
   );
 }

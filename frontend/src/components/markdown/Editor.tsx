@@ -18,8 +18,22 @@ import {
 } from "lucide-react";
 import { Markdown } from "./Renderer";
 import { Button, IconButton, cn } from "../ui";
-import { useUI, errorToast, toast } from "../../lib/store";
+import { useResolvedTheme, errorToast, toast } from "../../lib/store";
+import { useDebounce } from "../../lib/hooks";
 import { upload } from "../../lib/api";
+function EditorPreview({ value, split }: { value: string; split: boolean }) {
+  const delayed = useDebounce(value, value.length >= 50000 ? 800 : 160);
+  const shown = split ? delayed : value;
+  return (
+    <div className="editor-preview" aria-busy={shown !== value}>
+      {shown !== value && (
+        <span className="muted preview-pending">预览待更新</span>
+      )}
+      <Markdown content={shown || "*预览会显示在这里。*"} />
+    </div>
+  );
+}
+
 export function MarkdownEditor({
   value,
   onChange,
@@ -39,7 +53,27 @@ export function MarkdownEditor({
       compact ? "edit" : "split",
     ),
     [fullscreen, setFullscreen] = useState(false);
-  const theme = useUI((s) => s.theme);
+  const region = useRef<HTMLDialogElement>(null);
+  const opener = useRef<HTMLElement | null>(null);
+  function toggleFullscreen(next: boolean) {
+    const dialog = region.current;
+    if (!dialog) return;
+    if (next)
+      opener.current =
+        document.activeElement instanceof HTMLElement
+          ? document.activeElement
+          : null;
+    dialog.close();
+    if (next) {
+      dialog.showModal();
+      view.current?.focus();
+    } else {
+      dialog.show();
+      opener.current?.focus();
+    }
+    setFullscreen(next);
+  }
+  const theme = useResolvedTheme();
   const current = useRef({ value, onChange, onSave });
   current.current = { value, onChange, onSave };
   const view = useRef<EditorView | null>(null),
@@ -113,7 +147,15 @@ export function MarkdownEditor({
     [label],
   );
   return (
-    <div
+    <dialog
+      open
+      ref={region}
+      role={fullscreen ? "dialog" : "group"}
+      aria-label={fullscreen ? label + "全屏编辑" : label + "编辑区"}
+      onCancel={(event) => {
+        event.preventDefault();
+        toggleFullscreen(false);
+      }}
       className={cn(
         "markdown-editor",
         fullscreen && "editor-fullscreen",
@@ -185,7 +227,7 @@ export function MarkdownEditor({
           </IconButton>
           <IconButton
             label={fullscreen ? "退出全屏" : "全屏编辑"}
-            onClick={() => setFullscreen(!fullscreen)}
+            onClick={() => toggleFullscreen(!fullscreen)}
           >
             {fullscreen ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
           </IconButton>
@@ -200,7 +242,7 @@ export function MarkdownEditor({
               height={fullscreen ? "calc(100vh - 100px)" : undefined}
               minHeight={minHeight}
               extensions={extensions}
-              theme={theme === "dark" ? "dark" : "light"}
+              theme={theme}
               onCreateEditor={(v) => {
                 view.current = v;
               }}
@@ -215,9 +257,7 @@ export function MarkdownEditor({
           </div>
         )}
         {mode !== "edit" && (
-          <div className="editor-preview">
-            <Markdown content={value || "*预览会显示在这里。*"} />
-          </div>
+          <EditorPreview value={value} split={mode === "split"} />
         )}
       </div>
       <div className="editor-status">
@@ -228,12 +268,12 @@ export function MarkdownEditor({
           <Button
             size="sm"
             variant="ghost"
-            onClick={() => setFullscreen(false)}
+            onClick={() => toggleFullscreen(false)}
           >
             完成
           </Button>
         )}
       </div>
-    </div>
+    </dialog>
   );
 }

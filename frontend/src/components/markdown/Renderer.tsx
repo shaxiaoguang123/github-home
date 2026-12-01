@@ -1,6 +1,7 @@
 import {
   useEffect,
   useState,
+  memo,
   useId,
   isValidElement,
   type ReactNode,
@@ -15,6 +16,9 @@ import { Copy, Check, ExternalLink } from "lucide-react";
 import { Modal, IconButton } from "../ui";
 import { safeUrl } from "../../lib/hooks";
 import "katex/dist/katex.min.css";
+import { withHeadings } from "./headings";
+export { headingId } from "./headings";
+import { useResolvedTheme } from "../../lib/store";
 const schema = {
   ...defaultSchema,
   attributes: {
@@ -32,14 +36,9 @@ export function plainText(node: ReactNode): string {
     return plainText((node.props as { children?: ReactNode }).children);
   return "";
 }
-export const headingId = (s: string) =>
-  s
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}\s-]/gu, "")
-    .trim()
-    .replace(/\s+/g, "-");
 export function Mermaid({ code }: { code: string }) {
   const id = useId().replace(/:/g, "");
+  const theme = useResolvedTheme();
   const [svg, setSvg] = useState(""),
     [error, setError] = useState("");
   useEffect(() => {
@@ -50,7 +49,7 @@ export function Mermaid({ code }: { code: string }) {
         m.initialize({
           startOnLoad: false,
           securityLevel: "strict",
-          theme: "neutral",
+          theme: theme === "dark" ? "dark" : "neutral",
           fontFamily: "system-ui",
           suppressErrorRendering: true,
         });
@@ -66,7 +65,7 @@ export function Mermaid({ code }: { code: string }) {
     return () => {
       alive = false;
     };
-  }, [code, id]);
+  }, [code, id, theme]);
   return error ? (
     <div className="inline-error">
       {error}
@@ -126,99 +125,77 @@ function LocalImage({ src, alt }: { src?: string; alt?: string }) {
     </>
   );
 }
-export function Markdown({
+export const Markdown = memo(function Markdown({
   content = "",
   toc = false,
 }: {
   content?: string;
   toc?: boolean;
 }) {
-  const headings = content
-    .split("\n")
-    .filter((l) => /^#{1,3} /.test(l))
-    .map((l) => ({
-      text: l.replace(/^#+\s/, ""),
-      depth: l.match(/^#+/)![0].length,
-    }));
+  const instance = useId();
+  useEffect(() => {
+    if (!toc || !location.hash) return;
+    try {
+      document
+        .getElementById(decodeURIComponent(location.hash.slice(1)))
+        ?.scrollIntoView();
+    } catch {
+      /* An invalid URL fragment has no heading target. */
+    }
+  }, [content, toc]);
   return (
     <div className={toc ? "reading-layout" : ""}>
-      <div className="prose">
-        <ReactMarkdown
-          remarkPlugins={[remarkGfm, remarkMath]}
-          rehypePlugins={[
-            [rehypeSanitize, schema],
-            rehypeKatex,
-            rehypeHighlight,
-          ]}
-          components={{
-            h1: ({ children }) => (
-              <h1 id={headingId(plainText(children))}>{children}</h1>
-            ),
-            h2: ({ children }) => (
-              <h2 id={headingId(plainText(children))}>{children}</h2>
-            ),
-            h3: ({ children }) => (
-              <h3 id={headingId(plainText(children))}>{children}</h3>
-            ),
-            a: ({ href, children }) => (
-              <a
-                href={safeUrl(href)}
-                target={href?.startsWith("#") ? undefined : "_blank"}
-                rel="noreferrer"
-              >
-                {children}
-              </a>
-            ),
-            img: ({ src, alt }) => (
-              <LocalImage
-                src={typeof src === "string" ? src : undefined}
-                alt={alt}
-              />
-            ),
-            table: ({ children }) => (
-              <div className="table-scroll">
-                <table>{children}</table>
-              </div>
-            ),
-            pre: ({ children }) => (
-              <div className="code-block">
-                <pre>{children}</pre>
-              </div>
-            ),
-            code: ({ className, children, ...props }) => {
-              const text = plainText(children).replace(/\n$/, "");
-              if (className?.includes("language-mermaid"))
-                return <Mermaid code={text} />;
-              return (
-                <>
-                  <code className={className} {...props}>
-                    {children}
-                  </code>
-                  {className?.includes("language-") && (
-                    <CopyButton text={text} />
-                  )}
-                </>
-              );
-            },
-          }}
-        >
-          {content}
-        </ReactMarkdown>
-      </div>
-      {toc && headings.length > 0 && (
-        <aside className="article-toc">
-          <span className="eyebrow">ON THIS PAGE</span>
-          {headings.map((h, i) => (
+      <ReactMarkdown
+        remarkPlugins={[remarkGfm, remarkMath]}
+        rehypePlugins={[
+          [rehypeSanitize, schema],
+          rehypeKatex,
+          rehypeHighlight,
+          [withHeadings, { toc, prefix: toc ? "" : instance + "-" }],
+        ]}
+        components={{
+          a: ({ href, children }) => (
             <a
-              key={i}
-              href={"#" + headingId(h.text)}
-              style={{ paddingLeft: (h.depth - 1) * 12 }}
+              href={safeUrl(href)}
+              target={href?.startsWith("#") ? undefined : "_blank"}
+              rel="noreferrer"
             >
-              {h.text}
+              {children}
             </a>
-          ))}
-        </aside>
-      )}
+          ),
+          img: ({ src, alt }) => (
+            <LocalImage
+              src={typeof src === "string" ? src : undefined}
+              alt={alt}
+            />
+          ),
+          table: ({ children }) => (
+            <div className="table-scroll">
+              <table>{children}</table>
+            </div>
+          ),
+          pre: ({ children }) => (
+            <div className="code-block">
+              <pre>{children}</pre>
+            </div>
+          ),
+          code: ({ className, children, ...props }) => {
+            const text = plainText(children).replace(/\n$/, "");
+            if (className?.includes("language-mermaid"))
+              return <Mermaid code={text} />;
+            return (
+              <>
+                <code className={className} {...props}>
+                  {children}
+                </code>
+                {className?.includes("language-") && <CopyButton text={text} />}
+              </>
+            );
+          },
+        }}
+      >
+        {content}
+      </ReactMarkdown>
     </div>
   );
-}
+});
