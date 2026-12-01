@@ -25,11 +25,14 @@ function label(node: ElementContent): string {
 export function withHeadings({
   toc,
   prefix,
+  documentTitle,
 }: {
   toc: boolean;
   prefix: string;
+  documentTitle?: string;
 }) {
   return (tree: Root) => {
+    const first = tree.children.find((n) => n.type === "element");
     const links: Element[] = [],
       outline: Element[] = [];
     const ids = new Set<string>(),
@@ -64,7 +67,15 @@ export function withHeadings({
           child.properties.id = id;
           if (!targets.has(slug)) targets.set(slug, id);
           targets.set(unique, id);
-          if (toc && child.tagName <= "h3") {
+          if (
+            child === first &&
+            child.tagName === "h1" &&
+            documentTitle?.trim() === text.trim()
+          ) {
+            // Keep inbound fragment links even when the page header already shows this title.
+            child.tagName = "span";
+            child.children = [];
+          } else if (toc && child.tagName <= "h3") {
             outline.push(
               element(
                 "a",
@@ -102,7 +113,7 @@ export function withHeadings({
           { className: ["article-toc"], ariaLabel: "文章目录" },
           [
             element("span", { className: ["eyebrow"] }, [
-              { type: "text", value: "ON THIS PAGE" },
+              { type: "text", value: "目录" },
             ]),
             ...outline,
           ],

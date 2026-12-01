@@ -128,9 +128,11 @@ function LocalImage({ src, alt }: { src?: string; alt?: string }) {
 export const Markdown = memo(function Markdown({
   content = "",
   toc = false,
+  documentTitle,
 }: {
   content?: string;
   toc?: boolean;
+  documentTitle?: string;
 }) {
   const instance = useId();
   useEffect(() => {
@@ -151,7 +153,10 @@ export const Markdown = memo(function Markdown({
           [rehypeSanitize, schema],
           rehypeKatex,
           rehypeHighlight,
-          [withHeadings, { toc, prefix: toc ? "" : instance + "-" }],
+          [
+            withHeadings,
+            { toc, prefix: toc ? "" : instance + "-", documentTitle },
+          ],
         ]}
         components={{
           a: ({ href, children }) => (

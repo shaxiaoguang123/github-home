@@ -33,6 +33,7 @@ import {
   PageHead,
 } from "../components/ui";
 import { Reveal, TextReveal, Magnetic } from "../components/motion";
+import { ContentReading } from "../components/ContentReading";
 import { Markdown } from "../components/markdown/Deferred";
 import { markdownExcerpt } from "../lib/markdownExcerpt";
 function PaperArt() {
@@ -523,82 +524,28 @@ export function PublicDetail() {
     );
   const c = query.data;
   return (
-    <article className="public-container article-detail">
+    <article className="public-container article-detail reading-public">
       <Link className="back-link" to={`/${publicPaths[c.kind]}`}>
         返回{kindLabels[c.kind]}
       </Link>
       <div className="article-title">
-        <div className="eyebrow">{kindLabels[c.kind]}</div>
         <h1>{c.title}</h1>
         <div className="article-meta">
           <span>{dateLabel(c.updated_at)}</span>
-          <span>
-            <Clock size={14} />
-            {Math.max(1, Math.ceil(c.body.length / 400))} 分钟阅读
-          </span>
+          {c.kind === "article" && (
+            <span>
+              <Clock size={14} />
+              {Math.max(1, Math.ceil(c.body.length / 400))} 分钟阅读
+            </span>
+          )}
           {c.tags?.map((t) => (
             <Badge key={t}>{t}</Badge>
           ))}
         </div>
       </div>
-      <Markdown content={c.body} toc />
-      {c.answer && (
-        <section className="answer-section">
-          <h2>参考答案</h2>
-          <Markdown content={c.answer} />
-        </section>
-      )}
-      {c.oral_answer && (
-        <section className="answer-section">
-          <h2>口述思路</h2>
-          <Markdown content={c.oral_answer} />
-        </section>
-      )}
-      {c.extra?.solutions?.map((s: any, i: number) => (
-        <section className="answer-section" key={i}>
-          <h2>{s.title || `解法 ${i + 1}`}</h2>
-          <Markdown
-            content={
-              s.approach +
-              "\n\n```" +
-              (s.language || "cpp") +
-              "\n" +
-              s.code +
-              "\n```"
-            }
-          />
-          <p>
-            时间复杂度 {s.time_complexity} · 空间复杂度 {s.space_complexity}
-          </p>
-        </section>
-      ))}
-      {c.kind === "project" && c.extra?.images?.length > 0 && (
-        <div className="project-gallery">
-          {c.extra.images
-            .filter((u: string) => u.startsWith("/api/files/"))
-            .map((url: string) => (
-              <Markdown key={url} content={`![项目图片](${url})`} />
-            ))}
-        </div>
-      )}
-      {c.kind === "project" && (
-        <div className="project-external">
-          {safeUrl(c.extra.github_url) && (
-            <Button asChild variant="secondary">
-              <a href={c.extra.github_url} target="_blank" rel="noreferrer">
-                GitHub 源码 <ExternalLink size={15} />
-              </a>
-            </Button>
-          )}
-          {safeUrl(c.extra.demo_url) && (
-            <Button asChild>
-              <a href={c.extra.demo_url} target="_blank" rel="noreferrer">
-                在线体验 <ExternalLink size={15} />
-              </a>
-            </Button>
-          )}
-        </div>
-      )}
+      <div className="content-reading">
+        <ContentReading key={c.id} content={c} />
+      </div>
       <div className="article-pagination">
         {c.previous && (
           <Link to={`/${publicPaths[c.kind]}/${c.previous.id}`}>
@@ -612,7 +559,7 @@ export function PublicDetail() {
         )}
       </div>
       <div className="related-articles">
-        <span className="eyebrow">CONTINUE EXPLORING</span>
+        {!!c.related?.length && <h2>相关内容</h2>}
         {c.related
           ?.filter((n) => n.id !== c.id)
           .slice(0, 3)

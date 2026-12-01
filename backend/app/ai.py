@@ -502,6 +502,11 @@ def run_next():
                     k in result and json.dumps(result[k], sort_keys=True) == json.dumps(v, sort_keys=True)
                     for k, v in expected.items()
                 )
+            elif kind == "note_selection":
+                from .note_suggestions import Suggestion
+
+                if not Suggestion.model_validate(result).body_md.strip():
+                    raise ValueError("empty_suggestion")
             elif kind == "probe":
                 probe_record(db, j, "supported", result)
             else:

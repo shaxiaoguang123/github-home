@@ -15,7 +15,10 @@ import {
   PanelLeft,
   Eye,
   Pencil,
+  WandSparkles,
 } from "lucide-react";
+import { applySourceEdit, editorText, sourceOffsets } from "./sourceText";
+import { SelectionAssistant, type NoteScope } from "./SelectionAssistant";
 import { Markdown } from "./Renderer";
 import { Button, IconButton, cn } from "../ui";
 import { useResolvedTheme, errorToast, toast } from "../../lib/store";
@@ -41,6 +44,7 @@ export function MarkdownEditor({
   minHeight = "360px",
   onSave,
   compact = false,
+  noteScope,
 }: {
   value: string;
   onChange: (v: string) => void;
@@ -48,11 +52,16 @@ export function MarkdownEditor({
   minHeight?: string;
   onSave?: () => void;
   compact?: boolean;
+  noteScope?: NoteScope;
 }) {
-  const [mode, setMode] = useState<"edit" | "split" | "preview">(
-      compact ? "edit" : "split",
-    ),
-    [fullscreen, setFullscreen] = useState(false);
+  const [preferredMode, setMode] = useState<"edit" | "split" | "preview">();
+  const mode =
+    preferredMode || (compact || value.length >= 50000 ? "edit" : "split");
+  const [fullscreen, setFullscreen] = useState(false);
+  const [selected, setSelected] = useState<{
+    start: number;
+    quote: string;
+  } | null>(null);
   const region = useRef<HTMLDialogElement>(null);
   const opener = useRef<HTMLElement | null>(null);
   function toggleFullscreen(next: boolean) {
@@ -164,6 +173,27 @@ export function MarkdownEditor({
     >
       <div className="editor-toolbar">
         <div className="toolbar-group">
+          {noteScope && mode !== "preview" && (
+            <IconButton
+              label="AI 选区助手"
+              onClick={() => {
+                if (selected) {
+                  setSelected(null);
+                  return;
+                }
+                const editor = view.current;
+                if (!editor) return;
+                const { from, to } = editor.state.selection.main;
+                const offset = sourceOffsets(value, editor.state.doc);
+                setSelected({
+                  start: Array.from(value.slice(0, offset(from))).length,
+                  quote: value.slice(offset(from), offset(to)),
+                });
+              }}
+            >
+              <WandSparkles size={16} />
+            </IconButton>
+          )}
           <IconButton label="二级标题" onClick={() => insert("## ")}>
             <Heading2 size={16} />
           </IconButton>
@@ -233,11 +263,20 @@ export function MarkdownEditor({
           </IconButton>
         </div>
       </div>
+      {noteScope && selected && mode !== "preview" && (
+        <SelectionAssistant
+          scope={noteScope}
+          source={value}
+          view={view}
+          {...selected}
+          close={() => setSelected(null)}
+        />
+      )}
       <div className={cn("editor-panels", `editor-${mode}`)}>
         {mode !== "preview" && (
           <div className="editor-code">
             <CodeMirror
-              value={value}
+              value={editorText(value)}
               aria-label={label}
               height={fullscreen ? "calc(100vh - 100px)" : undefined}
               minHeight={minHeight}
@@ -246,7 +285,16 @@ export function MarkdownEditor({
               onCreateEditor={(v) => {
                 view.current = v;
               }}
-              onChange={onChange}
+              onChange={(next, update) => {
+                const raw = applySourceEdit(
+                  current.current.value,
+                  update.startState.doc,
+                  update.changes,
+                  next,
+                );
+                current.current.value = raw;
+                onChange(raw);
+              }}
               basicSetup={{
                 lineNumbers: !compact,
                 foldGutter: !compact,

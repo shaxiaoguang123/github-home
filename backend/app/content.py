@@ -285,6 +285,15 @@ def content_view(db, c, public=False):
         if c.kind == "question":
             result.update(public_answer(db, c.id))
         result["extra"] = {k: v for k, v in (c.extra or {}).items() if k in PUBLIC_EXTRA}
+        # Extra is extensible for private editing. Public solutions have their own nested projection.
+        if "solutions" in result["extra"]:
+            solutions = result["extra"]["solutions"]
+            keys = ("title", "language", "approach", "code", "time_complexity", "space_complexity")
+            result["extra"]["solutions"] = [
+                {k: row[k] for k in keys if isinstance(row.get(k), str)}
+                for row in (solutions if isinstance(solutions, list) else [])
+                if isinstance(row, dict)
+            ]
         result["category_name"] = (
             db.get(Category, c.category_id).name
             if c.category_id and db.get(Category, c.category_id)
@@ -717,7 +726,9 @@ def revisions(id: int, db: Session = Depends(get_db)):
 
 
 @router.post("/{id}/restore/{revision_id}")
-def restore_revision(id: int, revision_id: int, db: Session = Depends(get_db)):
+def restore_revision(
+    id: int, revision_id: int, db: Session = Depends(get_db), expected_version: int | None = None
+):
     c = require_item(db, Content, id)
     r = require_item(db, ContentRevision, revision_id)
     if r.content_id != id:
@@ -739,7 +750,7 @@ def restore_revision(id: int, revision_id: int, db: Session = Depends(get_db)):
     # Restoring old writing never implicitly publishes a now-private record.
     if (fields.get("visibility"), fields.get("status")) != (c.visibility, c.status):
         warnings.append("已沿用当前可见性和发布状态")
-    fields.update(visibility=c.visibility, status=c.status)
+    fields.update(visibility=c.visibility, status=c.status, version=expected_version)
     update_content(db, c, ContentPatch.model_validate(fields), reason="restore-version")
     db.commit()
     return {**content_view(db, c), "restore_warnings": warnings}

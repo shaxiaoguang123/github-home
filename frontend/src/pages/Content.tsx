@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useLocation } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -82,7 +82,12 @@ import { AnswerLibrary } from "../components/AnswerLibrary";
 import { Markdown, MarkdownEditor } from "../components/markdown/Deferred";
 import { KnowledgeLinks } from "../components/KnowledgeLinks";
 import { ContentRelations } from "../components/ContentRelations";
+import { RevisionChanges } from "../components/RevisionChanges";
+import { ContentReading } from "../components/ContentReading";
 import { DelimitedInput } from "../components/DelimitedInput";
+const Dossier = lazy(() =>
+  import("../components/ProjectDossier").then((m) => ({ default: m.Dossier })),
+);
 const kindDescriptions: Record<Kind, string> = {
   question: "把知识串成体系，把答案变成自己的表达。",
   note: "记录值得留下的理解，连接每一次新的发现。",
@@ -388,6 +393,18 @@ export default function ContentList({
               fill={row.original.favorite ? "currentColor" : "none"}
             />
           </IconButton>
+          {!trash && kind !== "question" && (
+            <IconButton
+              label="阅读内容"
+              onClick={() =>
+                nav(`/workspace/editor/${row.original.id}?view=read`, {
+                  state: remember(),
+                })
+              }
+            >
+              <BookOpen size={16} />
+            </IconButton>
+          )}
           <IconButton
             label="编辑内容"
             onClick={() => openEditor(row.original.id)}
@@ -1008,7 +1025,10 @@ export function ContentEditor() {
     [converting, setConverting] = useState(false),
     [tab, setTab] = useState("body"),
     [history, setHistory] = useState(false),
-    [preview, setPreview] = useState(false),
+    [dossierOpen, setDossierOpen] = useState(false),
+    [preview, setPreview] = useState(
+      new URLSearchParams(loc.search).get("view") === "read",
+    ),
     [remove, setRemove] = useState(false),
     [convert, setConvert] = useState<"question" | "task" | "summary" | null>(
       null,
@@ -1083,7 +1103,7 @@ export function ContentEditor() {
   if (id && query.isLoading) return <Loading />;
   if (id && query.isError) return <ErrorState error={query.error} />;
   return (
-    <div className="content-editor-page">
+    <div className={cn("content-editor-page", preview && "content-read-mode")}>
       <div className="editor-page-head">
         <Link
           {...collectionBack(loc.state, `/workspace/content/${kind}`)}
@@ -1104,7 +1124,7 @@ export function ContentEditor() {
               已保存 {savedAt}
             </span>
           ) : (
-            <span>Markdown 编辑器</span>
+            <span>{preview ? "阅读视图" : "Markdown 编辑器"}</span>
           )}
         </div>
         <div className="editor-head-actions">
@@ -1114,9 +1134,11 @@ export function ContentEditor() {
           >
             <BookOpen size={17} />
           </IconButton>
-          <IconButton label="预览内容" onClick={() => setPreview(!preview)}>
-            <Eye size={17} />
-          </IconButton>
+          {!preview && (
+            <IconButton label="预览内容" onClick={() => setPreview(true)}>
+              <Eye size={17} />
+            </IconButton>
+          )}
           {id && (
             <>
               <IconButton label="历史版本" onClick={() => setHistory(true)}>
@@ -1148,14 +1170,21 @@ export function ContentEditor() {
               </IconButton>
             </>
           )}
-          <Button
-            busy={busy}
-            disabled={!draft.title.trim() || conflict}
-            onClick={() => void save()}
-          >
-            <Save size={16} />
-            保存
-          </Button>
+          {preview ? (
+            <Button onClick={() => setPreview(false)}>
+              <Edit3 size={16} />
+              返回编辑
+            </Button>
+          ) : (
+            <Button
+              busy={busy}
+              disabled={!draft.title.trim() || conflict}
+              onClick={() => void save()}
+            >
+              <Save size={16} />
+              保存
+            </Button>
+          )}
         </div>
       </div>
       {conflict && (
@@ -1174,16 +1203,20 @@ export function ContentEditor() {
       )}
       <div className="editor-main-grid">
         <section className="editor-main">
-          <input
-            className="title-input"
-            aria-label="标题"
-            placeholder={
-              kind === "question" ? "写下你的问题…" : "为这篇记录起一个标题…"
-            }
-            value={draft.title}
-            onChange={(e) => change("title", e.target.value)}
-            maxLength={300}
-          />
+          {preview ? (
+            <h1 className="private-reading-title">{draft.title || "未命名"}</h1>
+          ) : (
+            <input
+              className="title-input"
+              aria-label="标题"
+              placeholder={
+                kind === "question" ? "写下你的问题…" : "为这篇记录起一个标题…"
+              }
+              value={draft.title}
+              onChange={(e) => change("title", e.target.value)}
+              maxLength={300}
+            />
+          )}
           <div className="editor-content-meta">
             <Badge>{kindLabels[kind]}</Badge>
             <span>
@@ -1205,7 +1238,22 @@ export function ContentEditor() {
             {...(kind === "question" ? tabPanel("question-editor", tab) : {})}
           >
             {preview ? (
-              <Markdown content={draft[tab] || draft.body} toc />
+              kind === "question" ? (
+                <Markdown content={draft[tab] || ""} toc />
+              ) : (
+                <div className="content-reading">
+                  <ContentReading
+                    privateView
+                    content={{
+                      ...draft,
+                      kind,
+                      title: draft.title,
+                      body: draft.body,
+                      extra: draft.extra,
+                    }}
+                  />
+                </div>
+              )
             ) : (
               <MarkdownEditor
                 value={draft[kind === "question" ? tab : "body"] || ""}
@@ -1216,11 +1264,20 @@ export function ContentEditor() {
                     : "Markdown 正文"
                 }
                 onSave={() => void save()}
+                noteScope={
+                  id && kind === "note"
+                    ? {
+                        id: Number(id),
+                        version: draft.version,
+                        saved: !busy && !dirty && !conflict,
+                      }
+                    : undefined
+                }
                 minHeight="420px"
               />
             )}
           </div>
-          {kind === "algorithm" && (
+          {!preview && kind === "algorithm" && (
             <section className="rich-module-fields">
               <div className="panel-head">
                 <h2>解法与复杂度</h2>
@@ -1342,7 +1399,7 @@ export function ContentEditor() {
               ))}
             </section>
           )}
-          {kind === "interview" && !draft.is_published_summary && (
+          {!preview && kind === "interview" && !draft.is_published_summary && (
             <section className="rich-module-fields">
               <div className="panel-head">
                 <h2>面试复盘</h2>
@@ -1376,6 +1433,7 @@ export function ContentEditor() {
               {[
                 ["questions", "实际提问"],
                 ["my_answers", "我的回答"],
+                ["followups", "后续追问"],
                 ["unanswered", "未回答的问题"],
                 ["feedback", "面试反馈"],
                 ["weaknesses", "技术薄弱点"],
@@ -1408,6 +1466,19 @@ export function ContentEditor() {
                 面试原始记录保持私有。公开经验单独编辑，只包含主动填写的标题与正文。
               </p>
             </section>
+          )}
+          {id && kind === "project" && (
+            <details
+              className="private-project-dossier"
+              onToggle={(e) => setDossierOpen(e.currentTarget.open)}
+            >
+              <summary>私有项目档案与证据</summary>
+              {dossierOpen && (
+                <Suspense fallback={<Loading />}>
+                  <Dossier pid={Number(id)} />
+                </Suspense>
+              )}
+            </details>
           )}
           <ContentRelations
             extra={draft.extra || {}}
@@ -1681,11 +1752,18 @@ export function ContentEditor() {
         <div className="revision-list">
           {revisions.isLoading ? (
             <Loading />
+          ) : revisions.isError ? (
+            <ErrorState
+              error={revisions.error}
+              retry={() => void revisions.refetch()}
+            />
+          ) : !revisions.data?.items.length ? (
+            <p>还没有可恢复的历史版本。</p>
           ) : (
             (revisions.data?.items || []).map((r: any) => (
               <div className="revision-row" key={r.id}>
                 <div>
-                  <strong>版本 {r.version || r.id}</strong>
+                  <strong>历史快照 #{r.id}</strong>
                   <small>{dateLabel(r.created_at, true)}</small>
                   <p>
                     {r.title ||
@@ -1697,9 +1775,12 @@ export function ContentEditor() {
                 <Button
                   variant="secondary"
                   size="sm"
+                  disabled={dirty || busy || conflict}
                   onClick={async () => {
                     try {
-                      const c = await post(`/content/${id}/restore/${r.id}`);
+                      const c = await post(
+                        `/content/${id}/restore/${r.id}?expected_version=${draft.version}`,
+                      );
                       adopt(c);
                       setHistory(false);
                       await refresh();
@@ -1713,8 +1794,9 @@ export function ContentEditor() {
                     }
                   }}
                 >
-                  恢复此版本
+                  {dirty ? "先保存当前修改" : "恢复此版本"}
                 </Button>
+                <RevisionChanges previous={r.snapshot} current={draft} />
               </div>
             ))
           )}

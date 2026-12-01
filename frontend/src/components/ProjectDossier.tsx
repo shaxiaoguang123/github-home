@@ -112,7 +112,7 @@ export function ProjectDossier() {
     </section>
   );
 }
-function Dossier({ pid }: { pid: number }) {
+export function Dossier({ pid }: { pid: number }) {
   const url = "/v2/projects/" + pid;
   const profile = useQuery({
     queryKey: ["project-profile", pid],
