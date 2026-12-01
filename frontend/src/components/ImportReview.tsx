@@ -704,6 +704,27 @@ function Workbench({
                   jid={jid}
                   version={ir.document_version}
                   page={currentPage.page}
+                  blocks={ir.blocks}
+                  activeBlock={block}
+                  draft={
+                    row &&
+                    row.answer_block_ids.some(
+                      (id) => blocks.get(id)?.page === currentPage.page,
+                    )
+                      ? {
+                          key: row.id,
+                          label: "附到本题答案整理稿",
+                          permits: (id) =>
+                            !id || row.answer_block_ids.includes(id),
+                          append: (md) =>
+                            change({
+                              answer: [row.answer, md]
+                                .filter(Boolean)
+                                .join("\n\n"),
+                            }),
+                        }
+                      : undefined
+                  }
                 />
               )}
               {!!remaining.length && (

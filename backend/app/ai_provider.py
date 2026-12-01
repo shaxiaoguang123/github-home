@@ -148,7 +148,7 @@ def generate(profile, prompt, unit, *, probe=None, schema_mode=False):
                             {
                                 "type": "input_image",
                                 "image_url": f"data:{image_mime};base64," + base64.b64encode(image).decode(),
-                                "detail": "low",
+                                "detail": "high" if unit.get("vision_review") else "low",
                             }
                         )
                     fmt = (
@@ -183,7 +183,8 @@ def generate(profile, prompt, unit, *, probe=None, schema_mode=False):
                             {
                                 "type": "image_url",
                                 "image_url": {
-                                    "url": f"data:{image_mime};base64," + base64.b64encode(image).decode()
+                                    "url": f"data:{image_mime};base64," + base64.b64encode(image).decode(),
+                                    **({"detail": "high"} if unit.get("vision_review") else {}),
                                 },
                             }
                         )

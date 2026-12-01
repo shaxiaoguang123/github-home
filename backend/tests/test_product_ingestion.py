@@ -272,6 +272,13 @@ def test_page_inspection_requires_transfer_consent_and_verifies_references(admin
     task_id = ok.json()["job_id"]
     assert admin_client.get(path + "/review").json()["latest_page_inspection_ids"] == {"1": task_id}
     job = db.get(AIJob, task_id)
+    # Old page-inspection jobs predate focus and block scoping.
+    job.payload = {k: v for k, v in job.payload.items() if k not in {"focus", "block_id"}}
+    db.commit()
+    query = {"page": 1, "document_version": version}
+    assert admin_client.get(path + "/inspect-page", params=query).json()["job_id"] == task_id
+    for extra in [{"focus": "table"}, {"block_id": "p001-b001"}, {"document_version": "f" * 32}]:
+        assert admin_client.get(path + "/inspect-page", params={**query, **extra}).json()["job_id"] is None
     unit = job.units[0]
     assert unit["source"] == [] and unit["image_jpeg"] and unit["preview_sha256"] == digest
     from app.ai_business import apply_unit

@@ -293,6 +293,8 @@ def get_review(jid: int, db: Session = Depends(get_db)):
                     AIJob.payload["import_id"].as_integer() == jid,
                     AIJob.payload["document_version"].as_string() == version,
                     AIJob.payload["allow_page_image"].as_boolean().is_(True),
+                    func.coalesce(AIJob.payload["focus"].as_string(), "general") == "general",
+                    AIJob.payload["block_id"].as_string().is_(None),
                 )
                 .group_by(page)
             )

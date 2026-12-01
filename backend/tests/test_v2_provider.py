@@ -318,3 +318,21 @@ def test_smoke_schema_can_pass_while_business_schema_requires_plain_json(db, mon
     assert modes == [True, False]
     assert job.status == "completed" and len(job.results) == 1
     assert [r["status"] for r in job.runs] == ["failed", "validated"]
+
+
+def test_page_images_request_high_detail_while_color_probe_keeps_low_detail(db, service):
+    import base64
+
+    ai_config.put_private(db, "ai_registry", registry(f"http://127.0.0.1:{service.server_port}"))
+    db.commit()
+    profile = ai.profile_for(db, "text")
+    prompt = {"system_prompt": "Return JSON", "examples": []}
+    ai_provider.generate(
+        profile, prompt, {"vision_review": True, "image_jpeg": base64.b64encode(b"fixture").decode()}
+    )
+    picture = service.seen[-1][1]["input"][0]["content"][-1]
+    assert picture["type"] == "input_image" and picture["detail"] == "high"
+    # This HTTP fixture returns {"ok": true}; a real color probe requires the observed color.
+    with pytest.raises(ai_provider.ProviderError, match="invalid_output"):
+        ai_provider.generate(profile, prompt, {}, probe="vision")
+    assert service.seen[-1][1]["input"][0]["content"][-1]["detail"] == "low"

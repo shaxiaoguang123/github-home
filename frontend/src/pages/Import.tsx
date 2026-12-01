@@ -74,6 +74,7 @@ export default function ImportPage() {
     [historyPage, setHistoryPage] = useState(1),
     [drag, setDrag] = useState(false),
     [pageIndex, setPageIndex] = useState(0),
+    [activeBlock, setActiveBlock] = useState(""),
     [zoom, setZoom] = useState(100),
     [texts, setTexts] = useState<Record<number, string>>({}),
     [mode, setMode] = useState("numbered"),
@@ -148,6 +149,7 @@ export default function ImportPage() {
     setOldEdits(null);
     setPageIndex(0);
     setZoom(100);
+    setActiveBlock("");
     setTexts({});
     setDrafts([]);
     setStep("correct");
@@ -879,6 +881,7 @@ export default function ImportPage() {
                       page={ir.data.pages[pageIndex]}
                       blocks={ir.data.blocks}
                       zoom={zoom}
+                      onSelect={setActiveBlock}
                     />
                   ) : (
                     <div className="import-image-scroll">
@@ -908,6 +911,20 @@ export default function ImportPage() {
                       jid={Number(id)}
                       version={version}
                       page={pageNumber}
+                      blocks={ir.data.blocks}
+                      activeBlock={activeBlock}
+                      draft={{
+                        key: String(pageNumber),
+                        label: "附到本页校对草稿",
+                        permits: () => true,
+                        append: (md) =>
+                          setTexts((prior) => ({
+                            ...prior,
+                            [pageNumber]: [prior[pageNumber], md]
+                              .filter(Boolean)
+                              .join("\n\n"),
+                          })),
+                      }}
                     />
                   )}
                   <div className="ocr-page-details">

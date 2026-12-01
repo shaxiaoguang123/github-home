@@ -1,7 +1,9 @@
+import { Link } from "react-router-dom";
 import { useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import type { IRBlock } from "./DocumentPage";
 import { api, post } from "../lib/api";
-import { errorToast } from "../lib/store";
+import { errorToast, toast } from "../lib/store";
 import { Button, ErrorState, Field, Loading } from "./ui";
 import { Markdown } from "./markdown/Deferred";
 
@@ -22,7 +24,12 @@ interface Inspection {
   calls: number;
   max_calls: number;
   error_code?: string;
-  results: { page: number; body_md: string }[];
+  results: {
+    page: number;
+    body_md: string;
+    transcription_md?: string;
+    parts?: { block_id: string | null; body_md: string }[];
+  }[];
 }
 const statuses: Record<string, string> = {
   queued: "等待模型",
@@ -39,15 +46,35 @@ export function PageImageReview({
   jid,
   version,
   page,
+  blocks,
+  activeBlock,
+  draft,
 }: {
   jid: number;
   version: string;
   page: number;
+  blocks: IRBlock[];
+  activeBlock?: string;
+  draft?: {
+    key: string;
+    label: string;
+    permits: (id: string) => boolean;
+    append: (md: string) => void;
+  };
 }) {
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
   const [chosenModel, setModel] = useState("");
-  const [submitted, setSubmitted] = useState(0);
+  const [focus, setFocus] = useState("general");
+  const [block, setBlock] = useState("");
+  const [appended, setAppended] = useState("");
+  const scope = new URLSearchParams({
+    document_version: version,
+    page: String(page),
+    focus,
+    ...(block && { block_id: block }),
+  }).toString();
+  const historyKey = ["page-inspection-history", jid, scope];
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
   const registry = useQuery({
@@ -56,20 +83,12 @@ export function PageImageReview({
     enabled: open,
   });
   const history = useQuery({
-    queryKey: ["import-review", jid],
+    queryKey: historyKey,
     queryFn: () =>
-      api<{
-        jobs_document_version?: string;
-        latest_page_inspection_ids?: Record<string, number>;
-      }>(`/v2/import/${jid}/review`),
+      api<{ job_id: number | null }>(`/v2/import/${jid}/inspect-page?${scope}`),
     enabled: open,
   });
-  const jobId = Math.max(
-    submitted,
-    (history.data?.jobs_document_version === version
-      ? history.data?.latest_page_inspection_ids?.[page]
-      : 0) || 0,
-  );
+  const jobId = history.data?.job_id;
   const job = useQuery({
     queryKey: ["page-inspection-job", jobId],
     queryFn: () => api<Inspection>(`/ai/jobs/${jobId}`),
@@ -138,9 +157,51 @@ export function PageImageReview({
                   ))}
                 </select>
               </Field>
+              <Field label="复核重点">
+                <select
+                  value={focus}
+                  onChange={(e) => setFocus(e.target.value)}
+                >
+                  <option value="general">通用复核</option>
+                  <option value="formula">公式转写 · LaTeX</option>
+                  <option value="table">二维表转写 · Markdown</option>
+                </select>
+              </Field>
+              <Field label="原文范围">
+                <select
+                  value={block}
+                  onChange={(e) => setBlock(e.target.value)}
+                >
+                  <option value="">当前整页</option>
+                  {blocks
+                    .filter((b) => b.page === page)
+                    .map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.id} · {b.raw_text.slice(0, 60)}
+                      </option>
+                    ))}
+                </select>
+              </Field>
+              {activeBlock &&
+                activeBlock !== block &&
+                blocks.some((b) => b.page === page && b.id === activeBlock) && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => setBlock(activeBlock)}
+                  >
+                    使用原文已定位块 {activeBlock}
+                  </Button>
+                )}
               <Button
                 variant="secondary"
-                disabled={!selected || active || busy}
+                disabled={
+                  !selected ||
+                  active ||
+                  busy ||
+                  history.isLoading ||
+                  history.isError
+                }
                 onClick={() =>
                   void act(async () => {
                     if (!selected) return;
@@ -151,9 +212,12 @@ export function PageImageReview({
                         page,
                         model_id: selected.id,
                         allow_page_image: true,
+                        focus,
+                        block_id: block || null,
                       },
                     );
-                    setSubmitted(result.job_id);
+                    qc.setQueryData(historyKey, { job_id: result.job_id });
+                    setAppended("");
                     await qc.invalidateQueries({
                       queryKey: ["import-review", jid],
                     });
@@ -164,7 +228,12 @@ export function PageImageReview({
               </Button>
             </>
           )}
-          {history.isError && <ErrorState error={history.error} />}
+          {history.isError && (
+            <ErrorState
+              error={history.error}
+              retry={() => void history.refetch()}
+            />
+          )}
           {!!jobId &&
             (job.isError ? (
               <ErrorState error={job.error} retry={() => void job.refetch()} />
@@ -226,7 +295,54 @@ export function PageImageReview({
                   .map((r, i) => (
                     <section key={i} aria-label="页图复核建议">
                       <h3>复核建议</h3>
-                      <Markdown content={r.body_md} />
+                      {r.parts?.length ? (
+                        r.parts.map((part, index) => (
+                          <div className="page-transcription" key={index}>
+                            <Markdown content={part.body_md} />
+                            {part.block_id && (
+                              <Link
+                                to={`/workspace/import/${jid}?version=${encodeURIComponent(version)}&block=${encodeURIComponent(part.block_id)}`}
+                              >
+                                定位原文 · {part.block_id}
+                              </Link>
+                            )}
+                          </div>
+                        ))
+                      ) : (
+                        <Markdown content={r.body_md} />
+                      )}
+                      {r.transcription_md && (
+                        <div className="sr-controls">
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            onClick={() =>
+                              void act(async () => {
+                                await navigator.clipboard.writeText(
+                                  r.transcription_md!,
+                                );
+                                toast("转写已复制");
+                              })
+                            }
+                          >
+                            复制转写
+                          </Button>
+                          {draft && draft.permits(block) && (
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              disabled={appended === jobId + ":" + draft.key}
+                              onClick={() => {
+                                draft.append(r.transcription_md!);
+                                setAppended(jobId + ":" + draft.key);
+                                toast("已附到草稿，待校对后保存");
+                              }}
+                            >
+                              {draft.label}
+                            </Button>
+                          )}
+                        </div>
+                      )}
                     </section>
                   ))}
               </div>

@@ -458,3 +458,46 @@
   margin: 0.45rem 0;
   font-size: 0.875rem;
 }
+@media (max-width: 600px) {
+  .sr-setup .sr-controls .field:nth-child(2) {
+    flex-basis: 100%;
+  }
+}
+.page-image-review .field select {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+.page-image-review > div > .field {
+  min-width: 0;
+}
+.page-image-review [role="status"] {
+  max-width: 100%;
+  min-width: 0;
+}
+.page-transcription {
+  min-width: 0;
+  padding-block: 0.4rem;
+  border-bottom: 1px solid var(--border);
+}
+.page-transcription > a {
+  font-size: 0.8rem;
+  color: var(--accent);
+  text-decoration: underline;
+}
+.page-transcription .table-scroll {
+  max-width: 100%;
+}
+.page-transcription .prose td,
+.page-transcription .prose th {
+  overflow-wrap: normal;
+  word-break: normal;
+  padding: 0.4em 0.5em;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 600px) {
+  .page-transcription .prose td,
+  .page-transcription .prose th {
+    padding-inline: 0.33em;
+  }
+}
