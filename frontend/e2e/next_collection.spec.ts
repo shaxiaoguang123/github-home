@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { writeFile } from "node:fs/promises";
 import { csrf, login, mutate, unique } from "./helpers";
 
 async function searchFor(page: Page, title: string) {
@@ -81,7 +82,7 @@ test("search opens the exact category, tag and task even after reload", async ({
 
 test("filtered page and reading position return from an editor; favorite refresh stays scoped", async ({
   page,
-}) => {
+}, info) => {
   await page.setViewportSize({ width: 1360, height: 660 });
   await login(page);
   const term = "Collection" + Date.now();
@@ -130,11 +131,33 @@ test("filtered page and reading position return from an editor; favorite refresh
   await expect(lastRow).toBeVisible();
   const listUrl = page.url();
   expect(new URL(listUrl).searchParams.get("page")).toBe("2");
-  await lastRow.scrollIntoViewIfNeeded();
-  const offset = await page.evaluate(() => window.scrollY);
-  expect(offset).toBeGreaterThan(300);
-  for (const how of ["back-link", "history"]) {
+  type Position = { scrollY: number; rowTop: number; height: number };
+  const positions: { how: string; before: Position; after: Position }[] = [];
+  for (const how of ["back-link", "history"] as const) {
+    await lastRow.evaluate(
+      (row, block) => row.scrollIntoView({ block, behavior: "instant" }),
+      how === "back-link" ? "center" : "end",
+    );
+    // The browser can still scroll the button during click actionability checks.
+    // Capture the reading position in the actual click, before React opens the editor.
+    const leaving = await lastRow.evaluateHandle((row) => ({
+      position: new Promise<Position>((resolve) =>
+        row.addEventListener(
+          "click",
+          () =>
+            resolve({
+              scrollY: window.scrollY,
+              rowTop: row.getBoundingClientRect().top,
+              height: document.documentElement.scrollHeight,
+            }),
+          { capture: true, once: true },
+        ),
+      ),
+    }));
     await lastRow.getByRole("button", { name: /技术笔记/ }).click();
+    const before = await leaving.evaluate((capture) => capture.position);
+    await leaving.dispose();
+    expect(before.scrollY).toBeGreaterThan(300);
     await expect(page.getByLabel("标题", { exact: true })).toHaveValue(
       term + "-60",
     );
@@ -143,12 +166,33 @@ test("filtered page and reading position return from an editor; favorite refresh
     await expect(page).toHaveURL(listUrl);
     await expect(page.getByLabel("排序方式")).toHaveValue("title");
     await expect(page.getByText("第 2 页", { exact: true })).toBeVisible();
+    await expect(lastRow).toBeInViewport();
     await expect
       .poll(async () =>
-        Math.abs((await page.evaluate(() => window.scrollY)) - offset),
+        Math.abs((await page.evaluate(() => window.scrollY)) - before.scrollY),
       )
       .toBeLessThan(40);
+    await expect
+      .poll(async () =>
+        Math.abs((await lastRow.boundingBox())!.y - before.rowTop),
+      )
+      .toBeLessThan(8);
+    positions.push({
+      how,
+      before,
+      after: await lastRow.evaluate((row) => ({
+        scrollY: window.scrollY,
+        rowTop: row.getBoundingClientRect().top,
+        height: document.documentElement.scrollHeight,
+      })),
+    });
   }
+  const positionFile = info.outputPath("collection-positions.json");
+  await writeFile(positionFile, JSON.stringify(positions, null, 2));
+  await info.attach("collection-positions", {
+    path: positionFile,
+    contentType: "application/json",
+  });
   const paths: string[] = [];
   page.on("request", (req) => {
     if (req.method() === "GET") paths.push(new URL(req.url()).pathname);
