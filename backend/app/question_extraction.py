@@ -71,6 +71,17 @@ def chunk_units(ir, categories, mode, first_page=None, last_page=None, context_l
             }
         )
 
+        authorized = set(chunks[-1]["primary_block_ids"])
+        notes = [
+            n for n in ir.get("footnotes", []) if n["reference"] in authorized or n["label"] in authorized
+        ]
+        if notes:
+            chunks[-1]["footnotes"] = notes
+            chunks[-1]["_contract"] += (
+                "footnotes 是同页上标与脚注的排版证据。reference 是引用标记，label 是对应脚注起点；"
+                "nearby_note_blocks 是起点附近需核对的原文，可含折行或分式。依据语义判断脚注是否为答案。"
+                "不要把下一题前夹杂的正文自动当成来源答案，逐项检查讲解中最后一段是否遗漏。每次仍只认领本分块允许的块。"
+            )
         if mode == "precise":
             # Compact source layout preserves a line number's real position even when PDF text order differs.
             layout = []
@@ -304,14 +315,73 @@ def contradicts_page_order(block, left, right):
     return False
 
 
-def suggest_answer_gaps(rows, blocks, pending):
-    """Only suggest unowned runs between recognized questions with an observed source answer."""
+def disputed_footnote_answers(rows, notes):
+    """Return claims contradicted by a different question's unique same-page reference to review."""
+    by_stem = {bid: d for d in rows for bid in d["question_block_ids"]}
+    by_answer = {bid: d for d in rows for bid in d["answer_block_ids"]}
+    disputed = set()
+    for note in notes:
+        owner = by_stem.get(note["reference"])
+        if not owner:
+            continue
+        for bid in note["nearby_note_blocks"]:
+            claimed = by_answer.get(bid)
+            if claimed is not None and claimed is not owner:
+                disputed.add(bid)
+                for d in (owner, claimed):
+                    if "answer_mismatch" not in d["flags"]:
+                        d["flags"].append("answer_mismatch")
+    if disputed:
+        for draft in rows:
+            draft["answer_block_ids"] = [bid for bid in draft["answer_block_ids"] if bid not in disputed]
+    return disputed
+
+
+def suggest_answer_gaps(rows, blocks, pending, footnotes=()):
+    """Offer unowned answer gaps and explicitly referenced notes for human review."""
     offsets = {b["id"]: i for i, b in enumerate(blocks)}
     owners = {bid: d["id"] for d in rows for bid in d["question_block_ids"] + d["answer_block_ids"]}
     ordered = sorted(rows, key=lambda d: offsets[d["question_block_ids"][0]])
-    for draft, following in zip(ordered, ordered[1:]):
+    for d in rows:
+        d.pop("gap_suggestions", None)
+    note_boundaries = []
+    draft_by_id = {d["id"]: d for d in rows}
+    for note in footnotes:
+        owner = owners.get(note["reference"])
+        if (
+            not owner
+            or note["label"] not in offsets
+            or note["reference"] not in draft_by_id[owner]["question_block_ids"]
+        ):
+            continue
+        note_boundaries.append((offsets[note["label"]], owner))
+        # A reference can introduce commentary instead of an answer. Only the reviewer chooses its role.
+        ids = note["nearby_note_blocks"]
+        assigned = set(draft_by_id[owner]["answer_block_ids"])
+        if not set(ids) <= pending | assigned or set(ids) == assigned:
+            continue
+        page = blocks[offsets[note["label"]]]["page"]
+        draft_by_id[owner].setdefault("gap_suggestions", []).append(
+            {
+                "block_ids": ids,
+                "first_page": page,
+                "last_page": page,
+                "reason": "source_footnote",
+                "marker": note["marker"],
+                "reference_block_id": note["reference"],
+            }
+        )
+    for index, draft in enumerate(ordered):
         left = offsets[draft["question_block_ids"][0]]
-        right = offsets[following["question_block_ids"][0]]
+        next_start = (
+            offsets[ordered[index + 1]["question_block_ids"][0]] if index + 1 < len(ordered) else len(blocks)
+        )
+        right = min(
+            (pos for pos, owner in note_boundaries if left < pos < next_start and owner != draft["id"]),
+            default=next_start,
+        )
+        if right == len(blocks):
+            continue
         own_answers = {b for b in draft["answer_block_ids"] if left < offsets[b] < right}
         # An unanswered prompt, or a separate answer key crossing this interval, needs individual inspection.
         if not own_answers or len(own_answers) != len(draft["answer_block_ids"]):
@@ -334,6 +404,8 @@ def suggest_answer_gaps(rows, blocks, pending):
                 if end < right and blocks[end]["id"] in own_answers
                 else "before_next_question"
             )
+            if reason == "before_next_question" and right != next_start:
+                reason = "before_footnote"
             if any(contradicts_page_order(b, blocks[left], blocks[right]) for b in run):
                 reason = "check_layout"
             if any("?" in b["raw_text"] or "？" in b["raw_text"] or b.get("kind") == "heading" for b in run):
@@ -348,4 +420,4 @@ def suggest_answer_gaps(rows, blocks, pending):
             )
             cursor = end
         if suggestions:
-            draft["gap_suggestions"] = suggestions
+            draft.setdefault("gap_suggestions", []).extend(suggestions)

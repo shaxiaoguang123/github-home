@@ -27,6 +27,7 @@ from .question_extraction import (
     Short,
     assigned,
     chunk_units,
+    disputed_footnote_answers,
     earlier_questions,
     open_question,
     suggest_answer_gaps,
@@ -153,6 +154,7 @@ def finish_extraction(db, job, results):
                 rows[rid]["flags"] = list(dict.fromkeys(rows[rid]["flags"] + row["flags"]))
             else:
                 rows[rid] = row
+    unassigned.extend(disputed_footnote_answers(rows.values(), ir.get("footnotes", [])))
     for row in rows.values():
         row["title"] = " ".join(blocks[b]["raw_text"].strip() for b in row.pop("title_block_ids"))[:500]
         row["answer"] = "\n".join(blocks[b]["raw_text"] for b in row["answer_block_ids"])
@@ -165,7 +167,12 @@ def finish_extraction(db, job, results):
             for b in draft_blocks(row)
         ):
             row["flags"].append("ocr_uncertain")
-    suggest_answer_gaps(list(rows.values()), [b for b in ir["blocks"] if b["id"] in covered], set(unassigned))
+    suggest_answer_gaps(
+        list(rows.values()),
+        [b for b in ir["blocks"] if b["id"] in covered],
+        set(unassigned),
+        ir.get("footnotes", []),
+    )
     if review is None:
         review = ImportReview(import_id=jid, document_version=ir["document_version"])
         db.add(review)
@@ -420,7 +427,7 @@ def revise(jid: int, data: ReviewEdits, db: Session = Depends(get_db)):
     ordered = sorted(rows, key=lambda d: blocks[d["question_block_ids"][0]]["order"])
     for index, d in enumerate(ordered):
         prior = prior_by_id.get(d["id"], {})
-        if d["answer_block_ids"] and prior.get("question_block_ids") == d["question_block_ids"]:
+        if prior.get("question_block_ids") == d["question_block_ids"]:
             limit = (
                 blocks[ordered[index + 1]["question_block_ids"][0]]["order"]
                 if index + 1 < len(ordered)
@@ -429,7 +436,12 @@ def revise(jid: int, data: ReviewEdits, db: Session = Depends(get_db)):
             d["gap_suggestions"] = [
                 g
                 for g in prior.get("gap_suggestions", [])
-                if set(g["block_ids"]) <= pending and blocks[g["block_ids"][-1]]["order"] < limit
+                if set(g["block_ids"])
+                <= (pending | (set(d["answer_block_ids"]) if g["reason"] == "source_footnote" else set()))
+                and (
+                    g["reason"] == "source_footnote"
+                    or (d["answer_block_ids"] and blocks[g["block_ids"][-1]]["order"] < limit)
+                )
             ]
     row.drafts = mark_duplicates(db, rows)
     row.unassigned = sorted(pending, key=lambda b: blocks[b]["order"])

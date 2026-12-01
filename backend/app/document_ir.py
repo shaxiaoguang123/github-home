@@ -21,6 +21,7 @@ from .auth import require_admin
 from .config import UPLOAD_DIR
 from .db import get_db
 from .models import ImportJob
+from .pdf_footnotes import page_footnotes, raised_markers
 
 router = APIRouter(prefix="/api/import", tags=["document"], dependencies=[Depends(require_admin)])
 DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
@@ -88,12 +89,12 @@ def pdf_lines(page, image_size):
     width, height = image_size
     lines = []
     textpage = page.get_textpage()
-    chars, rects = [], []
+    chars, rects, indices = [], [], []
 
     def flush():
         raw = "".join(chars)
         if raw.strip():
-            item = {"text": raw, "box": []}
+            item = {"text": raw, "box": [], **raised_markers(textpage, raw, indices)}
             if rects:
                 left = min(r[0] for r in rects)
                 bottom = min(r[1] for r in rects)
@@ -106,6 +107,7 @@ def pdf_lines(page, image_size):
             lines.append(item)
         chars.clear()
         rects.clear()
+        indices.clear()
 
     try:
         count = textpage.count_chars()
@@ -120,6 +122,7 @@ def pdf_lines(page, image_size):
                 continue
             char = chr(code) if code <= 0x10FFFF and not 0xD800 <= code <= 0xDFFF else "�"
             chars.append(char)
+            indices.append(i)
             if char.strip():
                 rect = textpage.get_charbox(i)
                 if all(math.isfinite(v) for v in rect) and rect[2] > rect[0] and rect[3] > rect[1]:
@@ -208,6 +211,7 @@ def build_ir(job_id, version, file_hash, pages, attachment_id):
                     "order": len(blocks) + 1,
                     "page": n,
                     "kind": kind,
+                    **{k: item[k] for k in ("note_refs", "note_label") if k in item},
                     **({"confidence": item["confidence"]} if "confidence" in item else {}),
                     "raw_text": raw,
                     "chapter_path": list(chapter),
@@ -227,10 +231,11 @@ def build_ir(job_id, version, file_hash, pages, attachment_id):
         "attachment_id": attachment_id,
         "parser": {
             "name": "margin_document_ir",
-            "version": "1",
+            "version": "2",
             "pdfium": package_version("pypdfium2"),
             "ocr": package_version("rapidocr-onnxruntime"),
         },
+        "footnotes": page_footnotes(blocks),
         "pages": meta,
         "blocks": blocks,
     }

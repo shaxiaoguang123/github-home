@@ -15,9 +15,13 @@ export interface ReviewDraft {
   duplicate_id?: number | null;
   gap_suggestions?: {
     block_ids: string[];
+    marker?: string;
+    reference_block_id?: string;
     first_page: number;
     last_page: number;
     reason:
+      | "source_footnote"
+      | "before_footnote"
       | "inside_answer"
       | "before_next_question"
       | "possible_question"
@@ -40,8 +44,10 @@ function risks(d: ReviewDraft, available: Set<string>) {
   return [
     ...new Set([
       ...(d.flags || []).map((f) => flagLabels[f] || f),
-      ...(d.gap_suggestions?.some((g) =>
-        g.block_ids.some((id) => available.has(id)),
+      ...(d.gap_suggestions?.some(
+        (g) =>
+          g.reason === "source_footnote" ||
+          g.block_ids.some((id) => available.has(id)),
       )
         ? ["原文片段待确认"]
         : []),

@@ -88,3 +88,47 @@ it("keeps a human revision intact when adding a missed passage", () => {
     answer: "我保存的解释\n\n    代码缩进",
   });
 });
+it("only replaces an unedited draft answer when the reviewer explicitly chooses the referenced footnote", () => {
+  const change = vi.fn();
+  const note = {
+    ...draft,
+    gap_suggestions: [
+      {
+        reason: "source_footnote" as const,
+        marker: "7",
+        reference_block_id: "0",
+        first_page: 2,
+        last_page: 2,
+        block_ids: ["2"],
+      },
+    ],
+  };
+  const { rerender } = render(
+    <ReviewGaps
+      draft={note}
+      blocks={blocks}
+      available={new Set(["2"])}
+      change={change}
+      locate={() => {}}
+    />,
+  );
+  fireEvent.click(screen.getByText(/题干引用的脚注 7/));
+  expect(change).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "仅用脚注作来源答案" }));
+  expect(change).toHaveBeenCalledWith({
+    answer_block_ids: ["2"],
+    answer: texts[2],
+  });
+  rerender(
+    <ReviewGaps
+      draft={{ ...note, answer: "人工整理稿" }}
+      blocks={blocks}
+      available={new Set(["2"])}
+      change={change}
+      locate={() => {}}
+    />,
+  );
+  expect(
+    screen.queryByRole("button", { name: "仅用脚注作来源答案" }),
+  ).toBeNull();
+});
