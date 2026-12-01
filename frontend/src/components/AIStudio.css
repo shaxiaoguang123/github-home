@@ -1,0 +1,51 @@
+.ai-stack {
+  display: grid;
+  gap: 1rem;
+  min-width: 0;
+  padding: 1rem;
+}
+.ai-stack h3,
+.ai-stack h4,
+.ai-row p {
+  margin: 0;
+}
+.ai-grid {
+  display: grid;
+  gap: 1rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr));
+}
+.ai-actions,
+.ai-checks,
+.ai-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+  align-items: center;
+}
+.ai-checks {
+  border: 1px solid var(--border);
+  padding: 0.8rem;
+}
+.ai-checks label {
+  display: inline-flex;
+  gap: 0.45rem;
+  align-items: center;
+}
+.ai-checks input {
+  width: auto;
+}
+.ai-row {
+  justify-content: space-between;
+  border-bottom: 1px solid var(--border);
+  padding: 0.7rem 0;
+}
+.ai-stack pre,
+.ai-stack span {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.ai-stack select,
+.ai-stack textarea,
+.ai-stack input {
+  max-width: 100%;
+}

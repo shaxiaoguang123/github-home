@@ -1,0 +1,548 @@
+"""Private configuration, prompt publication and a single checkpointed model worker."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from filelock import FileLock, Timeout
+from pydantic import Field
+from sqlalchemy import select, update
+from sqlalchemy.orm import Session
+
+from . import ai_config as cfg
+from . import ai_prompts as prompts
+from . import ai_provider
+from .ai_config import ID, Strict
+from .ai_models import AIJob, PromptVersion
+from .auth import require_admin
+from .config import DATA_DIR
+from .db import SessionLocal, get_db
+
+router = APIRouter(prefix="/api/ai", dependencies=[Depends(require_admin)], tags=["AI"])
+_process = None
+
+
+def profile_for(db, role, model_id=None):
+    conf = cfg.current(db)
+    pick = model_id or conf.roles.get(role)
+    model = next((m for m in conf.models if m.id == pick), None)
+    if not model:
+        raise HTTPException(422, f"请先在 AI 模型中绑定 {role} 角色")
+    provider = next((p for p in conf.providers if p.id == model.provider_id), None)
+    if not provider or not provider.enabled or not cfg.configured(provider.model_dump()):
+        raise HTTPException(422, "模型服务未启用或服务端凭据未配置")
+    return {**model.model_dump(), "provider": provider.model_dump()}
+
+
+def enqueue(
+    db,
+    *,
+    kind,
+    role,
+    prompt_group,
+    payload,
+    model_id=None,
+    units=None,
+    max_calls=None,
+    token_budget=None,
+    prompt_version_id=None,
+):
+    profile = profile_for(db, role, model_id)
+    active = prompts.active_ids(db)
+    version = db.get(PromptVersion, prompt_version_id or active.get(prompt_group))
+    if not version or version.group_name != prompt_group:
+        raise HTTPException(422, "Prompt 版本与任务不匹配")
+    units = [payload] if units is None else units
+    if (
+        not 0 < len(units) <= 1000
+        or len(json.dumps([payload, units], ensure_ascii=False).encode()) > 12_000_000
+    ):
+        raise HTTPException(422, "任务输入过大，请分批处理")
+    max_calls = max_calls if max_calls is not None else len(units) * 2
+    token_budget = (
+        token_budget if token_budget is not None else min(20_000_000, max_calls * profile["context_limit"])
+    )
+    if not 1 <= max_calls <= 2000 or not 1 <= token_budget <= 20_000_000:
+        raise HTTPException(422, "调用或 Token 预算超出范围")
+    job = AIJob(
+        kind=kind,
+        role=role,
+        status="queued",
+        payload=payload,
+        units=units,
+        progress_total=len(units),
+        model_snapshot=profile,
+        prompt_version_id=version.id,
+        prompt_snapshot=prompts.snapshot(version),
+        max_calls=max_calls,
+        token_budget=token_budget,
+    )
+    db.add(job)
+    db.flush()
+    return job
+
+
+class ImportRequest(Strict):
+    source: Literal["json", "yaml", "local"] = "json"
+    text: str = Field(default="", max_length=256000)
+    conflict: Literal["update", "skip"] = "skip"
+    preview_hash: str = Field(default="", max_length=64)
+
+
+def config_preview(db, req):
+    incoming, ignored = cfg.parse_config(req.source, req.text)
+    current = cfg.current(db)
+    result, changes = cfg.merge_config(current, incoming, req.conflict)
+    config = result.model_dump()
+    stamp = cfg.digest([current.model_dump(), config, req.conflict, changes])
+    return {
+        "config": config,
+        "changes": changes,
+        "ignored_fields": ignored,
+        "preview_hash": stamp,
+        "configured": {p.id: cfg.configured(p.model_dump()) for p in result.providers},
+    }
+
+
+@router.get("/config")
+def config(db: Session = Depends(get_db)):
+    conf = cfg.current(db)
+    return {
+        **conf.model_dump(),
+        "configured": {p.id: cfg.configured(p.model_dump()) for p in conf.providers},
+        "observations": cfg.read_private(db, "ai_probes", {}),
+    }
+
+
+@router.get("/config/export")
+def export_config(db: Session = Depends(get_db)):
+    return cfg.current(db).model_dump()
+
+
+@router.post("/config/preview")
+def preview(req: ImportRequest, db: Session = Depends(get_db)):
+    return config_preview(db, req)
+
+
+@router.post("/config/confirm")
+def confirm(req: ImportRequest, db: Session = Depends(get_db)):
+    data = config_preview(db, req)
+    if data["preview_hash"] != req.preview_hash:
+        raise HTTPException(409, "配置已变化，请重新预览")
+    cfg.put_private(db, "ai_registry", data["config"])
+    db.commit()
+    return config(db)
+
+
+class RolesIn(Strict):
+    roles: dict[cfg.Role, ID]
+
+
+@router.put("/config/roles")
+def role_bindings(req: RolesIn, db: Session = Depends(get_db)):
+    conf = cfg.current(db)
+    if not set(req.roles.values()) <= {m.id for m in conf.models}:
+        raise HTTPException(422, "绑定的模型不存在")
+    cfg.put_private(db, "ai_registry", conf.model_copy(update={"roles": req.roles}).model_dump())
+    db.commit()
+    return config(db)
+
+
+def job_out(job, detail=False):
+    data = {
+        "id": job.id,
+        "kind": job.kind,
+        "status": job.status,
+        "role": job.role,
+        "model_id": job.model_snapshot["id"],
+        "model": job.model_snapshot["model_id"],
+        "prompt_group": job.prompt_snapshot["group"],
+        "prompt_version": job.prompt_snapshot["version"],
+        "prompt_version_id": job.prompt_version_id,
+        "progress_done": job.progress_done,
+        "progress_total": job.progress_total,
+        "error_code": job.error_code,
+        "calls": len(job.runs),
+        "max_calls": job.max_calls,
+        "token_budget": job.token_budget,
+        "tokens": sum(x.get("tokens") or 0 for x in job.runs if x.get("tokens") is not None)
+        if any(x.get("tokens") is not None for x in job.runs)
+        else None,
+        "latency_ms": sum(x.get("latency_ms") or 0 for x in job.runs),
+        "created_at": job.created_at,
+        "updated_at": job.updated_at,
+    }
+    if detail:
+        data.update(
+            results=job.results,
+            runs=job.runs,
+            model_snapshot=job.model_snapshot,
+            prompt_snapshot=job.prompt_snapshot,
+            input_hash=cfg.digest([job.payload, job.units]),
+        )
+    return data
+
+
+@router.get("/jobs")
+def jobs(db: Session = Depends(get_db), limit: int = Query(30, ge=1, le=100), offset: int = Query(0, ge=0)):
+    from sqlalchemy.orm import defer
+
+    # Counts are derived from durable checkpoints; heavyweight source payloads remain deferred.
+    rows = db.scalars(
+        select(AIJob)
+        .options(defer(AIJob.payload), defer(AIJob.units), defer(AIJob.results))
+        .order_by(AIJob.id.desc())
+        .offset(offset)
+        .limit(limit)
+    )
+    return {"items": [job_out(j) for j in rows]}
+
+
+def require_job(db, id):
+    j = db.get(AIJob, id)
+    if j is None:
+        raise HTTPException(404, "任务不存在")
+    return j
+
+
+@router.get("/jobs/{id}")
+def job_detail(id: int, db: Session = Depends(get_db)):
+    return job_out(require_job(db, id), True)
+
+
+@router.post("/jobs/{id}/{action}")
+def control(id: int, action: Literal["pause", "cancel", "resume", "retry"], db: Session = Depends(get_db)):
+    j = require_job(db, id)
+    if action in ("pause", "cancel"):
+        allowed = ["queued", "running", "paused", "interrupted", "failed"]
+        target = "paused" if action == "pause" else "cancelled"
+    else:
+        allowed, target = ["failed", "paused", "interrupted"], "queued"
+    if not db.execute(
+        update(AIJob).where(AIJob.id == id, AIJob.status.in_(allowed)).values(status=target, error_code="")
+    ).rowcount:
+        raise HTTPException(409, "任务状态已变化")
+    db.commit()
+    db.refresh(j)
+    return job_out(j)
+
+
+class Probe(Strict):
+    models: list[ID] = Field(min_length=1, max_length=16)
+    tests: list[Literal["list", "text", "json", "json_schema", "vision"]] = Field(min_length=1, max_length=5)
+
+
+@router.post("/probe")
+def probe(req: Probe, db: Session = Depends(get_db)):
+    ids = []
+    for model in dict.fromkeys(req.models):
+        for mode in dict.fromkeys(req.tests):
+            j = enqueue(
+                db,
+                kind="probe",
+                role="text",
+                model_id=model,
+                prompt_group="document_analysis",
+                payload={"probe": mode},
+                max_calls=1,
+            )
+            ids.append(j.id)
+    db.commit()
+    return {"job_ids": ids}
+
+
+class PromptIn(Strict):
+    system_prompt: str = Field(min_length=1, max_length=18000)
+    examples: list[dict] = Field(default_factory=list, max_length=20)
+
+
+@router.get("/prompts")
+def all_prompts(db: Session = Depends(get_db)):
+    active = prompts.active_ids(db)
+    db.commit()
+    return {"active": active, "groups": list(prompts.PROMPTS)}
+
+
+@router.get("/prompts/{group}")
+def versions(group: str, db: Session = Depends(get_db)):
+    ids = prompts.active_ids(db)
+    if group not in ids:
+        raise HTTPException(404, "模板不存在")
+    db.commit()
+    return {
+        "active_id": ids[group],
+        "versions": [
+            prompts.snapshot(v)
+            for v in db.scalars(
+                select(PromptVersion)
+                .where(PromptVersion.group_name == group)
+                .order_by(PromptVersion.version.desc())
+            )
+        ],
+    }
+
+
+@router.post("/prompts/{group}")
+def new_version(group: str, req: PromptIn, db: Session = Depends(get_db)):
+    if group not in prompts.PROMPTS or len(json.dumps(req.examples).encode()) > 64000:
+        raise HTTPException(422, "模板或示例无效")
+    v = prompts.save_version(db, group, req.system_prompt, req.examples)
+    db.commit()
+    return prompts.snapshot(v)
+
+
+@router.post("/prompts/{group}/publish/{id}")
+def publish(group: str, id: int, db: Session = Depends(get_db)):
+    active = prompts.active_ids(db)
+    v = db.get(PromptVersion, id)
+    if not v or v.group_name != group:
+        raise HTTPException(404, "版本不存在")
+    cfg.put_private(db, "ai_prompt_active", {**active, group: id})
+    db.commit()
+    return prompts.snapshot(v)
+
+
+class Sample(Strict):
+    inputs: dict
+    expected: dict = Field(min_length=1)
+
+
+class EvalIn(Strict):
+    versions: list[int] = Field(min_length=1, max_length=4)
+    models: list[ID] = Field(min_length=1, max_length=4)
+    samples: list[Sample] = Field(min_length=1, max_length=20)
+
+
+@router.post("/evaluation")
+def evaluate(req: EvalIn, db: Session = Depends(get_db)):
+    if len(req.models) * len(req.versions) * len(req.samples) > 60 or len(req.model_dump_json()) > 150000:
+        raise HTTPException(422, "评估最多允许 60 次请求，请减少组合")
+    ids = []
+    for vid in dict.fromkeys(req.versions):
+        v = db.get(PromptVersion, vid)
+        if not v:
+            raise HTTPException(422, "Prompt 版本无效")
+        for model in dict.fromkeys(req.models):
+            job = enqueue(
+                db,
+                kind="evaluation",
+                role="text",
+                prompt_group=v.group_name,
+                prompt_version_id=v.id,
+                model_id=model,
+                payload={"expected": [s.expected for s in req.samples]},
+                units=[s.inputs for s in req.samples],
+                max_calls=len(req.samples),
+            )
+            ids.append(job.id)
+    db.commit()
+    return {"job_ids": ids}
+
+
+def probe_record(db, job, status):
+    key = cfg.digest(job.model_snapshot)
+    results = cfg.read_private(db, "ai_probes", {})
+    cfg.put_private(
+        db,
+        "ai_probes",
+        {
+            **results,
+            key: {
+                **results.get(key, {}),
+                "id": job.model_snapshot["id"],
+                job.payload["probe"]: {"status": status, "job_id": job.id},
+            },
+        },
+    )
+
+
+def business_input(db, job, index):
+    if job.kind in ("probe", "evaluation"):
+        return job.units[index]
+    from . import ai_business
+
+    prepare = getattr(ai_business, "prepare_unit", None)
+    return prepare(db, job, index) if prepare else job.units[index]
+
+
+def run_next():
+    """Claim one unit, reserve its budget, then release DB before the external call."""
+    with SessionLocal() as db:
+        j = db.scalar(select(AIJob).where(AIJob.status == "queued").order_by(AIJob.id).limit(1))
+        if not j:
+            return False
+        if not db.execute(
+            update(AIJob).where(AIJob.id == j.id, AIJob.status == "queued").values(status="running")
+        ).rowcount:
+            return True
+        idx = len(j.results)
+        jid, profile, prompt, kind = j.id, j.model_snapshot, j.prompt_snapshot, j.kind
+        try:
+            unit = business_input(db, j, idx)
+            if not isinstance(unit, dict):
+                raise ValueError
+            estimate = (
+                len(
+                    json.dumps(
+                        [{k: v for k, v in unit.items() if k != "image_jpeg"}, prompt], ensure_ascii=False
+                    ).encode()
+                )
+                + (2000 if "image_jpeg" in unit else 0)
+                + profile["max_output_tokens"]
+                + 256
+            )
+        except Exception:
+            j.status, j.error_code = "failed", "invalid_input"
+            db.commit()
+            return True
+        used = sum(x["tokens"] if x.get("tokens") is not None else x["reserve"] for x in j.runs)
+        if (
+            len(j.runs) >= j.max_calls
+            or estimate + used > j.token_budget
+            or estimate > profile["context_limit"]
+        ):
+            j.status, j.error_code = "budget_exceeded", "budget_exceeded"
+            db.commit()
+            return True
+        record = {"index": idx, "reserve": estimate, "input_hash": cfg.digest(unit), "status": "sent"}
+        j.runs = [*j.runs, record]
+        mode = j.payload["probe"] if kind == "probe" else None
+        validated_schema = (
+            cfg.read_private(db, "ai_probes", {})
+            .get(cfg.digest(profile), {})
+            .get("json_schema", {})
+            .get("status")
+            == "supported"
+        )
+        db.commit()
+    start = time.monotonic()
+    info = {}
+    try:
+        result, info = ai_provider.generate(profile, prompt, unit, probe=mode, schema_mode=validated_schema)
+        with SessionLocal() as db:
+            j = db.get(AIJob, jid)
+            if not j:
+                return True
+            # Fence a concurrent pause/cancel before writing business results.
+            if not db.execute(
+                update(AIJob).where(AIJob.id == jid, AIJob.status == "running").values(status="running")
+            ).rowcount:
+                record.update(**info, status="discarded")
+                j.runs = [*j.runs[:-1], record]
+                db.commit()
+                return True
+            if kind == "evaluation":
+                expected = j.payload["expected"][idx]
+                record["passed"] = all(
+                    k in result and json.dumps(result[k], sort_keys=True) == json.dumps(v, sort_keys=True)
+                    for k, v in expected.items()
+                )
+            elif kind == "probe":
+                probe_record(db, j, "supported")
+            else:
+                from .ai_business import apply_unit
+
+                apply_unit(db, j, idx, result)
+            j.results = [*j.results, result]
+            j.progress_done = len(j.results)
+            record.update(
+                **info,
+                status="needs_review"
+                if result.get("validation") == "unassigned_invalid_output"
+                else "validated",
+            )
+            j.runs = [*j.runs[:-1], record]
+            j.status = "completed" if len(j.results) == len(j.units) else "queued"
+            j.error_code = ""
+            db.commit()
+    except Exception as e:
+        code = e.code if isinstance(e, ai_provider.ProviderError) else "invalid_result"
+        with SessionLocal() as db:
+            j = db.get(AIJob, jid)
+            if not j:
+                return True
+            record.update(
+                {
+                    "latency_ms": round((time.monotonic() - start) * 1000),
+                    **info,
+                    "status": "failed",
+                    "error_code": code,
+                }
+            )
+            j.runs = [*j.runs[:-1], record]
+            if j.status == "running":
+                attempts = sum(r["index"] == idx for r in j.runs)
+                retry = (
+                    kind not in ("probe", "evaluation")
+                    and code
+                    in ("timeout", "rate_limited", "http_502", "http_503", "invalid_result", "invalid_output")
+                    and attempts < 2
+                    and len(j.runs) < j.max_calls
+                )
+                j.status, j.error_code = ("queued" if retry else "failed"), code
+                if kind == "probe":
+                    probe_record(
+                        db,
+                        j,
+                        "unsupported" if code in ("invalid_output", "http_400", "http_422") else "unknown",
+                    )
+            db.commit()
+        if code == "rate_limited":
+            time.sleep(2)
+    return True
+
+
+def worker():
+    try:
+        with FileLock(str(DATA_DIR / ".ai-worker.lock"), timeout=0):
+            with SessionLocal() as db:
+                db.execute(
+                    update(AIJob)
+                    .where(AIJob.status == "running")
+                    .values(status="interrupted", error_code="process_interrupted")
+                )
+                db.commit()
+            while True:
+                if not run_next():
+                    time.sleep(0.7)
+    except Timeout:
+        return
+
+
+def start_worker():
+    global _process
+    if (
+        os.getenv("WORKSPACE_TESTING") == "1"
+        or os.getenv("AI_WORKER_ENABLED") == "0"
+        or (_process and _process.poll() is None)
+    ):
+        return
+    _process = subprocess.Popen(
+        [sys.executable, "-m", "app.ai"],
+        cwd=Path(__file__).resolve().parents[1],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+
+
+def stop_worker():
+    global _process
+    if _process and _process.poll() is None:
+        _process.terminate()
+        try:
+            _process.wait(timeout=8)
+        except subprocess.TimeoutExpired:
+            _process.kill()
+            _process.wait()
+    _process = None
+
+
+if __name__ == "__main__":
+    worker()
