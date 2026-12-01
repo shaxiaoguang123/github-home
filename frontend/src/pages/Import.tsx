@@ -1,5 +1,11 @@
+import { ImportReview } from "../components/ImportReview";
 import { useState, useRef, useEffect } from "react";
-import { useNavigate, useParams, Link } from "react-router-dom";
+import {
+  useNavigate,
+  useParams,
+  useSearchParams,
+  Link,
+} from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import {
   Upload,
@@ -35,6 +41,7 @@ import {
   cn,
 } from "../components/ui";
 import { MarkdownEditor } from "../components/markdown/Editor";
+import { DocumentPage, type DocumentIR } from "../components/DocumentPage";
 import type { Category, PageResult } from "../lib/types";
 const statusLabels: Record<string, string> = {
   queued: "等待识别",
@@ -48,6 +55,8 @@ const statusLabels: Record<string, string> = {
 export default function ImportPage() {
   const { id } = useParams(),
     nav = useNavigate();
+  const [citation, setCitation] = useSearchParams();
+  const citationVersion = citation.get("version");
   const fileRef = useRef<HTMLInputElement>(null);
   const [progress, setProgress] = useState(0),
     [uploading, setUploading] = useState(""),
@@ -86,6 +95,13 @@ export default function ImportPage() {
       )
         ? 1500
         : false,
+  });
+  const version = citationVersion || job.data?.options?.document_version;
+  const ir = useQuery<DocumentIR>({
+    queryKey: ["document-ir", id, version],
+    queryFn: () =>
+      api(`/import/${id}/ir?version=${encodeURIComponent(version)}`),
+    enabled: !!id && !!version,
   });
   const cats = useQuery<PageResult<Category>>({
     queryKey: ["categories"],
@@ -315,14 +331,14 @@ export default function ImportPage() {
         >
           <Upload size={35} strokeWidth={1.3} />
           <h2>把文件拖到这里，或点击上传</h2>
-          <p>支持 PDF、PNG、JPG、WebP、Markdown 与 TXT</p>
+          <p>支持 PDF、PNG、JPG、WebP、Markdown、TXT 与 DOCX</p>
           <input
             type="file"
             hidden
             ref={fileRef}
             aria-label="上传资料"
             multiple
-            accept=".pdf,.png,.jpg,.jpeg,.webp,.md,.txt"
+            accept=".pdf,.png,.jpg,.jpeg,.webp,.md,.txt,.docx"
             onChange={(e) => {
               if (e.target.files) void uploadFiles(e.target.files);
               e.target.value = "";
@@ -457,6 +473,41 @@ export default function ImportPage() {
     page = j.pages?.[pageIndex],
     pageNumber = page?.number || 1,
     editable = ["ready", "failed", "cancelled"].includes(j.status);
+  if (citationVersion) {
+    if (ir.isError) return <ErrorState error={ir.error} />;
+    if (!ir.data) return <Loading />;
+    const anchor = citation.get("block");
+    const selected = ir.data.blocks.find((b) => b.id === anchor);
+    if (anchor && !selected) return <Empty title="此版本中没有对应文字块" />;
+    const sourcePage =
+      ir.data.pages.find((p) => p.page === selected?.page) || ir.data.pages[0];
+    return (
+      <>
+        <PageHead
+          title={j.filename}
+          description={`原文引用 · 第 ${sourcePage.page} 页`}
+          actions={
+            <Button asChild variant="secondary">
+              <Link to={`/workspace/import/${id}`}>返回导入记录</Link>
+            </Button>
+          }
+        />
+        <section className="panel">
+          <DocumentPage
+            page={sourcePage}
+            blocks={ir.data.blocks}
+            selectedIds={anchor ? [anchor] : []}
+            onSelect={(block) =>
+              setCitation(
+                { version: citationVersion, block },
+                { replace: true },
+              )
+            }
+          />
+        </section>
+      </>
+    );
+  }
   return (
     <>
       <PageHead
@@ -543,6 +594,14 @@ export default function ImportPage() {
       ) : (
         <>
           <div className="tabs">
+            {version && j.status === "ready" && (
+              <button
+                className={cn("tab", step === "smart" && "active")}
+                onClick={() => setStep("smart")}
+              >
+                智能拆题与复核
+              </button>
+            )}
             <button
               className={cn("tab", step === "correct" && "active")}
               onClick={() => setStep("correct")}
@@ -556,7 +615,20 @@ export default function ImportPage() {
               导入预览 <span>{drafts.length}</span>
             </button>
           </div>
-          {step === "correct" ? (
+          {step === "smart" ? (
+            ir.isError ? (
+              <ErrorState error={ir.error} />
+            ) : ir.data ? (
+              <ImportReview
+                jid={Number(id)}
+                filename={j.filename}
+                ir={ir.data}
+                categories={cats.data?.items || []}
+              />
+            ) : (
+              <Loading />
+            )
+          ) : step === "correct" ? (
             <>
               <div className="import-workspace">
                 <section className="import-original">
@@ -587,25 +659,35 @@ export default function ImportPage() {
                       <ZoomIn size={17} />
                     </IconButton>
                   </div>
-                  <div className="import-image-scroll">
-                    {page?.preview_url ? (
-                      <img
-                        src={page.preview_url}
-                        style={{ width: zoom + "%" }}
-                        alt={`原始资料第 ${page.number} 页`}
-                      />
-                    ) : page && j.filename.match(/\.(png|jpe?g|webp|pdf)$/i) ? (
-                      <img
-                        src={`/api/import/${id}/pages/${page.number}`}
-                        style={{ width: zoom + "%" }}
-                        alt={`原始资料第 ${page.number} 页`}
-                      />
-                    ) : (
-                      <pre className="ocr-original-text">
-                        {page?.text || j.raw_text || "此资料没有图片预览。"}
-                      </pre>
-                    )}
-                  </div>
+                  {ir.data?.pages[pageIndex] ? (
+                    <DocumentPage
+                      key={`${version}:${pageIndex}`}
+                      page={ir.data.pages[pageIndex]}
+                      blocks={ir.data.blocks}
+                      zoom={zoom}
+                    />
+                  ) : (
+                    <div className="import-image-scroll">
+                      {page?.preview_url ? (
+                        <img
+                          src={page.preview_url}
+                          style={{ width: zoom + "%" }}
+                          alt={`原始资料第 ${page.number} 页`}
+                        />
+                      ) : page &&
+                        j.filename.match(/\.(png|jpe?g|webp|pdf)$/i) ? (
+                        <img
+                          src={`/api/import/${id}/pages/${page.number}`}
+                          style={{ width: zoom + "%" }}
+                          alt={`原始资料第 ${page.number} 页`}
+                        />
+                      ) : (
+                        <pre className="ocr-original-text">
+                          {page?.text || j.raw_text || "此资料没有图片预览。"}
+                        </pre>
+                      )}
+                    </div>
+                  )}
                   <div className="ocr-page-details">
                     {page?.confidence !== undefined && page?.confidence !== null
                       ? `平均置信度 ${Math.round(page.confidence * 100)}%`
@@ -623,7 +705,11 @@ export default function ImportPage() {
                               <br />
                               <small>{JSON.stringify(b.box)}</small>
                             </span>
-                            <strong>{Math.round(b.confidence * 100)}%</strong>
+                            <strong>
+                              {b.confidence == null
+                                ? "原生文字"
+                                : Math.round(b.confidence * 100) + "%"}
+                            </strong>
                           </div>
                         ))}
                       </div>
