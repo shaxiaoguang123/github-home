@@ -2,7 +2,7 @@
 
 ## 本地研究迭代
 
-本轮在 `feature/margin-research-next` 上从 V2 增量交付。研究账号、资料选择和报告均在私有工作台中。下文第 1–12 节保留早期交付的环境、数量与线上 CI 状态。本轮改动及证据见[任务登记与产品决策](../iterations/RESEARCH_NEXT.md)、[研究质量及运行实测](NEXT_RESEARCH.md)和[知识检索](NEXT_KNOWLEDGE.md)。
+本轮在 `feature/margin-research-next` 上从 V2 增量交付。资料选择、研究执行记录和报告均在私有工作台中。下文第 1–12 节保留早期交付的环境、数量与线上 CI 状态。本轮改动及证据见[完整门禁](NEXT_RELEASE.md)、[任务登记与产品决策](../iterations/RESEARCH_NEXT.md)、[研究质量及运行实测](NEXT_RESEARCH.md)和[知识检索](NEXT_KNOWLEDGE.md)。
 
 记录日期：2026-11-28。目标仓库：[shaxiaoguang123/github-home](https://github.com/shaxiaoguang123/github-home)。
 

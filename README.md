@@ -8,9 +8,11 @@
 
 > 功能覆盖、实测结果及最终 Git 交付状态见 [交付报告](docs/testing/DELIVERY_REPORT.md)与[任务状态](TASKS.md)。最新完整 CI 与最终 main 状态须分别核验，不能用前一轮通过代替后一轮结果。
 
-## V2 验收
+## 私有研究工作台
 
 研究工作台位于「我的工作台 → 研究工作台」。可以直接从本地资料整理一篇私有笔记，也可以选定模型、原文和预算后生成带引文的报告。引文可打开到实际片段，保存的笔记与原资料双向关联。联网检索与模型发送分别确认。[工作台操作](docs/testing/NEXT_RESEARCH_UI.md) · [本轮改动和重大决策](docs/iterations/RESEARCH_NEXT.md) · [真实 api2 评测](docs/testing/NEXT_RESEARCH.md)
+
+## V2 验收
 
 当前分支的功能和模型质量见 [V2 交付报告](docs/testing/V2_DELIVERY_REPORT.md)和 [AI 对比评估](docs/testing/V2_AI_EVALUATION.md)。
 
