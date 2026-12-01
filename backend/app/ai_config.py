@@ -33,7 +33,7 @@ class Provider(Strict):
     name: str = Field(max_length=100)
     protocol: Protocol
     base_url: str = Field(max_length=512)
-    credential_ref: str = Field(pattern=r"^(local:api|none|env:[A-Z][A-Z0-9_]{1,79}_API_KEY)$")
+    credential_ref: str = Field(pattern=r"^(local:api2?|none|env:[A-Z][A-Z0-9_]{1,79}_API_KEY)$")
     enabled: bool = True
 
     @field_validator("base_url")
@@ -96,12 +96,21 @@ def current(db):
     return Registry.model_validate(read_private(db, "ai_registry", {}))
 
 
-def local_data():
+def local_data(ref="local:api"):
     if not LOCAL_API.is_file() or LOCAL_API.stat().st_size > 64000:
         raise ValueError("服务端项目根目录缺少可读取的 .api 配置")
     try:
-        with LOCAL_API.open("rb") as f:
-            d = tomllib.load(f)
+        parts = re.split(r"(?im)^\s*#\s*api2\s*$", LOCAL_API.read_text(encoding="utf-8-sig"), maxsplit=1)
+        if ref == "local:api2":
+            if len(parts) != 2:
+                return None, None
+            cfg = tomllib.loads(parts[1])
+            return cfg, {
+                "base_url": cfg["base_url"],
+                "wire_api": cfg.get("wire_api", "responses"),
+                "experimental_bearer_token": cfg["api_key"],
+            }
+        d = tomllib.loads(parts[0])
         p = d["model_providers"][d["model_provider"]]
         if p.get("wire_api") not in ("responses", "chat"):
             raise ValueError
@@ -121,16 +130,38 @@ def local_registry():
     if d.get("review_model") and d["review_model"] != d["model"]:
         models.append(Model(id="local-review", provider_id=provider.id, model_id=d["review_model"]))
         roles["review"] = "local-review"
-    return Registry(providers=[provider], models=models, roles=roles)
+    providers = [provider]
+    second, endpoint = local_data("local:api2")
+    if second is not None:
+        if endpoint["wire_api"] not in ("chat", "responses"):
+            raise ValueError("api2 协议无效")
+        providers.append(
+            Provider(
+                id="local-api2",
+                name="本机 api2",
+                protocol="openai_responses" if endpoint["wire_api"] == "responses" else "openai_compatible",
+                base_url=endpoint["base_url"],
+                credential_ref="local:api2",
+            )
+        )
+        models.append(Model(id="local-model2", provider_id="local-api2", model_id=second["model"]))
+        roles = dict.fromkeys(ROLES, "local-model2")
+    return Registry(providers=providers, models=models, roles=roles)
 
 
 def credentials(p):
     ref = p["credential_ref"]
-    if ref == "local:api":
-        reg = local_registry()
-        if p["base_url"] != reg.providers[0].base_url or p["protocol"] != reg.providers[0].protocol:
+    if ref in ("local:api", "local:api2"):
+        _, private = local_data(ref)
+        if (
+            private is None
+            or private["base_url"].rstrip("/") != p["base_url"].rstrip("/")
+            or (
+                {"responses": "openai_responses", "chat": "openai_compatible"}.get(private["wire_api"])
+                != p["protocol"]
+            )
+        ):
             raise ValueError("本地凭据与服务地址不匹配")
-        _, private = local_data()
         key = private.get("experimental_bearer_token")
         headers = {
             k: v

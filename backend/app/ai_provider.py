@@ -7,6 +7,7 @@ import io
 import json
 import os
 import time
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -56,6 +57,11 @@ def generate(profile, prompt, unit, *, probe=None, schema_mode=False):
         key, headers = credentials(provider)
     except (ValueError, OSError):
         raise ProviderError("credential_unavailable") from None
+    proxy = (
+        None
+        if urlsplit(provider["base_url"]).hostname in ("localhost", "::1", "127.0.0.1")
+        else os.getenv("MARGIN_MODEL_PROXY")
+    )
     proto = provider["protocol"]
     kwargs = {"api_key": key, "base_url": provider["base_url"], "timeout": TIMEOUT, "max_retries": 0}
     model = profile["model_id"]
@@ -87,7 +93,7 @@ def generate(profile, prompt, unit, *, probe=None, schema_mode=False):
                     follow_redirects=False,
                     timeout=TIMEOUT,
                     trust_env=False,
-                    proxy=os.getenv("MARGIN_MODEL_PROXY"),
+                    proxy=proxy,
                 ),
             ) as client:
                 if probe == "list":
@@ -169,7 +175,7 @@ def generate(profile, prompt, unit, *, probe=None, schema_mode=False):
                     follow_redirects=False,
                     timeout=TIMEOUT,
                     trust_env=False,
-                    proxy=os.getenv("MARGIN_MODEL_PROXY"),
+                    proxy=proxy,
                 ),
             ) as client:
                 if probe == "list":
@@ -212,7 +218,7 @@ def generate(profile, prompt, unit, *, probe=None, schema_mode=False):
                 client_args={
                     "follow_redirects": False,
                     "trust_env": False,
-                    "proxy": os.getenv("MARGIN_MODEL_PROXY"),
+                    "proxy": proxy,
                 },
                 retry_options=types.HttpRetryOptions(attempts=1),
             )

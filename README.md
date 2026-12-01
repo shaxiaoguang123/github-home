@@ -83,7 +83,7 @@ pnpm --dir frontend install --frozen-lockfile
 uv run python scripts/manage.py dev
 ```
 
-在「设置与管理 → AI 与提示词」预览并确认本机 `.api` 配置，或导入 JSON / LiteLLM YAML，然后绑定文本、视觉、复核及生成角色。Luna 使用本地文件指定的模型 ID 和 Responses 接口。模型 Worker 每次处理一个分块。需要 Clash 时，在本机 `.env` 设置 `MARGIN_MODEL_PROXY`。迁移电脑时请单独配置密钥与代理。
+在「设置与管理 → AI 与提示词」预览并确认本机 `.api` 配置，或导入 JSON / LiteLLM YAML，然后绑定文本、视觉、复核及生成角色。Luna 使用本地文件指定的模型 ID 和 Responses 接口。配置文件包含独立的 `# api2` 段时，本地导入会列出两个端点，默认角色建议绑定 api2。已有绑定需在预览时选“更新已有配置”或单独保存角色。模型 Worker 每次处理一个分块。需要 Clash 时，在本机 `.env` 设置 `MARGIN_MODEL_PROXY`。迁移电脑时请单独配置密钥与代理。
 
 在导入详情中可从规则校对进入智能复核，按页查看题目、答案与原文位置。在知识库题目详情或刷题揭示答案后打开答案库，在设置页管理项目档案与训练。
 

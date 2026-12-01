@@ -272,3 +272,19 @@ def test_private_surfaces(client):
         "prompts/qa_extraction",
     ):
         assert client.post("/api/ai/" + path, json={}).status_code == 401
+
+
+def test_local_api2_is_separate_and_preferred(tmp_path, monkeypatch):
+    cfg = tmp_path / ".api"
+    cfg.write_text(
+        'model_provider="first"\nmodel="luna"\n[model_providers.first]\nwire_api="responses"\nbase_url="https://first.invalid/v1"\nexperimental_bearer_token="first-fixture"\n# api2\nbase_url="http://localhost:12345/v1"\nmodel="luna"\napi_key="second-fixture"\n'
+    )
+    monkeypatch.setattr(ai_config, "LOCAL_API", cfg)
+    r = ai_config.local_registry()
+    assert set(r.roles.values()) == {"local-model2"}
+    first, second = [p.model_dump() for p in r.providers]
+    assert ai_config.credentials(second) == ("second-fixture", {})
+    assert ai_config.credentials(first) == ("first-fixture", {})
+    with pytest.raises(ValueError):
+        ai_config.credentials({**second, "base_url": first["base_url"]})
+    assert "second-fixture" not in r.model_dump_json()
