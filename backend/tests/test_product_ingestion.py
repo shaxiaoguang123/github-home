@@ -362,3 +362,44 @@ def test_precise_layout_matches_immutable_ir_geometry():
     assert unit["layout"] == [["p001-b004", "code", [0.3, 0.1, 0.4, 0.2], 0.74]]
     assert unit["blocks"] == [("p001-b004", "    value=x")]
     assert "layout" not in ingestion.chunk_units(ir, [], "standard")[0]
+
+
+def test_repair_respects_page_position_question_boundaries_and_unanswered_items():
+    from app.question_extraction import suggest_answer_gaps, verified_margin
+
+    def b(n, text, y, page=1):
+        return {
+            "id": f"p{page:03}-b{n:03}",
+            "page": page,
+            "raw_text": text,
+            "regions": [{"polygon": [[0.4, y], [0.6, y], [0.6, y + 0.01]]}],
+        }
+
+    blocks = [
+        b(1, "Why?", 0.20),
+        b(2, "Observed answer", 0.25),
+        b(3, "A forgotten step", 0.3),
+        b(4, "More answer", 0.36),
+        b(5, "1", 0.05),
+        b(6, "Next question?", 0.6),
+        b(7, "No known owner", 0.7),
+        b(8, "Last question?", 0.8),
+    ]
+    ids = [v["id"] for v in blocks]
+    assert verified_margin(b(50, "1", 0.95), "footer")
+    assert not verified_margin(b(3, "9", 0.5), "header") and not verified_margin(b(5, "•", 0.5), "footer")
+    rows = [
+        {"id": ids[0], "question_block_ids": ids[:1], "answer_block_ids": [ids[1], ids[3]]},
+        {"id": ids[5], "question_block_ids": [ids[5]], "answer_block_ids": []},
+        {"id": ids[7], "question_block_ids": [ids[7]], "answer_block_ids": []},
+    ]
+    suggest_answer_gaps(rows, blocks, {ids[2], ids[4], ids[6]})
+    assert [(g["block_ids"], g["reason"]) for g in rows[0]["gap_suggestions"]] == [
+        ([ids[2]], "inside_answer"),
+        ([ids[4]], "check_layout"),
+    ]
+    assert "gap_suggestions" not in rows[1]
+    assert rows[0]["answer_block_ids"] == [ids[1], ids[3]]
+    blocks[2]["raw_text"] = "Is this a separate exercise?"
+    suggest_answer_gaps(rows, blocks, {ids[2]})
+    assert rows[0]["gap_suggestions"][0]["reason"] == "possible_question"

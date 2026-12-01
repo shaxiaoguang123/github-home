@@ -270,3 +270,82 @@ def open_question(results, units=None):
             if units is None or q["question"] in units[index]["primary_block_ids"]:
                 return q["question"]
     return None
+
+
+def verified_margin(block, reason):
+    """Code and isolated numbers need page-number evidence before silently leaving the queue."""
+    text = block["raw_text"].strip()
+    fragment = text.rstrip(".、)）").isdecimal() or text in ("•", "◦", "▪", "●", "○", "·", "‣", "⁃")
+    if reason not in ("header", "footer") or (block.get("kind") != "code" and not fragment):
+        return True
+    if text != str(block["page"]):
+        return False
+    points = [p for r in block.get("regions", []) for p in r["polygon"]]
+    if not points:
+        return False
+    x = sum(p[0] for p in points) / len(points)
+    y = sum(p[1] for p in points) / len(points)
+    return 0.3 <= x <= 0.7 and (y <= 0.1 or y >= 0.9)
+
+
+def vertical_center(block):
+    y = [p[1] for region in block.get("regions", []) for p in region["polygon"]]
+    return (min(y) + max(y)) / 2 if y else None
+
+
+def contradicts_page_order(block, left, right):
+    y = vertical_center(block)
+    if y is None:
+        return block["raw_text"].strip().isdecimal()
+    for anchor, direction in ((left, 1), (right, -1)):
+        bound = vertical_center(anchor)
+        if bound is not None and block["page"] == anchor["page"] and direction * (y - bound) < -0.02:
+            return True
+    return False
+
+
+def suggest_answer_gaps(rows, blocks, pending):
+    """Only suggest unowned runs between recognized questions with an observed source answer."""
+    offsets = {b["id"]: i for i, b in enumerate(blocks)}
+    owners = {bid: d["id"] for d in rows for bid in d["question_block_ids"] + d["answer_block_ids"]}
+    ordered = sorted(rows, key=lambda d: offsets[d["question_block_ids"][0]])
+    for draft, following in zip(ordered, ordered[1:]):
+        left = offsets[draft["question_block_ids"][0]]
+        right = offsets[following["question_block_ids"][0]]
+        own_answers = {b for b in draft["answer_block_ids"] if left < offsets[b] < right}
+        # An unanswered prompt, or a separate answer key crossing this interval, needs individual inspection.
+        if not own_answers or len(own_answers) != len(draft["answer_block_ids"]):
+            continue
+        if any(owners.get(b["id"], draft["id"]) != draft["id"] for b in blocks[left:right]):
+            continue
+        suggestions = []
+        cursor = left + 1
+        first_answer = min(offsets[b] for b in own_answers)
+        while cursor < right:
+            if blocks[cursor]["id"] not in pending or cursor <= first_answer:
+                cursor += 1
+                continue
+            end = cursor + 1
+            while end < right and blocks[end]["id"] in pending and end - cursor < 80:
+                end += 1
+            run = blocks[cursor:end]
+            reason = (
+                "inside_answer"
+                if end < right and blocks[end]["id"] in own_answers
+                else "before_next_question"
+            )
+            if any(contradicts_page_order(b, blocks[left], blocks[right]) for b in run):
+                reason = "check_layout"
+            if any("?" in b["raw_text"] or "？" in b["raw_text"] or b.get("kind") == "heading" for b in run):
+                reason = "possible_question"
+            suggestions.append(
+                {
+                    "block_ids": [b["id"] for b in run],
+                    "first_page": run[0]["page"],
+                    "last_page": run[-1]["page"],
+                    "reason": reason,
+                }
+            )
+            cursor = end
+        if suggestions:
+            draft["gap_suggestions"] = suggestions

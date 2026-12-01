@@ -22,7 +22,16 @@ from .import_vision import router as vision_router
 from .import_vision import vision_unit
 from .models import Category, Content, ImportJob
 from .projects import checked_content
-from .question_extraction import BlockId, Short, assigned, chunk_units, earlier_questions, open_question
+from .question_extraction import (
+    BlockId,
+    Short,
+    assigned,
+    chunk_units,
+    earlier_questions,
+    open_question,
+    suggest_answer_gaps,
+    verified_margin,
+)
 from .question_extraction import expand_starts as expand_starts
 from .schemas import ContentIn, StrictModel
 from .v2_models import ImportReceipt, ImportReview, QuestionDocumentSource
@@ -109,9 +118,14 @@ def finish_extraction(db, job, results):
     rows = {}
     covered = {bid for u in job.units for bid in u["primary_block_ids"]}
     same_version = review is not None and review.document_version == ir["document_version"]
-    previous_drafts = (
-        [d for d in review.drafts if not covered.intersection(draft_blocks(d))] if same_version else []
-    )
+    previous_drafts = []
+    if same_version:
+        for draft in review.drafts:
+            if not covered.intersection(draft_blocks(draft)):
+                suggestions = [
+                    g for g in draft.get("gap_suggestions", []) if not covered.intersection(g["block_ids"])
+                ]
+                previous_drafts.append({**draft, "gap_suggestions": suggestions})
     ignored = [b for b in review.ignored if b["id"] not in covered] if same_version else []
     first_review = not review or not db.scalar(
         select(ImportReceipt.key)
@@ -125,7 +139,11 @@ def finish_extraction(db, job, results):
         previous = open_question(results[:index], job.units)
         earlier = earlier_questions(job.units[:index], results[:index])
         drafts, skipped, unknown = assigned(unit, result, previous, earlier)
-        ignored += skipped
+        for item in skipped:
+            if verified_margin(blocks[item["id"]], item["reason"]):
+                ignored.append(item)
+            else:
+                unassigned.append(item["id"])
         unassigned += unknown
         for row in drafts:
             rid = row["id"]
@@ -147,6 +165,7 @@ def finish_extraction(db, job, results):
             for b in draft_blocks(row)
         ):
             row["flags"].append("ocr_uncertain")
+    suggest_answer_gaps(list(rows.values()), [b for b in ir["blocks"] if b["id"] in covered], set(unassigned))
     if review is None:
         review = ImportReview(import_id=jid, document_version=ir["document_version"])
         db.add(review)
@@ -393,8 +412,25 @@ def revise(jid: int, data: ReviewEdits, db: Session = Depends(get_db)):
     record_review_effort(job, row.drafts, rows, previously_ignored, (previously_ignored | ignore) - seen)
     row.ignored = [item for item in row.ignored if item["id"] not in seen]
     row.ignored += [{"id": b, "reason": "manual"} for b in sorted(ignore - previously_ignored)]
+    pending = allowed - seen - ignore - previously_ignored
+    prior_by_id = {d["id"]: d for d in row.drafts}
+    # Obsolete intervals and suggestions crossing a newly added question are discarded.
+    ordered = sorted(rows, key=lambda d: blocks[d["question_block_ids"][0]]["order"])
+    for index, d in enumerate(ordered):
+        prior = prior_by_id.get(d["id"], {})
+        if d["answer_block_ids"] and prior.get("question_block_ids") == d["question_block_ids"]:
+            limit = (
+                blocks[ordered[index + 1]["question_block_ids"][0]]["order"]
+                if index + 1 < len(ordered)
+                else float("inf")
+            )
+            d["gap_suggestions"] = [
+                g
+                for g in prior.get("gap_suggestions", [])
+                if set(g["block_ids"]) <= pending and blocks[g["block_ids"][-1]]["order"] < limit
+            ]
     row.drafts = mark_duplicates(db, rows)
-    row.unassigned = sorted(allowed - seen - ignore - previously_ignored, key=lambda b: blocks[b]["order"])
+    row.unassigned = sorted(pending, key=lambda b: blocks[b]["order"])
     if (
         not row.drafts
         and not row.unassigned

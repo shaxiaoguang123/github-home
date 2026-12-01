@@ -50,14 +50,22 @@ def test_evaluation_copy_only_selected_document(tmp_path):
     version = "a" * 32
     ir = source / "uploads" / "import-7"
     ir.mkdir()
-    (ir / f"{version}.json").write_text("{}")
+    previews = [b"test first preview", b"test last preview"]
+    digests = [hashlib.sha256(image).hexdigest() for image in previews]
+    for digest, image in zip(digests, previews, strict=True):
+        (ir / f"{digest}.png").write_bytes(image)
+    (ir / f"{version}.json").write_text(
+        json.dumps({"pages": [{"page": i, "preview_sha256": digest} for i, digest in enumerate(digests, 1)]})
+    )
     with sqlite3.connect(source / "workspace.sqlite3") as conn:
         conn.execute("insert into attachments values(1,'a.txt',?)", (hashlib.sha256(raw).hexdigest(),))
         conn.execute(
             "insert into import_jobs values(7,1,?,'ready')", (json.dumps({"document_version": version}),)
         )
         conn.execute("insert into import_jobs values(8,1,'{}','ready')")
-    selected.copy_source(source, destination, 7)
+    assert selected.copy_source(source, destination, 7, 1, 1) == {"verified": 1, "unavailable": 0}
+    assert (destination / "uploads" / "import-7" / (digests[0] + ".png")).read_bytes() == previews[0]
+    assert not (destination / "uploads" / "import-7" / (digests[1] + ".png")).exists()
     assert (destination / "uploads" / "a.txt").read_bytes() == raw
     assert (destination / "uploads" / "import-7" / f"{version}.json").is_file()
     with sqlite3.connect(destination / "workspace.sqlite3") as conn:
@@ -92,3 +100,22 @@ def test_explicit_gold_binds_snapshot_and_distinguishes_missing_answers(tmp_path
     path.write_text(json.dumps(labels))
     with pytest.raises(ValueError, match="multiply owned"):
         quality.read_gold(path, info, blocks)
+
+
+def test_gap_simulation_excludes_page_order_conflicts_and_keeps_actual_score():
+    blocks = [{"id": str(i), "page": 1 if i < 3 else 2, "raw_text": str(i)} for i in range(6)]
+    draft = {
+        "id": "0",
+        "answer_block_ids": ["1", "3"],
+        "gap_suggestions": [
+            {"block_ids": ["2"], "reason": "inside_answer"},
+            {"block_ids": ["4"], "reason": "check_layout"},
+        ],
+    }
+    predictions = [("0", draft["answer_block_ids"]), ("5", [])]
+    originals = quality.score(predictions, blocks, ["0", "5"])
+    simulated = quality.proposal_score([draft, {"id": "5", "answer_block_ids": []}], blocks, ["0", "5"])
+    assert originals["omissions"] == {"numeric_only": 2} and originals["cross_complete"] == 0
+    assert simulated["answer_fn_if_accepted"] == 1 and simulated["suggested_correct"] == 1
+    assert simulated["blocks_by_reason"] == {"inside_answer": 1, "check_layout": 1}
+    assert draft["answer_block_ids"] == ["1", "3"]

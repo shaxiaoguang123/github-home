@@ -30,7 +30,7 @@ def parse_args():
     return args
 
 
-def copy_source(src, dest, jid):
+def copy_source(src, dest, jid, first_page=None, last_page=None):
     with sqlite3.connect(dest / "workspace.sqlite3", uri=True) as conn:
         conn.execute("ATTACH ? AS src", ((src / "workspace.sqlite3").resolve().as_uri() + "?mode=ro",))
         row = conn.execute(
@@ -57,6 +57,27 @@ def copy_source(src, dest, jid):
         parent = target / f"import-{jid}"
         parent.mkdir()
         shutil.copyfile(ir_file, parent / f"{version}.json")
+        preview_status = {"verified": 0, "unavailable": 0}
+        for page in json.loads(ir_file.read_text()).get("pages", []):
+            number = page["page"]
+            if (first_page and number < first_page) or (last_page and number > last_page):
+                continue
+            sha = page.get("preview_sha256")
+            if sha is None:
+                continue
+            if not re.fullmatch(r"[a-f0-9]{64}", sha):
+                raise ValueError("Invalid page preview hash")
+            png = (ir_file.parent / (sha + ".png")).resolve()
+            if not png.is_relative_to(uploads):
+                raise ValueError("Unsafe preview path")
+            if not png.is_file():
+                preview_status["unavailable"] += 1
+                continue
+            with png.open("rb") as stream:
+                if hashlib.file_digest(stream, "sha256").hexdigest() != sha:
+                    raise ValueError("Page preview no longer matches the fixed IR")
+            shutil.copyfile(png, parent / (sha + ".png"))
+            preview_status["verified"] += 1
         conn.execute("INSERT INTO attachments SELECT * FROM src.attachments WHERE storage_key=?", (key,))
         # Older source snapshots predate worker attempt fencing; new columns use their database defaults.
         source_columns = {row[1] for row in conn.execute("PRAGMA src.table_info(import_jobs)")}
@@ -66,6 +87,7 @@ def copy_source(src, dest, jid):
         conn.execute(
             f"INSERT INTO import_jobs ({columns}) SELECT {columns} FROM src.import_jobs WHERE id=?", (jid,)
         )
+    return preview_status
 
 
 def write(path, value):
@@ -92,7 +114,7 @@ def main():
     from app.ingestion import Analyze, analyze, get_review
 
     initialize_database()
-    copy_source(a.source_data, dest, a.import_id)
+    previews = copy_source(a.source_data, dest, a.import_id, a.first_page, a.last_page)
     with SessionLocal() as db:
         ai_config.put_private(db, "ai_registry", ai_config.local_registry().model_dump())
         db.commit()
@@ -164,6 +186,7 @@ def main():
             j = db.get(AIJob, jid)
             report = {
                 "range": [a.first_page, a.last_page],
+                "preview_files": previews,
                 "provider_id": j.model_snapshot["provider"]["id"],
                 "model_id": j.model_snapshot["model_id"],
                 "mode": a.mode,
@@ -183,6 +206,8 @@ def main():
                     drafts=review["drafts"],
                     unassigned_count=len(covered.intersection(review["unassigned"])),
                     outside_range_count=len(set(review["unassigned"]) - covered),
+                    unassigned=[b for b in review["unassigned"] if b in covered],
+                    ignored=[b for b in review["ignored"] if b["id"] in covered],
                 )
             write(out / "structured.json", report)
             return j.status
