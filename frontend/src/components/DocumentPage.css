@@ -1,0 +1,22 @@
+.document-reader { min-width: 0; }
+.document-sheet { position: relative; }
+.document-sheet img { display: block; width: 100%; height: auto; }
+.document-sheet svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.document-sheet polygon {
+  fill: transparent;
+  cursor: pointer;
+  stroke-width: 1.5px;
+  vector-effect: non-scaling-stroke;
+}
+.document-sheet polygon:hover, .document-sheet polygon.selected {
+  fill: rgb(224 163 38 / .28);
+  stroke: #926100;
+}
+.document-sheet polygon.selected[data-tone="question"] { fill: rgb(60 156 103 / .28); stroke: #266846; }
+.document-sheet polygon.selected[data-tone="code"] { fill: rgb(83 122 193 / .24); stroke: #4369a8; }
+.document-block-choice { display: flex; gap: 10px; align-items: center; font-size: 13px; padding: 8px 12px; }
+.document-block-choice select { min-width: 0; flex: 1; }
+.document-text { display: grid; gap: 3px; }
+.document-text button { text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; }
+.document-text button[aria-pressed="true"] { background: var(--surface-alt); outline: 2px solid var(--accent); }
+.document-selection { margin: 0; padding: 4px 12px 12px; white-space: pre-wrap; overflow-wrap: anywhere; }

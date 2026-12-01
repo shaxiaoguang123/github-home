@@ -1,0 +1,130 @@
+"""Compare normalized source geometry with pixels actually rendered by PDFium."""
+
+import hashlib
+import io
+import zipfile
+from contextlib import closing
+
+import pypdfium2 as pdfium
+import pytest
+from PIL import Image
+from pypdf import PdfReader, PdfWriter
+from pypdf.generic import RectangleObject
+from reportlab.pdfgen import canvas
+
+from app.document_ir import normalized_polygon, pdf_lines, read_ir, version_page
+from app.ocr_worker import process_job, render_scale
+
+
+def fixture_pdf(rotation, size, crop):
+    stream = io.BytesIO()
+    c = canvas.Canvas(stream, pagesize=size)
+    c.setFont("Helvetica", 18)
+    c.drawString(85, 170, "HELLO")
+    c.showPage()
+    c.setFont("Helvetica", 15)
+    c.drawString(65, 180, "WORLD")
+    c.save()
+    out = io.BytesIO()
+    writer = PdfWriter()
+    for p in PdfReader(stream).pages:
+        if crop:
+            p.cropbox = RectangleObject([30, 42, size[0] - 15, size[1] - 11])
+        writer.add_page(p.rotate(rotation))
+    writer.write(out)
+    return out.getvalue()
+
+
+@pytest.mark.parametrize("rotation", [0, 90, 180, 270])
+@pytest.mark.parametrize(("size", "crop"), [((320, 520), False), ((550, 300), True)])
+def test_native_ink_is_inside_reported_region(rotation, size, crop):
+    with closing(pdfium.PdfDocument(fixture_pdf(rotation, size, crop))) as doc:
+        for n, expected in enumerate(["HELLO", "WORLD"]):
+            page = doc[n]
+            image = page.render(scale=render_scale(*page.get_size())).to_pil().convert("L")
+            ink = image.point(lambda v: 255 if v < 128 else 0).getbbox()
+            assert ink is not None
+            lines = pdf_lines(page, image.size)
+            assert [b["text"] for b in lines] == [expected]
+            poly = normalized_polygon(lines[0]["box"], *image.size)
+            x, y = zip(*poly)
+            found = (min(x) * image.width, min(y) * image.height, max(x) * image.width, max(y) * image.height)
+            assert max(abs(a - b) for a, b in zip(ink, found)) <= 2
+            assert all(0 <= v <= 1 for p in poly for v in p)
+
+
+def test_immutable_snapshots_and_cross_page_locations(admin_client, db):
+    raw = fixture_pdf(90, (520, 410), True)
+    j = admin_client.post("/api/import", files={"file": ("original.pdf", raw, "application/pdf")}).json()[
+        "id"
+    ]
+    process_job(j)
+    old = read_ir(db, j)
+    assert old["file_sha256"] == hashlib.sha256(raw).hexdigest()
+    assert [(b["id"], b["page"]) for b in old["blocks"]] == [("p001-b001", 1), ("p002-b001", 2)]
+    assert old["pages"][0]["pdf_rotation_deg"] == 90
+    urls = [p["preview_url"] for p in old["pages"]]
+    paths = [version_page(j, old["document_version"], n, db).path for n in (1, 2)]
+    previews = [p.read_bytes() for p in paths]
+    assert all(Image.open(io.BytesIO(blob)).format == "PNG" for blob in previews)
+    admin_client.patch(f"/api/import/{j}", json={"corrected_text": "edited"}).raise_for_status()
+    admin_client.post(f"/api/import/{j}/retry", json={}).raise_for_status()
+    process_job(j)
+    db.expire_all()
+    new = read_ir(db, j)
+    assert new["document_version"] != old["document_version"]
+    assert read_ir(db, j, old["document_version"]) == old
+    assert [p.read_bytes() for p in paths] == previews
+    for url, page in zip(urls, old["pages"]):
+        assert url.endswith("/pages/" + str(page["page"]))
+        assert page["preview_id"].startswith(old["document_version"])
+
+
+def make_docx(xml):
+    stream = io.BytesIO()
+    with zipfile.ZipFile(stream, "w") as archive:
+        archive.writestr("word/document.xml", xml)
+    return stream.getvalue()
+
+
+def test_docx_paragraphs_table_and_unsafe_xml(admin_client, db):
+    xml = """<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+    <w:p><w:r><w:t>1、什么是 RAII？</w:t></w:r></w:p>
+    <w:p><w:r><w:tab/><w:t>  answer &lt;T&gt;</w:t></w:r></w:p>
+    <w:tbl><w:tr><w:tc><w:p><w:r><w:t>A</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>B</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
+    </w:body></w:document>"""
+    result = admin_client.post("/api/import", files={"file": ("original.docx", make_docx(xml))})
+    result.raise_for_status()
+    j = result.json()["id"]
+    process_job(j)
+    ir = read_ir(db, j)
+    assert [b["raw_text"] for b in ir["blocks"]] == ["1、什么是 RAII？", "\t  answer <T>", "A\tB"]
+    assert ir["blocks"][-1]["kind"] == "table"
+    assert [b["paragraph"] for b in ir["blocks"]] == [1, 2, 3]
+    assert all(not b["regions"] for b in ir["blocks"])
+    bad = make_docx('<!DOCTYPE test [<!ENTITY x "unsafe">]>' + xml)
+    assert admin_client.post("/api/import", files={"file": ("invalid.docx", bad)}).status_code == 422
+
+
+@pytest.mark.ocr
+def test_rotated_ocr_boxes_share_corrected_pixel_space(admin_client, db):
+    from pathlib import Path
+
+    raw = (Path(__file__).resolve().parents[2] / "tests/fixtures/generated/rotated.png").read_bytes()
+    j = admin_client.post("/api/import", files={"file": ("rotated.png", raw)}).json()["id"]
+    process_job(j)
+    ir = read_ir(db, j)
+    assert ir["pages"][0]["rotation_deg"] == 180
+    image = Image.open(version_page(j, ir["document_version"], 1, db).path).convert("L")
+    centers = []
+    for b in ir["blocks"]:
+        x, y = zip(*b["regions"][0]["polygon"])
+        rect = (
+            int(min(x) * image.width),
+            int(min(y) * image.height),
+            int(max(x) * image.width),
+            int(max(y) * image.height),
+        )
+        assert image.crop(rect).point(lambda v: 255 if v < 100 else 0).getbbox() is not None
+        centers.append(sum(y) / len(y))
+    assert centers == sorted(centers)

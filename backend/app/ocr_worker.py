@@ -24,6 +24,7 @@ from sqlalchemy import select, update
 
 from .config import DATA_DIR, MAX_PDF_PAGES, UPLOAD_DIR
 from .db import SessionLocal
+from .document_ir import DOCX_MIME, pdf_lines, preview_path, read_docx, save_ir, save_preview
 from .models import Attachment, ImportJob
 
 log = logging.getLogger(__name__)
@@ -124,7 +125,7 @@ def reliable_text(text: str) -> bool:
     )
 
 
-def _checkpoint(job_id: int, pages: list[dict], progress: int, *, done: bool = False) -> bool:
+def _checkpoint(job_id: int, pages: list[dict], progress: int, *, done: bool = False, document_version: str | None = None) -> bool:
     with SessionLocal() as db:
         if _stopping:
             db.execute(
@@ -140,6 +141,11 @@ def _checkpoint(job_id: int, pages: list[dict], progress: int, *, done: bool = F
             "corrected_text": "\n\n".join(page.get("corrected_text", page["text"]) for page in pages),
             "progress": progress,
         }
+        if document_version:
+            job = db.get(ImportJob, job_id)
+            if job is None:
+                return False
+            values["options"] = {**job.options, "document_version": document_version, "force_pages": []}
         if done:
             values["status"] = "ready"
             values["error"] = (
@@ -172,6 +178,7 @@ def process_job(job_id: int) -> None:
             if not attachment:
                 raise ValueError("源附件不存在")
             source = safe_source_path(attachment)
+            file_hash, attachment_id = attachment.sha256, attachment.id
             mime = attachment.mime_type
             options = dict(job.options or {})
             previous = {int(page["number"]): page for page in job.pages or []}
@@ -189,20 +196,28 @@ def process_job(job_id: int) -> None:
         force_pages = set(options.get("force_pages", []))
         pages: list[dict] = []
         preview_bytes = 0
-        if mime in ("text/plain", "text/markdown"):
-            text = source.read_text(encoding="utf-8-sig")
+        if mime in ("text/plain", "text/markdown", DOCX_MIME):
+            if mime == DOCX_MIME:
+                blocks = read_docx(source)
+                text = "\n".join(b["text"] for b in blocks)
+            else:
+                text = source.read_text(encoding="utf-8-sig")
+                blocks = [{"text": line, "line": i} for i, line in enumerate(text.splitlines(), 1) if line.strip()]
+            if len(text) > 2_000_000 or len(blocks) > 50_000:
+                raise ValueError("文本过长，请拆分后导入")
             pages = [
                 {
                     "number": 1,
                     "text": text,
                     "corrected_text": text,
-                    "method": "text",
+                    "method": "docx" if mime == DOCX_MIME else "text",
                     "confidence": None,
-                    "blocks": [],
+                    "blocks": blocks,
                     "preview_url": None,
                 }
             ]
-            _checkpoint(job_id, pages, 100, done=True)
+            version = save_ir(job_id, file_hash, pages, attachment_id)
+            _checkpoint(job_id, pages, 100, done=True, document_version=version)
             return
 
         pdf = None
@@ -229,20 +244,28 @@ def process_job(job_id: int) -> None:
                 # Selected-page retry leaves the other page results untouched.
                 if force_pages and number not in force_pages and number in previous:
                     pages.append(previous[number])
-                    prior_preview = output_dir / f"page-{number}.png"
+                    prior_preview = preview_path(job_id, previous[number])
                     if prior_preview.exists():
                         preview_bytes += prior_preview.stat().st_size
+                        if not previous[number].get("preview_sha256"):
+                            pages[-1] = {**previous[number], "preview_sha256": save_preview(output_dir, prior_preview.read_bytes())}
                     if not _checkpoint(job_id, pages, int(number / total * 99)):
                         return
                     continue
 
                 native_text = ""
+                geometry = {}
                 if pdf is not None:
                     native_text = (pdf.pages[index].extract_text() or "").strip()
                     page = pdf_renderer[index]
                     width, height = page.get_size()
                     scale = render_scale(width, height)
                     image = page.render(scale=scale).to_pil().convert("RGB")
+                    geometry = {"media_box": page.get_mediabox(), "crop_box": page.get_cropbox(),
+                                "pdf_rotation_deg": page.get_rotation(), "render_scale": scale}
+                    if number not in force_pages and reliable_text(native_text):
+                        native_blocks = pdf_lines(page, image.size)
+                        native_text = "\n".join(b["text"] for b in native_blocks)
                     page.close()
                 else:
                     with Image.open(source) as opened:
@@ -253,13 +276,13 @@ def process_job(job_id: int) -> None:
                 if number in force_pages or not reliable_text(native_text):
                     image, rotation = orient_page(image)
                 preview = io.BytesIO()
-                image.save(preview, format="PNG", optimize=True)
+                image.save(preview, format="PNG")
                 preview_bytes += preview.tell()
                 if preview_bytes > MAX_PREVIEW_BYTES:
                     raise ValueError("文档预览超过 128 MB，请拆分文档后导入")
-                (output_dir / f"page-{number}.png").write_bytes(preview.getvalue())
+                digest = save_preview(output_dir, preview.getvalue())
                 if number not in force_pages and reliable_text(native_text):
-                    text, blocks, confidence, method = native_text, [], None, "native-pdf"
+                    text, blocks, confidence, method = native_text, native_blocks, None, "native-pdf"
                 else:
                     text, blocks, confidence = recognize_image(image)
                     method = "rapidocr-cpu"
@@ -270,11 +293,13 @@ def process_job(job_id: int) -> None:
                     "method": method,
                     "confidence": confidence,
                     "blocks": blocks,
+                    "preview_sha256": digest,
+                    **geometry,
                     "width": image.width,
                     "height": image.height,
                     "rotation": rotation,
                     "preview_url": f"/api/import/{job_id}/pages/{number}",
-                    "low_confidence": any(b["confidence"] < 0.75 for b in blocks),
+                    "low_confidence": any(b.get("confidence", 1) < 0.75 for b in blocks),
                 }
                 pages.append(result)
                 if not _checkpoint(job_id, pages, int(number / total * 99)):
@@ -282,7 +307,9 @@ def process_job(job_id: int) -> None:
         finally:
             if pdf_renderer is not None:
                 pdf_renderer.close()
-        _checkpoint(job_id, pages, 100, done=True)
+        version = save_ir(job_id, file_hash, pages, attachment_id)
+        if not _checkpoint(job_id, pages, 100, done=True, document_version=version):
+            return
         with SessionLocal() as db:
             job = db.get(ImportJob, job_id)
             if job:
@@ -321,15 +348,12 @@ def claim_next() -> int | None:
 
 
 def run_worker(*, once: bool = False) -> None:
-    # WSL/Linux and macOS are the supported native environments. flock prevents
-    # the reloader and a manually started worker from processing in parallel.
-    import fcntl
+    from filelock import FileLock, Timeout
 
-    lock = open(DATA_DIR / ".ocr-worker.lock", "a+")  # noqa: SIM115 - held for the process, released in finally
+    lock = FileLock(DATA_DIR / ".ocr-worker.lock")
     try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        lock.close()
+        lock.acquire(timeout=0)
+    except Timeout:
         return
 
     def stop(_signum, _frame):
@@ -351,8 +375,7 @@ def run_worker(*, once: bool = False) -> None:
             else:
                 time.sleep(0.35)
     finally:
-        fcntl.flock(lock, fcntl.LOCK_UN)
-        lock.close()
+        lock.release()
 
 
 def start_worker() -> None:

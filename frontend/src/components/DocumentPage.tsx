@@ -1,0 +1,132 @@
+import { useState } from "react";
+import "./DocumentPage.css";
+
+export interface IRPage {
+  page: number;
+  width_px: number | null;
+  height_px: number | null;
+  preview_id: string | null;
+  preview_url: string | null;
+}
+export interface IRBlock {
+  id: string;
+  page: number;
+  order: number;
+  kind: string;
+  raw_text: string;
+  chapter_path: string[];
+  regions: { page: number; preview_id: string; polygon: [number, number][] }[];
+}
+export interface DocumentIR {
+  schema_version: number;
+  document_id: number;
+  document_version: string;
+  file_sha256: string;
+  pages: IRPage[];
+  blocks: IRBlock[];
+}
+
+export function DocumentPage({
+  page,
+  blocks,
+  selectedIds,
+  onSelect,
+  zoom = 100,
+  tones = {},
+}: {
+  page: IRPage;
+  blocks: IRBlock[];
+  selectedIds?: string[];
+  onSelect?: (id: string) => void;
+  zoom?: number;
+  tones?: Record<string, "question" | "answer" | "code">;
+}) {
+  const [picked, setPicked] = useState("");
+  const ids = selectedIds ?? [picked];
+  const local = blocks.filter(
+    (b) => b.page === page.page || b.regions.some((r) => r.page === page.page),
+  );
+  const choose = (id: string) => {
+    setPicked(id);
+    onSelect?.(id);
+  };
+  const active = local.find((b) => ids.includes(b.id));
+  return (
+    <div className="document-reader">
+      <div className="import-image-scroll">
+        {page.preview_url && page.width_px && page.height_px ? (
+          <div className="document-sheet" style={{ width: zoom + "%" }}>
+            <img
+              src={page.preview_url}
+              width={page.width_px}
+              height={page.height_px}
+              alt={`原始资料第 ${page.page} 页`}
+            />
+            <svg
+              viewBox="0 0 1 1"
+              preserveAspectRatio="none"
+              aria-hidden="true"
+            >
+              {local.flatMap((b) =>
+                b.regions
+                  .filter(
+                    (r) =>
+                      r.page === page.page && r.preview_id === page.preview_id,
+                  )
+                  .map((r, i) => (
+                    <polygon
+                      key={b.id + ":" + i}
+                      data-source-block={b.id}
+                      className={ids.includes(b.id) ? "selected" : ""}
+                      data-tone={
+                        tones[b.id] || (b.kind === "code" ? "code" : "answer")
+                      }
+                      points={r.polygon.map((p) => p.join(",")).join(" ")}
+                      onClick={() => choose(b.id)}
+                    >
+                      <title>{b.raw_text.slice(0, 120)}</title>
+                    </polygon>
+                  )),
+              )}
+            </svg>
+          </div>
+        ) : (
+          <div className="document-text" style={{ fontSize: zoom + "%" }}>
+            {local.map((b) => (
+              <button
+                type="button"
+                key={b.id}
+                data-source-block={b.id}
+                aria-pressed={ids.includes(b.id)}
+                onClick={() => choose(b.id)}
+              >
+                {b.raw_text}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+      {local.length > 0 && (
+        <label className="document-block-choice">
+          原文定位
+          <select
+            value={active?.id || ""}
+            onChange={(e) => choose(e.target.value)}
+          >
+            <option value="">选择文字块</option>
+            {local.map((b) => (
+              <option value={b.id} key={b.id}>
+                {b.order}. {b.raw_text.slice(0, 80)}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {active && (
+        <p className="document-selection" aria-live="polite">
+          {active.raw_text}
+        </p>
+      )}
+    </div>
+  );
+}

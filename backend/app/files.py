@@ -3,8 +3,11 @@
 import hashlib
 import io
 import uuid
+import zipfile
 from pathlib import Path
+from xml.etree.ElementTree import ParseError
 
+from defusedxml.common import DefusedXmlException
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse
 from PIL import Image, UnidentifiedImageError
@@ -16,11 +19,12 @@ from .auth import optional_admin, require_admin
 from .common import audit, get_settings, module_open, require_item, serialize
 from .config import MAX_PDF_PAGES, MAX_UPLOAD_BYTES, UPLOAD_DIR
 from .db import get_db
+from .document_ir import DOCX_MIME, read_docx
 from .models import Attachment, AttachmentReference, Content, ImportJob
 from .schemas import FilePatch, OrderIn
 
 router = APIRouter(prefix="/api/files", tags=["files"])
-ALLOWED_EXTENSIONS = {".pdf", ".png", ".jpg", ".jpeg", ".webp", ".md", ".txt"}
+ALLOWED_EXTENSIONS = {".pdf", ".png", ".jpg", ".jpeg", ".webp", ".md", ".txt", ".docx"}
 
 
 def attachment_path(attachment):
@@ -47,7 +51,7 @@ async def store_upload(db, upload):
         raise HTTPException(422, "文件名无效")
     suffix = Path(name).suffix.lower()
     if suffix not in ALLOWED_EXTENSIONS:
-        raise HTTPException(415, "支持PDF、PNG、JPEG、WebP、Markdown和TXT文件")
+        raise HTTPException(415, "支持PDF、PNG、JPEG、WebP、Markdown、TXT和DOCX文件")
     chunks = []
     size = 0
     while chunk := await upload.read(1024 * 1024):
@@ -76,6 +80,12 @@ async def store_upload(db, upload):
         except Exception as exc:
             raise HTTPException(422, f"PDF无法读取：{str(exc)[:120]}") from exc
         mime = "application/pdf"
+    elif suffix == ".docx":
+        try:
+            read_docx(io.BytesIO(raw))
+        except (zipfile.BadZipFile, KeyError, ValueError, ParseError, DefusedXmlException, RuntimeError, OSError) as exc:
+            raise HTTPException(422, "DOCX 无法解析，请检查文档格式及大小") from exc
+        mime = DOCX_MIME
     elif suffix in {".png", ".jpg", ".jpeg", ".webp"}:
         try:
             im = Image.open(io.BytesIO(raw))
