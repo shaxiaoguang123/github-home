@@ -44,7 +44,7 @@ DOCX导入是原任务的可选项，本版本状态为**未实现**。已支持
 
 ## 运行环境
 
-本地已在Linux实际执行迁移、构建、维护命令和生产服务验证，使用Python 3.12、Node 24；远端CI使用Ubuntu、Python 3.12、Node 22。安装按Python 3.12、Node 22或24、pnpm 10准备。精确依赖分别锁定在 `backend/requirements.lock` 和 `frontend/pnpm-lock.yaml`，实测版本见 `docs/testing/`。
+本地已在Linux实际执行迁移、构建、维护命令和生产服务验证，使用Python 3.12、Node 24；远端CI使用Ubuntu、Python 3.12、Node 22。安装按Python 3.12、Node 22或24、pnpm 10准备。精确依赖分别锁定在 `uv.lock` 和 `frontend/pnpm-lock.yaml`，实测版本见 `docs/testing/`。
 
 Windows 11的使用路径为WSL2 Ubuntu，代码和数据库放在Linux用户目录；仓库提供WSL启动脚本。**WSL2、Windows原生和macOS尚未进行对应系统的实机验收**，不能把Linux运行结果视为这些平台已经通过。默认OCR使用CPU；没有在用户的Ryzen 5 5600H／32GB／RTX 3050 Ti设备上测量速度，GPU不参与默认OCR流程。
 
@@ -60,7 +60,7 @@ cd github-home
 # 如系统提供 Corepack：
 corepack enable
 corepack prepare pnpm@10.11.0 --activate
-# uv 可选；没有 uv 时安装脚本使用 venv + pip
+# 安装 uv 后在项目根目录执行 uv sync --locked（setup.sh 也会执行）
 bash scripts/setup.sh
 bash scripts/install-ocr.sh
 ```

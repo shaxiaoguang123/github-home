@@ -13,6 +13,8 @@ def generate(destination: Path):
     fonts = [
         Path('/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc'),
         Path('/System/Library/Fonts/PingFang.ttc'),
+        Path('/System/Library/Fonts/Hiragino Sans GB.ttc'),
+        Path('C:/Windows/Fonts/msyh.ttc'),
         Path('/mnt/c/Windows/Fonts/msyh.ttc'),
     ]
     font_path = next((path for path in fonts if path.exists()), None)
