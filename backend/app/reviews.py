@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fsrs import Card, Rating, Scheduler
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from .auth import require_admin
@@ -48,6 +48,16 @@ def review_view(db, c):
 
 def apply_review(db, c, payload, practice_id=None):
     if c.kind not in ("question", "algorithm") or c.deleted_at:
+        raise HTTPException(422, "仅能复习未删除的题目或算法笔记")
+    # A new card has no scheduler row to lock. Acquire the parent row before reading
+    # either the idempotency key or FSRS state, preserving its editorial timestamp.
+    locked = db.execute(
+        update(Content)
+        .where(Content.id == c.id, Content.deleted_at.is_(None))
+        .values(updated_at=Content.updated_at)
+        .execution_options(synchronize_session=False)
+    )
+    if not locked.rowcount:
         raise HTTPException(422, "仅能复习未删除的题目或算法笔记")
     if payload.request_id:
         existing = db.scalar(select(ReviewLog).where(ReviewLog.request_id == payload.request_id))

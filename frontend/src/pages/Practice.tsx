@@ -10,7 +10,8 @@ import {
   History,
   CalendarDays,
 } from "lucide-react";
-import { api, post, patch, refresh } from "../lib/api";
+import { api, ApiError, post, patch, refresh } from "../lib/api";
+import { clearDraft, readDraft, writeDraft } from "../lib/privateDrafts";
 import { errorToast, toast, useUI } from "../lib/store";
 import { dateLabel, zonedInput, zonedToISO } from "../lib/hooks";
 import {
@@ -763,6 +764,9 @@ export function PracticePage() {
     </>
   );
 }
+type ReviewIntent = { rating: number; answer: string; request_id: string };
+const reviewIntentKey = (contentId: number) => `review-intent:${contentId}`;
+
 export function ReviewsPage() {
   const [scope, setScope] = useState("due"),
     [active, setActive] = useState<Content | null>(null),
@@ -772,10 +776,9 @@ export function ReviewsPage() {
     [due, setDue] = useState(""),
     [busy, setBusy] = useState(false),
     [answer, setAnswer] = useState("");
-  const intents = useRef(
-    new Map<number, { rating: number; answer: string; request_id: string }>(),
-  );
-  const pending = active ? intents.current.get(active.id) : undefined;
+  const pending = active
+    ? readDraft<ReviewIntent>(reviewIntentKey(active.id))
+    : null;
   const query = useQuery<PageResult<Content>>({
     queryKey: ["reviews", scope],
     queryFn: () => api(`/reviews?scope=${scope}&page_size=100`),
@@ -788,21 +791,24 @@ export function ReviewsPage() {
   async function rate(rating: number) {
     if (!active || busy) return;
     setBusy(true);
+    const key = reviewIntentKey(active.id);
     try {
-      const payload = intents.current.get(active.id) || {
+      const payload = readDraft<ReviewIntent>(key) || {
         rating,
         answer,
         request_id: crypto.randomUUID(),
       };
-      intents.current.set(active.id, payload);
+      writeDraft(key, payload);
       const r = await post(`/reviews/${active.id}`, payload);
-      intents.current.delete(active.id);
+      clearDraft(key);
       toast(`已保存，下次复习 ${dateLabel(r.due, true)}`);
-      await refresh();
       setActive(null);
       setShown(false);
       setAnswer("");
+      await refresh();
     } catch (e) {
+      if (e instanceof ApiError && [400, 403, 404, 409, 422].includes(e.status))
+        clearDraft(key);
       errorToast(e);
     } finally {
       setBusy(false);
@@ -897,8 +903,11 @@ export function ReviewsPage() {
                     size="sm"
                     onClick={() => {
                       setActive(c);
-                      setShown(intents.current.has(c.id));
-                      setAnswer(intents.current.get(c.id)?.answer || "");
+                      const intent = readDraft<ReviewIntent>(
+                        reviewIntentKey(c.id),
+                      );
+                      setShown(!!intent);
+                      setAnswer(intent?.answer || "");
                     }}
                   >
                     开始复习
@@ -920,6 +929,7 @@ export function ReviewsPage() {
           <textarea
             rows={4}
             readOnly={busy || !!pending}
+            maxLength={500000}
             value={answer}
             onChange={(e) => setAnswer(e.target.value)}
           />

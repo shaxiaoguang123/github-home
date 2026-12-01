@@ -32,6 +32,17 @@ test("retrying a lost rating response preserves the original intent", async ({
   await expect(
     page.getByRole("status").filter({ hasText: "尚未确认" }),
   ).toBeVisible();
+  await page.reload();
+  await page.getByRole("tab", { name: "全部卡片" }).click();
+  await page
+    .locator(".review-row")
+    .filter({ hasText: q.title })
+    .getByRole("button", { name: "开始复习" })
+    .click();
+  await expect(page.getByLabel("我的回答")).toHaveValue("first recall");
+  await expect(
+    page.getByRole("status").filter({ hasText: "尚未确认" }),
+  ).toBeVisible();
   await rate.click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   expect(ids).toHaveLength(2);

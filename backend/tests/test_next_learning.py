@@ -73,3 +73,35 @@ def test_task_page_batches_aggregates_and_filters_dates(admin_client, db):
     assert all(t["plan_title"] == "calendar" for t in data["items"])
     assert len([s for s in statements if "sum(" in s.lower()]) == 1
     assert admin_client.get("/api/tasks?start=2026-12-31&end=2026-12-01").status_code == 422
+
+
+def test_simultaneous_first_ratings_apply_each_intent_once(admin_client, db):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from sqlalchemy import func, select
+
+    from app.db import SessionLocal
+    from app.models import Content, ReviewLog
+    from app.reviews import rate_review
+    from app.schemas import ReviewIn
+
+    question = admin_client.post("/api/content", json={"kind": "question", "title": "同一张卡"}).json()
+    ident = question["id"]
+    original = db.get(Content, ident)
+    original_stamp, original_version = original.updated_at, original.version
+    start = Barrier(4)
+
+    def submit(key):
+        with SessionLocal() as session:
+            start.wait(timeout=5)
+            return rate_review(ident, ReviewIn(rating=3, answer=key, request_id=key), session)
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        requests = [pool.submit(submit, key) for key in ("first", "second", "first", "second")]
+        result = [request.result(timeout=15) for request in requests]
+    assert sum(row["duplicate"] for row in result) == 2
+    assert db.get(ReviewCard, ident).review_count == 2
+    assert db.scalar(select(func.count()).select_from(ReviewLog).where(ReviewLog.content_id == ident)) == 2
+    db.refresh(original)
+    assert (original.updated_at, original.version) == (original_stamp, original_version)

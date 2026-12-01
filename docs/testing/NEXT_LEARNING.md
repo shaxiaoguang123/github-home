@@ -31,3 +31,12 @@
 | 200,000 字符 | 2,179.2 ms | 38.1 ms |
 
 原始样本位于 `tmp/learning-check/long-before.json` 和 `long-after.json`。该测量没有覆盖系统输入法、屏幕阅读器实机、WebKit 或跨平台性能。交互实现参考了 [WAI-ARIA Tabs Pattern](https://www.w3.org/WAI/ARIA/apg/patterns/tabs/) 与 [Radix Dialog](https://www.radix-ui.com/primitives/docs/components/dialog)。
+
+## 刷新恢复与并发评分补验
+
+初次修复可以在同页重试，整页刷新后仍会丢失未确认的回答。随后将一次评分意图写入现有登录域标签页恢复区，随登出或八小时到期清理。真实 Chromium 先让服务端提交评分，再丢弃响应、刷新页面、重新打开卡片并重试。旧版本收到空回答，修复后恢复同一回答、评分和请求 ID，FSRS 历史总数为 1。
+
+独立 SQLite 回归对同一张全新卡片同时提交四次请求，包含两种不同的意图，旧版本触发首次建卡主键冲突。复习写入现先锁定对应的内容行，再读取请求 ID 和卡片状态。单次事务内完成 FSRS 调度和学习日志，内容的编辑时间及版本保持原值。最终两个不同意图各生成一条记录，另两次返回重复结果。
+
+- 复习、时区和工作区关联后端回归共 44 项通过。Node 24.21.0 完成类型检查、lint、生产构建，以及 Vitest 11 个文件的 54 项。
+- 再次构建同源生产前端与独立 SQLite，连续运行 `next_learning.spec.ts` 和 `next_knowledge.spec.ts`，10 项全部通过，46.7 秒。原始证据位于 `tmp/learning-check/review-race-before.log`、`review-reload-before.log`、`review-race-after.log` 和 `review-final-browser.log`。
