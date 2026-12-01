@@ -3,8 +3,9 @@ import AxeBuilder from "@axe-core/playwright";
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { evidencePath } from "./evidence";
 
-const evidence = path.resolve("../docs/testing/screenshots");
+const evidence = evidencePath("screenshots");
 const credentialsFile = path.resolve("../data/e2e/credentials.json");
 fs.mkdirSync(path.dirname(credentialsFile), { recursive: true });
 const credentials = process.env.E2E_PASSWORD
@@ -448,7 +449,7 @@ test("accessibility · core pages automated critical/serious checks", async ({
       .toEqual([]);
   }
   fs.writeFileSync(
-    path.resolve("../docs/testing/accessibility-results.json"),
+    evidencePath("accessibility-results.json"),
     JSON.stringify(findings, null, 2),
   );
   await testInfo.attach("axe-results", {

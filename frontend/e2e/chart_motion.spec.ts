@@ -4,8 +4,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
 import { create, login, mutate, unique } from "./helpers";
+import { evidencePath } from "./evidence";
 
-const evidenceDirectory = path.resolve("../docs/testing/motion/charts");
+const evidenceDirectory = evidencePath("motion", "charts");
 const indexFile = path.resolve("dist/index.html");
 const buildHash = () =>
   createHash("sha256").update(fs.readFileSync(indexFile)).digest("hex");

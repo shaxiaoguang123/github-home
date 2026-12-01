@@ -35,6 +35,7 @@ def main(gate):
         env.pop(key, None)
     env.update(
         WORKSPACE_DATA_DIR=str(dest / "data"),
+        E2E_EVIDENCE_DIR=str(dest / "browser"),
         PYTHONPATH=str(ROOT / "backend"),
         AI_WORKER_ENABLED="1",
         FORCE_COLOR="0",
@@ -86,7 +87,7 @@ def main(gate):
                 tests=len(cases), passed=len(cases) - failed - skipped, failed=failed, skipped=skipped
             )
         if "playwright" in cmd:
-            report = ROOT / "docs/testing/playwright-results.json"
+            report = dest / "browser/playwright-results.json"
             if report.exists() and report.stat().st_mtime >= started_at - 1:
                 shutil.copyfile(report, dest / "playwright.json")
                 stats = json.loads(report.read_text())["stats"]

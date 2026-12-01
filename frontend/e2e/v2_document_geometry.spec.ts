@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
+import { evidencePath } from "./evidence";
 import { csrf, login } from "./helpers";
 
 for (const width of [390, 768, 1366, 1440, 1920]) {
@@ -79,7 +80,7 @@ for (const width of [390, 768, 1366, 1440, 1920]) {
         ];
         expect(Math.max(...errors), JSON.stringify({zoom, norm, measured, image, errors})).toBeLessThan(3);
       }
-      const folder = path.resolve("../docs/testing/screenshots/v2-geometry");
+      const folder = evidencePath("screenshots", "v2-geometry");
       await mkdir(folder, { recursive: true });
       await page
         .locator(".document-reader")

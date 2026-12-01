@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { mkdir } from "node:fs/promises";
 import { csrf, login } from "./helpers";
+import { evidencePath } from "./evidence";
 
 for (const width of [390, 1440]) {
   for (const theme of ["light", "dark"] as const) {
@@ -60,11 +61,11 @@ for (const width of [390, 1440]) {
       await expect(page.locator(".document-selection")).toContainText(
         "preserves the count",
       );
-      await mkdir("../docs/testing/screenshots/v2-ingestion", {
+      await mkdir(evidencePath("screenshots", "v2-ingestion"), {
         recursive: true,
       });
       await page.locator(".smart-review").screenshot({
-        path: `../docs/testing/screenshots/v2-ingestion/${width}-${theme}.png`,
+        path: evidencePath("screenshots", "v2-ingestion", `${width}-${theme}.png`),
       });
       await page.getByRole("button", { name: "确认入库（1）" }).click();
       await page.getByRole("button", { name: "确认处理所选草稿" }).click();
