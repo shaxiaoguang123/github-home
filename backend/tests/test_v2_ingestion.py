@@ -124,3 +124,67 @@ def test_private_note_deduplicated(admin_client, document, db):
 )
 def test_v2_private_routes(client, path):
     assert client.get("/api" + path).status_code in (401, 403, 404)
+
+
+def test_retry_expands_only_authorized_ordered_starts():
+    ids = [f"p001-b00{n}" for n in range(1, 9)]
+    unit = {"primary_block_ids": ids, "categories": []}
+    result = ingestion.expand_starts(
+        unit, {"starts": [[1, "A"], [3, "Q", 2], [7, "H"], [8, "U"]]}, "p000-b027"
+    )
+    rows, ignored, pending = assigned(unit, result, "p000-b027")
+    assert rows[0]["question_block_ids"] == [] and rows[0]["answer_block_ids"] == ids[:2]
+    assert rows[1]["question_block_ids"] == ids[2:4] and rows[1]["answer_block_ids"] == ids[4:6]
+    assert ignored == [{"id": ids[6], "reason": "header"}] and pending == [ids[7]]
+    no_anchor = ingestion.expand_starts(unit, {"starts": [[1, "A"], [8, "Q"]]}, None)
+    assert assigned(unit, no_anchor)[2] == ids[:7]
+
+
+@pytest.mark.parametrize(
+    "starts",
+    [
+        [],
+        [[0, "Q"]],
+        [[2, "Q"]],
+        [[1, "Q", 4], [3, "Q"]],
+        [[1, "Q"], [1, "A"]],
+        [[1, "Q"], [10, "A"]],
+        [[True, "Q"]],
+        [[1, "unrecognized"]],
+        [[1, "H", 2]],
+    ],
+)
+def test_retry_rejects_invalid_start_ordinals(starts):
+    with pytest.raises(ValueError):
+        ingestion.expand_starts(
+            {"primary_block_ids": ["p001-b001", "p001-b002", "p001-b003"]}, {"starts": starts}, None
+        )
+
+
+def test_extraction_retry_uses_pinned_strategy_without_mutating_old_jobs():
+    from types import SimpleNamespace
+
+    from app.ai_business import apply_unit, prepare_unit
+
+    ids = ["p001-b001", "p001-b002"]
+    unit = {
+        "document_version": "v",
+        "chunk_id": 1,
+        "blocks": list(zip(ids, ["题目", "答案"])),
+        "categories": [],
+        "primary_block_ids": ids,
+        "context": [],
+        "boundary_contract": "starts_v1",
+    }
+    j = SimpleNamespace(kind="extract", units=[unit, unit], payload={}, results=[], runs=[])
+    assert "previous_open_question" in prepare_unit(None, j, 0)
+    j.runs = [{"index": 0, "error_code": "invalid_output"}]
+    assert prepare_unit(None, j, 0)["source"] == [[1, "题目"], [2, "答案"]]
+    result = {"starts": [[1, "Q"]]}
+    apply_unit(None, j, 0, result)
+    assert assigned(unit, result)[0][0]["answer_block_ids"] == ids[1:]
+    result = {"starts": [[1, "Q"], [3, "Q"]]}
+    apply_unit(None, j, 0, result)
+    assert result["validation"] == "unassigned_invalid_output"
+    unit.pop("boundary_contract")
+    assert "previous_open_question" in prepare_unit(None, j, 0)

@@ -15,7 +15,7 @@ from .answer_models import AnswerEntry, QuestionReflection
 from .answers import get_entry, save_answer
 from .auth import require_admin
 from .db import get_db
-from .ingestion import assigned, finish_extraction, open_question
+from .ingestion import assigned, expand_starts, finish_extraction, open_question, starts_request
 from .models import Content
 from .projects import checked_content, evidence_query
 from .v2_models import Evidence, ProjectLink, ProjectProfile
@@ -198,6 +198,12 @@ def recommend(pid: int, data: Recommend, db: Session = Depends(get_db)):
     return {"job_id": j.id}
 
 
+def use_starts(job, index):
+    return job.units[index].get("boundary_contract") == "starts_v1" and any(
+        r["index"] == index and r.get("error_code") in ("invalid_result", "invalid_output") for r in job.runs
+    )
+
+
 def prepare_unit(db, job, index):
     unit = job.units[index]
     if job.kind == "extract":
@@ -205,6 +211,8 @@ def prepare_unit(db, job, index):
         line = next(
             (value for u in reversed(job.units[:index]) for k, value in u["blocks"] if k == previous), None
         )
+        if use_starts(job, index):
+            return starts_request(unit, line)
         return {**unit, "previous_open_question": {"id": previous, "title": line} if previous else None}
     return unit
 
@@ -212,10 +220,18 @@ def prepare_unit(db, job, index):
 def apply_unit(db, job, index, result):
     if job.kind == "extract":
         try:
-            assigned(job.units[index], result, open_question(job.results))
+            previous = open_question(job.results)
+            if use_starts(job, index):
+                expanded = expand_starts(job.units[index], result, previous)
+                result.clear()
+                result.update(expanded)
+            assigned(job.units[index], result, previous)
         except ValueError:
             # After a rejected response and one fresh attempt, keep this whole chunk for human review.
-            if not any(r["index"] == index and r.get("error_code") == "invalid_result" for r in job.runs):
+            if not any(
+                r["index"] == index and r.get("error_code") in ("invalid_result", "invalid_output")
+                for r in job.runs
+            ):
                 raise
             result.clear()
             result.update(questions=[], ignored=[], validation="unassigned_invalid_output")

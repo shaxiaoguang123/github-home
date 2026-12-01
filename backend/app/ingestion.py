@@ -75,6 +75,7 @@ def chunk_units(ir, categories, mode, first_page=None, last_page=None, context_l
         chunks.append(
             {
                 "chunk_id": len(chunks) + 1,
+                "boundary_contract": "starts_v1",
                 "document_version": ir["document_version"],
                 "blocks": units,
                 "primary_block_ids": [b["id"] for b in current],
@@ -102,6 +103,71 @@ def chunk_units(ir, categories, mode, first_page=None, last_page=None, context_l
     if not chunks or len(chunks) > 240:
         raise HTTPException(422, "请选择有文字的页码范围，每次最多 240 个分块")
     return chunks
+
+
+def starts_request(unit, previous_title):
+    return {
+        "document_version": unit["document_version"],
+        "chunk_id": unit["chunk_id"],
+        "previous_open_title": previous_title,
+        "context_before": [text for _, text in unit["context"]],
+        "source": [[i, line] for i, (_, line) in enumerate(unit["blocks"], 1)],
+        "_contract": (
+            '仅输出 {"starts":[[行号,"Q"],[行号,"A"]]}。行号是 source 第一列，'
+            "按递增顺序，只标每段首行。Q 表示真题题首，该行是题名，随后直到下一标记前均为该题答案，"
+            '不用逐行重复标 A；折行的题名可用 [首行,"Q",题名行数]。A 段接最近一道题，'
+            "跨页开头的答案、代码和显示行号均可接 previous_open_title，若无上题则标 U。"
+            "U 为归属不明的段，H 为文档标题、章节、目录或页眉页脚。首标记必须从第1行开始。"
+            "无问号的题名也要识别，答案内部序号不拆题。不可输出原文或原始块ID。"
+        ),
+    }
+
+
+def expand_starts(unit, raw, previous):
+    """Expand authorized line ordinals before the normal block ownership checks."""
+    starts = raw.get("starts")
+    ids = unit["primary_block_ids"]
+    if set(raw) != {"starts"} or not isinstance(starts, list) or not 1 <= len(starts) <= len(ids):
+        raise ValueError("invalid_starts")
+    marks = []
+    for item in starts:
+        if not isinstance(item, list) or len(item) not in (2, 3):
+            raise ValueError("invalid_segment")
+        n, kind = item[:2]
+        width = item[2] if len(item) == 3 else 1
+        if (
+            type(n) is not int
+            or not 1 <= n <= len(ids)
+            or kind not in ("Q", "A", "H", "U")
+            or type(width) is not int
+            or width < 1
+            or (len(item) == 3 and kind != "Q")
+            or (marks and n <= marks[-1][0])
+            or (not marks and n != 1)
+        ):
+            raise ValueError("invalid_segment")
+        marks.append((n, kind, width))
+    questions, ignored = [], []
+    current = None
+    for i, (n, kind, width) in enumerate(marks):
+        end = marks[i + 1][0] - 1 if i + 1 < len(marks) else len(ids)
+        if kind == "Q":
+            if n + width - 1 > end:
+                raise ValueError("invalid_title_range")
+            current = {"question": ids[n - 1], "title_end": ids[n + width - 2], "answers": []}
+            questions.append(current)
+            n += width
+        elif kind == "H":
+            ignored.append({"start": ids[n - 1], "end": ids[end - 1], "reason": "header"})
+            continue
+        elif kind == "U":
+            continue
+        elif current is None and previous:
+            current = {"question": previous, "answers": []}
+            questions.append(current)
+        if current is not None and n <= end:
+            current["answers"].append({"start": ids[n - 1], "end": ids[end - 1]})
+    return {"questions": questions, "ignored": ignored}
 
 
 def assigned(unit, result, previous=None):
