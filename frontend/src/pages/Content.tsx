@@ -40,6 +40,7 @@ import {
   upload,
   params,
 } from "../lib/api";
+import { useContentDraft } from "../lib/useContentDraft";
 import { dateLabel, useDebounce } from "../lib/hooks";
 import { toast, errorToast, useUI } from "../lib/store";
 import {
@@ -62,6 +63,7 @@ import {
   Modal,
   Field,
   Tabs,
+  tabPanel,
   cn,
 } from "../components/ui";
 import { AnswerLibrary } from "../components/AnswerLibrary";
@@ -826,7 +828,7 @@ export default function ContentList({
               ))}
             </div>
             <Markdown content={detail.body} />
-            <Tabs
+            <Tabs group="question-details"
               value={answerTab}
               onChange={setAnswerTab}
               items={[
@@ -839,7 +841,8 @@ export default function ContentList({
                 { value: "pitfalls", label: "易错点" },
               ]}
             />
-            {answerTab === "answer" ? (
+            <div {...tabPanel("question-details",answerTab)}>
+{answerTab === "answer" ? (
               <AnswerLibrary key={detail.id} questionId={detail.id} />
             ) : (
               <Markdown
@@ -849,7 +852,8 @@ export default function ContentList({
                 }
               />
             )}
-            <ContentRelations extra={detail.extra || {}} />
+            </div>
+<ContentRelations extra={detail.extra || {}} />
             <div className="question-detail-foot">
               <small>掌握程度</small>
               <select
@@ -988,10 +992,7 @@ const questionFields = [
 export function ContentEditor() {
   const { id, kind: routeKind } = useParams();
   const nav = useNavigate(),
-    [draft, setDraft] = useState<any>(blank((routeKind || "note") as Kind)),
-    [dirty, setDirty] = useState(false),
-    [busy, setBusy] = useState(false),
-    [savedAt, setSavedAt] = useState(""),
+    [converting, setConverting] = useState(false),
     [tab, setTab] = useState("body"),
     [history, setHistory] = useState(false),
     [preview, setPreview] = useState(false),
@@ -1001,17 +1002,29 @@ export function ContentEditor() {
     ),
     [convertTitle, setConvertTitle] = useState(""),
     [convertBody, setConvertBody] = useState("");
-  const draftRef = useRef(draft);
-  draftRef.current = draft;
   const fileInput = useRef<HTMLInputElement>(null);
-  const loadedId = useRef("");
-  const kind = draft.kind as Kind;
   const { setFocus, focus } = useUI();
   const query = useQuery<Content>({
     queryKey: ["content-detail", id],
     queryFn: () => api(`/content/${id}`),
     enabled: !!id,
   });
+  const {
+    draft,
+    dirty,
+    busy: saving,
+    conflict,
+    failed,
+    savedAt,
+    change,
+    extra,
+    save,
+    adopt,
+    privateCopy,
+    reloadServer,
+  } = useContentDraft(id, blank((routeKind || "note") as Kind), query.data);
+  const kind = draft.kind as Kind,
+    busy = saving || converting;
   const cats = useQuery<PageResult<Category>>({
     queryKey: ["categories"],
     queryFn: () => api("/categories"),
@@ -1021,104 +1034,6 @@ export function ContentEditor() {
     queryFn: () => api(`/content/${id}/revisions`),
     enabled: !!id && history,
   });
-  useEffect(() => {
-    if (id && query.data && loadedId.current !== id) {
-      setDraft(query.data);
-      loadedId.current = id;
-      setDirty(false);
-    }
-    if (!id) {
-      setDraft(blank((routeKind || "note") as Kind));
-      loadedId.current = "";
-      setDirty(false);
-    }
-  }, [id, query.data, routeKind]);
-  function change(key: string, value: any) {
-    setDraft((s: any) => ({ ...s, [key]: value }));
-    setDirty(true);
-  }
-  function extra(key: string, value: any) {
-    setDraft((s: any) => ({ ...s, extra: { ...s.extra, [key]: value } }));
-    setDirty(true);
-  }
-  async function save(auto = false) {
-    if (busy || !draft.title.trim()) return;
-    setBusy(true);
-    const snapshot = JSON.stringify(draft);
-    try {
-      const payload: any = Object.fromEntries(
-        Object.keys(blank(kind))
-          .filter((k) => k !== "kind")
-          .map((k) => [k, draft[k]]),
-      );
-      if (id) payload.version = draft.version;
-      else payload.kind = kind;
-      const data = await (id
-        ? patch(`/content/${id}`, payload)
-        : post("/content", payload));
-      if (JSON.stringify(draftRef.current) === snapshot) {
-        setDraft(data);
-        setDirty(false);
-      } else {
-        setDraft((current: any) => ({ ...current, version: data.version }));
-        setDirty(true);
-      }
-      setSavedAt(
-        new Date().toLocaleTimeString("zh-CN", {
-          hour: "2-digit",
-          minute: "2-digit",
-        }),
-      );
-      if (!auto) toast("内容已保存");
-      await refresh();
-      if (!id) nav(`/workspace/editor/${data.id}`, { replace: true });
-      return data;
-    } catch (e) {
-      errorToast(e);
-    } finally {
-      setBusy(false);
-    }
-  }
-  const saveRef = useRef(save);
-  saveRef.current = save;
-  useEffect(() => {
-    if (id && dirty && draft.title.trim()) {
-      const timeout = setTimeout(() => void saveRef.current(true), 2500);
-      return () => clearTimeout(timeout);
-    }
-  }, [draft, dirty, id, busy]);
-  useEffect(() => {
-    const handler = (e: BeforeUnloadEvent) => {
-      if (dirty) {
-        e.preventDefault();
-        e.returnValue = "";
-      }
-    };
-    const navigateAway = (e: MouseEvent) => {
-      const anchor = (e.target as HTMLElement).closest("a");
-      if (
-        !dirty ||
-        !anchor ||
-        anchor.target === "_blank" ||
-        anchor.getAttribute("href")?.startsWith("#")
-      )
-        return;
-      const url = new URL(anchor.href, window.location.href);
-      if (
-        url.pathname !== window.location.pathname &&
-        !window.confirm("还有未保存的更改，确定离开当前编辑页面？")
-      ) {
-        e.preventDefault();
-        e.stopPropagation();
-      }
-    };
-    window.addEventListener("beforeunload", handler);
-    document.addEventListener("click", navigateAway, true);
-    return () => {
-      window.removeEventListener("beforeunload", handler);
-      document.removeEventListener("click", navigateAway, true);
-    };
-  }, [dirty]);
   async function attach(file: File) {
     try {
       const result = await upload(file);
@@ -1131,7 +1046,7 @@ export function ContentEditor() {
   async function convertAction() {
     if (!id || busy) return;
     if (dirty && !(await save())) return;
-    setBusy(true);
+    setConverting(true);
     try {
       const path =
         convert === "question"
@@ -1145,8 +1060,7 @@ export function ContentEditor() {
         category_id: draft.category_id,
       });
       const current = await api<Content>(`/content/${id}`);
-      setDraft(current);
-      setDirty(false);
+      adopt(current);
       await refresh();
       toast("已创建并建立关联");
       setConvert(null);
@@ -1154,7 +1068,7 @@ export function ContentEditor() {
     } catch (e) {
       errorToast(e);
     } finally {
-      setBusy(false);
+      setConverting(false);
     }
   }
   if (id && query.isLoading) return <Loading />;
@@ -1168,6 +1082,8 @@ export function ContentEditor() {
         <div className="editor-save-status">
           {busy ? (
             <span>保存中…</span>
+          ) : failed ? (
+            <span role="status">保存失败，可重试</span>
           ) : dirty ? (
             <span className="unsaved-dot">尚未保存</span>
           ) : savedAt ? (
@@ -1222,7 +1138,7 @@ export function ContentEditor() {
           )}
           <Button
             busy={busy}
-            disabled={!draft.title.trim()}
+            disabled={!draft.title.trim() || conflict}
             onClick={() => void save()}
           >
             <Save size={16} />
@@ -1230,6 +1146,20 @@ export function ContentEditor() {
           </Button>
         </div>
       </div>
+      {conflict && (
+        <section role="alert" className="panel">
+          <h2>有更新的服务器版本</h2>
+          <p>
+            已暂停自动保存。可以将当前修改另存为私有草稿，或丢弃本机修改并加载服务器版本。
+          </p>
+          <Button variant="secondary" onClick={privateCopy}>
+            另存为私有草稿
+          </Button>
+          <Button variant="ghost" onClick={() => void reloadServer()}>
+            放弃本机修改并载入
+          </Button>
+        </section>
+      )}
       <div className="editor-main-grid">
         <section className="editor-main">
           <input
@@ -1252,12 +1182,13 @@ export function ContentEditor() {
             )}
           </div>
           {kind === "question" && (
-            <Tabs
+            <Tabs group="question-editor"
               value={tab}
               onChange={setTab}
               items={questionFields.map(([value, label]) => ({ value, label }))}
             />
           )}{" "}
+          <div {...(kind==="question" ? tabPanel("question-editor",tab) : {})}>
           {preview ? (
             <Markdown content={draft[tab] || draft.body} toc />
           ) : (
@@ -1269,10 +1200,11 @@ export function ContentEditor() {
                   ? questionFields.find((f) => f[0] === tab)?.[1]
                   : "Markdown 正文"
               }
-              onSave={() => void saveRef.current()}
+              onSave={() => void save()}
               minHeight="420px"
             />
           )}
+          </div>
           {kind === "algorithm" && (
             <section className="rich-module-fields">
               <div className="panel-head">
@@ -1752,11 +1684,14 @@ export function ContentEditor() {
                   onClick={async () => {
                     try {
                       const c = await post(`/content/${id}/restore/${r.id}`);
-                      setDraft(c);
-                      setDirty(false);
+                      adopt(c);
                       setHistory(false);
                       await refresh();
-                      toast("历史版本已恢复");
+                      toast(
+                        ["历史版本已恢复", ...(c.restore_warnings || [])].join(
+                          " · ",
+                        ),
+                      );
                     } catch (e) {
                       errorToast(e);
                     }

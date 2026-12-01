@@ -1,4 +1,9 @@
 import { QueryClient } from "@tanstack/react-query";
+import {
+  activeDraftSession,
+  beginDraftSession,
+  endDraftSession,
+} from "./privateDrafts";
 let csrfToken = "";
 export const queryClient = new QueryClient({
   defaultOptions: {
@@ -10,9 +15,15 @@ export function setCsrf(token: string) {
 }
 export class ApiError extends Error {
   status: number;
-  constructor(message: string, status: number) {
+  detail?: { content_id?: number; current_version?: number };
+  constructor(
+    message: string,
+    status: number,
+    detail?: { content_id?: number; current_version?: number },
+  ) {
     super(message);
     this.status = status;
+    this.detail = detail;
   }
 }
 export async function api<T = any>(
@@ -34,20 +45,40 @@ export async function api<T = any>(
   });
   if (!response.ok) {
     let message = "请求失败，请重试";
+    let detail;
     try {
       const err = await response.json();
+      detail = err.detail;
       message =
         typeof err.detail === "string"
           ? err.detail
-          : err.message || JSON.stringify(err.detail || err);
+          : err.detail?.message ||
+            err.message ||
+            JSON.stringify(err.detail || err);
     } catch {
       /* Non-JSON failures use the fallback message. */
     }
-    throw new ApiError(message, response.status);
+    if (
+      response.status === 401 &&
+      activeDraftSession() &&
+      path !== "/auth/login"
+    ) {
+      setCsrf("");
+      endDraftSession();
+      queryClient.setQueryData(["auth"], null);
+    }
+    throw new ApiError(message, response.status, detail);
   }
   if (response.status === 204) return undefined as T;
   const data = await response.json();
-  if (data?.csrf_token) setCsrf(data.csrf_token);
+  if (data?.csrf_token) {
+    setCsrf(data.csrf_token);
+    if (data.draft_scope) beginDraftSession(data.draft_scope);
+  }
+  if (path === "/auth/logout" || path === "/backup/restore") {
+    setCsrf("");
+    endDraftSession();
+  }
   return data as T;
 }
 export const post = <T = any>(path: string, body?: any) =>

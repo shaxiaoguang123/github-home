@@ -1,3 +1,5 @@
+import { useRecoverableChanges } from "../components/DraftNavigation";
+import { readDraft, clearDraft, writeDraft } from "../lib/privateDrafts";
 import { ImportReview } from "../components/ImportReview";
 import { useState, useRef, useEffect } from "react";
 import {
@@ -52,6 +54,12 @@ const statusLabels: Record<string, string> = {
   importing: "入库中",
   imported: "已入库",
 };
+interface ImportEdits {
+  signature: string;
+  texts?: Record<number, string>;
+  drafts?: any[];
+  manual?: string;
+}
 export default function ImportPage() {
   const { id } = useParams(),
     nav = useNavigate();
@@ -77,7 +85,31 @@ export default function ImportPage() {
     [confirm, setConfirm] = useState(false),
     [findText, setFindText] = useState(""),
     [replaceText, setReplaceText] = useState("");
+  const cacheKey = "import:" + id;
   const loaded = useRef("");
+  const writing = useRef(false);
+  const [baseline, setBaseline] = useState<{
+    texts: Record<number, string>;
+    drafts: any[];
+  } | null>(null);
+  const [oldEdits, setOldEdits] = useState<ImportEdits | null>(null);
+  const latest = useRef({ texts, drafts, manual });
+  latest.current = { texts, drafts, manual };
+  const changed =
+    baseline && loaded.current
+      ? {
+          signature: loaded.current,
+          ...(baseline.texts !== texts ? { texts } : {}),
+          ...(baseline.drafts !== drafts ? { drafts } : {}),
+          ...(manual ? { manual } : {}),
+        }
+      : null;
+  const unsaved = !!(
+    changed &&
+    (changed.texts || changed.drafts || changed.manual)
+  );
+  useRecoverableChanges(cacheKey, unsaved ? changed : null, busy);
+
   const uploadLock = useRef(false);
   const jobs = useQuery({
     queryKey: ["imports", historyPage],
@@ -109,6 +141,8 @@ export default function ImportPage() {
   });
   useEffect(() => {
     loaded.current = "";
+    setBaseline(null);
+    setOldEdits(null);
     setPageIndex(0);
     setZoom(100);
     setTexts({});
@@ -126,7 +160,7 @@ export default function ImportPage() {
       ["queued", "processing", "importing"].includes(job.data.status)
     )
       return;
-    const signature = `${id}:${job.data.options?.retry_count || 0}:${job.data.status}`;
+    const signature = `${id}:${job.data.options?.document_version || job.data.options?.retry_count || 0}:${job.data.status}`;
     if (loaded.current === signature) return;
     const t: Record<number, string> = {};
     job.data.pages?.forEach(
@@ -134,12 +168,22 @@ export default function ImportPage() {
     );
     if (!Object.keys(t).length && job.data.corrected_text)
       t[1] = job.data.corrected_text;
-    setTexts(t);
-    setDrafts(job.data.drafts || []);
+    const previous = readDraft<ImportEdits>(cacheKey);
+    const recovered = previous?.signature === signature ? previous : null;
+    if (previous && !recovered) {
+      if (writeDraft(cacheKey + ":previous", previous)) clearDraft(cacheKey);
+      setOldEdits(previous);
+    } else setOldEdits(readDraft(cacheKey + ":previous"));
+    const savedDrafts = job.data.drafts || [];
+    setBaseline({ texts: t, drafts: savedDrafts });
+    setTexts(recovered?.texts ?? t);
+    setDrafts(recovered?.drafts ?? savedDrafts);
+    setManual(recovered?.manual || "");
+    if (recovered?.drafts) setStep("preview");
     setMode(job.data.options?.split_mode || "numbered");
     setPageIndex(0);
     loaded.current = signature;
-  }, [job.data, id]);
+  }, [job.data, id, cacheKey]);
   async function uploadFiles(files: FileList | File[]) {
     if (uploadLock.current) return;
     uploadLock.current = true;
@@ -150,7 +194,7 @@ export default function ImportPage() {
           toast(`${f.name} 超过 50 MB`, true);
           continue;
         }
-        if (!/\.(pdf|png|jpe?g|webp|md|txt)$/i.test(f.name)) {
+        if (!/\.(pdf|docx|png|jpe?g|webp|md|txt)$/i.test(f.name)) {
           toast(`${f.name} 不支持此格式`, true);
           continue;
         }
@@ -195,16 +239,40 @@ export default function ImportPage() {
     window.addEventListener("paste", paste);
     return () => window.removeEventListener("paste", paste);
   }, [id, uploading]);
-  async function action(name: string, body?: any) {
-    if (busy) return;
+  async function saveOnly(fn: () => Promise<void>, message: string) {
+    if (writing.current) return;
+    writing.current = true;
     setBusy(true);
     try {
+      await fn();
+      toast(message);
+    } catch (e) {
+      errorToast(e);
+    } finally {
+      writing.current = false;
+      setBusy(false);
+    }
+  }
+  async function action(name: string, body?: any) {
+    if (writing.current) return;
+    writing.current = true;
+    setBusy(true);
+    try {
+      if (
+        name === "retry" &&
+        unsaved &&
+        changed &&
+        !writeDraft(cacheKey, changed)
+      ) {
+        throw new Error("无法保存人工校对副本，请先保存修改");
+      }
       await post(`/import/${id}/${name}`, body);
       await refresh();
       toast(name === "cancel" ? "任务已取消" : "任务已重新排队");
     } catch (e) {
       errorToast(e);
     } finally {
+      writing.current = false;
       setBusy(false);
     }
   }
@@ -220,12 +288,30 @@ export default function ImportPage() {
         .map(([, text]) => text)
         .join("\n\n"),
     });
+    setBaseline((b) => b && { ...b, texts });
+    if (
+      latest.current.texts === texts &&
+      baseline?.drafts === latest.current.drafts &&
+      !latest.current.manual
+    )
+      clearDraft(cacheKey);
+    else writeDraft(cacheKey, { signature: loaded.current, ...latest.current });
     await refresh();
   }
   async function split() {
+    if (writing.current) return;
+    writing.current = true;
     setBusy(true);
     try {
+      if (
+        baseline &&
+        baseline.drafts !== drafts &&
+        !window.confirm("重新拆分会替换本机未保存的预览草稿，确定继续？")
+      )
+        return;
       await saveCorrection();
+      if (latest.current.texts !== texts)
+        throw new Error("校对文字已改变，请确认后重新拆分");
       const result = await post(`/import/${id}/split`, {
         mode,
         pattern: mode === "regex" ? pattern : undefined,
@@ -235,12 +321,22 @@ export default function ImportPage() {
             ? job.data?.pages?.[pageIndex]?.number || 1
             : undefined,
       });
-      setDrafts(result.drafts || result.items || []);
+      const fresh = result.drafts || result.items || [];
+      setBaseline((b) => b && { ...b, drafts: fresh });
+      if (latest.current.drafts === drafts) setDrafts(fresh);
+      if (latest.current.manual === manual) setManual("");
+      if (
+        latest.current.texts === texts &&
+        latest.current.drafts === drafts &&
+        latest.current.manual === manual
+      )
+        clearDraft(cacheKey);
       setStep("preview");
       toast("拆分结果已生成，请校对后确认入库");
     } catch (e) {
       errorToast(e);
     } finally {
+      writing.current = false;
       setBusy(false);
     }
   }
@@ -274,12 +370,24 @@ export default function ImportPage() {
         }),
       ),
     });
+    setBaseline((b) => b && { ...b, drafts });
+    if (
+      latest.current.drafts === drafts &&
+      baseline?.texts === latest.current.texts &&
+      !latest.current.manual
+    )
+      clearDraft(cacheKey);
+    else writeDraft(cacheKey, { signature: loaded.current, ...latest.current });
     await refresh();
   }
   async function confirmImport() {
+    if (writing.current) return;
+    writing.current = true;
     setBusy(true);
     try {
       await saveDrafts();
+      if (latest.current.drafts !== drafts)
+        throw new Error("草稿已改变，请重新确认");
       const result = await post(`/import/${id}/confirm`, {
         category_id: category ? Number(category) : null,
         tags: tags
@@ -291,10 +399,13 @@ export default function ImportPage() {
       });
       toast(`已保存 ${result.result_ids?.length || 0} 条内容`);
       setConfirm(false);
+      clearDraft(cacheKey);
+      setManual("");
       await refresh();
     } catch (e) {
       errorToast(e);
     } finally {
+      writing.current = false;
       setBusy(false);
     }
   }
@@ -543,6 +654,37 @@ export default function ImportPage() {
         }
       />
       {j.error && <div className="inline-error">{j.error}</div>}
+      {oldEdits && (
+        <details className="panel">
+          <summary>有其他识别版本的本机校对记录</summary>
+          <p>原文版本已经改变，请对照旧文字后再应用到当前资料。</p>
+          <pre style={{ whiteSpace: "pre-wrap" }}>
+            {[
+              ...Object.values(oldEdits.texts || {}),
+              ...(oldEdits.drafts || []).map((d) =>
+                [d.title, d.body, d.answer].join("\n"),
+              ),
+              oldEdits.manual,
+            ]
+              .filter(Boolean)
+              .join("\n\n")}
+          </pre>
+          <Button
+            variant="secondary"
+            onClick={() => {
+              clearDraft(cacheKey + ":previous");
+              setOldEdits(null);
+            }}
+          >
+            清除旧副本
+          </Button>
+        </details>
+      )}
+      {unsaved && (
+        <p role="status" className="form-hint">
+          人工校对有未保存修改
+        </p>
+      )}
       {j.status === "imported" ? (
         <section className="panel">
           <Empty
@@ -765,9 +907,7 @@ export default function ImportPage() {
                     <Button
                       size="sm"
                       onClick={() =>
-                        void saveCorrection()
-                          .then(() => toast("校对结果已保存"))
-                          .catch(errorToast)
+                        void saveOnly(saveCorrection, "校对结果已保存")
                       }
                     >
                       <Save size={14} />
@@ -956,11 +1096,7 @@ export default function ImportPage() {
                   <Button
                     variant="ghost"
                     size="sm"
-                    onClick={() =>
-                      void saveDrafts()
-                        .then(() => toast("预览草稿已保存"))
-                        .catch(errorToast)
-                    }
+                    onClick={() => void saveOnly(saveDrafts, "预览草稿已保存")}
                   >
                     保存预览草稿
                   </Button>
@@ -1139,7 +1275,9 @@ export default function ImportPage() {
                             <option value="new">新建内容</option>
                             <option value="skip">跳过</option>
                             {d.duplicate_id && (
-                              <option value="update">更新重复内容</option>
+                              <option value="update">
+                                更新重复内容（公开版请另建草稿）
+                              </option>
                             )}
                           </select>
                         </Field>

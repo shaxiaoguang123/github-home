@@ -1,3 +1,5 @@
+import { readDraft, clearDraft } from "../lib/privateDrafts";
+import { useRecoverableChanges } from "../components/DraftNavigation";
 import { ProjectDossier } from "../components/ProjectDossier";
 import { AIStudio } from "../components/AIStudio";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -47,6 +49,7 @@ import {
   Empty,
   Badge,
   Tabs,
+  tabPanel,
   Field,
   Modal,
 } from "../components/ui";
@@ -198,55 +201,53 @@ export function SettingsPage() {
     queryFn: () => api(`/admin/audit?page=${auditPage}&page_size=30`),
     enabled: tab === "audit",
   });
+  const latestSettings = useRef(draft);
+  const baseSettings = useRef<Dict>({});
+  const savingSettings = useRef(false);
   useEffect(() => {
     if (query.data && !initial.current) {
-      setDraft(query.data);
+      baseSettings.current = query.data;
+      const changes = readDraft<Dict>("settings");
+      latestSettings.current = { ...query.data, ...changes };
+      setDraft(latestSettings.current);
+      setDirty(!!changes);
       initial.current = true;
     }
   }, [query.data]);
-  useEffect(() => {
-    const handler = (event: BeforeUnloadEvent) => {
-      if (dirty) {
-        event.preventDefault();
-        event.returnValue = "";
-      }
-    };
-    const navigateAway = (event: MouseEvent) => {
-      const anchor = (event.target as HTMLElement).closest("a");
-      if (
-        !dirty ||
-        !anchor ||
-        anchor.target === "_blank" ||
-        anchor.getAttribute("href")?.startsWith("#")
-      )
-        return;
-      const target = new URL(anchor.href, window.location.href);
-      if (
-        target.pathname !== window.location.pathname &&
-        !window.confirm("设置尚未保存，确定离开？")
-      ) {
-        event.preventDefault();
-        event.stopPropagation();
-      }
-    };
-    window.addEventListener("beforeunload", handler);
-    document.addEventListener("click", navigateAway, true);
-    return () => {
-      window.removeEventListener("beforeunload", handler);
-      document.removeEventListener("click", navigateAway, true);
-    };
-  }, [dirty]);
+  function changesSince(base: Dict, now: Dict) {
+    return Object.fromEntries(
+      Object.entries(now).filter(([key, v]) => base[key] !== v),
+    );
+  }
+  useRecoverableChanges(
+    "settings",
+    dirty ? changesSince(baseSettings.current, draft) : null,
+    busy,
+    save,
+  );
   function change(key: string, value: any) {
-    setDraft((s) => ({ ...s, [key]: value }));
+    latestSettings.current = { ...latestSettings.current, [key]: value };
+    setDraft(latestSettings.current);
     setDirty(true);
   }
   async function save() {
+    if (savingSettings.current) return false;
+    savingSettings.current = true;
     setBusy(true);
+    const snapshot = latestSettings.current;
     try {
-      const saved = await patch("/settings", draft);
+      const saved = await patch(
+        "/settings",
+        changesSince(baseSettings.current, snapshot),
+      );
       queryClient.setQueryData(["settings"], saved);
-      setDraft(saved);
-      setDirty(false);
+      const newer = changesSince(snapshot, latestSettings.current);
+      baseSettings.current = saved;
+      latestSettings.current = { ...saved, ...newer };
+      setDraft(latestSettings.current);
+      const remains = Object.keys(newer).length > 0;
+      setDirty(remains);
+      if (!remains) clearDraft("settings");
       useUI.getState().setMotion(saved.motion || "standard");
       if (saved.theme) useUI.getState().setTheme(saved.theme);
       document.documentElement.style.setProperty(
@@ -254,10 +255,13 @@ export function SettingsPage() {
         saved.accent_color || "#2F7A63",
       );
       await refresh();
-      toast("设置已保存");
+      toast(remains ? "此前修改已保存，新输入仍待保存" : "设置已保存");
+      return !remains;
     } catch (e) {
       errorToast(e);
+      return false;
     } finally {
+      savingSettings.current = false;
       setBusy(false);
     }
   }
@@ -371,8 +375,8 @@ export function SettingsPage() {
           </>
         }
       />
-      <Tabs items={tabs} value={tab} onChange={setTab} />
-      <div className="settings-content">
+      <Tabs group="settings" items={tabs} value={tab} onChange={setTab} />
+      <div {...tabPanel("settings",tab)} className="settings-content">
         {tab === "ai" && <AIStudio />}
         {tab === "dossiers" && <ProjectDossier />}
         {tab === "site" && (
@@ -754,7 +758,7 @@ export function SettingsPage() {
                   }
                 />
               </Field>
-              <Field label="每日复习量">
+              <Field label="每批待复习数量" hint="控制每次加载的待复习卡片数。">
                 <input
                   type="number"
                   min="1"
@@ -1249,7 +1253,7 @@ export function CategoriesPage() {
           </Button>
         }
       />
-      <Tabs
+      <Tabs group="taxonomy"
         items={[
           {
             value: "categories",
@@ -1272,7 +1276,8 @@ export function CategoriesPage() {
           />
         </div>
       </div>
-      {tab === "categories" ? (
+      <div {...tabPanel("taxonomy",tab)}>
+{tab === "categories" ? (
         categories.isLoading ? (
           <Loading />
         ) : categories.isError ? (
@@ -1338,7 +1343,8 @@ export function CategoriesPage() {
           )}
         </div>
       )}
-      <Modal
+      </div>
+<Modal
         open={!!editing}
         onOpenChange={(v) => !v && setEditing(null)}
         title={`${editing?.id ? "编辑" : "新建"}${kind === "categories" ? "分类" : "标签"}`}
@@ -1503,6 +1509,9 @@ type Attachment = {
   is_public: boolean;
   references: { content_id: number; public: boolean }[];
   import_count: number;
+  revision_count: number;
+  profile_fields: string[];
+  public_reusable: boolean;
   sha256: string;
 };
 export function FilesPage() {
@@ -1707,7 +1716,13 @@ export function FilesPage() {
                     </button>
                   </td>
                   <td>{(f.size / 1024).toFixed(1)} KB</td>
-                  <td>{f.references.length + f.import_count} 处</td>
+                  <td>
+                    {f.references.length +
+                      f.import_count +
+                      f.revision_count +
+                      f.profile_fields.length}{" "}
+                    处
+                  </td>
                   <td>
                     <label className="checkbox-field">
                       <input
@@ -1726,7 +1741,11 @@ export function FilesPage() {
                           }
                         }}
                       />
-                      {f.is_public ? "允许公开引用" : "私有"}
+                      {f.public_reusable
+                        ? "允许在公开内容中复用"
+                        : f.is_public
+                          ? "仅授权既有引用"
+                          : "私有（可授权公开复用）"}
                     </label>
                   </td>
                   <td>{dateLabel(f.created_at)}</td>
@@ -1816,9 +1835,32 @@ export function FilesPage() {
                   {preview.import_count} 个文档导入任务
                 </Link>
               )}
-              {!preview.references.length && !preview.import_count && (
-                <p>暂未被内容或导入任务引用。</p>
+              {preview.revision_count > 0 && (
+                <p>保留于 {preview.revision_count} 个历史版本</p>
               )}
+              {preview.profile_fields.length > 0 && (
+                <p>
+                  站点设置 ·{" "}
+                  {preview.profile_fields
+                    .map(
+                      (k) =>
+                        (
+                          ({
+                            avatar: "头像",
+                            logo: "标志",
+                            favicon: "站点图标",
+                          }) as Record<string, string>
+                        )[k] || k,
+                    )
+                    .join("、")}
+                </p>
+              )}
+              {!preview.references.length &&
+                !preview.import_count &&
+                !preview.revision_count &&
+                !preview.profile_fields.length && (
+                  <p>暂未被内容或导入任务引用。</p>
+                )}
               <small className="file-hash">SHA-256: {preview.sha256}</small>
             </div>
           </>
@@ -1861,7 +1903,9 @@ export function FilesPage() {
               <p key={f.id}>
                 <strong>{f.name}</strong>
                 <span>
-                  {f.references.length} 条内容 · {f.import_count} 个导入任务
+                  {f.references.length} 条内容 · {f.import_count} 个导入任务 ·{" "}
+                  {f.revision_count} 个历史版本 · {f.profile_fields.length}{" "}
+                  项设置
                 </span>
               </p>
             ))}
@@ -1876,7 +1920,10 @@ export function FilesPage() {
             disabled={list.some(
               (f) =>
                 deleteIds.includes(f.id) &&
-                (f.references.length > 0 || f.import_count > 0),
+                (f.references.length > 0 ||
+                  f.import_count > 0 ||
+                  f.revision_count > 0 ||
+                  f.profile_fields.length > 0),
             )}
             onClick={() => void remove()}
           >

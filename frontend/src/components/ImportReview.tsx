@@ -1,3 +1,5 @@
+import { useRecoverableChanges } from "./DraftNavigation";
+import { readDraft, clearDraft } from "../lib/privateDrafts";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
@@ -116,7 +118,7 @@ export function ImportReview(props: Props) {
   return (
     <Workbench
       {...props}
-      key={jid}
+      key={jid + ":" + (version || props.ir.document_version)}
       ir={
         version && version !== props.ir.document_version
           ? fixed.data!
@@ -136,8 +138,12 @@ function Workbench({
   const qc = useQueryClient(),
     path = `/v2/import/${jid}`,
     storageKey = `margin.import-task.${jid}`;
+  const reviewKey = `review:${jid}:${ir.document_version}`;
+  const [recovery] = useState(() =>
+    readDraft<{ base: number; rows: Draft[]; ignored: string[] }>(reviewKey),
+  );
   const [edits, setEdits] = useState<{ base: number; rows: Draft[] } | null>(
-      null,
+      recovery ? { base: recovery.base, rows: recovery.rows } : null,
     ),
     rows = edits?.rows || review.drafts;
   const [selected, setSelected] = useState(""),
@@ -161,7 +167,7 @@ function Workbench({
     [actions, setActions] = useState<Record<string, Decision>>({}),
     [generate, setGenerate] = useState(false);
   const [target, setTarget] = useState(""),
-    [ignored, setIgnored] = useState<string[]>([]),
+    [ignored, setIgnored] = useState<string[]>(recovery?.ignored || []),
     [dialog, setDialog] = useState(false),
     [analyzeAgain, setAnalyzeAgain] = useState(false),
     [pending, setPending] = useState(false);
@@ -354,6 +360,13 @@ function Workbench({
   }
   const dirty = !!edits || !!ignored.length,
     conflict = !!edits && edits.base !== review.version;
+  const latest = useRef({ edits, ignored });
+  latest.current = { edits, ignored };
+  useRecoverableChanges(
+    reviewKey,
+    dirty ? { base: edits?.base ?? review.version, rows, ignored } : null,
+    pending,
+  );
   async function save() {
     if (!dirty) return review.version;
     if (conflict) throw new Error("草稿版本已改变，请重新载入后编辑");
@@ -363,6 +376,15 @@ function Workbench({
       ...(ignored.length ? { ignored_block_ids: ignored } : {}),
     });
     qc.setQueryData(["import-review", jid], saved);
+    if (latest.current.edits !== edits || latest.current.ignored !== ignored) {
+      setEdits({
+        base: saved.version,
+        rows: latest.current.edits?.rows || rows,
+      });
+      setIgnored(latest.current.ignored.filter((id) => !ignored.includes(id)));
+      throw new Error("此前修改已保存；后续编辑仍待保存");
+    }
+    clearDraft(reviewKey);
     setEdits(null);
     setIgnored([]);
     return saved.version;
@@ -1016,6 +1038,7 @@ function Workbench({
               <Button
                 variant="ghost"
                 onClick={() => {
+                  clearDraft(reviewKey);
                   setEdits(null);
                   setIgnored([]);
                 }}

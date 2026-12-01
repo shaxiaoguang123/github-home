@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 import {
   Outlet,
   Link,
@@ -42,11 +42,16 @@ import {
   UserRound,
   Link2,
 } from "lucide-react";
+import * as DialogPrimitive from "@radix-ui/react-dialog";
+import { markdownExcerpt } from "../lib/markdownExcerpt";
+import { publicPaths, type Content } from "../lib/types";
 import { api, post, queryClient } from "../lib/api";
 import { useAuth } from "../lib/hooks";
 import { useUI, errorToast } from "../lib/store";
 import type { Settings as SiteSettings } from "../lib/types";
-import { Button, IconButton, Loading, cn } from "./ui";
+import { hasUnsavedInputs } from "./DraftNavigation";
+import { hasPrivateDrafts } from "../lib/privateDrafts";
+import { Button, IconButton, Loading, ErrorState, cn } from "./ui";
 import { ScrollProgress } from "./motion";
 import { resolvedNavigation } from "../lib/navigation";
 function NavigationIcon({ name }: { name?: string }) {
@@ -161,7 +166,6 @@ export function PublicLayout() {
     if (settings?.theme && !localStorage.getItem("margin-theme")) {
       useUI.getState().setTheme(settings.theme as any);
     }
-    document.title = settings?.site_name || "页间 · Margin";
     if (settings?.favicon?.startsWith("/api/files/")) {
       let link = document.querySelector<HTMLLinkElement>("link[rel=icon]");
       if (!link) {
@@ -171,10 +175,46 @@ export function PublicLayout() {
       }
       link.href = settings.favicon;
     }
-    const meta = document.querySelector("meta[name=description]");
-    if (meta && settings?.description)
-      meta.setAttribute("content", settings.description);
   }, [settings, setMotion]);
+  const publicId = loc.pathname.match(
+    /^\/(?:content|projects|blog|notes|knowledge|algorithms|interviews|pages)\/(\d+)\/?$/,
+  )?.[1];
+  const publicItem = useQuery<Content>({
+    queryKey: ["public-detail", publicId],
+    queryFn: () => api("/public/content/" + publicId),
+    enabled: !!publicId,
+    refetchOnMount: "always",
+  });
+  const item =
+    publicId && publicItem.isSuccess && !publicItem.isFetching
+      ? publicItem.data
+      : null;
+  useEffect(() => {
+    const title = settings?.site_name || "页间 · Margin";
+    const summary =
+      settings?.description || "页间 Margin · 记录知识，让每一次学习留下回响。";
+    document.title = item ? item.title + " · " + title : title;
+    const meta = document.querySelector("meta[name=description]");
+    meta?.setAttribute(
+      "content",
+      item ? markdownExcerpt(item.body, 160) || item.title : summary,
+    );
+    let link: HTMLLinkElement | undefined;
+    if (item) {
+      link = document.createElement("link");
+      link.rel = "canonical";
+      link.href = new URL(
+        "/" + publicPaths[item.kind] + "/" + item.id,
+        window.location.origin,
+      ).href;
+      document.head.appendChild(link);
+    }
+    return () => {
+      link?.remove();
+      document.title = title;
+      meta?.setAttribute("content", summary);
+    };
+  }, [item, settings?.site_name, settings?.description]);
   const links = resolvedNavigation(settings).filter(
     (entry) => entry.key !== "home",
   );
@@ -351,7 +391,15 @@ const navigation = [
   },
 ];
 export function WorkspaceLayout() {
-  const { data: user, isLoading } = useAuth();
+  const { data: user, isLoading, isError, error, refetch } = useAuth();
+  useEffect(() => {
+    const reset = () => {
+      queryClient.clear();
+      void refetch();
+    };
+    window.addEventListener("margin:session-ended", reset);
+    return () => window.removeEventListener("margin:session-ended", reset);
+  }, [refetch]);
   const { data: appearance } = useQuery<SiteSettings>({
     queryKey: ["settings"],
     queryFn: () => api("/settings"),
@@ -373,14 +421,31 @@ export function WorkspaceLayout() {
   }, [appearance]);
   const { sidebar, setSidebar, focus, setFocus, setCommand } = useUI();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const drawerTrigger = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const media = matchMedia("(max-width: 800px)");
+    const size = () => {
+      if (!media.matches) setMobileOpen(false);
+    };
+    media.addEventListener("change", size);
+    return () => media.removeEventListener("change", size);
+  }, [mobileOpen]);
   const navigate = useNavigate(),
     loc = useLocation();
   useEffect(() => setMobileOpen(false), [loc.pathname]);
   if (isLoading) return <Loading />;
+  if (!user && isError)
+    return <ErrorState error={error} retry={() => void refetch()} />;
   if (!user)
     return <Navigate to="/login" replace state={{ from: loc.pathname }} />;
   async function logout() {
     try {
+      if (
+        (hasPrivateDrafts() || hasUnsavedInputs()) &&
+        !window.confirm("退出将清除此标签页尚未保存的草稿。确定退出？")
+      )
+        return;
       await post("/auth/logout");
       sessionStorage.removeItem("margin-search-private");
       queryClient.clear();
@@ -389,6 +454,77 @@ export function WorkspaceLayout() {
       errorToast(e);
     }
   }
+  const sidebarPanel = (
+    <aside
+      id="workspace-sidebar"
+      className={cn("sidebar", mobileOpen && "mobile-open")}
+    >
+      {mobileOpen && (
+        <DialogPrimitive.Title className="sr-only">
+          工作台导航
+        </DialogPrimitive.Title>
+      )}
+      <div className="sidebar-brand">
+        <Link to="/">
+          <Brand />
+        </Link>
+        <IconButton
+          label="收起侧栏"
+          onClick={() =>
+            mobileOpen ? setMobileOpen(false) : setSidebar(false)
+          }
+        >
+          <PanelLeftClose size={17} />
+        </IconButton>
+      </div>
+      <button
+        className="sidebar-search"
+        onClick={() => {
+          setMobileOpen(false);
+          setCommand(true);
+        }}
+      >
+        <Search size={16} />
+        <span>搜索任何内容</span>
+        <kbd>⌘ K</kbd>
+      </button>
+      <nav>
+        {navigation.map((group) => (
+          <div className="nav-group" key={group.label}>
+            <div className="nav-group-label">{group.label}</div>
+            {group.items.map((item) => (
+              <NavLink
+                key={item.to}
+                to={item.to}
+                end={"end" in item && item.end}
+              >
+                <item.icon size={17} />
+                <span>{item.label}</span>
+              </NavLink>
+            ))}
+          </div>
+        ))}
+      </nav>
+      <div className="sidebar-bottom">
+        <Link to="/" className="guest-link">
+          <Globe size={16} />
+          <span>访问公开主页</span>
+        </Link>
+        <div className="sidebar-profile">
+          <div className="avatar-initial">
+            {(user.username || "M").slice(0, 1).toUpperCase()}
+          </div>
+          <div>
+            <strong>{user.username}</strong>
+            <small>个人学习空间</small>
+          </div>
+          <IconButton label="退出登录" onClick={() => void logout()}>
+            <LogOut size={16} />
+          </IconButton>
+        </div>
+      </div>
+    </aside>
+  );
   return (
     <div
       className={cn(
@@ -400,72 +536,42 @@ export function WorkspaceLayout() {
       <a className="skip-link" href="#workspace-main">
         跳转到正文
       </a>
-      {mobileOpen && (
-        <button
-          className="sidebar-scrim"
-          aria-label="关闭侧栏"
-          onClick={() => setMobileOpen(false)}
-        />
+
+      {mobileOpen ? (
+        <DialogPrimitive.Root open onOpenChange={setMobileOpen}>
+          <DialogPrimitive.Portal>
+            <DialogPrimitive.Overlay className="sidebar-scrim" />
+            <DialogPrimitive.Content
+              asChild
+              aria-describedby={undefined}
+              onCloseAutoFocus={(event) => {
+                event.preventDefault();
+                if (!useUI.getState().command) drawerTrigger.current?.focus();
+              }}
+            >
+              {sidebarPanel}
+            </DialogPrimitive.Content>
+          </DialogPrimitive.Portal>
+        </DialogPrimitive.Root>
+      ) : (
+        sidebarPanel
       )}
-      <aside className={cn("sidebar", mobileOpen && "mobile-open")}>
-        <div className="sidebar-brand">
-          <Link to="/">
-            <Brand />
-          </Link>
-          <IconButton label="收起侧栏" onClick={() => setSidebar(false)}>
-            <PanelLeftClose size={17} />
-          </IconButton>
-        </div>
-        <button className="sidebar-search" onClick={() => setCommand(true)}>
-          <Search size={16} />
-          <span>搜索任何内容</span>
-          <kbd>⌘ K</kbd>
-        </button>
-        <nav>
-          {navigation.map((group) => (
-            <div className="nav-group" key={group.label}>
-              <div className="nav-group-label">{group.label}</div>
-              {group.items.map((item) => (
-                <NavLink
-                  key={item.to}
-                  to={item.to}
-                  end={"end" in item && item.end}
-                >
-                  <item.icon size={17} />
-                  <span>{item.label}</span>
-                </NavLink>
-              ))}
-            </div>
-          ))}
-        </nav>
-        <div className="sidebar-bottom">
-          <Link to="/" className="guest-link">
-            <Globe size={16} />
-            <span>访问公开主页</span>
-          </Link>
-          <div className="sidebar-profile">
-            <div className="avatar-initial">
-              {(user.username || "M").slice(0, 1).toUpperCase()}
-            </div>
-            <div>
-              <strong>{user.username}</strong>
-              <small>个人学习空间</small>
-            </div>
-            <IconButton label="退出登录" onClick={() => void logout()}>
-              <LogOut size={16} />
-            </IconButton>
-          </div>
-        </div>
-      </aside>
       <div className="workspace-body">
         <header className="workspace-topbar">
           <div className="topbar-left">
             <IconButton
               label="展开侧栏"
+              ref={drawerTrigger}
+              aria-controls="workspace-sidebar"
+              aria-expanded={
+                mobileOpen ||
+                (!!sidebar && !matchMedia("(max-width: 800px)").matches)
+              }
               className="sidebar-toggle"
               onClick={() => {
-                setSidebar(!sidebar);
-                setMobileOpen(!mobileOpen);
+                if (matchMedia("(max-width: 800px)").matches)
+                  setMobileOpen(true);
+                else setSidebar(!sidebar);
               }}
             >
               <PanelLeftOpen size={19} />
@@ -499,6 +605,12 @@ export function WorkspaceLayout() {
           </div>
         </header>
         <main id="workspace-main" className="workspace-main">
+          {isError && (
+            <p role="alert">
+              暂时无法验证会话，编辑内容已保留。{" "}
+              <button onClick={() => void refetch()}>重试连接</button>
+            </p>
+          )}
           <motion.div
             key={loc.pathname}
             initial={{ opacity: 0, y: 5 }}

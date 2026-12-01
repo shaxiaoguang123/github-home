@@ -70,7 +70,15 @@ def establish_session(db, user, response):
         samesite="lax",
         path="/",
     )
-    return {"username": user.username, "csrf_token": csrf}
+    return session_view(user.username, csrf)
+
+
+def session_view(username, csrf):
+    return {
+        "username": username,
+        "csrf_token": csrf,
+        "draft_scope": hashlib.sha256(csrf.encode()).hexdigest()[:32],
+    }
 
 
 @router.get("/status")
@@ -122,7 +130,7 @@ def login(payload: Credentials, request: Request, response: Response, db: Sessio
 
 @router.get("/me")
 def me(request: Request, user=Depends(require_admin)):
-    return {"username": user.username, "csrf_token": request.state.auth_session.csrf_token}
+    return session_view(user.username, request.state.auth_session.csrf_token)
 
 
 @router.post("/logout")

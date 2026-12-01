@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { api } from "./api";
+import { api, ApiError } from "./api";
 import { useUI } from "./store";
 export function useDebounce<T>(value: T, delay = 250) {
   const [v, setV] = useState(value);
@@ -16,8 +16,9 @@ export function useAuth() {
     queryFn: async () => {
       try {
         return await api("/auth/me");
-      } catch {
-        return null;
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 401) return null;
+        throw error;
       }
     },
     retry: false,
