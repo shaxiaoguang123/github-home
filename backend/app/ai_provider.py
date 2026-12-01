@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import io
 import json
@@ -48,11 +49,50 @@ def _messages(mode, unit):
     return json.dumps(unit, ensure_ascii=False), None
 
 
+STREAM_PROBE_TIMEOUT = 45.0
+STREAM_PROBE_INPUT = "Write the English names of the integers from one to twelve, separated by commas."
+
+
+async def _first_delta_and_close(model, limit, kwargs, headers, proxy):
+    from openai import AsyncOpenAI
+
+    start = time.monotonic()
+    async with (
+        asyncio.timeout(STREAM_PROBE_TIMEOUT),
+        AsyncOpenAI(
+            **kwargs,
+            default_headers=headers,
+            http_client=httpx.AsyncClient(
+                follow_redirects=False, trust_env=False, proxy=proxy, timeout=STREAM_PROBE_TIMEOUT
+            ),
+        ) as client,
+    ):
+        stream = await client.responses.create(
+            model=model,
+            input=STREAM_PROBE_INPUT,
+            max_output_tokens=min(256, limit),
+            store=False,
+            stream=True,
+        )
+        async with stream:
+            async for event in stream:
+                if event.type == "response.output_text.delta" and event.delta.strip():
+                    first_delta_ms = round((time.monotonic() - start) * 1000)
+                    break
+            else:
+                raise ProviderError("stream_no_text_delta")
+        if not stream.response.is_closed:
+            raise ProviderError("stream_close_unconfirmed")
+        return {"first_delta_ms": first_delta_ms, "client_stream_closed": True}
+
+
 def generate(profile, prompt, unit, *, probe=None, schema_mode=False):
     from openai import OpenAI
 
     start = time.monotonic()
     provider = profile["provider"]
+    if probe == "stream_close" and provider["protocol"] != "openai_responses":
+        raise ProviderError("probe_not_applicable")
     try:
         key, headers = credentials(provider)
     except (ValueError, OSError):
@@ -85,7 +125,10 @@ def generate(profile, prompt, unit, *, probe=None, schema_mode=False):
     usage = request_id = finish_reason = None
     parsed = None
     try:
-        if proto.startswith("openai_"):
+        if probe == "stream_close":
+            parsed = asyncio.run(_first_delta_and_close(model, limit, kwargs, headers, proxy))
+            finish_reason = "client_closed_after_first_delta"
+        elif proto.startswith("openai_"):
             with OpenAI(
                 **kwargs,
                 default_headers=headers,
@@ -253,6 +296,8 @@ def generate(profile, prompt, unit, *, probe=None, schema_mode=False):
             raise ValueError
         if probe == "vision" and parsed.get("color") != "red":
             raise ValueError
+    except ProviderError:
+        raise
     except Exception as exc:
         status = getattr(exc, "status_code", getattr(exc, "code", None))
         if status == 429:

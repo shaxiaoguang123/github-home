@@ -36,6 +36,7 @@ interface Registry {
   roles: Record<string, string>;
   configured: Record<string, boolean>;
   observations: Record<string, Record<string, any>>;
+  active_profiles?: Record<string, string>;
 }
 interface Preview {
   preview_hash: string;
@@ -78,6 +79,7 @@ const probes: Record<string, string> = {
   json: "JSON",
   json_schema: "JSON Schema",
   vision: "图片",
+  stream_close: "Responses 流式首段与关流",
 };
 const groups: Record<string, string> = {
   document_analysis: "文档结构",
@@ -163,6 +165,16 @@ function ConfigPanel({ data, onJobs }: { data: Registry; onJobs: () => void }) {
   const options = Object.fromEntries(
     data.models.map((m) => [m.id, `${m.model_id} · ${m.id}`]),
   );
+  const streamChoices = tests.includes("stream_close")
+    ? Object.fromEntries(
+        data.models.map((m) => {
+          const responses =
+            data.providers.find((p) => p.id === m.provider_id)?.protocol ===
+            "openai_responses";
+          return [m.id, options[m.id] + (responses ? "" : " · 首段探针不适用")];
+        }),
+      )
+    : options;
   const req = () => ({
     source: source === "manual" ? "json" : source,
     text:
@@ -437,7 +449,7 @@ function ConfigPanel({ data, onJobs }: { data: Registry; onJobs: () => void }) {
           <h3>能力检测</h3>
           <Checklist
             label="选择模型"
-            choices={options}
+            choices={streamChoices}
             value={selected}
             onChange={setSelected}
           />
@@ -447,14 +459,27 @@ function ConfigPanel({ data, onJobs }: { data: Registry; onJobs: () => void }) {
             value={tests}
             onChange={setTests}
           />
+          {tests.includes("stream_close") && (
+            <p className="muted">
+              仅向 Responses
+              模型发送固定计数提示，收到首段文本后立即关闭客户端连接。服务端最终用量以供应商记录为准。
+            </p>
+          )}
           <div>
             <Button
               disabled={!selected.length || !tests.length}
               busy={busy}
               onClick={() =>
                 void act(async () => {
-                  await post("/ai/probe", { models: selected, tests });
-                  onJobs();
+                  const result = await post<{
+                    job_ids: number[];
+                    skipped: { model_id: string }[];
+                  }>("/ai/probe", { models: selected, tests });
+                  if (result.skipped?.length)
+                    toast(
+                      `${result.skipped.length} 个检测不适用于所选协议，已跳过`,
+                    );
+                  if (result.job_ids.length) onJobs();
                 })
               }
             >
@@ -463,21 +488,24 @@ function ConfigPanel({ data, onJobs }: { data: Registry; onJobs: () => void }) {
           </div>
           {Object.entries(data.observations).map(([key, v]) => (
             <p key={key}>
-              {v.id} ·{" "}
+              {v.id} · {data.active_profiles?.[v.id] !== key && "历史配置 · "}
               {Object.entries(v)
                 .filter(([k]) => k !== "id")
-                .map(
-                  ([k, r]) =>
-                    probes[k] +
-                    " " +
-                    (
-                      {
-                        supported: "支持",
-                        unsupported: "未通过",
-                        unknown: "未知",
-                      } as Record<string, string>
-                    )[r.status],
-                )
+                .map(([k, r]) => {
+                  const label = (
+                    {
+                      supported: "支持",
+                      unsupported: "未通过",
+                      unknown: "未确认",
+                      not_applicable: "该协议不适用",
+                    } as Record<string, string>
+                  )[r.status];
+                  const observation = `${probes[k] || k} ${label}`;
+                  if (k === "stream_close" && r.client_stream_closed === true) {
+                    return `${observation}，首段 ${r.first_delta_ms} ms，客户端已关闭`;
+                  }
+                  return observation;
+                })
                 .join(" / ")}
             </p>
           ))}
@@ -822,7 +850,10 @@ export function AIStudio() {
       <Tabs
         group="ai-studio"
         value={tab}
-        onChange={setTab}
+        onChange={(next) => {
+          setTab(next);
+          if (next === "config") void q.refetch();
+        }}
         items={[
           { value: "config", label: "AI 模型" },
           { value: "prompts", label: "Prompt Studio" },

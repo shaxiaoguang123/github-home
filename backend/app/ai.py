@@ -114,8 +114,14 @@ def config_preview(db, req):
 @router.get("/config")
 def config(db: Session = Depends(get_db)):
     conf = cfg.current(db)
+    providers = {p.id: p.model_dump() for p in conf.providers}
     return {
         **conf.model_dump(),
+        "active_profiles": {
+            m.id: cfg.digest({**m.model_dump(), "provider": providers[m.provider_id]})
+            for m in conf.models
+            if m.provider_id in providers
+        },
         "configured": {p.id: cfg.configured(p.model_dump()) for p in conf.providers},
         "observations": cfg.read_private(db, "ai_probes", {}),
     }
@@ -243,14 +249,20 @@ def control(id: int, action: Literal["pause", "cancel", "resume", "retry"], db: 
 
 class Probe(Strict):
     models: list[ID] = Field(min_length=1, max_length=16)
-    tests: list[Literal["list", "text", "json", "json_schema", "vision"]] = Field(min_length=1, max_length=5)
+    tests: list[Literal["list", "text", "json", "json_schema", "vision", "stream_close"]] = Field(
+        min_length=1, max_length=6
+    )
 
 
 @router.post("/probe")
 def probe(req: Probe, db: Session = Depends(get_db)):
-    ids = []
+    ids, skipped = [], []
     for model in dict.fromkeys(req.models):
+        profile = profile_for(db, "text", model)
         for mode in dict.fromkeys(req.tests):
+            if mode == "stream_close" and profile["provider"]["protocol"] != "openai_responses":
+                skipped.append({"model_id": model, "test": mode, "status": "not_applicable"})
+                continue
             j = enqueue(
                 db,
                 kind="probe",
@@ -262,7 +274,7 @@ def probe(req: Probe, db: Session = Depends(get_db)):
             )
             ids.append(j.id)
     db.commit()
-    return {"job_ids": ids}
+    return {"job_ids": ids, "skipped": skipped}
 
 
 class PromptIn(Strict):
@@ -353,9 +365,15 @@ def evaluate(req: EvalIn, db: Session = Depends(get_db)):
     return {"job_ids": ids}
 
 
-def probe_record(db, job, status):
+def probe_record(db, job, status, result=None):
     key = cfg.digest(job.model_snapshot)
     results = cfg.read_private(db, "ai_probes", {})
+    mode = job.payload["probe"]
+    observation = {"status": status, "job_id": job.id}
+    if mode == "stream_close" and result is not None:
+        observation.update(
+            first_delta_ms=result["first_delta_ms"], client_stream_closed=result["client_stream_closed"]
+        )
     cfg.put_private(
         db,
         "ai_probes",
@@ -364,7 +382,7 @@ def probe_record(db, job, status):
             key: {
                 **results.get(key, {}),
                 "id": job.model_snapshot["id"],
-                job.payload["probe"]: {"status": status, "job_id": job.id},
+                mode: observation,
             },
         },
     )
@@ -483,7 +501,7 @@ def run_next():
                     for k, v in expected.items()
                 )
             elif kind == "probe":
-                probe_record(db, j, "supported")
+                probe_record(db, j, "supported", result)
             else:
                 from .ai_business import apply_unit
 
