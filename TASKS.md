@@ -44,3 +44,9 @@
 图片附件解压到仓库根目录后恢复报告中的相对路径；README提供清单和复现方式，不引用未入Git的本地图片作为GitHub展示链接。Actions产物保留14天，任何使用者都可运行Playwright生成当前构建的新证据。
 
 已编写测试、已生成截图或接口已经存在，均不单独构成“已实现且验证通过”。最终状态根据真实结果更新；历史失败及其修复继续保留在CI、浏览器与专项报告中。
+
+## Margin V2
+
+- The feature branch is feature/margin-v2. See PROJECT_SPEC_V2.md for scope and docs/architecture/V2_CONTRACTS.md for interfaces.
+- Reproduce focused checks through scripts/v2_gate.py. Track local and remote test results separately in docs/testing/V2_DELIVERY_REPORT.md.
+- Re-run model quality acceptance after changing the model, its service endpoint, the active extraction Prompt, or the document parser.

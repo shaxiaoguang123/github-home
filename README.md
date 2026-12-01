@@ -65,13 +65,27 @@ bash scripts/setup.sh
 bash scripts/install-ocr.sh
 ```
 
-`setup.sh` 建立 `.venv`、安装锁定依赖、安装前端依赖并执行 Alembic 迁移。若使用没有预装 pip 的 Linux Python，请先安装对应的 `python3-venv` 软件包。
+`setup.sh` 建立 `.venv`、安装锁定依赖、安装前端依赖并执行 Alembic 迁移。uv 会按根目录的 `.python-version` 选择 Python 3.12。
 
 Windows PowerShell 也可在安装好 WSL2、Ubuntu 和上述工具后运行：
 
 ```powershell
 .\scripts\setup-wsl.ps1
 ```
+
+## V2 本地开发与模型
+
+在已安装 uv、Node 和 pnpm 的机器上，以下命令适用于仓库根目录。uv 使用项目的 `.venv`。如使用现有 Conda 环境，可以先 `conda activate test`。
+
+```sh
+uv sync --locked
+pnpm --dir frontend install --frozen-lockfile
+uv run python scripts/manage.py dev
+```
+
+在「设置与管理 → AI 与提示词」预览并确认本机 `.api` 配置，或导入 JSON / LiteLLM YAML，然后绑定文本、视觉、复核及生成角色。Luna 使用本地文件指定的模型 ID 和 Responses 接口。模型 Worker 每次处理一个分块。需要 Clash 时，在本机 `.env` 设置 `MARGIN_MODEL_PROXY`。迁移电脑时请单独配置密钥与代理。
+
+在导入详情中可从规则校对进入智能复核，按页查看题目、答案与原文位置。在知识库题目详情或刷题揭示答案后打开答案库，在设置页管理项目档案与训练。
 
 ## 管理员初始化
 

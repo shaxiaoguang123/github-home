@@ -24,3 +24,6 @@ Use scoped descriptive commits. Never force-push without explicit authorization.
 
 ## Adding functionality
 Confirm requirements and API contract; implement validation and permissions first; update migration/typed client; create real UI with loading/empty/error states; test business/security and relevant browser paths; inspect screenshots and fast interactions; update docs and commit. Do not add a new framework or service without a concrete need.
+
+## V2 development
+Run Python tools from the project root with `uv sync --locked` and `uv run`. Use `uv run python scripts/v2_gate.py <gate>` for focused verification. Real model evaluation is opt-in and uses the private server configuration; CI uses a provider boundary substitute. Local model settings, credentials, private inputs and raw runs belong outside Git. Process one request per AI worker; the installation used for acceptance has an upstream limit of 18.

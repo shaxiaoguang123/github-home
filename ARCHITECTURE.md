@@ -81,3 +81,7 @@ The administrator reviews and splits text before confirming the import. Import d
 Backups contain the SQLite snapshot, attachment bytes and a versioned integrity manifest. Restore validates paths, checksums, expected entries and schema before writing. A current-data safety snapshot is required before applying restoration. Real database files, uploaded documents, model weights and backup archives are excluded from Git.
 
 `docs/architecture/API_CONTRACT.md` is the detailed endpoint contract. `README.md` covers install, migration, administrator initialization, development, production, backup and restoration. `docs/testing/` contains observed verification results and remaining limits; this architecture is a design description and does not itself certify a test has passed.
+
+## V2 扩展
+
+原始文件、文档版本、题目和答案版本具有独立身份。智能复核、答案库、项目档案、模型配置和 Prompt Studio 共用现有会话与 SQLite。OCR 和模型推理分别在独立进程运行。数据流、恢复和事务边界见 [V2 接口约定](docs/architecture/V2_CONTRACTS.md)。
