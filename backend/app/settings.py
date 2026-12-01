@@ -9,7 +9,8 @@ from sqlalchemy.orm import Session
 from .auth import require_admin
 from .common import DEFAULT_SETTINGS, audit, get_settings
 from .db import get_db
-from .models import SiteSetting
+from .file_usage import profile_ids
+from .models import Attachment, SiteSetting
 
 router = APIRouter(prefix="/api/settings", tags=["settings"], dependencies=[Depends(require_admin)])
 
@@ -158,6 +159,9 @@ def patch_settings(payload: dict, db: Session = Depends(get_db)):
         ):
             raise HTTPException(422, "模块设置无效")
         updated["modules"] = {**current["modules"], **payload["modules"]}
+    for key, fid in profile_ids(payload).items():
+        if not db.get(Attachment, fid):
+            raise HTTPException(422, f"{key} 引用的本地附件不存在")
     for key in ("avatar", "logo", "favicon", "github"):
         if not safe_url(updated[key]):
             raise HTTPException(422, f"{key}链接协议不安全")

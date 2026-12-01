@@ -5,13 +5,16 @@ import getpass
 import json
 from pathlib import Path
 
+from filelock import FileLock, Timeout
 from sqlalchemy import delete
 
 from .auth import password_hasher
 from .backup import create_backup, restore_backup, validate_backup
 from .bootstrap import initialize_database, seed_demo
 from .common import audit
+from .config import DATA_DIR
 from .db import SessionLocal
+from .maintenance import service_lock
 from .models import AdminUser, AuthSession
 
 
@@ -22,6 +25,20 @@ def main():
     )
     parser.add_argument("--file", type=Path, help="Backup archive for restore")
     args = parser.parse_args()
+    if args.command in {"restore", "backup"}:
+        try:
+            with service_lock():
+                return execute(args, parser, offline=True)
+        except Timeout:
+            parser.error("请先停止本地服务，或从已登录的管理页面进行备份和恢复")
+    try:
+        with FileLock(DATA_DIR / ".workspace-cli-write.lock", timeout=0):
+            return execute(args, parser)
+    except Timeout:
+        parser.error("数据正在维护，请稍后重试")
+
+
+def execute(args, parser, offline=False):
     initialize_database()
     if args.command == "init-db":
         print("数据库已迁移到最新版本。")
@@ -37,7 +54,7 @@ def main():
         if input("恢复将替换当前数据，并自动保存恢复前备份。输入 RESTORE：") != "RESTORE":
             print("已取消。")
             return
-        print(json.dumps(restore_backup(raw), ensure_ascii=False))
+        print(json.dumps(restore_backup(raw, restart_workers=not offline), ensure_ascii=False))
         return
     with SessionLocal() as db:
         if args.command == "seed-demo":

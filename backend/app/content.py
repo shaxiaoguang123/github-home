@@ -1,11 +1,14 @@
 """Versioned Markdown content, dedicated public projections, and FTS5 search."""
 
+import hashlib
 import io
 import json
 import re
 import zipfile
+from typing import Annotated
+from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from fastapi.responses import Response
 from pydantic import ValidationError
 from sqlalchemy import String, case, cast, func, or_, select, text
@@ -16,15 +19,20 @@ from .answers import entries_stmt, followup_text, public_answer, sync_legacy
 from .auth import require_admin
 from .common import audit, descendants, ensure_foreign, module_open, require_item, serialize
 from .db import get_db
+from .file_usage import inline_ids, record_files, replace_unavailable
 from .models import (
     Attachment,
     AttachmentReference,
     Category,
     Content,
+    ContentCreateReceipt,
     ContentRevision,
     LearningEvent,
     PersonalState,
+    PublicFileReuse,
     ReviewCard,
+    RevisionFile,
+    SiteSetting,
     Tag,
     utcnow,
 )
@@ -221,19 +229,21 @@ def tag_condition(db, value, exact=False):
 def attach_references(db, c, ids):
     ids = set(ids)
     c.extra = {**(c.extra or {}), "_explicit_attachment_ids": sorted(ids)}
-    # Inline uploads are tracked even when added through editor paste/drop.
-    for source in (
-        c.body,
-        c.answer,
-        c.oral_answer,
-        c.explanation,
-        c.followups,
-        c.code,
-        c.personal_notes,
-        c.pitfalls,
-        json.dumps(c.extra or {}),
-    ):
-        ids.update(int(x) for x in re.findall(r"/api/files/(\d+)/download", source or ""))
+    ids.update(
+        inline_ids(
+            [
+                c.body,
+                c.answer,
+                c.oral_answer,
+                c.explanation,
+                c.followups,
+                c.code,
+                c.personal_notes,
+                c.pitfalls,
+                c.extra,
+            ]
+        )
+    )
     for id in ids:
         ensure_foreign(db, Attachment, id)
     existing = {
@@ -244,7 +254,9 @@ def attach_references(db, c, ids):
         if id not in ids:
             db.delete(ref)
     for id in ids - existing.keys():
-        db.add(AttachmentReference(content_id=c.id, attachment_id=id, public=False))
+        db.add(
+            AttachmentReference(content_id=c.id, attachment_id=id, public=bool(db.get(PublicFileReuse, id)))
+        )
 
 
 def register_tags(db, tags):
@@ -257,6 +269,13 @@ def snapshot(db, c):
     result = {field: getattr(c, field) for field in CONTENT_FIELDS if field != "attachment_ids"}
     result["attachment_ids"] = list((c.extra or {}).get("_explicit_attachment_ids", []))
     return result
+
+
+def record_revision(db, c, reason):
+    data = snapshot(db, c)
+    revision = ContentRevision(content_id=c.id, snapshot=data, reason=reason)
+    db.add(revision)
+    record_files(db, revision, set(data["attachment_ids"]) | inline_ids(data))
 
 
 def content_view(db, c, public=False):
@@ -340,13 +359,20 @@ def create_content(db, payload, reason="create"):
     if reason == "publish-summary":
         values["extra"]["_published_summary"] = True
     ids = values.pop("attachment_ids")
+    # SQLite may recycle its largest deleted rowid; historical JSON links must not bind to a new object.
+    floor = db.get(SiteSetting, "purged_content_id_floor")
+    if floor and db.bind.dialect.name == "sqlite":
+        maximum = func.coalesce(func.max(Content.id), 0)
+        values["id"] = select(
+            case((maximum > int(floor.value), maximum), else_=int(floor.value)) + 1
+        ).scalar_subquery()
     c = Content(**values)
     db.add(c)
     db.flush()
     attach_references(db, c, ids)
     register_tags(db, c.tags)
     db.flush()
-    db.add(ContentRevision(content_id=c.id, snapshot=snapshot(db, c), reason=reason))
+    record_revision(db, c, reason)
     db.add(PersonalState(content_id=c.id))
     sync_legacy(db, c, create=True, reason=reason)
     index_content(db, c)
@@ -387,7 +413,7 @@ def update_content(db, c, payload, reason="save"):
     attach_references(db, c, checked.attachment_ids)
     register_tags(db, c.tags)
     db.flush()
-    db.add(ContentRevision(content_id=c.id, snapshot=snapshot(db, c), reason=reason))
+    record_revision(db, c, reason)
     index_content(db, c)
     audit(db, f"content.{reason}", c.kind, c.id, {"version": c.version})
     return c
@@ -561,8 +587,32 @@ def list_contents(
 
 
 @router.post("", status_code=201)
-def add_content(payload: ContentIn, db: Session = Depends(get_db)):
+def add_content(
+    payload: ContentIn,
+    db: Session = Depends(get_db),
+    draft_id: Annotated[UUID | None, Header(alias="X-Margin-Draft-Id")] = None,
+):
+    if draft_id is not None:
+        fingerprint = hashlib.sha256(json.dumps(payload.model_dump(), sort_keys=True).encode()).hexdigest()
+        existing = db.get(ContentCreateReceipt, str(draft_id))
+        if existing:
+            content = db.get(Content, existing.content_id)
+            if (
+                existing.request_hash != fingerprint
+                or content.version != existing.base_version
+                or content.deleted_at
+            ):
+                raise HTTPException(
+                    409, {"message": "此草稿已创建且内容发生变化，请保留本地修改", "content_id": content.id}
+                )
+            return content_view(db, content)
     c = create_content(db, payload)
+    if draft_id is not None:
+        db.add(
+            ContentCreateReceipt(
+                request_id=str(draft_id), request_hash=fingerprint, content_id=c.id, base_version=c.version
+            )
+        )
     db.commit()
     return content_view(db, c)
 
@@ -670,11 +720,26 @@ def restore_revision(id: int, revision_id: int, db: Session = Depends(get_db)):
     if r.content_id != id:
         raise HTTPException(404, "版本不存在")
     fields = {k: v for k, v in r.snapshot.items() if k != "kind"}
-    # A removed attachment is not silently resurrected from an old revision.
-    fields["attachment_ids"] = [x for x in fields.get("attachment_ids", []) if db.get(Attachment, x)]
+    warnings = []
+    ids = set(fields.get("attachment_ids", [])) | inline_ids(fields)
+    available = set(db.scalars(select(RevisionFile.attachment_id).where(RevisionFile.revision_id == r.id)))
+    missing = ids - available
+    if missing:
+        fields = replace_unavailable(fields, missing)
+        fields["attachment_ids"] = [i for i in fields.get("attachment_ids", []) if i not in missing]
+        warnings.append("缺失的附件保留为占位链接：" + "、".join(f"#{i}" for i in sorted(missing)))
+    if fields.get("category_id") is not None:
+        category = db.get(Category, fields["category_id"])
+        if category is None or category.created_at > r.created_at:
+            fields["category_id"] = c.category_id
+            warnings.append("历史分类已移除，保留当前分类")
+    # Restoring old writing never implicitly publishes a now-private record.
+    if (fields.get("visibility"), fields.get("status")) != (c.visibility, c.status):
+        warnings.append("已沿用当前可见性和发布状态")
+    fields.update(visibility=c.visibility, status=c.status)
     update_content(db, c, ContentPatch.model_validate(fields), reason="restore-version")
     db.commit()
-    return content_view(db, c)
+    return {**content_view(db, c), "restore_warnings": warnings}
 
 
 @router.get("/{id}/export")
@@ -714,6 +779,11 @@ def purge_content(id: int, confirm: bool = False, db: Session = Depends(get_db))
         raise HTTPException(409, "请先移入回收站，再确认永久删除")
     if db.bind.dialect.name == "sqlite":
         db.execute(text("DELETE FROM content_fts WHERE rowid=:id"), {"id": id})
+    floor = db.get(SiteSetting, "purged_content_id_floor")
+    if floor is None:
+        db.add(SiteSetting(key="purged_content_id_floor", value=id))
+    elif int(floor.value) < id:
+        floor.value = id
     audit(db, "content.purge", c.kind, id)
     db.delete(c)
     db.commit()

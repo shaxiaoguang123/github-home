@@ -42,7 +42,9 @@ def render_scale(width: float, height: float) -> float:
 
 
 def configure_worker_logging():
-    handler = RotatingFileHandler(DATA_DIR / "ocr-worker.log", maxBytes=2 * 1024 * 1024, backupCount=2, encoding="utf-8")
+    handler = RotatingFileHandler(
+        DATA_DIR / "ocr-worker.log", maxBytes=2 * 1024 * 1024, backupCount=2, encoding="utf-8"
+    )
     handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
     logging.basicConfig(level=logging.WARNING, handlers=[handler], force=True)
 
@@ -125,12 +127,21 @@ def reliable_text(text: str) -> bool:
     )
 
 
-def _checkpoint(job_id: int, pages: list[dict], progress: int, *, done: bool = False, document_version: str | None = None) -> bool:
+def _checkpoint(
+    job_id: int,
+    pages: list[dict],
+    progress: int,
+    *,
+    attempt: int,
+    elapsed_seconds: float | None = None,
+    done: bool = False,
+    document_version: str | None = None,
+) -> bool:
     with SessionLocal() as db:
         if _stopping:
             db.execute(
                 update(ImportJob)
-                .where(ImportJob.id == job_id, ImportJob.status == "processing")
+                .where(ImportJob.id == job_id, ImportJob.attempt == attempt, ImportJob.status == "processing")
                 .values(status="queued")
             )
             db.commit()
@@ -146,6 +157,8 @@ def _checkpoint(job_id: int, pages: list[dict], progress: int, *, done: bool = F
             if job is None:
                 return False
             values["options"] = {**job.options, "document_version": document_version, "force_pages": []}
+        if elapsed_seconds is not None:
+            values["options"].update(elapsed_seconds=elapsed_seconds, engine="RapidOCR/ONNX Runtime CPU")
         if done:
             values["status"] = "ready"
             values["error"] = (
@@ -153,26 +166,31 @@ def _checkpoint(job_id: int, pages: list[dict], progress: int, *, done: bool = F
             )
         changed = db.execute(
             update(ImportJob)
-            .where(ImportJob.id == job_id, ImportJob.status.in_(["processing", "queued"]))
+            .where(ImportJob.id == job_id, ImportJob.attempt == attempt, ImportJob.status == "processing")
             .values(**values)
         )
         db.commit()
         return bool(changed.rowcount)
 
 
-def _cancelled(job_id: int) -> bool:
+def _cancelled(job_id: int, attempt: int) -> bool:
     with SessionLocal() as db:
         job = db.get(ImportJob, job_id)
-        return not job or job.status == "cancelled" or _stopping
+        return not job or job.status != "processing" or job.attempt != attempt or _stopping
 
 
-def process_job(job_id: int) -> None:
-    """Process one already claimed job; exposed for real integration tests."""
+def process_job(job_id: int, attempt: int | None = None) -> None:
+    """A direct invocation claims its own queued attempt, just like the worker."""
+    if attempt is None:
+        claim = claim_next(job_id)
+        if claim is None:
+            return
+        _, attempt = claim
     started = time.perf_counter()
     try:
         with SessionLocal() as db:
             job = db.get(ImportJob, job_id)
-            if not job or job.status == "cancelled":
+            if not job or job.status != "processing" or job.attempt != attempt:
                 return
             attachment = db.get(Attachment, job.attachment_id)
             if not attachment:
@@ -182,15 +200,6 @@ def process_job(job_id: int) -> None:
             mime = attachment.mime_type
             options = dict(job.options or {})
             previous = {int(page["number"]): page for page in job.pages or []}
-            claimed = db.execute(
-                update(ImportJob)
-                .where(ImportJob.id == job_id, ImportJob.status.in_(["queued", "processing"]))
-                .values(status="processing", error="", progress=1)
-            )
-            db.commit()
-            if not claimed.rowcount:
-                return
-
         output_dir = UPLOAD_DIR / f"import-{job_id}"
         output_dir.mkdir(exist_ok=True)
         force_pages = set(options.get("force_pages", []))
@@ -202,7 +211,9 @@ def process_job(job_id: int) -> None:
                 text = "\n".join(b["text"] for b in blocks)
             else:
                 text = source.read_text(encoding="utf-8-sig")
-                blocks = [{"text": line, "line": i} for i, line in enumerate(text.splitlines(), 1) if line.strip()]
+                blocks = [
+                    {"text": line, "line": i} for i, line in enumerate(text.splitlines(), 1) if line.strip()
+                ]
             if len(text) > 2_000_000 or len(blocks) > 50_000:
                 raise ValueError("文本过长，请拆分后导入")
             pages = [
@@ -217,7 +228,15 @@ def process_job(job_id: int) -> None:
                 }
             ]
             version = save_ir(job_id, file_hash, pages, attachment_id)
-            _checkpoint(job_id, pages, 100, done=True, document_version=version)
+            _checkpoint(
+                job_id,
+                pages,
+                100,
+                attempt=attempt,
+                done=True,
+                document_version=version,
+                elapsed_seconds=round(time.perf_counter() - started, 3),
+            )
             return
 
         pdf = None
@@ -239,7 +258,7 @@ def process_job(job_id: int) -> None:
         try:
             for index in range(total):
                 number = index + 1
-                if _cancelled(job_id):
+                if _cancelled(job_id, attempt):
                     return
                 # Selected-page retry leaves the other page results untouched.
                 if force_pages and number not in force_pages and number in previous:
@@ -248,8 +267,11 @@ def process_job(job_id: int) -> None:
                     if prior_preview.exists():
                         preview_bytes += prior_preview.stat().st_size
                         if not previous[number].get("preview_sha256"):
-                            pages[-1] = {**previous[number], "preview_sha256": save_preview(output_dir, prior_preview.read_bytes())}
-                    if not _checkpoint(job_id, pages, int(number / total * 99)):
+                            pages[-1] = {
+                                **previous[number],
+                                "preview_sha256": save_preview(output_dir, prior_preview.read_bytes()),
+                            }
+                    if not _checkpoint(job_id, pages, int(number / total * 99), attempt=attempt):
                         return
                     continue
 
@@ -261,8 +283,12 @@ def process_job(job_id: int) -> None:
                     width, height = page.get_size()
                     scale = render_scale(width, height)
                     image = page.render(scale=scale).to_pil().convert("RGB")
-                    geometry = {"media_box": page.get_mediabox(), "crop_box": page.get_cropbox(),
-                                "pdf_rotation_deg": page.get_rotation(), "render_scale": scale}
+                    geometry = {
+                        "media_box": page.get_mediabox(),
+                        "crop_box": page.get_cropbox(),
+                        "pdf_rotation_deg": page.get_rotation(),
+                        "render_scale": scale,
+                    }
                     if number not in force_pages and reliable_text(native_text):
                         native_blocks = pdf_lines(page, image.size)
                         native_text = "\n".join(b["text"] for b in native_blocks)
@@ -302,49 +328,53 @@ def process_job(job_id: int) -> None:
                     "low_confidence": any(b.get("confidence", 1) < 0.75 for b in blocks),
                 }
                 pages.append(result)
-                if not _checkpoint(job_id, pages, int(number / total * 99)):
+                if not _checkpoint(job_id, pages, int(number / total * 99), attempt=attempt):
                     return
         finally:
             if pdf_renderer is not None:
                 pdf_renderer.close()
         version = save_ir(job_id, file_hash, pages, attachment_id)
-        if not _checkpoint(job_id, pages, 100, done=True, document_version=version):
+        if not _checkpoint(
+            job_id,
+            pages,
+            100,
+            attempt=attempt,
+            done=True,
+            document_version=version,
+            elapsed_seconds=round(time.perf_counter() - started, 3),
+        ):
             return
-        with SessionLocal() as db:
-            job = db.get(ImportJob, job_id)
-            if job:
-                job.options = {
-                    **job.options,
-                    "elapsed_seconds": round(time.perf_counter() - started, 3),
-                    "engine": "RapidOCR/ONNX Runtime CPU",
-                    "force_pages": [],
-                }
-                db.commit()
     except Exception as exc:  # noqa: BLE001 - isolate one failed document; persist the failure below
         # Error types/messages may be reported, but source text and absolute paths are not logged.
         with SessionLocal() as db:
-            job = db.get(ImportJob, job_id)
-            if job and job.status != "cancelled":
-                job.status = "failed"
-                job.error = f"文档处理失败 ({type(exc).__name__})。请检查文件、页数或 OCR 模型后重试。"
-                db.commit()
+            db.execute(
+                update(ImportJob)
+                .where(ImportJob.id == job_id, ImportJob.attempt == attempt, ImportJob.status == "processing")
+                .values(
+                    status="failed",
+                    error=f"文档处理失败 ({type(exc).__name__})。请检查文件、页数或 OCR 模型后重试。",
+                )
+            )
+            db.commit()
         log.warning("Import job %s failed: %s", job_id, type(exc).__name__)
 
 
-def claim_next() -> int | None:
+def claim_next(job_id: int | None = None) -> tuple[int, int] | None:
     with SessionLocal() as db:
-        job_id = db.scalar(
-            select(ImportJob.id).where(ImportJob.status == "queued").order_by(ImportJob.id).limit(1)
-        )
+        if job_id is None:
+            job_id = db.scalar(
+                select(ImportJob.id).where(ImportJob.status == "queued").order_by(ImportJob.id).limit(1)
+            )
         if job_id is None:
             return None
-        changed = db.execute(
+        generation = db.scalar(
             update(ImportJob)
             .where(ImportJob.id == job_id, ImportJob.status == "queued")
-            .values(status="processing", progress=1)
+            .values(status="processing", progress=1, error="", attempt=ImportJob.attempt + 1)
+            .returning(ImportJob.attempt)
         )
         db.commit()
-        return job_id if changed.rowcount else None
+        return (job_id, generation) if generation is not None else None
 
 
 def run_worker(*, once: bool = False) -> None:
@@ -367,9 +397,9 @@ def run_worker(*, once: bool = False) -> None:
         db.commit()
     try:
         while not _stopping:
-            job_id = claim_next()
-            if job_id is not None:
-                process_job(job_id)
+            claim = claim_next()
+            if claim is not None:
+                process_job(*claim)
             elif once:
                 break
             else:

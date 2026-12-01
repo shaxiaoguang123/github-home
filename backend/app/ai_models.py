@@ -21,6 +21,7 @@ class AIJob(Base, Timestamp):
     __tablename__ = "ai_jobs"
     id: Mapped[int] = mapped_column(primary_key=True)
     kind: Mapped[str] = mapped_column(String(64))
+    attempt: Mapped[int] = mapped_column(default=0, server_default="0")
     status: Mapped[str] = mapped_column(String(24), default="queued", index=True)
     role: Mapped[str] = mapped_column(String(24))
     prompt_version_id: Mapped[int] = mapped_column(ForeignKey("prompt_versions.id"))

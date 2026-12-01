@@ -372,6 +372,10 @@ def confirm_import(job_id: int, data: ReviewConfirm | ConfirmIn, db: Session = D
             content = db.get(Content, duplicate_id) if duplicate_id else None
             if not content or content.deleted_at is not None or content.kind not in ("question", "note"):
                 raise HTTPException(422, "更新目标不存在，未写入任何题目")
+            if content.visibility == "public" and content.status == "published":
+                raise HTTPException(
+                    409, "已发布的内容不能由导入草稿覆盖。请选择新建并关闭跳过重复项，或跳过该条。"
+                )
         fields = {
             "title": draft.title,
             "body": draft.body,

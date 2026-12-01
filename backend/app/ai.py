@@ -229,6 +229,7 @@ def control(id: int, action: Literal["pause", "cancel", "resume", "retry"], db: 
         update(AIJob).where(AIJob.id == id, AIJob.status.in_(allowed)).values(status=target, error_code="")
     ).rowcount:
         raise HTTPException(409, "任务状态已变化")
+    research_event(db, j, "run." + target)
     db.commit()
     db.refresh(j)
     return job_out(j)
@@ -372,15 +373,26 @@ def business_input(db, job, index):
     return prepare(db, job, index) if prepare else job.units[index]
 
 
+def research_event(db, job, kind, **details):
+    if job.kind == "research":
+        from .research import job_event
+
+        job_event(db, job, kind, **details)
+
+
 def run_next():
     """Claim one unit, reserve its budget, then release DB before the external call."""
     with SessionLocal() as db:
         j = db.scalar(select(AIJob).where(AIJob.status == "queued").order_by(AIJob.id).limit(1))
         if not j:
             return False
-        if not db.execute(
-            update(AIJob).where(AIJob.id == j.id, AIJob.status == "queued").values(status="running")
-        ).rowcount:
+        attempt = db.scalar(
+            update(AIJob)
+            .where(AIJob.id == j.id, AIJob.status == "queued")
+            .values(status="running", attempt=AIJob.attempt + 1)
+            .returning(AIJob.attempt)
+        )
+        if attempt is None:
             return True
         idx = len(j.results)
         jid, profile, prompt, kind = j.id, j.model_snapshot, j.prompt_snapshot, j.kind
@@ -400,6 +412,7 @@ def run_next():
             )
         except Exception:
             j.status, j.error_code = "failed", "invalid_input"
+            research_event(db, j, "run.failed", code=j.error_code)
             db.commit()
             return True
         used = sum(x["tokens"] if x.get("tokens") is not None else x["reserve"] for x in j.runs)
@@ -409,9 +422,16 @@ def run_next():
             or estimate > profile["context_limit"]
         ):
             j.status, j.error_code = "budget_exceeded", "budget_exceeded"
+            research_event(db, j, "budget.exhausted", step=idx + 1)
             db.commit()
             return True
-        record = {"index": idx, "reserve": estimate, "input_hash": cfg.digest(unit), "status": "sent"}
+        record = {
+            "attempt": attempt,
+            "index": idx,
+            "reserve": estimate,
+            "input_hash": cfg.digest(unit),
+            "status": "sent",
+        }
         mode = j.payload["probe"] if kind == "probe" else None
         validated_schema = (
             cfg.read_private(db, "ai_probes", {})
@@ -429,6 +449,7 @@ def run_next():
             if validated_schema:
                 record["strict_schema"] = schema_key
         j.runs = [*j.runs, record]
+        research_event(db, j, "model.started", step=idx + 1, model=profile["model_id"], reserve=estimate)
         db.commit()
     start = time.monotonic()
     info = {}
@@ -438,10 +459,13 @@ def run_next():
             j = db.get(AIJob, jid)
             if not j:
                 return True
-            # Fence a concurrent pause/cancel before writing business results.
+            # Taking the SQLite write lock before refreshing prevents ABA on pause/resume.
             if not db.execute(
-                update(AIJob).where(AIJob.id == jid, AIJob.status == "running").values(status="running")
+                update(AIJob).where(AIJob.id == jid, AIJob.attempt == attempt).values(attempt=attempt)
             ).rowcount:
+                return True
+            db.refresh(j)
+            if j.status != "running":
                 record.update(**info, status="discarded")
                 j.runs = [*j.runs[:-1], record]
                 db.commit()
@@ -469,6 +493,7 @@ def run_next():
             j.runs = [*j.runs[:-1], record]
             j.status = "completed" if len(j.results) == len(j.units) else "queued"
             j.error_code = ""
+            research_event(db, j, "step.completed", step=idx + 1, status=j.status, tokens=info.get("tokens"))
             db.commit()
     except Exception as e:
         code = e.code if isinstance(e, ai_provider.ProviderError) else "invalid_result"
@@ -476,6 +501,11 @@ def run_next():
             j = db.get(AIJob, jid)
             if not j:
                 return True
+            if not db.execute(
+                update(AIJob).where(AIJob.id == jid, AIJob.attempt == attempt).values(attempt=attempt)
+            ).rowcount:
+                return True
+            db.refresh(j)
             record.update(
                 {
                     "latency_ms": round((time.monotonic() - start) * 1000),
@@ -505,6 +535,7 @@ def run_next():
                     and len(j.runs) < j.max_calls
                 )
                 j.status, j.error_code = ("queued" if retry else "failed"), code
+                research_event(db, j, "model.failed", step=idx + 1, code=code, status=j.status)
                 if kind == "probe":
                     probe_record(
                         db,

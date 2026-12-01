@@ -14,6 +14,7 @@ from .answer_models import AnswerEntry, AnswerRevision, QuestionReflection
 from .auth import require_admin
 from .common import serialize
 from .db import get_db
+from .file_usage import inline_ids, record_files
 from .models import Content, PracticeSession, ReviewLog
 from .schemas import StrictModel
 
@@ -155,6 +156,9 @@ def save_answer(
         ai_run_id=str(ai_run_id) if ai_run_id is not None else None,
     )
     db.add(rev)
+    record_files(
+        db, rev, inline_ids([body_md, oral_md, explanation_md, pitfalls_md, followups or []]), answer=True
+    )
     if entry.source_fingerprint == "legacy":
         for key, field in LEGACY.items():
             setattr(question, field, getattr(rev, key))

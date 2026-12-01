@@ -13,20 +13,23 @@ import sys
 import tempfile
 import uuid
 import zipfile
+from contextlib import ExitStack, contextmanager
 from datetime import UTC, datetime
+from functools import lru_cache
 from pathlib import Path, PurePosixPath
 
 from alembic.config import Config
 from alembic.script import ScriptDirectory
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
+from filelock import FileLock, Timeout
 from sqlalchemy import delete
 from sqlalchemy.orm import Session
 
 from .auth import require_admin
 from .common import audit
 from .config import BACKUP_DIR, DATA_DIR, DB_PATH, MAX_BACKUP_BYTES, ROOT, UPLOAD_DIR
-from .db import Base, SessionLocal, engine, get_db
+from .db import SessionLocal, engine, get_db
 
 router = APIRouter(prefix="/api/backup", tags=["backup"], dependencies=[Depends(require_admin)])
 FORMAT_VERSION = 2
@@ -185,66 +188,73 @@ def safe_member(name):
     )
 
 
-def validate_database_schema(conn, required=None):
-    required = set(Base.metadata.tables) if required is None else required
-    """Compare constraints and indexes to code-generated trusted schema, not just names."""
-    from sqlalchemy.dialects.sqlite import dialect
-    from sqlalchemy.schema import CreateIndex, CreateTable
+def table_signature(connection, table):
+    columns = sorted(tuple(row[1:]) for row in connection.execute(f'PRAGMA table_xinfo("{table}")'))
+    keys = sorted(tuple(row[2:]) for row in connection.execute(f'PRAGMA foreign_key_list("{table}")'))
+    indexes = []
+    for row in connection.execute(f'PRAGMA index_list("{table}")'):
+        index_name = row[1].replace('"', '""')
+        fields = tuple(info[2] for info in connection.execute(f'PRAGMA index_info("{index_name}")'))
+        index_sql = connection.execute(
+            "SELECT sql FROM sqlite_master WHERE type='index' AND name=?", (row[1],)
+        ).fetchone()
+        expression = re.sub(r"\s+", "", (index_sql[0] or "").lower()) if index_sql and row[4] else ""
+        indexes.append((row[2], fields, row[4], expression))
+    sql = connection.execute(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name=?", (table,)
+    ).fetchone()[0]
+    checks = sorted(
+        re.sub(r"\s+", "", item.lower()) for item in re.findall(r"CHECK\s*\(([^)]*)\)", sql, re.I)
+    )
+    return columns, keys, sorted(indexes, key=repr), checks
 
-    trusted = sqlite3.connect(":memory:")
-    try:
-        for table in Base.metadata.sorted_tables:
-            trusted.execute(str(CreateTable(table).compile(dialect=dialect())))
-            for index in table.indexes:
-                trusted.execute(str(CreateIndex(index).compile(dialect=dialect())))
-        trusted.execute(
-            "CREATE UNIQUE INDEX one_active_study ON study_sessions((1)) WHERE status IN ('running','paused')"
+
+@lru_cache(maxsize=5)
+def trusted_schema(revision):
+    # Compare each supported backup to the original migration, before opening it for migration.
+    with tempfile.TemporaryDirectory(prefix="margin-schema-") as tmp:
+        path = Path(tmp) / "trusted.sqlite3"
+        migrate_copy(path, revision)
+        with sqlite3.connect(path) as conn:
+            names = {
+                r[0]
+                for r in conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table' AND name != 'sqlite_sequence'"
+                )
+            }
+            tables = {name: table_signature(conn, name) for name in names}
+            virtual_sql = conn.execute("SELECT sql FROM sqlite_master WHERE name='content_fts'").fetchone()[0]
+            return tables, virtual_sql
+
+
+def migrate_copy(path, revision):
+    subprocess.run(
+        [sys.executable, "-m", "alembic", "-c", str(ROOT / "backend/alembic.ini"), "upgrade", revision],
+        cwd=ROOT,
+        env={**os.environ, "WORKSPACE_DATA_DIR": str(path.parent), "DATABASE_URL": f"sqlite:///{path}"},
+        capture_output=True,
+        check=True,
+    )
+
+
+def validate_database_schema(conn, revision=SCHEMA_VERSION):
+    tables, fts = trusted_schema(revision)
+    names = {
+        r[0]
+        for r in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name != 'sqlite_sequence'"
         )
-        trusted.execute(
-            "CREATE VIRTUAL TABLE content_fts USING fts5(title,body,tags,private_text, tokenize='trigram')"
-        )
-
-        def signature(connection, table):
-            columns = sorted(tuple(row[1:]) for row in connection.execute(f'PRAGMA table_xinfo("{table}")'))
-            keys = sorted(tuple(row[2:]) for row in connection.execute(f'PRAGMA foreign_key_list("{table}")'))
-            indexes = []
-            for row in connection.execute(f'PRAGMA index_list("{table}")'):
-                index_name = row[1].replace('"', '""')
-                fields = tuple(info[2] for info in connection.execute(f'PRAGMA index_info("{index_name}")'))
-                index_sql = connection.execute(
-                    "SELECT sql FROM sqlite_master WHERE type='index' AND name=?", (row[1],)
-                ).fetchone()
-                expression = re.sub(r"\s+", "", (index_sql[0] or "").lower()) if index_sql and row[4] else ""
-                indexes.append((row[2], fields, row[4], expression))
-            sql = connection.execute(
-                "SELECT sql FROM sqlite_master WHERE type='table' AND name=?", (table,)
-            ).fetchone()[0]
-            checks = sorted(
-                re.sub(r"\s+", "", item.lower()) for item in re.findall(r"CHECK\s*\(([^)]*)\)", sql, re.I)
-            )
-            return columns, keys, sorted(indexes, key=repr), checks
-
-        table_names = list(required) + [
-            "content_fts",
-            "content_fts_data",
-            "content_fts_idx",
-            "content_fts_content",
-            "content_fts_docsize",
-            "content_fts_config",
-        ]
-        for table in table_names:
-            if signature(conn, table) != signature(trusted, table):
-                raise ValueError(f"数据库约束或索引版本不匹配：{table}")
-
-        def normalize(value):
-            return re.sub(r"\s+", "", value.lower())
-
-        expected = trusted.execute("SELECT sql FROM sqlite_master WHERE name='content_fts'").fetchone()[0]
-        actual = conn.execute("SELECT sql FROM sqlite_master WHERE name='content_fts'").fetchone()[0]
-        if normalize(expected) != normalize(actual):
-            raise ValueError("全文索引结构不兼容")
-    finally:
-        trusted.close()
+    }
+    if names != tables.keys():
+        raise ValueError("数据库表结构不符")
+    if conn.execute("SELECT name FROM sqlite_master WHERE type IN ('trigger','view')").fetchone():
+        raise ValueError("数据库包含不允许的触发器或视图")
+    for name, expected in tables.items():
+        if table_signature(conn, name) != expected:
+            raise ValueError(f"数据库约束或索引版本不匹配：{name}")
+    actual = conn.execute("SELECT sql FROM sqlite_master WHERE name='content_fts'").fetchone()[0]
+    if re.sub(r"\s+", "", actual.lower()) != re.sub(r"\s+", "", fts.lower()):
+        raise ValueError("全文索引结构不兼容")
 
 
 def validate_source_snapshots(conn, archive, manifest):
@@ -325,7 +335,12 @@ def validate_backup(raw):
         if manifest.get("format") != "folio-workspace" or (
             manifest.get("version"),
             manifest.get("schema_version"),
-        ) not in ((1, "0001_initial"), (FORMAT_VERSION, SCHEMA_VERSION)):
+        ) not in (
+            (1, "0001_initial"),
+            (2, "0004_projects"),
+            (2, "0005_integrity"),
+            (FORMAT_VERSION, SCHEMA_VERSION),
+        ):
             raise ValueError("不兼容的备份版本")
         declared = manifest.get("files")
         if not isinstance(declared, list):
@@ -351,30 +366,7 @@ def validate_backup(raw):
             path.write_bytes(archive.read("database.sqlite3"))
             conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
             try:
-                names_db = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-                required = V1_TABLES if manifest["version"] == 1 else set(Base.metadata.tables)
-                if not required.issubset(names_db):
-                    raise ValueError("数据库表结构不完整")
-                allowed = required | {
-                    "alembic_version",
-                    "content_fts",
-                    "content_fts_data",
-                    "content_fts_idx",
-                    "content_fts_content",
-                    "content_fts_docsize",
-                    "content_fts_config",
-                    "sqlite_sequence",
-                }
-                if names_db - allowed:
-                    raise ValueError("数据库包含未知表")
-                if conn.execute("SELECT name FROM sqlite_master WHERE type IN ('trigger','view')").fetchall():
-                    raise ValueError("数据库包含不允许的触发器或视图")
-                for name in required:
-                    table = Base.metadata.tables[name]
-                    columns = {x[1] for x in conn.execute(f'PRAGMA table_info("{name}")')}
-                    if columns != set(table.columns.keys()):
-                        raise ValueError("数据库字段版本不匹配")
-                validate_database_schema(conn, required)
+                validate_database_schema(conn, manifest["schema_version"])
                 # Structural validation happens before evaluating CHECK expressions.
                 if conn.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
                     raise ValueError("数据库完整性检查失败")
@@ -414,9 +406,39 @@ def validate_backup(raw):
         raise HTTPException(422, f"备份验证失败：{str(exc)[:180]}") from exc
 
 
-def restore_backup(raw):
-    manifest = validate_backup(raw)
-    previous = create_backup()
+@contextmanager
+def stopped_workers(restart):
+    from . import ai, ocr_worker, project_scheduler
+
+    ai.stop_worker()
+    project_scheduler.stop_worker()
+    ocr_worker.stop_worker()
+    try:
+        with ExitStack() as locks:
+            try:
+                # Standalone workers may have been started by another process.
+                for name in (
+                    ".workspace-cli-write.lock",
+                    ".ai-worker.lock",
+                    ".ocr-worker.lock",
+                    ".version-check.lock",
+                ):
+                    locks.enter_context(FileLock(DATA_DIR / name, timeout=0))
+            except Timeout:
+                raise HTTPException(409, "仍有独立后台任务运行，请等待其结束再恢复") from None
+            yield
+    finally:
+        if restart:
+            ocr_worker.start_worker()
+            ai.start_worker()
+            project_scheduler.start_worker()
+
+
+def restore_backup(raw, *, restart_workers=True):
+    return _restore_validated(raw, validate_backup(raw), restart_workers=restart_workers)
+
+
+def _restore_validated(raw, manifest, *, restart_workers):
     token = uuid.uuid4().hex
     stage = DATA_DIR / f".restore-{token}"
     stage.mkdir()
@@ -429,17 +451,11 @@ def restore_backup(raw):
             target.parent.mkdir(parents=True, exist_ok=True)
             with archive.open(name) as source, target.open("wb") as dest:
                 shutil.copyfileobj(source, dest, 1024 * 1024)
-    if manifest["version"] == 1:
+    if manifest["schema_version"] != SCHEMA_VERSION:
         # Migrate only the isolated copy; the live database remains in place until validation succeeds.
         try:
             target = stage / "database.sqlite3"
-            subprocess.run(
-                [sys.executable, "-m", "alembic", "-c", str(ROOT / "backend/alembic.ini"), "upgrade", "head"],
-                cwd=ROOT,
-                env={**os.environ, "WORKSPACE_DATA_DIR": str(stage), "DATABASE_URL": f"sqlite:///{target}"},
-                check=True,
-                capture_output=True,
-            )
+            migrate_copy(target, SCHEMA_VERSION)
             with sqlite3.connect(target) as migrated:
                 validate_database_schema(migrated)
                 if (
@@ -459,16 +475,22 @@ def restore_backup(raw):
         "stage": str(stage),
         "phase": "prepared",
     }
-    from . import ai, project_scheduler
     from .ai_models import AIJob
-    from .ocr_worker import start_worker, stop_worker
 
-    ai.stop_worker()
-    project_scheduler.stop_worker()
-    stop_worker()
+    try:
+        with stopped_workers(restart_workers):
+            return _replace_staged(stage, staged_uploads, old_db, old_uploads, journal, AIJob)
+    finally:
+        if stage.exists() and not JOURNAL.exists():
+            shutil.rmtree(stage)
+
+
+def _replace_staged(stage, staged_uploads, old_db, old_uploads, journal, AIJob):
+    # The pre-restore snapshot covers even the last worker commit before its exit.
+    previous = create_backup()
     engine.dispose()
     try:
-        # No application requests run concurrently: main.py serializes API requests.
+        # The ASGI restore barrier has drained ordinary requests, including downloads.
         # SQLite backup already includes WAL; checkpoint before replacing the old DB.
         with sqlite3.connect(DB_PATH) as conn:
             conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
@@ -498,10 +520,6 @@ def restore_backup(raw):
         engine.dispose()
         recover_interrupted_restore()
         raise
-    finally:
-        start_worker()
-        ai.start_worker()
-        project_scheduler.start_worker()
     return {
         "ok": True,
         "previous_backup": previous["filename"],
@@ -551,7 +569,9 @@ async def validate(file: UploadFile = File(...)):
 
 
 @router.post("/restore")
-async def restore(file: UploadFile = File(...), confirm: str = Form(...), db: Session = Depends(get_db)):
+async def restore(
+    request: Request, file: UploadFile = File(...), confirm: str = Form(...), db: Session = Depends(get_db)
+):
     if confirm != "RESTORE":
         raise HTTPException(409, "请输入RESTORE确认恢复")
     raw = await read_backup_upload(file)
@@ -559,7 +579,10 @@ async def restore(file: UploadFile = File(...), confirm: str = Form(...), db: Se
     # Processing happens in a worker thread without blocking the event loop.
     from starlette.concurrency import run_in_threadpool
 
-    return await run_in_threadpool(restore_backup, raw)
+    # Hashing and old-schema validation use an isolated DB, so readers can keep using the workspace.
+    manifest = await run_in_threadpool(validate_backup, raw)
+    async with request.app.state.request_barrier.drain_readers():
+        return await run_in_threadpool(_restore_validated, raw, manifest, restart_workers=True)
 
 
 @router.get("/{filename}")
