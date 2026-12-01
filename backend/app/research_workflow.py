@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections import Counter
 from typing import Annotated, Literal
 
 from pydantic import Field
@@ -68,7 +69,14 @@ def build_units(question, plan, sources):
             "goal": question,
             "subquestions": plan,
             "sources": excerpts,
-            "_contract": "复查全部选定 sources，再综合 findings。逐项检查 known_gaps 是否真的缺少证据。原文已回答但 findings 遗漏的重要事实，放入 supplements，逐字引用并标明从 1 起的 question_number；依次使用 R1、R2 等 ID。sections 中每个事实都应由 finding_ids 支持，区分测量值和推断。gaps 仅保留复查所有资料后仍存在的缺口，不要称未选取的事实为不存在，也不要为填满报告而发明缺口。",
+            "_contract": (
+                "复查全部选定 sources，再综合 findings。逐项检查 known_gaps 是否真的缺少证据。"
+                "原文已回答但 findings 遗漏的重要事实，放入 supplements，逐字引用并标明从 1 起的 question_number，依次使用 R1、R2 等 ID。"
+                "sections 中每个事实都应由该段的 finding_ids 支持，补充事实也须在对应段落列入。"
+                "比较时只对双方都有依据的同一指标判断异同。两份资料使用不同的条件描述，并不证明实际条件互斥或不同。"
+                "混杂因素未经核实就写明是否相同尚未知。区分观测值、尚缺的对照和推断。"
+                "gaps 仅保留复查资料后仍存在的缺口，不要为填满报告而发明缺口。"
+            ),
             "output_schema": Synthesis.model_json_schema(),
         }
     )
@@ -161,13 +169,20 @@ def verify_batch(unit, result, index):
 def make_report(r, batches, sections, gaps, sources):
     findings = [f for b in batches for f in b["findings"]]
     evidence = {f["id"]: f for f in findings}
+    quote_counts = Counter(f["quote"] for f in findings)
+    supplements = [
+        (f["id"], re.compile(r"(?<![A-Za-z0-9_])" + re.escape(f["quote"]) + r"(?![A-Za-z0-9_])"))
+        for f in findings
+        if f["id"].startswith("R") and len(f["quote"]) >= 8 and quote_counts[f["quote"]] == 1
+    ]
     incomplete = [q for i, q in enumerate(r.plan) if i >= len(batches) or not batches[i]["findings"]]
     for section in sections:
         ids = section["finding_ids"]
         mentioned = _CITATION_MENTION.findall(section["title"] + "\n" + section["interpretation"])
         if not set([*ids, *mentioned]).issubset(evidence) or len(ids) != len(set(ids)):
             raise ValueError("unresolved_claim")
-        section["finding_ids"] = list(dict.fromkeys([*ids, *mentioned]))
+        verbatim = [fid for fid, literal in supplements if literal.search(section["interpretation"])]
+        section["finding_ids"] = list(dict.fromkeys([*ids, *mentioned, *verbatim]))
     gaps = list(dict.fromkeys([*gaps, *[f"缺少直接证据：{q}" for q in incomplete]]))
     if not findings and not gaps:
         raise ValueError("empty_report")

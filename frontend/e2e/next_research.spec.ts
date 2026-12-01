@@ -263,7 +263,7 @@ for (const [width, height, theme] of [
       ).toBeVisible();
       await page.locator(".rs-log summary").click();
       await expect(page.locator(".rs-log")).toContainText(
-        testPartial ? "已保留部分结果" : "已核验报告",
+        testPartial ? "已保留部分结果" : "已核对报告引文",
       );
       expect(stages).toEqual(
         testPause

@@ -825,7 +825,7 @@ const eventText: Record<string, string> = {
   "run.cancelled": "已取消",
   "run.budget_exceeded": "达到预算上限",
   "evidence.verified": "已核验引文",
-  "report.verified": "已核验报告",
+  "report.verified": "已核对报告引文",
   "report.partial": "已保留部分结果",
   "report.saved": "已保存笔记",
   "model.started": "已发送模型请求",

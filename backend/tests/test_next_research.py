@@ -400,6 +400,16 @@ def test_explicit_prose_citations_link_to_verified_supplements():
     }
     with pytest.raises(ValueError, match="unresolved_claim"):
         make_report(run, batches, [{**section, "interpretation": "参见〔R99〕。"}], [], {1: source})
+    batches[0]["findings"][1]["quote"] = "写入结束后才释放锁"
+    batches[0]["findings"][2]["quote"] = "12 individual entries"
+    observation = {
+        **section,
+        "interpretation": "记录写道：写入结束后才释放锁。另有 312 individual entries。",
+        "finding_ids": ["F1.1"],
+    }
+    recited = make_report(run, batches, [observation], [], {1: source})
+    assert recited["sections"][0]["finding_ids"] == ["F1.1", "R1"]
+    assert recited["sections"][1]["finding_ids"] == ["R2"]
 
 
 def test_web_discovery_contacts_only_search_service_with_user_query(admin_client, monkeypatch):
