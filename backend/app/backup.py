@@ -124,6 +124,33 @@ def recover_interrupted_restore():
     JOURNAL.unlink(missing_ok=True)
 
 
+def snapshot_before_upgrade(db_path, backup_dir, target_revision):
+    """Preserve the WAL-consistent SQLite file before Alembic can change it."""
+    from contextlib import closing
+
+    if not db_path.is_file():
+        return None
+    with closing(sqlite3.connect(db_path.as_uri() + "?mode=ro", uri=True)) as source:
+        if not source.execute("SELECT 1 FROM sqlite_master WHERE name='alembic_version'").fetchone():
+            return None
+        previous = source.execute("SELECT version_num FROM alembic_version").fetchone()
+        if previous is None or previous[0] == target_revision:
+            return None
+        stage = tempfile.NamedTemporaryFile(dir=backup_dir, prefix=".pre-upgrade-", delete=False)
+        stage.close()
+        path = Path(stage.name)
+        try:
+            with closing(sqlite3.connect(path)) as target:
+                source.backup(target)
+                if target.execute("PRAGMA quick_check").fetchone() != ("ok",):
+                    raise RuntimeError("升级前数据库快照未通过完整性检查")
+            destination = backup_dir / f"pre-upgrade-{datetime.now(UTC):%Y%m%dT%H%M%S}-{uuid.uuid4().hex[:8]}.sqlite3"
+            os.replace(path, destination)
+            return destination
+        finally:
+            path.unlink(missing_ok=True)
+
+
 def create_backup():
     if engine.dialect.name != "sqlite":
         raise HTTPException(501, "此备份格式仅支持SQLite部署")

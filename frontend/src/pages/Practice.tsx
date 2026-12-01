@@ -1,3 +1,4 @@
+import { InterviewCoach } from "../components/InterviewCoach";
 import { useState, useEffect, useRef, useCallback } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
@@ -478,6 +479,8 @@ export function PracticePage() {
                 {answerStatus} · 回答在停止输入后自动保存
               </p>
             )}
+            {s.mode === "selftest" && sessionId && question && <InterviewCoach key={question.id}
+              session={sessionId} question={question.id} version={question.version} answer={ownAnswer} />}
             <div className="practice-answer-toggle">
               <Button
                 variant={revealed ? "secondary" : "default"}

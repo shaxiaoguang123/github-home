@@ -143,9 +143,13 @@ def seed_defaults(db):
 
 
 def initialize_database():
-    from .backup import recover_interrupted_restore
+    from .backup import SCHEMA_VERSION, recover_interrupted_restore, snapshot_before_upgrade
+    from .config import BACKUP_DIR, DB_PATH
+    from .db import engine
 
     recover_interrupted_restore()
+    if engine.dialect.name == "sqlite" and engine.url.database not in (None, "", ":memory:"):
+        snapshot_before_upgrade(DB_PATH, BACKUP_DIR, SCHEMA_VERSION)
     config = Config(str(ROOT / "backend/alembic.ini"))
     command.upgrade(config, "head")
     with SessionLocal() as db:

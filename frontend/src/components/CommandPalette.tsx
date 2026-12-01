@@ -18,6 +18,7 @@ import { useAuth, useDebounce } from "../lib/hooks";
 import { kindLabels, publicPaths, type Kind } from "../lib/types";
 
 import type { SearchResult } from "../lib/contentApi";
+import { workspaceDestinations } from "../lib/workspaceNavigation";
 import { privateSearchKey } from "../lib/privateDrafts";
 type SearchItem = {
   id?: number;
@@ -45,6 +46,7 @@ const managementActions: CommandAction[] = [
     icon: LayoutDashboard,
     keywords: "首页 dashboard overview workspace",
   },
+  { title: "新建题目", url: "/workspace/new/question", icon: Plus, keywords: "创建 question" },
   {
     title: "新建技术笔记",
     url: "/workspace/new/note",
@@ -224,6 +226,15 @@ export function CommandPalette() {
         label: resultLabels[kind] || "其他内容",
         items,
       });
+  }
+  if (privateMode && query) {
+    const routes = workspaceDestinations.filter(route =>
+      !actions.some(action => action.url === route.to) &&
+      words.every(word => `${route.label} ${route.keywords || ""}`.toLocaleLowerCase().includes(word))
+    );
+    if (routes.length) groups.push({ id: "routes", label: "工作台导航", items: routes.map(route => ({
+      title: route.label, url: route.to, icon: route.icon,
+    })) });
   }
   let position = 0;
   const indexedGroups = groups.map((group) => ({

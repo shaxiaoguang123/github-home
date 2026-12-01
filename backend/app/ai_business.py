@@ -232,6 +232,10 @@ def prepare_unit(db, job, index):
 
 
 def apply_unit(db, job, index, result):
+    if job.kind == "interview_followup":
+        from .interview import verify
+
+        return verify(job.units[index], result)
     if job.kind == "research":
         from .research_workflow import apply
 

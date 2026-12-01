@@ -24,7 +24,7 @@ from .auth import optional_admin, require_admin
 from .common import serialize
 from .content import create_content
 from .db import SessionLocal, get_db
-from .models import Content
+from .models import Content, ReviewLog
 from .research_models import ContentReference, ResearchEvent, ResearchRun, ResearchSource
 from .research_sources import (
     OFFICIAL_HOSTS,
@@ -51,6 +51,7 @@ class Brief(Strict):
 class NewBrief(Brief):
     request_key: UUID
     parent_id: int | None = None
+    review_log_id: int | None = Field(None, gt=0)
 
 
 class EditBrief(Brief):
@@ -164,7 +165,8 @@ def runs(offset: int = Query(0, ge=0), db: Session = Depends(get_db)):
 
 @router.post("", status_code=201)
 def create_brief(data: NewBrief, db: Session = Depends(get_db)):
-    stamp = ai_config.digest(data.model_dump(mode="json", exclude={"request_key"}))
+    fields = {"request_key"} if data.review_log_id else {"request_key", "review_log_id"}
+    stamp = ai_config.digest(data.model_dump(mode="json", exclude=fields))
     r = db.scalar(select(ResearchRun).where(ResearchRun.request_key == str(data.request_key)))
     if r:
         if r.request_hash != stamp:
@@ -206,6 +208,15 @@ def create_brief(data: NewBrief, db: Session = Depends(get_db)):
                     },
                 )
             )
+    if data.review_log_id:
+        review = db.get(ReviewLog, data.review_log_id)
+        question = db.get(Content, review.content_id) if review and review.content_id else None
+        if not question or question.deleted_at or question.status == "archived" or question.kind != "question":
+            raise HTTPException(404, "复习记录或题目已不可用")
+        labels = {1: "完全忘记", 2: "回答困难", 3: "基本掌握", 4: "熟练掌握"}
+        store_source(db, r, kind="review", title=question.title, content_id=question.id,
+                     locator=f"review:{review.id}", version_label=f"人工自评 #{review.id}",
+                     body=f"题目：{question.title}\n复习时间：{review.created_at.isoformat()}\n本次人工自评：{labels[review.rating]}")
     log_event(db, r.id, "plan.created", questions=len(r.plan))
     db.commit()
     return summary(db, r)

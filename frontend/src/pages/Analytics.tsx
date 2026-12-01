@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, Suspense, lazy, useRef } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import {
   Play,
@@ -31,6 +31,24 @@ import { MarkdownEditor } from "../components/markdown/Editor";
 import Heatmap from "../components/charts/Heatmap";
 const Chart = lazy(() => import("../components/charts/Chart"));
 export function AnalyticsPage() {
+  const navigate = useNavigate();
+  const requests = useRef(new Map<number,string>());
+  const [creating, setCreating] = useState<number | null>(null);
+  async function researchQuestion(row: { log_id: number; title: string }) {
+    setCreating(row.log_id);
+    const key = requests.current.get(row.log_id) || crypto.randomUUID();
+    requests.current.set(row.log_id, key);
+    try {
+      const brief = await post<{ id: number }>("/research", {
+        request_key: key, review_log_id: row.log_id,
+        question: `怎样练习「${row.title.slice(0,180)}」？`,
+        plan: ["已有资料能解释哪些原理和适用条件？", "结合这次自评，下一轮可以练习哪些问题？"],
+      });
+      navigate(`/workspace/research?run=${brief.id}`);
+    } catch (error) { errorToast(error); }
+    finally { setCreating(null); }
+  }
+
   const [days, setDays] = useState(30),
     [category, setCategory] = useState(""),
     [period, setPeriod] = useState("day");
@@ -139,9 +157,7 @@ export function AnalyticsPage() {
   return (
     <>
       <PageHead
-        eyebrow="PROGRESS, MADE VISIBLE"
-        title="看见积累，也看见方向。"
-        description="每一个数字，都来自真实的学习记录。"
+        title="学习统计"
         actions={
           <div className="analytics-controls">
             <select
@@ -317,6 +333,17 @@ export function AnalyticsPage() {
           )}
         </section>
       </div>
+      {!!d.focus_questions?.length && <section className="panel focus-questions">
+        <div className="panel-head"><h2>近期需要再练的题目</h2></div>
+        <p>所选时段内最近一次自评为“回答困难”或“完全忘记”。创建研究草稿会附上题名、日期和这次自评。</p>
+        {d.focus_questions.map((row: { id: number; title: string; rating: number; difficult_count: number; log_id: number }) =>
+          <div key={row.id} className="focus-question-row">
+            <div><strong>{row.title}</strong><small>最近自评为{row.rating === 1 ? "完全忘记" : "回答困难"} · 本期共 {row.difficult_count} 次困难或忘记</small></div>
+            <Link className="text-link" to={`/workspace/practice?question=${row.id}`}>再练一次</Link>
+            <Button size="sm" variant="secondary" disabled={creating !== null} busy={creating === row.log_id}
+              onClick={() => void researchQuestion(row)}>建研究草稿</Button>
+          </div>)}
+      </section>}
       <div className="dashboard-bottom-grid">
         <section className="panel">
           <div className="panel-head">

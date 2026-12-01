@@ -5,6 +5,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -12,8 +13,10 @@ from .auth import require_admin
 from .common import aware, get_settings, serialize
 from .db import get_db
 from .models import (
+    Attachment,
     Category,
     Content,
+    ImportJob,
     LearningEvent,
     PersonalState,
     Plan,
@@ -24,9 +27,44 @@ from .models import (
     utcnow,
 )
 from .planning import effective_segments, plan_view, task_views
+from .research_models import ResearchRun
 from .reviews import reviewable_content
 
 router = APIRouter(prefix="/api/analytics", tags=["analytics"], dependencies=[Depends(require_admin)])
+
+
+class ResumeItem(BaseModel):
+    id: int
+    title: str
+
+
+class Workbench(BaseModel):
+    review_import: ResumeItem | None
+    recent_note: ResumeItem | None
+    recent_research: ResumeItem | None
+
+
+@router.get("/workbench", response_model=Workbench)
+def workbench(db: Session = Depends(get_db)):
+    # Select only list fields: a scanned book or a report can contain megabytes of evidence.
+    pending = (
+        select(ImportJob.id, Attachment.name.label("title"))
+        .join(Attachment, ImportJob.attachment_id == Attachment.id)
+        .where(ImportJob.status == "ready")
+        .order_by(ImportJob.updated_at.desc(), ImportJob.id.desc())
+    )
+    notes = (
+        select(Content.id, Content.title)
+        .where(Content.kind == "note", Content.deleted_at.is_(None), Content.status != "archived")
+        .order_by(Content.updated_at.desc(), Content.id.desc())
+    )
+    research = select(ResearchRun.id, ResearchRun.question.label("title")).order_by(
+        ResearchRun.updated_at.desc(), ResearchRun.id.desc()
+    )
+    return {
+        key: db.execute(query.limit(1)).mappings().first()
+        for key, query in (("review_import", pending), ("recent_note", notes), ("recent_research", research))
+    }
 
 
 def study_days(db, start, end, tz, now, category_ids=None):
@@ -93,7 +131,8 @@ def analytics_data(db, days=365, category_id=None):
         contents = [c for c in contents if c.category_id in category_ids]
     else:
         category_ids = None
-    content_ids = {c.id for c in contents}
+    by_id = {c.id: c for c in contents}
+    content_ids = by_id.keys()
     categories = db.scalars(select(Category).order_by(Category.sort_order, Category.id)).all()
     category_stats = {
         c.id: {
@@ -139,6 +178,8 @@ def analytics_data(db, days=365, category_id=None):
     if category_ids is not None:
         logs = [log for log in logs if log.content_id in content_ids]
     today_reviewed = set()
+    latest_review = {}
+    difficult_counts = defaultdict(int)
     for log in logs:
         key = aware(log.created_at).astimezone(tz).date().isoformat()
         if key in per_day:
@@ -146,6 +187,12 @@ def analytics_data(db, days=365, category_id=None):
             if log.rating <= 2:
                 per_day[key]["wrong"] += 1
         c = db.get(Content, log.content_id) if log.content_id else None
+        if c and c.kind == "question" and c.deleted_at is None and c.status != "archived" and key in per_day:
+            if log.rating <= 2:
+                difficult_counts[c.id] += 1
+            last = latest_review.get(c.id)
+            if last is None or (log.created_at, log.id) > (last.created_at, last.id):
+                latest_review[c.id] = log
         if c and c.category_id in category_stats:
             category_stats[c.category_id]["reviews"] += 1
         if key == today.isoformat() and log.content_id is not None:
@@ -227,6 +274,21 @@ def analytics_data(db, days=365, category_id=None):
                 :20
             ],
         ),
+        "focus_questions": [
+            {
+                "id": log.content_id,
+                "title": by_id[log.content_id].title,
+                "log_id": log.id,
+                "rating": log.rating,
+                "created_at": log.created_at,
+                "difficult_count": difficult_counts[log.content_id],
+            }
+            for log in sorted(
+                (row for row in latest_review.values() if row.rating <= 2),
+                key=lambda row: (difficult_counts[row.content_id], row.created_at, row.id),
+                reverse=True,
+            )[:5]
+        ],
         "review_completion": {
             "done": len(today_reviewed),
             "due": len(due_ids),

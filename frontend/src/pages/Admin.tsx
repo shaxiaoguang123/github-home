@@ -172,14 +172,28 @@ function OrderedChoices({
   );
 }
 
+const settingsTabs = [
+    { value: "site", label: "网站信息" },
+    { value: "privacy", label: "公开权限" },
+    { value: "appearance", label: "外观与导航" },
+    { value: "review", label: "复习设置" },
+    { value: "ai", label: "AI 与提示词" },
+    { value: "dossiers", label: "项目档案" },
+    { value: "account", label: "账号与安全" },
+    { value: "backup", label: "备份恢复" },
+    { value: "audit", label: "操作记录" },
+  ];
+
 export function SettingsPage() {
+  const [search, setSearch] = useSearchParams();
+  const tab = settingsTabs.find(item => item.value === search.get("tab"))?.value || "site";
+  const setTab = (next: string) => setSearch(next === "site" ? {} : { tab: next }, { replace: true });
   const query = useQuery<Settings>({
     queryKey: ["settings"],
     queryFn: () => api("/settings"),
   });
   const [draft, setDraft] = useState<Dict>({}),
     [dirty, setDirty] = useState(false),
-    [tab, setTab] = useState("site"),
     [busy, setBusy] = useState(false);
   const [account, setAccount] = useState({
       username: "",
@@ -356,17 +370,7 @@ export function SettingsPage() {
     return (
       <ErrorState error={query.error} retry={() => void query.refetch()} />
     );
-  const tabs = [
-    { value: "site", label: "网站信息" },
-    { value: "privacy", label: "公开权限" },
-    { value: "appearance", label: "外观与导航" },
-    { value: "review", label: "复习设置" },
-    { value: "ai", label: "AI 与提示词" },
-    { value: "dossiers", label: "项目档案" },
-    { value: "account", label: "账号与安全" },
-    { value: "backup", label: "备份恢复" },
-    { value: "audit", label: "操作记录" },
-  ];
+
   return (
     <>
       <PageHead
@@ -390,7 +394,7 @@ export function SettingsPage() {
           </>
         }
       />
-      <Tabs group="settings" items={tabs} value={tab} onChange={setTab} />
+      <Tabs group="settings" items={settingsTabs} value={tab} onChange={setTab} />
       <div {...tabPanel("settings", tab)} className="settings-content">
         {tab === "ai" && <AIStudio />}
         {tab === "dossiers" && <ProjectDossier />}

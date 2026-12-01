@@ -58,7 +58,7 @@ def build_units(question, plan, sources):
             "goal": question,
             "subquestion": sub,
             "sources": excerpts,
-            "_contract": "只提取回答当前子问题的证据。source_id 必须属于 sources。quote 逐字复制一个连续片段；保留标点和大小写。start 可省略，若片段出现多次须给出准确的字符起点。没有依据则 findings 为空并填写 gaps。书目标题只能作为书目信息。",
+            "_contract": "只提取回答当前子问题的证据。source_id 必须属于 sources。quote 逐字复制一个连续片段；保留标点和大小写。start 可省略，若片段出现多次须给出准确的字符起点。可引用资料中关于未测量或缺少观测的陈述；即使该陈述有逐字依据，也要把无法回答的子问题及缺少的证据填入 gaps。没有依据则 findings 为空并填写 gaps。书目标题只能作为书目信息。",
             "output_schema": Extracted.model_json_schema(),
         }
         for sub in plan
@@ -75,7 +75,7 @@ def build_units(question, plan, sources):
                 "sections 中每个事实都应由该段的 finding_ids 支持，补充事实也须在对应段落列入。"
                 "比较时只对双方都有依据的同一指标判断异同。两份资料使用不同的条件描述，并不证明实际条件互斥或不同。"
                 "混杂因素未经核实就写明是否相同尚未知。区分观测值、尚缺的对照和推断。"
-                "gaps 仅保留复查资料后仍存在的缺口，不要为填满报告而发明缺口。"
+                "如果只能说明某数据未测量或不足以计算，把缺少的证据在 gaps 中单独列出，正文解释原因。gaps 仅保留复查全部资料后仍存在的缺口。"
             ),
             "output_schema": Synthesis.model_json_schema(),
         }
@@ -92,7 +92,7 @@ def checked_sources(db, r):
     for s in rows:
         if checksum(s.body) != s.digest:
             raise ValueError("snapshot_changed")
-        if s.kind in ("content", "answer"):
+        if s.kind in ("content", "answer", "review"):
             c = db.get(Content, s.content_id) if s.content_id else None
             if not c or c.deleted_at or c.status == "archived":
                 raise ValueError("source_removed")

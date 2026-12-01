@@ -11,16 +11,7 @@ import { useQuery } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "motion/react";
 import {
   BookOpen,
-  LayoutDashboard,
-  SquareCheck,
-  Layers,
-  RotateCcw,
   Code2,
-  MessagesSquare,
-  CalendarDays,
-  ChartNoAxesCombined,
-  Upload,
-  Settings,
   Search,
   Sun,
   Moon,
@@ -32,12 +23,6 @@ import {
   Globe,
   FolderOpen,
   ChevronDown,
-  Library,
-  Heart,
-  TriangleAlert,
-  Target,
-  Files,
-  Timer,
   Command,
   UserRound,
   Link2,
@@ -53,6 +38,9 @@ import { hasUnsavedInputs } from "./DraftNavigation";
 import { hasPrivateDrafts } from "../lib/privateDrafts";
 import { Button, IconButton, Loading, ErrorState, cn } from "./ui";
 import { ScrollProgress } from "./motion";
+import { overview, workspaceDestinations, workspaceSections, workspaceTools } from "../lib/workspaceNavigation";
+import { collectionBack } from "../lib/collectionRoute";
+import { contentQuery } from "../lib/contentApi";
 import { resolvedNavigation } from "../lib/navigation";
 function NavigationIcon({ name }: { name?: string }) {
   const icons: Record<string, typeof BookOpen> = {
@@ -335,62 +323,6 @@ export function PublicLayout() {
     </div>
   );
 }
-const navigation = [
-  {
-    label: "学习空间",
-    items: [
-      {
-        to: "/workspace",
-        label: "工作台概览",
-        icon: LayoutDashboard,
-        end: true,
-      },
-      { to: "/workspace/tasks", label: "今日任务", icon: SquareCheck },
-      {
-        to: "/workspace/content/question",
-        label: "八股知识库",
-        icon: BookOpen,
-      },
-      { to: "/workspace/practice", label: "主动回忆", icon: Layers },
-      { to: "/workspace/reviews", label: "间隔复习", icon: RotateCcw },
-      { to: "/workspace/favorites", label: "收藏夹", icon: Heart },
-      { to: "/workspace/wrong", label: "错题本", icon: TriangleAlert },
-    ],
-  },
-  {
-    label: "记录与计划",
-    items: [
-      { to: "/workspace/content/note", label: "技术笔记", icon: Library },
-      { to: "/workspace/content/algorithm", label: "算法笔记", icon: Code2 },
-      {
-        to: "/workspace/content/interview",
-        label: "面试总结",
-        icon: MessagesSquare,
-      },
-      { to: "/workspace/plans", label: "学习计划", icon: Target },
-      { to: "/workspace/calendar", label: "学习日历", icon: CalendarDays },
-      {
-        to: "/workspace/analytics",
-        label: "学习统计",
-        icon: ChartNoAxesCombined,
-      },
-      { to: "/workspace/study", label: "专注与复盘", icon: Timer },
-    ],
-  },
-  {
-    label: "内容与管理",
-    items: [
-      { to: "/workspace/research", label: "研究工作台", icon: Library },
-      { to: "/workspace/import", label: "资料导入", icon: Upload },
-      { to: "/workspace/content/article", label: "博客文章", icon: Files },
-      { to: "/workspace/content/project", label: "项目展示", icon: FolderOpen },
-      { to: "/workspace/content/page", label: "自定义页面", icon: Files },
-      { to: "/workspace/categories", label: "分类与标签", icon: Layers },
-      { to: "/workspace/files", label: "文件与附件", icon: Files },
-      { to: "/workspace/settings", label: "设置与管理", icon: Settings },
-    ],
-  },
-];
 export function WorkspaceLayout() {
   const { data: user, isLoading, isError, error, refetch } = useAuth();
   useEffect(() => {
@@ -434,12 +366,27 @@ export function WorkspaceLayout() {
   }, [mobileOpen]);
   const navigate = useNavigate(),
     loc = useLocation();
-  useEffect(() => setMobileOpen(false), [loc.pathname]);
+  useEffect(() => setMobileOpen(false), [loc.key]);
+  const path = loc.pathname.replace(/\/$/, "") || "/workspace";
+  const editorId = path.match(/^\/workspace\/editor\/(\d+)$/)?.[1];
+  const content = useQuery({ ...contentQuery(editorId), enabled: !!user && !!editorId });
+  const kind = content.data?.kind || path.match(/^\/workspace\/new\/([a-z]+)$/)?.[1];
+  const editParent = (editorId || kind) ? collectionBack(loc.state, kind ? `/workspace/content/${kind}` : "/workspace") : null;
+  const selectedPath = editParent?.to.split("?")[0] ||
+    (path === "/workspace/tags" ? "/workspace/categories" : path);
+  const destination = workspaceDestinations.find(i => selectedPath === i.to) ||
+    workspaceDestinations.find(i => i !== overview && selectedPath.startsWith(i.to + "/")) || overview;
+  const search = new URLSearchParams(loc.search);
+  const detailLabel = editorId ? (content.data?.title || "编辑内容") : kind ? "新建" :
+    path.startsWith("/workspace/import/") ? "资料校对" :
+    path === "/workspace/research" && search.has("run") ? "研究记录" :
+    path === "/workspace/practice" && search.has("session") ? "练习会话" : "";
+  const up = detailLabel ? (editParent || { to: destination.to }) : { to: overview.to };
   if (isLoading) return <Loading />;
   if (!user && isError)
     return <ErrorState error={error} retry={() => void refetch()} />;
   if (!user)
-    return <Navigate to="/login" replace state={{ from: loc.pathname }} />;
+    return <Navigate to="/login" replace state={{ from: loc.pathname + loc.search }} />;
   async function logout() {
     try {
       if (
@@ -454,6 +401,12 @@ export function WorkspaceLayout() {
       errorToast(e);
     }
   }
+  function navLink(item: typeof workspaceDestinations[number]) {
+    return <NavLink key={item.to} to={item.to} end={item === overview}
+      className={item.to === destination.to ? "active" : undefined}>
+      <item.icon size={16} aria-hidden="true" /><span>{item.label}</span>
+    </NavLink>;
+  }
   const sidebarPanel = (
     <aside
       id="workspace-sidebar"
@@ -465,7 +418,7 @@ export function WorkspaceLayout() {
         </DialogPrimitive.Title>
       )}
       <div className="sidebar-brand">
-        <Link to="/">
+        <Link to="/workspace" aria-label="返回工作台">
           <Brand />
         </Link>
         <IconButton
@@ -488,22 +441,24 @@ export function WorkspaceLayout() {
         <span>搜索任何内容</span>
         <kbd>⌘ K</kbd>
       </button>
-      <nav>
-        {navigation.map((group) => (
+      <nav aria-label="工作台导航">
+        <div className="nav-group workspace-overview">{navLink(overview)}</div>
+        {workspaceSections.map(group => (
           <div className="nav-group" key={group.label}>
             <div className="nav-group-label">{group.label}</div>
-            {group.items.map((item) => (
-              <NavLink
-                key={item.to}
-                to={item.to}
-                end={"end" in item && item.end}
-              >
-                <item.icon size={17} />
-                <span>{item.label}</span>
-              </NavLink>
-            ))}
+            {group.primary.map(navLink)}
+            <details key={group.more.some(item => item.to === destination.to) ? "active" : "rest"}
+              open={group.more.some(item => item.to === destination.to) || undefined}>
+              <summary aria-label={group.label + "更多入口"}>更多<ChevronDown size={13} /></summary>
+              {group.more.map(navLink)}
+            </details>
           </div>
         ))}
+        <details className="nav-group workspace-tools" key={workspaceTools.includes(destination) ? "active" : "rest"}
+          open={workspaceTools.includes(destination) || undefined}>
+          <summary>空间管理<ChevronDown size={13} /></summary>
+          {workspaceTools.map(navLink)}
+        </details>
       </nav>
       <div className="sidebar-bottom">
         <Link to="/" className="guest-link">
@@ -576,13 +531,15 @@ export function WorkspaceLayout() {
             >
               <PanelLeftOpen size={19} />
             </IconButton>
-            <span>我的工作台</span>
-            <span className="breadcrumb-slash">/</span>
-            <span className="muted">
-              {navigation
-                .flatMap((g) => g.items)
-                .find((i) => i.to === loc.pathname)?.label || "内容编辑"}
-            </span>
+            <nav className="workspace-crumbs" aria-label="当前位置">
+              {path !== overview.to && (
+                <>
+                  <Link {...up}>{detailLabel && destination !== overview ? destination.label : "工作台"}</Link>
+                  <span aria-hidden="true">/</span>
+                </>
+              )}
+              <span aria-current="page">{detailLabel || destination.label}</span>
+            </nav>
           </div>
           <div className="topbar-right">
             <span className="local-badge">

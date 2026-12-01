@@ -27,6 +27,7 @@ export const sourceText: Record<string, string> = {
   content: "本地资料",
   answer: "答案版本",
   excerpt: "手动摘录",
+  review: "人工复习记录",
   official: "官方文档",
   crossref: "论文书目",
   web_snippet: "网页摘要",
