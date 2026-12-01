@@ -13,7 +13,7 @@ import sys
 import tempfile
 import uuid
 import zipfile
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from datetime import UTC, datetime
 from functools import lru_cache
 from pathlib import Path, PurePosixPath
@@ -126,8 +126,6 @@ def recover_interrupted_restore():
 
 def snapshot_before_upgrade(db_path, backup_dir, target_revision):
     """Preserve the WAL-consistent SQLite file before Alembic can change it."""
-    from contextlib import closing
-
     if not db_path.is_file():
         return None
     with closing(sqlite3.connect(db_path.as_uri() + "?mode=ro", uri=True)) as source:
@@ -244,7 +242,7 @@ def trusted_schema(revision):
     with tempfile.TemporaryDirectory(prefix="margin-schema-") as tmp:
         path = Path(tmp) / "trusted.sqlite3"
         migrate_copy(path, revision)
-        with sqlite3.connect(path) as conn:
+        with closing(sqlite3.connect(path)) as conn:
             names = {
                 r[0]
                 for r in conn.execute(
@@ -551,7 +549,8 @@ def _restore_validated(raw, manifest, *, restart_workers):
         try:
             target = stage / "database.sqlite3"
             migrate_copy(target, SCHEMA_VERSION)
-            with sqlite3.connect(target) as migrated:
+            # Release the staged WAL handle before moving the database to its live filename.
+            with closing(sqlite3.connect(target)) as migrated:
                 validate_database_schema(migrated)
                 if (
                     migrated.execute("PRAGMA foreign_key_check").fetchall()
@@ -587,7 +586,7 @@ def _replace_staged(stage, staged_uploads, old_db, old_uploads, journal, AIJob):
     try:
         # The ASGI restore barrier has drained ordinary requests, including downloads.
         # SQLite backup already includes WAL; checkpoint before replacing the old DB.
-        with sqlite3.connect(DB_PATH) as conn:
+        with closing(sqlite3.connect(DB_PATH)) as conn:
             conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         atomic_json(JOURNAL, journal)
         for suffix in ("-wal", "-shm"):

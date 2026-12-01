@@ -212,14 +212,19 @@ def test_v2_backup_migrates_using_its_original_schema(tmp_path):
     import io
     import json
     import sqlite3
+    import subprocess
+    import sys
     import zipfile
+    from contextlib import closing
 
     from app.backup import SCHEMA_VERSION, migrate_copy, restore_backup, validate_backup
     from app.config import DB_PATH
+    from app.db import SessionLocal
+    from app.models import SiteSetting
 
     original = tmp_path / "workspace.sqlite3"
     migrate_copy(original, "0004_projects")
-    with sqlite3.connect(original) as conn:
+    with closing(sqlite3.connect(original)) as conn:
         conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
     raw = original.read_bytes()
     manifest = {
@@ -234,9 +239,25 @@ def test_v2_backup_migrates_using_its_original_schema(tmp_path):
         z.writestr("manifest.json", json.dumps(manifest))
     assert validate_backup(buf.getvalue())["schema_version"] == "0004_projects"
     assert restore_backup(buf.getvalue(), restart_workers=False)["ok"]
-    with sqlite3.connect(DB_PATH) as con:
+    with closing(sqlite3.connect(DB_PATH)) as con:
         assert con.execute("select version_num from alembic_version").fetchone() == (SCHEMA_VERSION,)
         assert con.execute("PRAGMA foreign_key_check").fetchall() == []
+
+    # Like a restarted worker, the child opens the database under its live filename.
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sqlite3, sys\n"
+            "with sqlite3.connect(sys.argv[1]) as db:\n"
+            "    db.execute('INSERT INTO site_settings(key, value) VALUES (?, ?)', ('worker_checkpoint', 'true'))\n",
+            str(DB_PATH),
+        ],
+        check=True,
+    )
+    with SessionLocal() as session:
+        setting = session.get(SiteSetting, "worker_checkpoint")
+        assert setting is not None and setting.value is True
 
 
 def test_historical_question_links_do_not_point_at_recycled_content(admin_client):
