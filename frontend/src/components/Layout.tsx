@@ -380,6 +380,7 @@ const navigation = [
   {
     label: "内容与管理",
     items: [
+      { to: "/workspace/research", label: "研究工作台", icon: Library },
       { to: "/workspace/import", label: "资料导入", icon: Upload },
       { to: "/workspace/content/article", label: "博客文章", icon: Files },
       { to: "/workspace/content/project", label: "项目展示", icon: FolderOpen },
@@ -447,7 +448,6 @@ export function WorkspaceLayout() {
       )
         return;
       await post("/auth/logout");
-      sessionStorage.removeItem("margin-search-private");
       queryClient.clear();
       navigate("/login");
     } catch (e) {

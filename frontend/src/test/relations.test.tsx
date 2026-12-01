@@ -333,6 +333,7 @@ describe("responsive content categories", () => {
     await waitFor(() =>
       expect(mocks.api).toHaveBeenCalledWith(
         expect.stringMatching(/category_id=11.*page=1(?:&|$)/),
+        { signal: expect.any(AbortSignal) },
       ),
     );
     expect(selector).toHaveValue("11");

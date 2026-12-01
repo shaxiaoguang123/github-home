@@ -1,5 +1,6 @@
 // Authenticated tab recovery. The scope is an opaque non-credential tag issued with /auth/me.
 const prefix = "margin:draft:";
+const searchPrefix = "margin-search-private";
 const logoutKey = "margin:drafts-revoked";
 const memory = new Map<string, { expires: number; value: unknown }>();
 let scope = "";
@@ -17,13 +18,19 @@ function dropWhere(keep: (key: string) => boolean) {
   for (const key of [...memory.keys()]) if (!keep(key)) memory.delete(key);
   if (storage)
     for (const key of Object.keys(storage)) {
-      if (key.startsWith(prefix) && !keep(key)) storage.removeItem(key);
+      if (
+        (key.startsWith(prefix) || key.startsWith(searchPrefix)) &&
+        !keep(key)
+      )
+        storage.removeItem(key);
     }
 }
 export function beginDraftSession(next: string) {
   if (!next || next === scope) return;
   scope = next;
-  dropWhere((key) => key.startsWith(prefix + next + ":"));
+  dropWhere(
+    (key) => key.startsWith(prefix + next + ":") || key === privateSearchKey(),
+  );
   const storage = getStorage();
   if (storage)
     for (const key of Object.keys(storage)) {
@@ -55,6 +62,8 @@ window.addEventListener("storage", (e) => {
   }
 });
 export const activeDraftSession = () => scope;
+export const privateSearchKey = () =>
+  scope ? searchPrefix + ":" + scope : searchPrefix;
 export function hasPrivateDrafts() {
   return (
     !!scope &&

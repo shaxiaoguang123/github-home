@@ -43,6 +43,7 @@ const Auth = lazy(() => import("./pages/Auth")),
   Reviews = lazy(() =>
     import("./pages/Practice").then((m) => ({ default: m.ReviewsPage })),
   ),
+  Research = lazy(() => import("./pages/Research")),
   ImportPage = lazy(() => import("./pages/Import")),
   Plans = lazy(() =>
     import("./pages/Planning").then((m) => ({ default: m.PlansPage })),
@@ -160,6 +161,7 @@ function App() {
                   />
                   <Route path="practice" element={<Practice />} />
                   <Route path="reviews" element={<Reviews />} />
+                  <Route path="research" element={<Research />} />
                   <Route path="import" element={<ImportPage />} />
                   <Route path="import/:id" element={<ImportPage />} />
                   <Route path="plans" element={<Plans />} />

@@ -197,6 +197,11 @@
 .tag-management-row:hover {
   background: var(--hover, #f7f6f2);
 }
+.taxonomy-row[aria-current="true"],
+.tag-management-row[aria-current="true"] {
+  background: var(--hover, #f7f6f2);
+  box-shadow: inset 3px 0 var(--accent);
+}
 .taxonomy-row > .row-actions {
   flex-shrink: 0;
 }

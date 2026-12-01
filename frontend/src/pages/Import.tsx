@@ -1,5 +1,6 @@
 import { useRecoverableChanges } from "../components/DraftNavigation";
 import { readDraft, clearDraft, writeDraft } from "../lib/privateDrafts";
+import { invalidateContent } from "../lib/contentApi";
 import { ImportReview } from "../components/ImportReview";
 import { useState, useRef, useEffect } from "react";
 import {
@@ -8,7 +9,7 @@ import {
   useSearchParams,
   Link,
 } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Upload,
   FileText,
@@ -61,6 +62,7 @@ interface ImportEdits {
   manual?: string;
 }
 export default function ImportPage() {
+  const qc = useQueryClient();
   const { id } = useParams(),
     nav = useNavigate();
   const [citation, setCitation] = useSearchParams();
@@ -207,7 +209,7 @@ export default function ImportPage() {
               ? "检测到重复文件，已返回已有任务"
               : "文件已上传，后台开始处理",
           );
-          await refresh();
+          await refresh("import", "imports", "dossier-imports", "files");
         } catch (e) {
           errorToast(e);
         } finally {
@@ -267,7 +269,7 @@ export default function ImportPage() {
         throw new Error("无法保存人工校对副本，请先保存修改");
       }
       await post(`/import/${id}/${name}`, body);
-      await refresh();
+      await refresh("import", "imports", "dossier-imports");
       toast(name === "cancel" ? "任务已取消" : "任务已重新排队");
     } catch (e) {
       errorToast(e);
@@ -296,7 +298,7 @@ export default function ImportPage() {
     )
       clearDraft(cacheKey);
     else writeDraft(cacheKey, { signature: loaded.current, ...latest.current });
-    await refresh();
+    await refresh("import", "imports", "dossier-imports");
   }
   async function split() {
     if (writing.current) return;
@@ -378,7 +380,7 @@ export default function ImportPage() {
     )
       clearDraft(cacheKey);
     else writeDraft(cacheKey, { signature: loaded.current, ...latest.current });
-    await refresh();
+    await refresh("import", "imports", "dossier-imports");
   }
   async function confirmImport() {
     if (writing.current) return;
@@ -398,10 +400,11 @@ export default function ImportPage() {
         kind: mode === "note" ? "note" : "question",
       });
       toast(`已保存 ${result.result_ids?.length || 0} 条内容`);
+      await invalidateContent(qc);
       setConfirm(false);
       clearDraft(cacheKey);
       setManual("");
-      await refresh();
+      await refresh("import", "imports", "dossier-imports");
     } catch (e) {
       errorToast(e);
     } finally {
@@ -521,7 +524,7 @@ export default function ImportPage() {
                       onClick={async () => {
                         try {
                           await post(`/import/${j.id}/cancel`);
-                          await refresh();
+                          await refresh("import", "imports", "dossier-imports");
                         } catch (e) {
                           errorToast(e);
                         }
@@ -536,7 +539,7 @@ export default function ImportPage() {
                       onClick={async () => {
                         try {
                           await post(`/import/${j.id}/retry`, {});
-                          await refresh();
+                          await refresh("import", "imports", "dossier-imports");
                         } catch (e) {
                           errorToast(e);
                         }

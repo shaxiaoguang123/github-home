@@ -87,7 +87,7 @@ export function DraftNavigation() {
       description="此标签页有尚未保存的修改。保留的草稿可在本次登录中恢复，最长 8 小时。"
     >
       {message && <p role="alert">{message}</p>}
-      <div className="modal-actions">
+      <div className="modal-actions" style={{ flexWrap: "wrap" }}>
         <Button variant="secondary" disabled={working} onClick={stay}>
           继续编辑
         </Button>

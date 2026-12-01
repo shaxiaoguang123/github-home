@@ -13,9 +13,9 @@ export function useDebounce<T>(value: T, delay = 250) {
 export function useAuth() {
   return useQuery({
     queryKey: ["auth"],
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       try {
-        return await api("/auth/me");
+        return await api("/auth/me", { signal });
       } catch (error) {
         if (error instanceof ApiError && error.status === 401) return null;
         throw error;

@@ -33,7 +33,7 @@ import {
   PageHead,
 } from "../components/ui";
 import { Reveal, TextReveal, Magnetic } from "../components/motion";
-import { Markdown } from "../components/markdown/Renderer";
+import { Markdown } from "../components/markdown/Deferred";
 import { markdownExcerpt } from "../lib/markdownExcerpt";
 function PaperArt() {
   const reduced = useReducedMotion();

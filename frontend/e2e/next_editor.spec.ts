@@ -145,6 +145,30 @@ test("retry after an unseen create acknowledgement reuses the created identity",
   expect(found.items[0].body).toBe("B");
 });
 
+test("a corrected draft can retry after a real create validation error", async ({
+  page,
+}) => {
+  await login(page);
+  await page.goto("/workspace/new/note");
+  const title = unique("修正");
+  await page.getByLabel("标题", { exact: true }).fill(title);
+  const source = page.getByLabel("资料来源");
+  await source.fill("x".repeat(2001));
+  const invalid = page.waitForResponse(
+    (r) => r.url().endsWith("/api/content") && r.request().method() === "POST",
+  );
+  await page.getByRole("button", { name: "保存", exact: true }).click();
+  expect((await invalid).status()).toBe(422);
+  await expect(page.getByText("保存失败，可重试")).toBeVisible();
+  await source.fill("corrected");
+  await page.getByRole("button", { name: "保存", exact: true }).click();
+  await expect(page).toHaveURL(/\/workspace\/editor\/\d+$/);
+  const saved = await (
+    await page.request.get("/api/content/" + page.url().split("/").pop())
+  ).json();
+  expect(saved.source).toBe("corrected");
+});
+
 test("settings keep edits typed after a PATCH commits", async ({ page }) => {
   await login(page);
   await page.goto("/workspace/settings");
@@ -222,6 +246,30 @@ test("OCR corrections and rule drafts restore after leaving the document", async
     .toBe(title + " 待保存");
 });
 
+test("server expiry clears previously persisted recovery on a cold reload", async ({
+  page,
+}) => {
+  await login(page);
+  await page.goto("/workspace/new/note");
+  await page.getByLabel("标题", { exact: true }).fill("expired recovery");
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        Object.keys(sessionStorage).some((k) => k.startsWith("margin:draft:")),
+      ),
+    )
+    .toBe(true);
+  await mutate(page, "/auth/logout", "POST");
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.reload();
+  await expect(page).toHaveURL(/\/login$/);
+  expect(
+    await page.evaluate(() =>
+      Object.keys(sessionStorage).some((k) => k.startsWith("margin:draft:")),
+    ),
+  ).toBe(false);
+});
+
 test("a transient auth failure keeps private recovery while logout clears it", async ({
   page,
 }) => {
@@ -259,6 +307,8 @@ test("a transient auth failure keeps private recovery while logout clears it", a
 
 for (const [width, height, theme] of [
   [1440, 900, "light"],
+  [1440, 900, "dark"],
+  [390, 844, "light"],
   [390, 844, "dark"],
 ] as const) {
   test(`draft exit dialog at ${width} in ${theme}`, async ({ page }, info) => {
@@ -279,7 +329,25 @@ for (const [width, height, theme] of [
     await page.locator("a.back-link").click();
     const dialog = page.getByRole("dialog", { name: "离开编辑页面？" });
     await expect(dialog).toBeVisible();
-    await page.screenshot({ path: info.outputPath("draft-guard.png") });
+    await expect
+      .poll(async () => {
+        const outer = (await dialog.boundingBox())!;
+        return await dialog.getByRole("button").evaluateAll(
+          (buttons, box) =>
+            buttons.every((b) => {
+              const rect = b.getBoundingClientRect();
+              return (
+                rect.left >= box.x - 1 && rect.right <= box.x + box.width + 1
+              );
+            }),
+          outer,
+        );
+      })
+      .toBe(true);
+    await page.screenshot({
+      path: info.outputPath("draft-guard.png"),
+      animations: "disabled",
+    });
     await dialog.getByRole("button", { name: "放弃更改" }).click();
     await expect(page).toHaveURL(/\/content\/note$/);
     await page.goto("/workspace/new/note");

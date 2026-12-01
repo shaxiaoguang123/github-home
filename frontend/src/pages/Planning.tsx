@@ -13,7 +13,7 @@ import {
   ChevronLeft,
   ChevronRight,
 } from "lucide-react";
-import { api, post, patch, del, refresh, params } from "../lib/api";
+import { api, ApiError, post, patch, del, refresh, params } from "../lib/api";
 import { errorToast, toast } from "../lib/store";
 import { dateLabel, todayISO } from "../lib/hooks";
 import {
@@ -511,6 +511,20 @@ export function PlansPage() {
     </>
   );
 }
+function refreshTaskViews() {
+  return refresh(
+    "tasks",
+    "task-detail",
+    "calendar-tasks",
+    "study-tasks",
+    "plans",
+    "public-plans",
+    "analytics",
+    "public-analytics",
+    "search",
+    "audit",
+  );
+}
 export function TasksPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const initialPlan = searchParams.get("plan") || "";
@@ -595,7 +609,7 @@ export function TasksPage() {
       );
       await (edit.id ? patch(`/tasks/${edit.id}`, data) : post("/tasks", data));
       closeEditor();
-      await refresh();
+      await refreshTaskViews();
       toast("任务已保存");
     } catch (e) {
       errorToast(e);
@@ -606,7 +620,7 @@ export function TasksPage() {
   async function status(t: any, value: string) {
     try {
       await patch(`/tasks/${t.id}`, { status: value });
-      await refresh();
+      await refreshTaskViews();
       toast(value === "done" ? "又完成了一件事" : "任务状态已更新");
     } catch (e) {
       errorToast(e);
@@ -641,9 +655,20 @@ export function TasksPage() {
           </>
         }
       />
-      {target.isError && (
-        <ErrorState error={target.error} retry={() => void target.refetch()} />
-      )}
+      {target.isError &&
+        (target.error instanceof ApiError && target.error.status === 404 ? (
+          <p role="status">
+            此任务已不存在。{" "}
+            <Button variant="ghost" onClick={closeEditor}>
+              返回任务列表
+            </Button>
+          </p>
+        ) : (
+          <ErrorState
+            error={target.error}
+            retry={() => void target.refetch()}
+          />
+        ))}
       <div className="task-views">
         <Tabs
           group="tasks"
@@ -976,7 +1001,7 @@ export function TasksPage() {
               try {
                 await del(`/tasks/${remove}`);
                 setRemove(null);
-                await refresh();
+                await refreshTaskViews();
                 toast("任务已删除");
               } catch (e) {
                 errorToast(e);

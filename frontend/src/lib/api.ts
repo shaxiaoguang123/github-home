@@ -30,6 +30,7 @@ export async function api<T = any>(
   path: string,
   options: RequestInit = {},
 ): Promise<T> {
+  const startedIn = activeDraftSession();
   const headers = new Headers(options.headers);
   if (options.body && !(options.body instanceof FormData))
     headers.set("Content-Type", "application/json");
@@ -49,8 +50,16 @@ export async function api<T = any>(
     try {
       const err = await response.json();
       detail = err.detail;
-      message =
-        typeof err.detail === "string"
+      message = Array.isArray(err.detail)
+        ? err.detail
+            .slice(0, 3)
+            .map((item: { loc?: unknown[]; msg?: string }) =>
+              [item.loc?.slice(1).join("."), item.msg]
+                .filter(Boolean)
+                .join(" · "),
+            )
+            .join("，")
+        : typeof err.detail === "string"
           ? err.detail
           : err.detail?.message ||
             err.message ||
@@ -60,7 +69,8 @@ export async function api<T = any>(
     }
     if (
       response.status === 401 &&
-      activeDraftSession() &&
+      startedIn === activeDraftSession() &&
+      (startedIn || path === "/auth/me") &&
       path !== "/auth/login"
     ) {
       setCsrf("");
@@ -71,11 +81,20 @@ export async function api<T = any>(
   }
   if (response.status === 204) return undefined as T;
   const data = await response.json();
+  if (
+    path === "/auth/me" &&
+    startedIn !== activeDraftSession() &&
+    data.draft_scope !== activeDraftSession()
+  )
+    throw new DOMException("会话已更换", "AbortError");
   if (data?.csrf_token) {
     setCsrf(data.csrf_token);
     if (data.draft_scope) beginDraftSession(data.draft_scope);
   }
-  if (path === "/auth/logout" || path === "/backup/restore") {
+  if (
+    startedIn === activeDraftSession() &&
+    (path === "/auth/logout" || path === "/backup/restore")
+  ) {
     setCsrf("");
     endDraftSession();
   }
@@ -143,4 +162,9 @@ export async function download(path: string, filename?: string) {
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
-export const refresh = () => queryClient.invalidateQueries();
+export const refresh = (...families: string[]) =>
+  queryClient.invalidateQueries(
+    families.length
+      ? { predicate: (q) => families.includes(String(q.queryKey[0])) }
+      : undefined,
+  );

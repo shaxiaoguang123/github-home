@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useLocation } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   useReactTable,
   getCoreRowModel,
@@ -40,6 +40,18 @@ import {
   upload,
   params,
 } from "../lib/api";
+import {
+  type ContentInput,
+  collectionQuery,
+  contentQuery,
+  invalidateContent,
+  invalidatePersonal,
+} from "../lib/contentApi";
+import {
+  collectionBack,
+  useCollectionRoute,
+  useCollectionScroll,
+} from "../lib/collectionRoute";
 import { useContentDraft } from "../lib/useContentDraft";
 import { dateLabel, useDebounce } from "../lib/hooks";
 import { toast, errorToast, useUI } from "../lib/store";
@@ -67,8 +79,8 @@ import {
   cn,
 } from "../components/ui";
 import { AnswerLibrary } from "../components/AnswerLibrary";
-import { Markdown } from "../components/markdown/Renderer";
-import { MarkdownEditor } from "../components/markdown/Editor";
+import { Markdown, MarkdownEditor } from "../components/markdown/Deferred";
+import { KnowledgeLinks } from "../components/KnowledgeLinks";
 import { ContentRelations } from "../components/ContentRelations";
 import { DelimitedInput } from "../components/DelimitedInput";
 const kindDescriptions: Record<Kind, string> = {
@@ -165,22 +177,27 @@ export default function ContentList({
   const { kind: routeKind } = useParams();
   const location = useLocation();
   const kind = (forcedKind || routeKind || "note") as Kind;
-  const [q, setQ] = useState(""),
-    [category, setCategory] = useState<number | null>(null),
-    [difficulty, setDifficulty] = useState(""),
-    [mastery, setMastery] = useState(""),
-    [frequency, setFrequency] = useState(""),
-    [tag, setTag] = useState(""),
-    [categorySearch, setCategorySearch] = useState(""),
-    [status, setStatus] = useState(""),
-    [visibility, setVisibility] = useState(""),
-    [sort, setSort] = useState("updated_at"),
-    [page, setPage] = useState(1),
+  const qc = useQueryClient();
+  const {
+    q,
+    category,
+    difficulty,
+    mastery,
+    frequency,
+    tag,
+    status,
+    visibility,
+    sort,
+    page,
+    trash,
+    item,
+    change,
+  } = useCollectionRoute();
+  const [categorySearch, setCategorySearch] = useState(""),
     [selected, setSelected] = useState<number[]>([]),
     [detail, setDetail] = useState<Content | null>(null),
     [answerTab, setAnswerTab] = useState("answer"),
     [tree, setTree] = useState(true),
-    [trash, setTrash] = useState(false),
     [generatingBatch, setGeneratingBatch] = useState(false),
     [batchOpen, setBatchOpen] = useState(false),
     [batchCategory, setBatchCategory] = useState(""),
@@ -189,12 +206,11 @@ export default function ContentList({
     [deleteOpen, setDeleteOpen] = useState(false);
   const nav = useNavigate();
   const search = useDebounce(q);
-  const query = useQuery<PageResult<Content>>({
-    queryKey: [
-      "content",
+  const query = useQuery(
+    collectionQuery({
       kind,
-      search,
-      category,
+      q: search,
+      category_id: category,
       difficulty,
       mastery,
       frequency,
@@ -203,32 +219,20 @@ export default function ContentList({
       visibility,
       sort,
       page,
-      filter,
-      trash,
-    ],
-    queryFn: () =>
-      api(
-        `/content?${params({ kind, q: search, category_id: category, difficulty, mastery, frequency, tag, status, visibility, sort, page, page_size: 30, favorite: filter === "favorite" ? true : undefined, wrong: filter === "wrong" ? true : undefined, deleted: trash })}`,
-      ),
-  });
+      page_size: 30,
+      favorite: filter === "favorite" || undefined,
+      wrong: filter === "wrong" || undefined,
+      deleted: trash,
+    }),
+  );
+  const remember = useCollectionScroll(!!query.data);
+  const openEditor = (id: number) =>
+    nav(`/workspace/editor/${id}`, { state: remember() });
   const cats = useQuery<PageResult<Category>>({
     queryKey: ["categories"],
     queryFn: () => api("/categories"),
   });
   const tags = useQuery({ queryKey: ["tags"], queryFn: () => api("/tags") });
-  useEffect(() => {
-    const deep = new URLSearchParams(location.search);
-    setCategory(Number(deep.get("category_id")) || null);
-    setMastery(deep.get("mastery") || "");
-    setFrequency(deep.get("frequency") || "");
-    setTag(deep.get("tag") || "");
-    setDifficulty(deep.get("difficulty") || "");
-    setStatus("");
-    setVisibility("");
-    setTrash(false);
-    setQ("");
-    setPage(1);
-  }, [kind, filter, location.search]);
   const categoryItems = cats.data?.items || [];
   const categoryOptions: { category: Category; depth: number }[] = [];
   function appendCategoryOptions(parentId: number | null, depth = 0) {
@@ -262,14 +266,17 @@ export default function ContentList({
   );
   useEffect(() => {
     setSelected([]);
-    setDetail(null);
-    setPage(1);
-  }, [kind, filter]);
+  }, [kind, filter, location.search]);
+  useEffect(() => {
+    setDetail(
+      item ? query.data?.items.find((c) => c.id === item) || null : null,
+    );
+  }, [item, query.data]);
   const list = query.data?.items || [];
   async function batch(action: string, changes?: any) {
     try {
       await post("/content/batch", { ids: selected, action, changes });
-      await refresh();
+      await invalidateContent(qc);
       toast("批量操作已保存");
       setSelected([]);
       setBatchOpen(false);
@@ -281,7 +288,7 @@ export default function ContentList({
   async function favorite(c: Content) {
     try {
       await patch(`/content/${c.id}/personal`, { favorite: !c.favorite });
-      await refresh();
+      await invalidatePersonal(qc);
       if (detail?.id === c.id) setDetail({ ...c, favorite: !c.favorite });
     } catch (e) {
       errorToast(e);
@@ -323,8 +330,8 @@ export default function ContentList({
           className="content-title-cell"
           onClick={() =>
             kind === "question"
-              ? setDetail(row.original)
-              : nav(`/workspace/editor/${row.original.id}`)
+              ? change("item", row.original.id)
+              : openEditor(row.original.id)
           }
         >
           <strong>
@@ -379,7 +386,7 @@ export default function ContentList({
           </IconButton>
           <IconButton
             label="编辑内容"
-            onClick={() => nav(`/workspace/editor/${row.original.id}`)}
+            onClick={() => openEditor(row.original.id)}
           >
             <Edit3 size={16} />
           </IconButton>
@@ -419,7 +426,14 @@ export default function ContentList({
               导出
             </Button>
             <Button asChild>
-              <Link to={`/workspace/new/${kind}`}>
+              <Link
+                to={`/workspace/new/${kind}`}
+                state={{
+                  collection: location.pathname + location.search,
+                  collectionKey: location.key,
+                }}
+                onClick={remember}
+              >
                 <Plus size={16} />
                 新建{kind === "question" ? "题目" : kindLabels[kind]}
               </Link>
@@ -447,8 +461,7 @@ export default function ContentList({
           <button
             className={cn("category-all", category === null && "active")}
             onClick={() => {
-              setCategory(null);
-              setPage(1);
+              change("category_id", null);
             }}
           >
             <BookOpen size={16} />
@@ -463,8 +476,7 @@ export default function ContentList({
                 all={visibleCategories}
                 selected={category}
                 onSelect={(id) => {
-                  setCategory(id);
-                  setPage(1);
+                  change("category_id", id);
                 }}
               />
             ))}
@@ -483,8 +495,7 @@ export default function ContentList({
               aria-label="分类筛选"
               value={category ?? ""}
               onChange={(event) => {
-                setCategory(Number(event.target.value) || null);
-                setPage(1);
+                change("category_id", Number(event.target.value) || null);
               }}
             >
               <option value="">全部分类</option>
@@ -505,18 +516,18 @@ export default function ContentList({
               <Search size={17} />
               <input
                 aria-label="搜索内容"
+                maxLength={200}
                 value={q}
                 placeholder="搜索题目、笔记或标签…"
                 onChange={(e) => {
-                  setQ(e.target.value);
-                  setPage(1);
+                  change("q", e.target.value);
                 }}
               />
             </div>
             <select
               aria-label="排序方式"
               value={sort}
-              onChange={(e) => setSort(e.target.value)}
+              onChange={(e) => change("sort", e.target.value)}
             >
               <option value="updated_at">最近更新</option>
               <option value="created_at">创建时间</option>
@@ -535,8 +546,7 @@ export default function ContentList({
                 aria-label="熟练度筛选"
                 value={mastery}
                 onChange={(event) => {
-                  setMastery(event.target.value);
-                  setPage(1);
+                  change("mastery", event.target.value);
                 }}
               >
                 <option value="">所有熟练度</option>
@@ -552,8 +562,7 @@ export default function ContentList({
                 aria-label="面试频率筛选"
                 value={frequency}
                 onChange={(event) => {
-                  setFrequency(event.target.value);
-                  setPage(1);
+                  change("frequency", event.target.value);
                 }}
               >
                 <option value="">所有面试频率</option>
@@ -568,8 +577,7 @@ export default function ContentList({
               aria-label="标签筛选"
               value={tag}
               onChange={(event) => {
-                setTag(event.target.value);
-                setPage(1);
+                change("tag", event.target.value);
               }}
             >
               <option value="">所有标签</option>
@@ -583,8 +591,7 @@ export default function ContentList({
               aria-label="难度筛选"
               value={difficulty}
               onChange={(e) => {
-                setDifficulty(e.target.value);
-                setPage(1);
+                change("difficulty", e.target.value);
               }}
             >
               <option value="">所有难度</option>
@@ -598,8 +605,7 @@ export default function ContentList({
               aria-label="发布状态筛选"
               value={status}
               onChange={(e) => {
-                setStatus(e.target.value);
-                setPage(1);
+                change("status", e.target.value);
               }}
             >
               <option value="">所有状态</option>
@@ -611,8 +617,7 @@ export default function ContentList({
               aria-label="权限筛选"
               value={visibility}
               onChange={(e) => {
-                setVisibility(e.target.value);
-                setPage(1);
+                change("visibility", e.target.value);
               }}
             >
               <option value="">全部权限</option>
@@ -622,8 +627,7 @@ export default function ContentList({
             <button
               className={cn("filter-chip", trash && "active")}
               onClick={() => {
-                setTrash(!trash);
-                setPage(1);
+                change("deleted", !trash);
               }}
             >
               <Trash2 size={13} />
@@ -721,7 +725,7 @@ export default function ContentList({
                   <button
                     className="question-open"
                     onClick={() => {
-                      setDetail(c);
+                      change("item", c.id);
                       setAnswerTab("answer");
                     }}
                   >
@@ -787,7 +791,7 @@ export default function ContentList({
               variant="ghost"
               size="sm"
               disabled={page === 1}
-              onClick={() => setPage((p) => p - 1)}
+              onClick={() => change("page", page - 1)}
             >
               上一页
             </Button>
@@ -796,7 +800,7 @@ export default function ContentList({
               variant="ghost"
               size="sm"
               disabled={page * 30 >= (query.data?.total || 0)}
-              onClick={() => setPage((p) => p + 1)}
+              onClick={() => change("page", page + 1)}
             >
               下一页
             </Button>
@@ -809,13 +813,13 @@ export default function ContentList({
               <div>
                 <IconButton
                   label="编辑题目"
-                  onClick={() => nav(`/workspace/editor/${detail.id}`)}
+                  onClick={() => openEditor(detail.id)}
                 >
                   <Edit3 size={16} />
                 </IconButton>
                 <IconButton
                   label="关闭题目详情"
-                  onClick={() => setDetail(null)}
+                  onClick={() => change("item", null)}
                 >
                   <X size={17} />
                 </IconButton>
@@ -828,7 +832,8 @@ export default function ContentList({
               ))}
             </div>
             <Markdown content={detail.body} />
-            <Tabs group="question-details"
+            <Tabs
+              group="question-details"
               value={answerTab}
               onChange={setAnswerTab}
               items={[
@@ -841,19 +846,20 @@ export default function ContentList({
                 { value: "pitfalls", label: "易错点" },
               ]}
             />
-            <div {...tabPanel("question-details",answerTab)}>
-{answerTab === "answer" ? (
-              <AnswerLibrary key={detail.id} questionId={detail.id} />
-            ) : (
-              <Markdown
-                content={
-                  (detail as any)[answerTab] ||
-                  "*这部分还没有记录，点击编辑逐步完善。*"
-                }
-              />
-            )}
+            <div {...tabPanel("question-details", answerTab)}>
+              {answerTab === "answer" ? (
+                <AnswerLibrary key={detail.id} questionId={detail.id} />
+              ) : (
+                <Markdown
+                  content={
+                    (detail as any)[answerTab] ||
+                    "*这部分还没有记录，点击编辑逐步完善。*"
+                  }
+                />
+              )}
             </div>
-<ContentRelations extra={detail.extra || {}} />
+            <ContentRelations extra={detail.extra || {}} />
+            <KnowledgeLinks key={detail.id} contentId={detail.id} />
             <div className="question-detail-foot">
               <small>掌握程度</small>
               <select
@@ -864,7 +870,7 @@ export default function ContentList({
                     const mastery = Number(e.target.value);
                     await patch(`/content/${detail.id}/personal`, { mastery });
                     setDetail({ ...detail, mastery });
-                    await refresh();
+                    await invalidatePersonal(qc);
                   } catch (err) {
                     errorToast(err);
                   }
@@ -954,7 +960,7 @@ export default function ContentList({
     </>
   );
 }
-function blank(kind: Kind): any {
+function blank(kind: Kind): Required<ContentInput> {
   return {
     kind,
     title: "",
@@ -990,6 +996,7 @@ const questionFields = [
   ["pitfalls", "易错点"],
 ];
 export function ContentEditor() {
+  const loc = useLocation();
   const { id, kind: routeKind } = useParams();
   const nav = useNavigate(),
     [converting, setConverting] = useState(false),
@@ -1004,11 +1011,7 @@ export function ContentEditor() {
     [convertBody, setConvertBody] = useState("");
   const fileInput = useRef<HTMLInputElement>(null);
   const { setFocus, focus } = useUI();
-  const query = useQuery<Content>({
-    queryKey: ["content-detail", id],
-    queryFn: () => api(`/content/${id}`),
-    enabled: !!id,
-  });
+  const query = useQuery(contentQuery(id));
   const {
     draft,
     dirty,
@@ -1076,7 +1079,10 @@ export function ContentEditor() {
   return (
     <div className="content-editor-page">
       <div className="editor-page-head">
-        <Link to={`/workspace/content/${kind}`} className="back-link">
+        <Link
+          {...collectionBack(loc.state, `/workspace/content/${kind}`)}
+          className="back-link"
+        >
           {kindLabels[kind]}
         </Link>
         <div className="editor-save-status">
@@ -1182,28 +1188,31 @@ export function ContentEditor() {
             )}
           </div>
           {kind === "question" && (
-            <Tabs group="question-editor"
+            <Tabs
+              group="question-editor"
               value={tab}
               onChange={setTab}
               items={questionFields.map(([value, label]) => ({ value, label }))}
             />
           )}{" "}
-          <div {...(kind==="question" ? tabPanel("question-editor",tab) : {})}>
-          {preview ? (
-            <Markdown content={draft[tab] || draft.body} toc />
-          ) : (
-            <MarkdownEditor
-              value={draft[kind === "question" ? tab : "body"] || ""}
-              onChange={(v) => change(kind === "question" ? tab : "body", v)}
-              label={
-                kind === "question"
-                  ? questionFields.find((f) => f[0] === tab)?.[1]
-                  : "Markdown 正文"
-              }
-              onSave={() => void save()}
-              minHeight="420px"
-            />
-          )}
+          <div
+            {...(kind === "question" ? tabPanel("question-editor", tab) : {})}
+          >
+            {preview ? (
+              <Markdown content={draft[tab] || draft.body} toc />
+            ) : (
+              <MarkdownEditor
+                value={draft[kind === "question" ? tab : "body"] || ""}
+                onChange={(v) => change(kind === "question" ? tab : "body", v)}
+                label={
+                  kind === "question"
+                    ? questionFields.find((f) => f[0] === tab)?.[1]
+                    : "Markdown 正文"
+                }
+                onSave={() => void save()}
+                minHeight="420px"
+              />
+            )}
           </div>
           {kind === "algorithm" && (
             <section className="rich-module-fields">
@@ -1398,6 +1407,7 @@ export function ContentEditor() {
             extra={draft.extra || {}}
             allowReview={kind === "interview" && !draft.is_published_summary}
           />
+          {id && <KnowledgeLinks key={id} contentId={Number(id)} />}
         </section>
         <aside className="editor-properties">
           <h3>内容设置</h3>

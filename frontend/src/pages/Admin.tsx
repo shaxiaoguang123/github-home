@@ -4,7 +4,12 @@ import { ProjectDossier } from "../components/ProjectDossier";
 import { AIStudio } from "../components/AIStudio";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Link, useNavigate } from "react-router-dom";
+import {
+  Link,
+  useNavigate,
+  useLocation,
+  useSearchParams,
+} from "react-router-dom";
 import {
   Save,
   Plus,
@@ -254,7 +259,17 @@ export function SettingsPage() {
         "--custom-accent-light",
         saved.accent_color || "#2F7A63",
       );
-      await refresh();
+      await refresh(
+        "settings",
+        "public-settings",
+        "public-content",
+        "public-detail",
+        "public-plans",
+        "public-analytics",
+        "home-content",
+        "search",
+        "analytics",
+      );
       toast(remains ? "此前修改已保存，新输入仍待保存" : "设置已保存");
       return !remains;
     } catch (e) {
@@ -376,7 +391,7 @@ export function SettingsPage() {
         }
       />
       <Tabs group="settings" items={tabs} value={tab} onChange={setTab} />
-      <div {...tabPanel("settings",tab)} className="settings-content">
+      <div {...tabPanel("settings", tab)} className="settings-content">
         {tab === "ai" && <AIStudio />}
         {tab === "dossiers" && <ProjectDossier />}
         {tab === "site" && (
@@ -1022,6 +1037,11 @@ export function SettingsPage() {
 }
 
 export function CategoriesPage() {
+  const location = useLocation();
+  return <TaxonomyManagement key={location.key} />;
+}
+
+function TaxonomyManagement() {
   const categories = useQuery<PageResult<Category>>({
     queryKey: ["categories"],
     queryFn: () => api("/categories"),
@@ -1030,8 +1050,26 @@ export function CategoriesPage() {
     queryKey: ["tags"],
     queryFn: () => api("/tags"),
   });
-  const [tab, setTab] = useState("categories"),
-    [q, setQ] = useState(""),
+  const location = useLocation(),
+    nav = useNavigate();
+  const [selection, setSelection] = useSearchParams();
+  const tab = location.pathname.endsWith("/tags") ? "tags" : "categories";
+  const focusId = Number(selection.get("selected")) || 0;
+  const displayed = tab === "categories" ? categories : tags;
+  const highlighted = displayed.data?.items.find((row) => row.id === focusId);
+  useEffect(() => {
+    if (highlighted) {
+      const frame = requestAnimationFrame(() => {
+        const row = document.getElementById("taxonomy-selected-" + focusId);
+        row?.focus({ preventScroll: true });
+        row?.scrollIntoView({ block: "center" });
+      });
+      return () => cancelAnimationFrame(frame);
+    }
+  }, [focusId, highlighted]);
+  const setTab = (next: string) =>
+    nav(next === "tags" ? "/workspace/tags" : "/workspace/categories");
+  const [q, setQ] = useState(""),
     [editing, setEditing] = useState<Dict | null>(null),
     [kind, setKind] = useState<"categories" | "tags">("categories"),
     [busy, setBusy] = useState(false),
@@ -1170,6 +1208,9 @@ export function CategoriesPage() {
         return (
           <div key={c.id}>
             <div
+              id={c.id === focusId ? "taxonomy-selected-" + c.id : undefined}
+              tabIndex={c.id === focusId ? -1 : undefined}
+              aria-current={c.id === focusId ? "true" : undefined}
               className="taxonomy-row"
               style={{ paddingLeft: 16 + depth * 20 }}
             >
@@ -1253,7 +1294,8 @@ export function CategoriesPage() {
           </Button>
         }
       />
-      <Tabs group="taxonomy"
+      <Tabs
+        group="taxonomy"
         items={[
           {
             value: "categories",
@@ -1265,6 +1307,14 @@ export function CategoriesPage() {
         value={tab}
         onChange={setTab}
       />
+      {focusId > 0 && displayed.isSuccess && !highlighted && (
+        <p role="status">
+          此项已不存在。{" "}
+          <button onClick={() => setSelection({}, { replace: true })}>
+            返回全部
+          </button>
+        </p>
+      )}
       <div className="list-toolbar">
         <div className="search-field">
           <Search size={17} />
@@ -1276,75 +1326,87 @@ export function CategoriesPage() {
           />
         </div>
       </div>
-      <div {...tabPanel("taxonomy",tab)}>
-{tab === "categories" ? (
-        categories.isLoading ? (
+      <div {...tabPanel("taxonomy", tab)}>
+        {tab === "categories" ? (
+          categories.isLoading ? (
+            <Loading />
+          ) : categories.isError ? (
+            <ErrorState error={categories.error} />
+          ) : (
+            <div className="taxonomy-tree">
+              {list.length ? (
+                tree(null)
+              ) : (
+                <Empty
+                  title="从一个分类开始"
+                  action={
+                    <Button onClick={() => begin("categories")}>
+                      新建分类
+                    </Button>
+                  }
+                />
+              )}
+            </div>
+          )
+        ) : tags.isLoading ? (
           <Loading />
-        ) : categories.isError ? (
-          <ErrorState error={categories.error} />
+        ) : tags.isError ? (
+          <ErrorState error={tags.error} />
         ) : (
-          <div className="taxonomy-tree">
-            {list.length ? (
-              tree(null)
-            ) : (
+          <div className="tag-management">
+            {tags.data?.items
+              .filter((t) => t.name.toLowerCase().includes(q.toLowerCase()))
+              .map((t) => (
+                <div
+                  className="tag-management-row"
+                  key={t.id}
+                  id={
+                    t.id === focusId ? "taxonomy-selected-" + t.id : undefined
+                  }
+                  tabIndex={t.id === focusId ? -1 : undefined}
+                  aria-current={t.id === focusId ? "true" : undefined}
+                >
+                  <span className="tag-color" style={{ background: t.color }} />
+                  <div>
+                    <strong>{t.name}</strong>
+                    <small>
+                      {t.aliases?.length
+                        ? "别名：" + t.aliases.join("、")
+                        : "暂无别名"}
+                    </small>
+                  </div>
+                  <div className="row-actions">
+                    <IconButton
+                      label={`编辑标签${t.name}`}
+                      onClick={() => begin("tags", t)}
+                    >
+                      <Edit3 size={16} />
+                    </IconButton>
+                    <IconButton
+                      label={`合并标签${t.name}`}
+                      onClick={() => void ask(t, "merge", "tags")}
+                    >
+                      <Merge size={16} />
+                    </IconButton>
+                    <IconButton
+                      label={`删除标签${t.name}`}
+                      onClick={() => void ask(t, "delete", "tags")}
+                    >
+                      <Trash2 size={16} />
+                    </IconButton>
+                  </div>
+                </div>
+              ))}
+            {!tags.data?.total && (
               <Empty
-                title="从一个分类开始"
-                action={
-                  <Button onClick={() => begin("categories")}>新建分类</Button>
-                }
+                title="标签让内容更容易找到"
+                action={<Button onClick={() => begin("tags")}>新建标签</Button>}
               />
             )}
           </div>
-        )
-      ) : tags.isLoading ? (
-        <Loading />
-      ) : (
-        <div className="tag-management">
-          {tags.data?.items
-            .filter((t) => t.name.toLowerCase().includes(q.toLowerCase()))
-            .map((t) => (
-              <div className="tag-management-row" key={t.id}>
-                <span className="tag-color" style={{ background: t.color }} />
-                <div>
-                  <strong>{t.name}</strong>
-                  <small>
-                    {t.aliases?.length
-                      ? "别名：" + t.aliases.join("、")
-                      : "暂无别名"}
-                  </small>
-                </div>
-                <div className="row-actions">
-                  <IconButton
-                    label={`编辑标签${t.name}`}
-                    onClick={() => begin("tags", t)}
-                  >
-                    <Edit3 size={16} />
-                  </IconButton>
-                  <IconButton
-                    label={`合并标签${t.name}`}
-                    onClick={() => void ask(t, "merge", "tags")}
-                  >
-                    <Merge size={16} />
-                  </IconButton>
-                  <IconButton
-                    label={`删除标签${t.name}`}
-                    onClick={() => void ask(t, "delete", "tags")}
-                  >
-                    <Trash2 size={16} />
-                  </IconButton>
-                </div>
-              </div>
-            ))}
-          {!tags.data?.total && (
-            <Empty
-              title="标签让内容更容易找到"
-              action={<Button onClick={() => begin("tags")}>新建标签</Button>}
-            />
-          )}
-        </div>
-      )}
+        )}
       </div>
-<Modal
+      <Modal
         open={!!editing}
         onOpenChange={(v) => !v && setEditing(null)}
         title={`${editing?.id ? "编辑" : "新建"}${kind === "categories" ? "分类" : "标签"}`}

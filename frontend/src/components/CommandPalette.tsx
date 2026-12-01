@@ -17,6 +17,8 @@ import { api, params } from "../lib/api";
 import { useAuth, useDebounce } from "../lib/hooks";
 import { kindLabels, publicPaths, type Kind } from "../lib/types";
 
+import type { SearchResult } from "../lib/contentApi";
+import { privateSearchKey } from "../lib/privateDrafts";
 type SearchItem = {
   id?: number;
   kind?: string;
@@ -48,6 +50,12 @@ const managementActions: CommandAction[] = [
     url: "/workspace/new/note",
     icon: Plus,
     keywords: "创建 编辑 文档 markdown note new",
+  },
+  {
+    title: "研究工作台",
+    url: "/workspace/research",
+    icon: Search,
+    keywords: "证据 来源 报告 research evidence",
   },
   {
     title: "导入 PDF 与图片",
@@ -157,7 +165,7 @@ export function CommandPalette() {
     privateMode = workspaceRoute && Boolean(auth.data),
     query = q.trim(),
     debounced = useDebounce(q);
-  const { data, isFetching, isError } = useQuery<{ items: SearchItem[] }>({
+  const { data, isFetching, isError } = useQuery<SearchResult>({
     queryKey: ["search", privateMode, debounced],
     queryFn: () =>
       api(
@@ -166,7 +174,7 @@ export function CommandPalette() {
     enabled:
       command &&
       debounced.trim().length > 0 &&
-      (!workspaceRoute || !auth.isLoading),
+      (!workspaceRoute || privateMode || (!auth.isError && !auth.isLoading)),
   });
   const words = query
     .normalize("NFKC")
@@ -182,7 +190,7 @@ export function CommandPalette() {
     },
   );
   const recentKey = privateMode
-    ? "margin-search-private"
+    ? privateSearchKey()
     : "margin-search-public";
   const recent = readRecent(recentKey, privateMode);
   const groups: ResultGroup[] = [];

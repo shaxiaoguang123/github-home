@@ -4,8 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { api, download, patch, post } from "../lib/api";
 import { errorToast, toast } from "../lib/store";
 import { Button, ErrorState, Loading, Tabs, tabPanel } from "./ui";
-import { Markdown } from "./markdown/Renderer";
-import { MarkdownEditor } from "./markdown/Editor";
+import { Markdown, MarkdownEditor } from "./markdown/Deferred";
 import "./AnswerLibrary.css";
 
 const labels = {

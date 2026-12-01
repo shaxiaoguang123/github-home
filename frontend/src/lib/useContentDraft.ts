@@ -5,9 +5,15 @@ import {
   useRef,
   useState,
 } from "react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
-import { api, ApiError, patch } from "./api";
+import {
+  invalidateContent,
+  createEditorContent,
+  patchEditorContent,
+  type ContentInput,
+} from "./contentApi";
+import { api, ApiError } from "./api";
 import { useDraftGuard } from "../components/DraftNavigation";
 import {
   activeDraftSession,
@@ -27,7 +33,7 @@ type Recovery = {
 };
 export function useContentDraft(
   id: string | undefined,
-  defaults: EditorDraft,
+  defaults: Required<ContentInput>,
   server?: Content,
 ) {
   const key = id ? "content:" + id : "new:" + defaults.kind;
@@ -40,16 +46,18 @@ export function useContentDraft(
     [conflict, setConflict] = useState(!!initial?.conflict);
   const [failed, setFailed] = useState(false),
     [savedAt, setSavedAt] = useState("");
+  const [draftId] = useState(() => initial?.draftId || crypto.randomUUID());
   const state = useRef({
     draft,
     dirty,
     conflict,
-    draftId: initial?.draftId || crypto.randomUUID(),
+    draftId,
     first: initial?.first,
   });
   const loaded = useRef(!!initial || !!server),
     mounted = useRef(true),
     session = useRef(activeDraftSession());
+  const location = useLocation();
   const saving = useRef(false),
     nav = useNavigate(),
     qc = useQueryClient();
@@ -68,6 +76,7 @@ export function useContentDraft(
     setDirty(modified);
   }
   const keep = useCallback(() => {
+    if (session.current !== activeDraftSession()) return false;
     const { draft, first, draftId, conflict } = state.current;
     return writeDraft(key, { draft, first, draftId, conflict });
   }, [key]);
@@ -84,7 +93,10 @@ export function useContentDraft(
   );
   useEffect(() => {
     if (!id || !server) return;
-    if (!loaded.current) {
+    if (
+      !loaded.current ||
+      (!state.current.dirty && server.version > state.current.draft.version)
+    ) {
       loaded.current = true;
       adopt(server);
     } else if (
@@ -131,21 +143,17 @@ export function useContentDraft(
         const snapshot = target ? latest : state.current.first || latest;
         const payload = Object.fromEntries(
           Object.keys(defaults).map((k) => [k, snapshot[k]]),
-        );
+        ) as ContentInput;
         if (target) {
-          delete payload.kind;
-          data = await patch("/content/" + target, {
-            ...payload,
+          const { kind: _kind, ...fields } = payload;
+          data = await patchEditorContent(target, {
+            ...fields,
             version: snapshot.version,
           });
         } else {
           state.current.first = snapshot;
           keep();
-          data = await api("/content", {
-            method: "POST",
-            headers: { "X-Margin-Draft-Id": state.current.draftId },
-            body: JSON.stringify(payload),
-          });
+          data = await createEditorContent(payload, state.current.draftId);
         }
         if (!stillHere()) return;
         const changed = Object.keys(defaults).some(
@@ -164,8 +172,7 @@ export function useContentDraft(
       } while (state.current.dirty);
       clearDraft(key);
       qc.setQueryData(["content-detail", String(data.id)], data);
-      for (const list of ["content", "revisions", "dashboard", "search"])
-        void qc.invalidateQueries({ queryKey: [list] });
+      void invalidateContent(qc);
       setSavedAt(
         new Date().toLocaleTimeString("zh-CN", {
           hour: "2-digit",
@@ -173,7 +180,11 @@ export function useContentDraft(
         }),
       );
       if (!auto) toast("内容已保存");
-      if (!id && !stay) nav("/workspace/editor/" + data.id, { replace: true });
+      if (!id && !stay)
+        nav("/workspace/editor/" + data.id, {
+          replace: true,
+          state: location.state,
+        });
       return data;
     } catch (e) {
       if (stillHere()) {
@@ -182,7 +193,18 @@ export function useContentDraft(
             apply({ ...state.current.draft, id: e.detail.content_id }, true);
           state.current.conflict = true;
           setConflict(true);
-        } else setFailed(true);
+        } else {
+          if (
+            state.current.first &&
+            e instanceof ApiError &&
+            [400, 404, 413, 422].includes(e.status)
+          ) {
+            // This request was rejected before insertion. The next create may
+            // use the corrected fields. Uncertain network failures keep the receipt.
+            state.current.first = undefined;
+          }
+          setFailed(true);
+        }
         keep();
         errorToast(e);
       }
@@ -219,15 +241,18 @@ export function useContentDraft(
       if (!stillHere()) return;
       adopt(data);
       qc.setQueryData(["content-detail", String(target)], data);
-      if (!id) nav("/workspace/editor/" + target, { replace: true });
+      if (!id)
+        nav("/workspace/editor/" + target, {
+          replace: true,
+          state: location.state,
+        });
     } catch (e) {
       errorToast(e);
     }
   }
   function privateCopy() {
     // A copy requires its own create receipt and must be reviewed before publication.
-    state.current.draftId = crypto.randomUUID();
-    state.current.first = undefined;
+    const copyId = crypto.randomUUID();
     const copy: EditorDraft = {
       ...state.current.draft,
       id: undefined,
@@ -240,7 +265,7 @@ export function useContentDraft(
       toast("已有此类型的本机新草稿，请先处理后再另存", true);
       return;
     }
-    if (!writeDraft(dest, { draft: copy, draftId: state.current.draftId })) {
+    if (!writeDraft(dest, { draft: copy, draftId: copyId })) {
       toast("本机无法保留副本，请先复制正文", true);
       return;
     }
@@ -249,6 +274,8 @@ export function useContentDraft(
       state.current.dirty = false;
       nav("/workspace/new/" + copy.kind);
     } else {
+      state.current.draftId = copyId;
+      state.current.first = undefined;
       state.current.conflict = false;
       setConflict(false);
       setFailed(false);
