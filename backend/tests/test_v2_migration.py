@@ -155,3 +155,58 @@ def test_backup_requires_private_import_snapshot(admin_client, db):
     with pytest.raises(HTTPException) as exc:
         validate_backup(invalid.read_bytes())
     assert exc.value.status_code == 422
+
+
+def test_upgrade_backfills_only_surviving_source_references(tmp_path):
+    from app.answer_models import AnswerEntry, AnswerRevision
+    from app.models import ImportJob
+
+    path = tmp_path / "before.sqlite3"
+    migrate(path, "0006_research")
+    engine = create_engine("sqlite:///" + str(path))
+    with Session(engine) as db:
+        q = Content(kind="question", title="A historic question")
+        linked = Content(kind="question", title="An old link without surviving ranges")
+        a = Attachment(
+            name="source.txt", storage_key="source.txt", mime_type="text/plain", size=1, sha256="a" * 64
+        )
+        db.add_all([q, linked, a])
+        db.flush()
+        j = ImportJob(attachment_id=a.id, status="imported", result_ids=[q.id, linked.id])
+        entry = AnswerEntry(
+            question_id=q.id,
+            answer_type="source",
+            origin_kind="document",
+            label="imported",
+            current_revision=1,
+        )
+        db.add_all([j, entry])
+        db.flush()
+        ref = {
+            "document_id": j.id,
+            "document_version": "f" * 32,
+            "question_block_ids": ["p001-b001"],
+            "block_ids": ["p002-b002"],
+        }
+        db.add(
+            AnswerRevision(
+                answer_entry_id=entry.id,
+                revision_number=1,
+                body_md="the answer",
+                created_by="import",
+                provenance=ref,
+            )
+        )
+        db.commit()
+        qid = q.id
+    engine.dispose()
+    migrate(path, SCHEMA_VERSION)
+    with sqlite3.connect(path) as conn:
+        values = conn.execute(
+            "select question_id,document_version,question_block_ids,answer_block_ids from question_document_sources"
+        ).fetchall()
+        assert len(values) == 1
+        assert values[0][:2] == (qid, "f" * 32)
+        assert json.loads(values[0][2]) == ["p001-b001"] and json.loads(values[0][3]) == ["p002-b002"]
+        assert conn.execute("select count(*) from contents").fetchone() == (2,)
+        assert not conn.execute("PRAGMA foreign_key_check").fetchall()

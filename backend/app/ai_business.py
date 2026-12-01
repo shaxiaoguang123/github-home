@@ -15,16 +15,16 @@ from .answer_models import AnswerEntry, QuestionReflection
 from .answers import get_entry, save_answer
 from .auth import require_admin
 from .db import get_db
-from .ingestion import (
+from .ingestion import finish_extraction
+from .models import Content
+from .projects import checked_content, evidence_query
+from .question_extraction import (
     assigned,
     earlier_questions,
     expand_starts,
-    finish_extraction,
     open_question,
     starts_request,
 )
-from .models import Content
-from .projects import checked_content, evidence_query
 from .v2_models import Evidence, ProjectLink, ProjectProfile
 
 router = APIRouter(prefix="/api/v2", dependencies=[Depends(require_admin)])
@@ -277,6 +277,10 @@ def apply_unit(db, job, index, result):
                 raise ValueError("invalid_evidence")
         return
     if job.kind == "inspect":
+        if job.units[index].get("vision_review"):
+            from .import_vision import validate_vision
+
+            validate_vision(job.units[index], result)
         if not isinstance(result.get("body_md"), str) or len(result["body_md"]) > 100000:
             raise ValueError("invalid_review")
         return

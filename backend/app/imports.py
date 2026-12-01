@@ -114,9 +114,9 @@ def job_out(job: ImportJob, db: Session, *, detail: bool = True) -> dict:
         ids = job.result_ids or []
         items = (
             {
-                cid: {"id": cid, "kind": kind, "title": title}
-                for cid, kind, title in db.execute(
-                    select(Content.id, Content.kind, Content.title).where(
+                cid: {"id": cid, "kind": kind, "title": title, "status": status}
+                for cid, kind, title, status in db.execute(
+                    select(Content.id, Content.kind, Content.title, Content.status).where(
                         Content.id.in_(ids), Content.deleted_at.is_(None)
                     )
                 )

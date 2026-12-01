@@ -62,3 +62,33 @@ def test_evaluation_copy_only_selected_document(tmp_path):
     assert (destination / "uploads" / "import-7" / f"{version}.json").is_file()
     with sqlite3.connect(destination / "workspace.sqlite3") as conn:
         assert conn.execute("select id from import_jobs").fetchall() == [(7,)]
+
+
+def test_explicit_gold_binds_snapshot_and_distinguishes_missing_answers(tmp_path):
+    import json
+
+    import pytest
+
+    info = {"document_version": "fixed", "file_sha256": "abc"}
+    blocks = [{"id": s, "page": p, "raw_text": s} for s, p in [("a", 1), ("b", 1), ("c", 2), ("d", 2)]]
+    labels = {
+        "questions": [
+            {"id": "a", "question_block_ids": ["a", "b"], "answer_block_ids": []},
+            {"id": "c", "answer_block_ids": ["d"]},
+        ],
+        **info,
+    }
+    path = tmp_path / "gold.json"
+    path.write_text(json.dumps(labels))
+    keys, refs, stems = quality.read_gold(path, info, blocks)
+    result = quality.score([("a", ["d"])], blocks, keys, refs)
+    assert (result["answer_exact"], result["answer_scored"]) == (0, 2)
+    assert result["answer_block_insertions_or_deletions"] == 2
+    assert result["title_insertions_or_deletions"] == 1
+    assert stems == {"a": ["a", "b"]}
+    with pytest.raises(ValueError, match="snapshot"):
+        quality.read_gold(path, {**info, "document_version": "different"}, blocks)
+    labels["questions"][1]["answer_block_ids"] = ["b"]
+    path.write_text(json.dumps(labels))
+    with pytest.raises(ValueError, match="multiply owned"):
+        quality.read_gold(path, info, blocks)

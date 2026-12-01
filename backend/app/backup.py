@@ -144,7 +144,9 @@ def snapshot_before_upgrade(db_path, backup_dir, target_revision):
                 source.backup(target)
                 if target.execute("PRAGMA quick_check").fetchone() != ("ok",):
                     raise RuntimeError("升级前数据库快照未通过完整性检查")
-            destination = backup_dir / f"pre-upgrade-{datetime.now(UTC):%Y%m%dT%H%M%S}-{uuid.uuid4().hex[:8]}.sqlite3"
+            destination = (
+                backup_dir / f"pre-upgrade-{datetime.now(UTC):%Y%m%dT%H%M%S}-{uuid.uuid4().hex[:8]}.sqlite3"
+            )
             os.replace(path, destination)
             return destination
         finally:
@@ -295,11 +297,16 @@ def validate_source_snapshots(conn, archive, manifest):
         version = json.loads(options or "{}").get("document_version")
         if version:
             required[(jid, version)] = set()
-    for jid, version, drafts in conn.execute("SELECT import_id,document_version,drafts FROM import_reviews"):
-        ids = required.setdefault((jid, version), set())
+    for jid, version, drafts, unassigned, ignored in conn.execute(
+        "SELECT import_id,document_version,drafts,unassigned,ignored FROM import_reviews"
+    ):
+        owned = list(json.loads(unassigned)) + [b["id"] for b in json.loads(ignored)]
         for draft in json.loads(drafts):
-            ids.update(draft["question_block_ids"])
-            ids.update(draft["answer_block_ids"])
+            owned.extend(draft["question_block_ids"])
+            owned.extend(draft["answer_block_ids"])
+        if len(owned) != len(set(owned)):
+            raise ValueError("复核快照中的原文块重复归属")
+        required.setdefault((jid, version), set()).update(owned)
     for (value,) in conn.execute(
         "SELECT provenance FROM answer_revisions r JOIN answer_entries a ON a.id=r.answer_entry_id "
         "WHERE a.origin_kind='document' AND a.answer_type='source'"

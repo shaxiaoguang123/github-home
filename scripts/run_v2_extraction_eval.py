@@ -23,6 +23,7 @@ def parse_args():
     p.add_argument(
         "--structured-only", action="store_true", help="Evaluate C without repeating ordinary text requests"
     )
+    p.add_argument("--mode", choices=["standard", "fast", "precise"], default="standard")
     args = p.parse_args()
     if args.first_page < 1 or args.last_page < args.first_page or args.import_id < 1:
         p.error("Invalid page range or import ID")
@@ -57,7 +58,14 @@ def copy_source(src, dest, jid):
         parent.mkdir()
         shutil.copyfile(ir_file, parent / f"{version}.json")
         conn.execute("INSERT INTO attachments SELECT * FROM src.attachments WHERE storage_key=?", (key,))
-        conn.execute("INSERT INTO import_jobs SELECT * FROM src.import_jobs WHERE id=?", (jid,))
+        # Older source snapshots predate worker attempt fencing; new columns use their database defaults.
+        source_columns = {row[1] for row in conn.execute("PRAGMA src.table_info(import_jobs)")}
+        columns = ",".join(
+            row[1] for row in conn.execute("PRAGMA main.table_info(import_jobs)") if row[1] in source_columns
+        )
+        conn.execute(
+            f"INSERT INTO import_jobs ({columns}) SELECT {columns} FROM src.import_jobs WHERE id=?", (jid,)
+        )
 
 
 def write(path, value):
@@ -92,7 +100,9 @@ def main():
         if profile["provider"]["id"] != "local-api2" or profile["model_id"] != "gpt-6-luna":
             raise ValueError("Expected authorized api2 Luna profile")
         jid = analyze(
-            a.import_id, Analyze(first_page=a.first_page, last_page=a.last_page, model_id=profile["id"]), db
+            a.import_id,
+            Analyze(first_page=a.first_page, last_page=a.last_page, mode=a.mode, model_id=profile["id"]),
+            db,
         )["job_id"]
         j = db.get(AIJob, jid)
         if j.model_snapshot["provider"]["id"] != "local-api2":
@@ -154,6 +164,12 @@ def main():
             j = db.get(AIJob, jid)
             report = {
                 "range": [a.first_page, a.last_page],
+                "provider_id": j.model_snapshot["provider"]["id"],
+                "model_id": j.model_snapshot["model_id"],
+                "mode": a.mode,
+                "reference_contract": j.units[0].get("reference_contract"),
+                "prompt_version_id": j.prompt_version_id,
+                "document_version": j.payload["document_version"],
                 "status": j.status,
                 "runs": j.runs,
                 "units": len(units),
@@ -162,7 +178,12 @@ def main():
             }
             if j.status == "completed":
                 review = get_review(a.import_id, db)
-                report.update(drafts=review["drafts"], unassigned_count=len(review["unassigned"]))
+                covered = {bid for u in units for bid in u["primary_block_ids"]}
+                report.update(
+                    drafts=review["drafts"],
+                    unassigned_count=len(covered.intersection(review["unassigned"])),
+                    outside_range_count=len(set(review["unassigned"]) - covered),
+                )
             write(out / "structured.json", report)
             return j.status
 
