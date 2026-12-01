@@ -12,7 +12,7 @@ from urllib.parse import quote, urlsplit, urlunsplit
 
 import httpx
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from .answer_models import AnswerEntry, AnswerRevision
 from .content import content_search_condition
@@ -38,86 +38,143 @@ def checksum(value: str) -> str:
 
 
 def terms(query: str) -> list[str]:
-    words = re.findall(r"[A-Za-z0-9_+#.-]+|[\u3400-\u9fff]+", query.casefold())
-    # Exact phrases have priority. Bigrams still find a Chinese passage in a full-sentence question.
-    result = [query.strip().casefold(), *words]
-    for word in words:
-        if len(word) > 2 and all("\u3400" <= c <= "\u9fff" for c in word):
-            result.extend(word[i : i + 2] for i in range(len(word) - 1))
-    return list(dict.fromkeys(v for v in result if v))[:20]
+    folded = query.strip().casefold()
+    words = re.findall(r"[a-z0-9_+#.-]+|[\u3400-\u9fff]+", folded)
+    cjk = [word for word in words if len(word) > 2 and "\u3400" <= word[0] <= "\u9fff"]
+    # Full phrases and technical words can use FTS5; overlapping bigrams recall short Chinese concepts.
+    result = [folded, *words]
+    for word in cjk:
+        result.extend(word[i : i + 2] for i in range(len(word) - 1))
+    return list(dict.fromkeys(term for term in result if term))[:20]
+
+
+def _best_window(body, weights):
+    if len(body) <= PASSAGE_LIMIT:
+        return 0, body
+    best_offset, best_score = 0, -1
+    for offset in range(0, len(body), PASSAGE_LIMIT // 2):
+        window = body[offset : offset + PASSAGE_LIMIT].casefold()
+        score = sum(weight * min(3, window.count(term)) for term, weight in weights.items())
+        if score > best_score:
+            best_offset, best_score = offset, score
+    return best_offset, body[best_offset : best_offset + PASSAGE_LIMIT]
 
 
 def passage(body: str, query: str):
-    tokens = terms(query)
-    if not body:
-        return 0, ""
-    # One retained window per source: rank paragraph neighbourhoods, keeping original offsets.
-    starts = range(0, len(body), PASSAGE_LIMIT // 2)
-
-    def score(i):
-        sample = body[i : i + PASSAGE_LIMIT].casefold()
-        return sum((3 if len(t) > 2 else 1) * min(3, sample.count(t)) for t in tokens)
-
-    best = max(starts, key=score)
-    return best, body[best : best + PASSAGE_LIMIT]
+    return _best_window(body, {term: (3 if len(term) > 2 else 1) for term in terms(query)})
 
 
 def content_text(c):
     return "\n\n".join(v for v in (c.title, c.body, c.code) if v)
 
 
-def candidate(kind, ident, cid, title, version, body, query):
-    offset, excerpt = passage(body, query)
-    weight = sum(min(len(t), 12) for t in terms(query) if t in excerpt.casefold())
-    return {
-        "kind": kind,
-        "object_id": ident,
-        "content_id": cid,
-        "title": title,
-        "version_label": str(version),
-        "offset": offset,
-        "text": excerpt,
-        "digest": checksum(excerpt),
-        "score": weight,
-    }
+def _candidate_ids(db, tokens):
+    cap = 72
+    eligible = select(Content.id).where(Content.deleted_at.is_(None), Content.status != "archived")
+    if db.bind.dialect.name != "sqlite":
+        ids = set()
+        for token in tokens:
+            ids.update(db.scalars(eligible.where(content_search_condition(db, token)).limit(cap)))
+        return ids
+
+    ids = set()
+    # Restrict eligibility before the candidate limit so archived matches cannot crowd out live documents.
+    source = " FROM content_fts f JOIN contents c ON c.id=f.rowid WHERE c.deleted_at IS NULL AND c.status!='archived'"
+    long = [term for term in tokens if len(term) >= 3]
+    if long:
+        match = " OR ".join('"' + term.replace('"', '""') + '"' for term in long)
+        stmt = (
+            "SELECT f.rowid"
+            + source
+            + " AND content_fts MATCH :q ORDER BY (lower(f.title)=:exact) DESC, rank, f.rowid LIMIT :cap"
+        )
+        ids.update(db.scalars(text(stmt), {"q": match, "exact": tokens[0], "cap": cap}))
+    short = [term for term in tokens if len(term) < 3]
+    if short:
+        # FTS5 trigram has no posting list below three characters. Scan its compact projection once.
+        binds = {}
+        matches = []
+        for i, term in enumerate(short):
+            key = f"t{i}"
+            binds[key] = term
+            fields = ("f.title", "f.body", "f.private_text")
+            if term.isascii():
+                fields = tuple(f"lower({field})" for field in fields)
+            title, body, private = (f"instr({field}, :{key}) > 0" for field in fields)
+            matches.append(f"(3*({title}) + ({body}) + ({private}))")
+        strength = " + ".join(matches)
+        stmt = (
+            f"SELECT f.rowid, {strength} AS relevance"
+            + source
+            + " AND relevance>0 ORDER BY (lower(f.title)=:exact) DESC, relevance DESC, f.rowid LIMIT :cap"
+        )
+        ids.update(db.scalars(text(stmt), {**binds, "exact": tokens[0], "cap": cap}))
+    return ids
 
 
 def local_search(db, q):
-    stmt = select(Content).where(Content.deleted_at.is_(None), Content.status != "archived")
-    # Each query uses the existing private FTS index (and escaped fallback for 1–2 characters).
-    # Separate statements avoid binding several MATCH expressions to the same SQL parameter.
-    picks = {}
-    for token in terms(q):
-        for c in db.scalars(stmt.where(content_search_condition(db, token)).order_by(Content.id).limit(24)):
-            picks[c.id] = c
-        if len(picks) >= 72:
-            break
-    rows = [candidate("content", c.id, c.id, c.title, c.version, content_text(c), q) for c in picks.values()]
-    if picks:
-        pairs = db.execute(
-            select(AnswerEntry, AnswerRevision)
-            .join(
-                AnswerRevision,
-                (AnswerRevision.answer_entry_id == AnswerEntry.id)
-                & (AnswerRevision.revision_number == AnswerEntry.current_revision),
+    tokens = terms(q)
+    if not tokens:
+        return []
+    ids = _candidate_ids(db, tokens)
+    contents = {
+        c.id: c
+        for c in db.scalars(
+            select(Content).where(
+                Content.id.in_(ids), Content.deleted_at.is_(None), Content.status != "archived"
             )
-            .where(AnswerEntry.question_id.in_(picks), AnswerEntry.status == "approved")
-            .limit(96)
         )
-        for entry, rev in pairs:
-            if rev.body_md:
-                rows.append(
-                    candidate(
-                        "answer",
-                        rev.id,
-                        entry.question_id,
-                        picks[entry.question_id].title + " · " + entry.label,
-                        rev.revision_number,
-                        rev.body_md,
-                        q,
-                    )
-                )
-    return sorted((r for r in rows if r["score"]), key=lambda r: (-r["score"], r["object_id"]))[:16]
+    }
+    if not contents:
+        return []
+    sources = [("content", c.id, c.id, c.title, c.version, content_text(c)) for c in contents.values()]
+    # Draft and superseded answers may match the private index; only approved current text is eligible.
+    approved = db.execute(
+        select(AnswerEntry, AnswerRevision)
+        .join(
+            AnswerRevision,
+            (AnswerRevision.answer_entry_id == AnswerEntry.id)
+            & (AnswerRevision.revision_number == AnswerEntry.current_revision),
+        )
+        .where(AnswerEntry.question_id.in_(contents), AnswerEntry.status == "approved")
+        .order_by(AnswerEntry.id)
+        .limit(96)
+    )
+    for entry, rev in approved:
+        if rev.body_md:
+            title = contents[entry.question_id].title + " · " + entry.label
+            sources.append(("answer", rev.id, entry.question_id, title, rev.revision_number, rev.body_md))
+
+    weights = {term: min(len(term), 12) for term in tokens}
+    results = []
+    for kind, ident, cid, title, version, body in sources:
+        offset, excerpt = _best_window(body, weights)
+        folded = excerpt.casefold()
+        score = sum(weight for term, weight in weights.items() if term in folded)
+        if score:
+            results.append(
+                {
+                    "kind": kind,
+                    "object_id": ident,
+                    "content_id": cid,
+                    "title": title,
+                    "version_label": str(version),
+                    "offset": offset,
+                    "text": excerpt,
+                    "digest": checksum(excerpt),
+                    "score": score,
+                }
+            )
+    exact_title = q.strip().casefold()
+    return sorted(
+        results,
+        key=lambda row: (
+            row["title"].casefold() != exact_title,
+            -row["score"],
+            row["content_id"],
+            row["object_id"],
+        ),
+    )[:16]
 
 
 def public_url(value):
