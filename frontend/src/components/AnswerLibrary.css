@@ -1,0 +1,40 @@
+.answer-library {
+  display: grid;
+  gap: 0.75rem;
+  min-width: 0;
+}
+.answer-library .tabs {
+  flex-wrap: wrap;
+}
+.answer-library .answer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+}
+.answer-library select,
+.answer-library textarea {
+  max-width: 100%;
+}
+.answer-library details > summary {
+  cursor: pointer;
+}
+.answer-library pre,
+.answer-reflection {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.answer-reflections textarea {
+  width: 100%;
+  display: block;
+  margin: 0.6rem 0;
+}
+.answer-reflection {
+  display: flex;
+  gap: 0.5rem;
+  align-items: flex-start;
+  margin: 0.6rem 0;
+}
+.answer-reflection small {
+  display: block;
+}

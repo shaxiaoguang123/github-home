@@ -1,0 +1,653 @@
+import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
+import { api, download, patch, post } from "../lib/api";
+import { errorToast, toast } from "../lib/store";
+import { Button, ErrorState, Loading, Tabs } from "./ui";
+import { Markdown } from "./markdown/Renderer";
+import { MarkdownEditor } from "./markdown/Editor";
+import "./AnswerLibrary.css";
+
+const labels = {
+  source: "原始答案",
+  ai: "AI 答案",
+  project: "项目答案",
+  personal: "我的答案",
+};
+type Kind = keyof typeof labels;
+interface Revision {
+  id: number;
+  revision_number: number;
+  body_md: string;
+  oral_md: string;
+  explanation_md: string;
+  pitfalls_md: string;
+  followups: (
+    | string
+    | { question?: string; answer?: string; answer_md?: string }
+  )[];
+  provenance: {
+    document_id?: number | string;
+    import_job_id?: number;
+    job_id?: number;
+    document_version?: string;
+    block_ids?: string[];
+    answer_block_ids?: string[];
+    raw_text?: string;
+    raw_answer?: string;
+    evidence_ids?: number[];
+  };
+  created_at: string;
+}
+interface Entry {
+  id: number;
+  answer_type: Kind;
+  label: string;
+  current_revision: number;
+  project_id?: number;
+  preferred: boolean;
+  locked: boolean;
+  status: string;
+  visibility: string;
+  current: Revision;
+}
+interface Reflection {
+  id: number;
+  body_md: string;
+  created_at: string;
+  incorporated_into_revision_id: number | null;
+}
+interface Library {
+  entries: Entry[];
+  reflections: Reflection[];
+}
+interface Job {
+  id: number;
+  status: string;
+  error_code?: string;
+  results?: { body_md?: string }[];
+}
+const statusText: Record<string, string> = {
+  queued: "等待中",
+  running: "生成中",
+  completed: "已完成",
+  failed: "失败",
+  interrupted: "已中断",
+  cancelled: "已取消",
+  paused: "已暂停",
+  budget_exceeded: "已达到预算",
+};
+
+export function AnswerLibrary({
+  questionId,
+  practiceId,
+  projectId,
+}: {
+  questionId: number;
+  practiceId?: number;
+  projectId?: number;
+}) {
+  const base = "/answers/" + questionId;
+  const library = useQuery({
+    queryKey: ["answer-library", questionId],
+    queryFn: () => api<Library>(base),
+  });
+  const entries = library.data?.entries || [];
+  const [type, setType] = useState<Kind | null>(null),
+    [selected, setSelected] = useState<number | null>(null),
+    [edit, setEdit] = useState<{
+      entryId?: number;
+      revision: number;
+      body: string;
+    } | null>(null),
+    [busy, setBusy] = useState(false),
+    [showHistory, setHistory] = useState(false),
+    [version, setVersion] = useState(0),
+    [reflection, setReflection] = useState(""),
+    [picked, setPicked] = useState<number[]>([]),
+    [jobId, setJobId] = useState<number | null>(null),
+    [generation, setGeneration] = useState(""),
+    [depth, setDepth] = useState("standard"),
+    [targetProject, setTargetProject] = useState(projectId || 0);
+  const defaultEntry =
+    entries.find(
+      (e) =>
+        e.answer_type === "project" &&
+        e.project_id === projectId &&
+        e.status === "approved",
+    ) ||
+    entries.find((e) => e.preferred && e.status !== "archived") ||
+    ["personal", "ai", "source"]
+      .map((t) =>
+        entries.find((e) => e.answer_type === t && e.status === "approved"),
+      )
+      .find(Boolean) ||
+    entries[0];
+  const activeType = type || defaultEntry?.answer_type || "source";
+  const candidates = entries.filter((e) => e.answer_type === activeType);
+  const entry =
+    candidates.find((e) => e.id === selected) ||
+    candidates.find((e) => e.id === defaultEntry?.id) ||
+    candidates[0];
+  const endpoint = base + "/entries/" + entry?.id;
+  const versions = useQuery({
+    queryKey: [
+      "answer-history",
+      questionId,
+      entry?.id,
+      entry?.current_revision,
+    ],
+    queryFn: () => api<Revision[]>(endpoint + "/history"),
+    enabled: !!entry && showHistory,
+  });
+  const old = versions.data?.find((r) => r.id === version);
+  const job = useQuery({
+    queryKey: ["answer-job", jobId],
+    queryFn: () => api<Job>("/ai/jobs/" + jobId),
+    enabled: !!jobId,
+    refetchInterval: (q) =>
+      !q.state.data || ["queued", "running"].includes(q.state.data.status)
+        ? 1500
+        : false,
+  });
+  const { refetch } = library;
+  useEffect(() => {
+    if (job.data?.status === "completed") void refetch();
+  }, [job.data?.status, refetch]);
+  const projects = useQuery({
+    queryKey: ["answer-project-options"],
+    queryFn: () =>
+      api<{ items: { id: number; title: string }[] }>(
+        "/content?kind=project&page_size=200",
+      ),
+    enabled: activeType === "project",
+  });
+  const source = entry?.current.provenance;
+  const sourceJob =
+    source?.import_job_id ||
+    source?.job_id ||
+    Number(String(source?.document_id || "").replace(/^import-/, ""));
+  const sourceBlocks = source?.answer_block_ids || source?.block_ids || [];
+  const [sourceBlock, setSourceBlock] = useState("");
+  const reset = () => {
+    setEdit(null);
+    setHistory(false);
+    setVersion(0);
+    setSourceBlock("");
+  };
+  async function act(fn: () => Promise<void>) {
+    setBusy(true);
+    try {
+      await fn();
+      await refetch();
+    } catch (e) {
+      errorToast(e);
+    } finally {
+      setBusy(false);
+    }
+  }
+  function pref(values: Record<string, unknown>) {
+    return act(async () => {
+      await patch(endpoint, {
+        expected_revision: entry?.current_revision,
+        ...values,
+      });
+    });
+  }
+  async function generate(kind: string) {
+    await act(async () => {
+      const result = await post<{ job_ids: number[] }>("/v2/generate", {
+        question_ids: [questionId],
+        kind,
+        depth,
+        ...(kind === "project" ? { project_id: targetProject } : {}),
+        ...(kind === "personal_suggestion" ? { reflection_ids: picked } : {}),
+        ...(entry &&
+        entry.answer_type === activeType &&
+        !entry.locked &&
+        (kind === "personal_suggestion" || entry.status === "draft")
+          ? { entry_id: entry.id }
+          : {}),
+      });
+      setJobId(result.job_ids[0]);
+      setGeneration(kind);
+      toast("任务已加入队列");
+    });
+  }
+  if (library.isLoading) return <Loading />;
+  if (library.isError) return <ErrorState error={library.error} />;
+  return (
+    <section className="answer-library" aria-label="答案库">
+      <Tabs
+        value={activeType}
+        onChange={(v) => {
+          reset();
+          setType(v as Kind);
+          setSelected(null);
+        }}
+        items={Object.entries(labels).map(([value, label]) => ({
+          value,
+          label,
+        }))}
+      />
+      {candidates.length > 1 && (
+        <label>
+          选择答案{" "}
+          <select
+            value={entry?.id}
+            onChange={(e) => {
+              reset();
+              setSelected(Number(e.target.value));
+            }}
+          >
+            {candidates.map((x) => (
+              <option key={x.id} value={x.id}>
+                {x.label} · #{x.id}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {entry ? (
+        <>
+          <p className="muted">
+            {entry.label} · v{entry.current_revision} ·{" "}
+            {entry.status === "approved"
+              ? "已确认"
+              : entry.status === "archived"
+                ? "已归档"
+                : "草稿"}
+            {entry.locked ? " · 已锁定" : ""}
+            {entry.preferred ? " · 首选" : ""}
+            {entry.visibility === "public" ? " · 可公开显示" : ""}
+          </p>
+          <Markdown content={entry.current.body_md} />
+          {[
+            ["口述版", entry.current.oral_md],
+            ["原理", entry.current.explanation_md],
+            ["易错点", entry.current.pitfalls_md],
+          ].map(
+            ([title, body]) =>
+              body && (
+                <details key={title}>
+                  <summary>{title}</summary>
+                  <Markdown content={body} />
+                </details>
+              ),
+          )}
+          {entry.current.followups.map((node, i) => (
+            <details key={i}>
+              <summary>追问 {i + 1}</summary>
+              {typeof node === "string" ? (
+                <Markdown content={node} />
+              ) : (
+                <>
+                  <Markdown content={node.question || ""} />
+                  {(node.answer || node.answer_md) && (
+                    <details>
+                      <summary>查看回答</summary>
+                      <Markdown content={node.answer || node.answer_md} />
+                    </details>
+                  )}
+                </>
+              )}
+            </details>
+          ))}
+          {!!sourceJob && !!source?.document_version && (
+            <div className="answer-actions">
+              {sourceBlocks.length > 1 && (
+                <select
+                  aria-label="来源文字块"
+                  value={sourceBlock || sourceBlocks[0]}
+                  onChange={(e) => setSourceBlock(e.target.value)}
+                >
+                  {sourceBlocks.map((b) => (
+                    <option key={b}>{b}</option>
+                  ))}
+                </select>
+              )}
+              <Link
+                to={`/workspace/import/${sourceJob}?version=${encodeURIComponent(source.document_version)}&block=${encodeURIComponent(sourceBlock || sourceBlocks[0] || "")}`}
+              >
+                查看原文位置
+              </Link>
+            </div>
+          )}
+          {(source?.raw_text || source?.raw_answer) && (
+            <details>
+              <summary>原始提取文本</summary>
+              <pre>{source.raw_text || source.raw_answer}</pre>
+            </details>
+          )}
+          {!!entry.project_id &&
+            source?.evidence_ids?.map((id) => (
+              <a
+                key={id}
+                href={`/api/v2/projects/${entry.project_id}/evidence/${id}`}
+                target="_blank"
+                rel="noreferrer"
+              >
+                证据 #{id}{" "}
+              </a>
+            ))}
+          <div className="answer-actions">
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={busy || entry.locked}
+              onClick={() =>
+                setEdit({
+                  entryId: entry.id,
+                  revision: entry.current_revision,
+                  body: entry.current.body_md,
+                })
+              }
+            >
+              编辑答案
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => setHistory(!showHistory)}
+            >
+              版本历史
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={busy}
+              onClick={() => pref({ locked: !entry.locked })}
+            >
+              {entry.locked ? "解锁" : "锁定"}
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={busy || entry.status === "archived"}
+              onClick={() => pref({ preferred: !entry.preferred })}
+            >
+              {entry.preferred ? "取消首选" : "设为首选"}
+            </Button>
+            {entry.status === "draft" && (
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={busy}
+                onClick={() => pref({ status: "approved" })}
+              >
+                确认答案
+              </Button>
+            )}
+            {entry.status === "approved" && entry.answer_type !== "project" && (
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={busy}
+                onClick={() =>
+                  pref({
+                    visibility:
+                      entry.visibility === "public" ? "private" : "public",
+                  })
+                }
+              >
+                {entry.visibility === "public"
+                  ? "撤下公开答案"
+                  : "选作公开答案"}
+              </Button>
+            )}
+          </div>
+          {showHistory && (
+            <div>
+              {versions.isError ? (
+                <ErrorState error={versions.error} />
+              ) : (
+                <label>
+                  与当前版比较{" "}
+                  <select
+                    value={version}
+                    onChange={(e) => setVersion(Number(e.target.value))}
+                  >
+                    <option value="0">选择历史版本</option>
+                    {versions.data?.map((v) => (
+                      <option key={v.id} value={v.id}>
+                        v{v.revision_number} ·{" "}
+                        {new Date(v.created_at).toLocaleString()}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              {old && (
+                <>
+                  <Markdown content={old.body_md} />
+                  <Button
+                    size="sm"
+                    disabled={
+                      busy || entry.locked || old.id === entry.current.id
+                    }
+                    onClick={() =>
+                      act(async () => {
+                        await post(endpoint + "/restore", {
+                          expected_revision: entry.current_revision,
+                          revision_id: old.id,
+                        });
+                        reset();
+                      })
+                    }
+                  >
+                    恢复为新版本
+                  </Button>
+                </>
+              )}
+            </div>
+          )}
+        </>
+      ) : (
+        <p className="muted">还没有{labels[activeType]}。</p>
+      )}
+      {activeType === "personal" && !entry && !edit && (
+        <Button size="sm" onClick={() => setEdit({ revision: 0, body: "" })}>
+          撰写我的答案
+        </Button>
+      )}
+      {edit && (
+        <div>
+          <MarkdownEditor
+            value={edit.body}
+            onChange={(body) => setEdit({ ...edit, body })}
+            compact
+            minHeight="140px"
+            label="编辑答案正文"
+          />
+          <div className="answer-actions">
+            <Button
+              busy={busy}
+              disabled={!edit.body.trim()}
+              onClick={() =>
+                act(async () => {
+                  if (edit.entryId)
+                    await post(
+                      base + "/entries/" + edit.entryId + "/revisions",
+                      { expected_revision: edit.revision, body_md: edit.body },
+                    );
+                  else await post(base + "/personal", { body_md: edit.body });
+                  setEdit(null);
+                })
+              }
+            >
+              保存新版本
+            </Button>
+            <Button variant="ghost" onClick={() => setEdit(null)}>
+              取消编辑
+            </Button>
+          </div>
+        </div>
+      )}
+      {activeType === "project" && (
+        <label>
+          生成答案所用项目{" "}
+          <select
+            value={targetProject}
+            onChange={(e) => setTargetProject(Number(e.target.value))}
+          >
+            <option value={0}>选择项目</option>
+            {projects.data?.items?.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.title}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {(activeType === "ai" || activeType === "project") && (
+        <div className="answer-actions">
+          <select
+            aria-label="口述深度"
+            value={depth}
+            onChange={(e) => setDepth(e.target.value)}
+          >
+            <option value="brief">简短口述</option>
+            <option value="standard">标准口述</option>
+            <option value="deep">深入讲解</option>
+          </select>
+          <Button
+            size="sm"
+            disabled={busy || (activeType === "project" && !targetProject)}
+            onClick={() => generate(activeType)}
+          >
+            生成{labels[activeType]}
+          </Button>
+        </div>
+      )}
+      <details className="answer-reflections">
+        <summary>学习感悟（{library.data?.reflections?.length || 0}）</summary>
+        <textarea
+          aria-label="本次学习感悟"
+          value={reflection}
+          onChange={(e) => setReflection(e.target.value)}
+          rows={3}
+        />
+        <Button
+          size="sm"
+          disabled={busy || !reflection.trim()}
+          onClick={() =>
+            act(async () => {
+              await post(base + "/reflections", {
+                body_md: reflection,
+                practice_session_id: practiceId,
+                referenced_answer_revision_id: entry?.current.id,
+              });
+              setReflection("");
+            })
+          }
+        >
+          保存感悟
+        </Button>
+        {library.data?.reflections?.map((r) => (
+          <label key={r.id} className="answer-reflection">
+            <input
+              type="checkbox"
+              disabled={!!r.incorporated_into_revision_id}
+              checked={picked.includes(r.id)}
+              onChange={(e) =>
+                setPicked(
+                  e.target.checked
+                    ? [...picked, r.id]
+                    : picked.filter((i) => i !== r.id),
+                )
+              }
+            />
+            <span>
+              {r.body_md}
+              <small>
+                {new Date(r.created_at).toLocaleString()}
+                {r.incorporated_into_revision_id ? " · 已采纳" : ""}
+              </small>
+            </span>
+          </label>
+        ))}
+        {activeType === "personal" && (
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={busy || !picked.length || entry?.locked}
+            onClick={() => generate("personal_suggestion")}
+          >
+            根据所选感悟整理建议
+          </Button>
+        )}
+      </details>
+      {jobId && (
+        <div role="status">
+          任务 #{jobId} ·{" "}
+          {statusText[job.data?.status || "queued"] || job.data?.status}{" "}
+          {job.data?.error_code}
+          {job.isError && <ErrorState error={job.error} />}
+          {job.data?.status === "completed" &&
+            generation === "personal_suggestion" && (
+              <>
+                <h4>整理建议</h4>
+                <Markdown content={job.data.results?.[0]?.body_md} />
+                <Button
+                  size="sm"
+                  disabled={busy}
+                  onClick={() =>
+                    act(async () => {
+                      await post(base + "/suggestions/" + jobId + "/accept");
+                      setPicked([]);
+                      setJobId(null);
+                    })
+                  }
+                >
+                  采纳为新版本
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={busy}
+                  onClick={() =>
+                    act(async () => {
+                      await post(base + "/suggestions/" + jobId + "/reject");
+                      setJobId(null);
+                    })
+                  }
+                >
+                  拒绝建议
+                </Button>
+              </>
+            )}
+        </div>
+      )}
+      <details>
+        <summary>导出答案</summary>
+        {["json", "markdown"].map((f) => (
+          <Button
+            key={f}
+            variant="ghost"
+            size="sm"
+            onClick={() =>
+              download(
+                base + "/export?format=" + f,
+                "answers-" + questionId + "." + (f === "json" ? "json" : "md"),
+              ).catch(errorToast)
+            }
+          >
+            全部 · {f.toUpperCase()}
+          </Button>
+        ))}
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() =>
+            download(
+              base + "/export?format=json&answer_type=" + activeType,
+              "answers-" + activeType + ".json",
+            ).catch(errorToast)
+          }
+        >
+          仅{labels[activeType]}
+        </Button>
+      </details>
+    </section>
+  );
+}

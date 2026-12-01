@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from .answers import public_answer
 from .auth import require_admin
 from .content import content_statement
 from .db import get_db
@@ -14,8 +15,10 @@ from .models import Category, Content, Tag, Task
 router = APIRouter(prefix="/api", tags=["search"])
 
 
-def excerpt_for(c, q, public):
+def excerpt_for(c, q, public, db):
     fields = [c.title, c.body, c.answer, c.oral_answer, c.explanation, c.followups, c.code, " ".join(c.tags)]
+    if public and c.kind == "question":
+        fields = [c.title, c.body, *public_answer(db, c.id).values(), c.code, " ".join(c.tags)]
     if not public:
         fields.extend([c.personal_notes, c.pitfalls, c.source])
     text = next((s for s in fields if q.casefold() in (s or "").casefold()), c.body or c.title)
@@ -42,7 +45,7 @@ def search_data(db, q, kind=None, limit=30, public=False):
     ).all()
     items = []
     for c in rows:
-        excerpt, ranges = excerpt_for(c, q, public)
+        excerpt, ranges = excerpt_for(c, q, public, db)
         items.append(
             {
                 "id": c.id,

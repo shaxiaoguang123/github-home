@@ -8,12 +8,16 @@ import re
 import shutil
 import sqlite3
 import stat
+import subprocess
+import sys
 import tempfile
 import uuid
 import zipfile
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 
+from alembic.config import Config
+from alembic.script import ScriptDirectory
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from sqlalchemy import delete
@@ -21,12 +25,38 @@ from sqlalchemy.orm import Session
 
 from .auth import require_admin
 from .common import audit
-from .config import BACKUP_DIR, DATA_DIR, DB_PATH, MAX_BACKUP_BYTES, UPLOAD_DIR
+from .config import BACKUP_DIR, DATA_DIR, DB_PATH, MAX_BACKUP_BYTES, ROOT, UPLOAD_DIR
 from .db import Base, SessionLocal, engine, get_db
 
 router = APIRouter(prefix="/api/backup", tags=["backup"], dependencies=[Depends(require_admin)])
-FORMAT_VERSION = 1
-SCHEMA_VERSION = "0001_initial"
+FORMAT_VERSION = 2
+SCHEMA_VERSION = ScriptDirectory.from_config(Config(str(ROOT / "backend/alembic.ini"))).get_current_head()
+V1_TABLES = frozenset(
+    [
+        "admin_users",
+        "attachment_references",
+        "attachments",
+        "audit_logs",
+        "auth_sessions",
+        "categories",
+        "content_revisions",
+        "contents",
+        "daily_reflections",
+        "import_jobs",
+        "learning_events",
+        "login_attempts",
+        "personal_states",
+        "plans",
+        "practice_answers",
+        "practice_sessions",
+        "review_cards",
+        "review_logs",
+        "site_settings",
+        "study_sessions",
+        "tags",
+        "tasks",
+    ]
+)
 JOURNAL = DATA_DIR / "restore-journal.json"
 
 
@@ -155,7 +185,8 @@ def safe_member(name):
     )
 
 
-def validate_database_schema(conn):
+def validate_database_schema(conn, required=None):
+    required = set(Base.metadata.tables) if required is None else required
     """Compare constraints and indexes to code-generated trusted schema, not just names."""
     from sqlalchemy.dialects.sqlite import dialect
     from sqlalchemy.schema import CreateIndex, CreateTable
@@ -193,7 +224,7 @@ def validate_database_schema(conn):
             )
             return columns, keys, sorted(indexes, key=repr), checks
 
-        table_names = list(Base.metadata.tables) + [
+        table_names = list(required) + [
             "content_fts",
             "content_fts_data",
             "content_fts_idx",
@@ -214,6 +245,51 @@ def validate_database_schema(conn):
             raise ValueError("全文索引结构不兼容")
     finally:
         trusted.close()
+
+
+def validate_source_snapshots(conn, archive, manifest):
+    """Resolve document versions, preview hashes and source-answer block references."""
+    required = {}
+    docs = {}
+    for jid, options, aid, digest in conn.execute(
+        "SELECT j.id,j.options,a.id,a.sha256 FROM import_jobs j JOIN attachments a ON a.id=j.attachment_id"
+    ):
+        docs[jid] = (aid, digest)
+        version = json.loads(options or "{}").get("document_version")
+        if version:
+            required[(jid, version)] = set()
+    for jid, version, drafts in conn.execute("SELECT import_id,document_version,drafts FROM import_reviews"):
+        ids = required.setdefault((jid, version), set())
+        for draft in json.loads(drafts):
+            ids.update(draft["question_block_ids"])
+            ids.update(draft["answer_block_ids"])
+    for (value,) in conn.execute(
+        "SELECT provenance FROM answer_revisions r JOIN answer_entries a ON a.id=r.answer_entry_id "
+        "WHERE a.origin_kind='document' AND a.answer_type='source'"
+    ):
+        provenance = json.loads(value)
+        ids = required.setdefault((provenance["document_id"], provenance["document_version"]), set())
+        ids.update(provenance["question_block_ids"])
+        ids.update(provenance["block_ids"])
+    for (jid, version), ids in required.items():
+        if not re.fullmatch(r"[a-f0-9]{32}", version):
+            raise ValueError("文档版本无效")
+        prefix = f"uploads/import-{jid}/"
+        data = json.loads(archive.read(prefix + version + ".json"))
+        if (
+            data["document_version"] != version
+            or data["document_id"] != jid
+            or (data["attachment_id"], data["file_sha256"]) != docs[jid]
+            or not ids.issubset({block["id"] for block in data["blocks"]})
+        ):
+            raise ValueError("文档来源引用不完整")
+        for page in data["pages"]:
+            image = page["preview_sha256"]
+            if image is not None and manifest[prefix + image + ".png"]["sha256"] != image:
+                raise ValueError("预览图版本不匹配")
+            expected_url = f"/api/import/{jid}/ir/{version}/pages/{page['page']}" if image else None
+            if page.get("preview_url") != expected_url:
+                raise ValueError("预览地址无效")
 
 
 def validate_backup(raw):
@@ -246,11 +322,10 @@ def validate_backup(raw):
         if archive.getinfo("manifest.json").file_size > 5_000_000:
             raise ValueError("备份清单过大")
         manifest = json.loads(archive.read("manifest.json"))
-        if (
-            manifest.get("format") != "folio-workspace"
-            or manifest.get("version") != FORMAT_VERSION
-            or manifest.get("schema_version") != SCHEMA_VERSION
-        ):
+        if manifest.get("format") != "folio-workspace" or (
+            manifest.get("version"),
+            manifest.get("schema_version"),
+        ) not in ((1, "0001_initial"), (FORMAT_VERSION, SCHEMA_VERSION)):
             raise ValueError("不兼容的备份版本")
         declared = manifest.get("files")
         if not isinstance(declared, list):
@@ -277,7 +352,7 @@ def validate_backup(raw):
             conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
             try:
                 names_db = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-                required = set(Base.metadata.tables)
+                required = V1_TABLES if manifest["version"] == 1 else set(Base.metadata.tables)
                 if not required.issubset(names_db):
                     raise ValueError("数据库表结构不完整")
                 allowed = required | {
@@ -294,19 +369,22 @@ def validate_backup(raw):
                     raise ValueError("数据库包含未知表")
                 if conn.execute("SELECT name FROM sqlite_master WHERE type IN ('trigger','view')").fetchall():
                     raise ValueError("数据库包含不允许的触发器或视图")
-                for name, table in Base.metadata.tables.items():
+                for name in required:
+                    table = Base.metadata.tables[name]
                     columns = {x[1] for x in conn.execute(f'PRAGMA table_info("{name}")')}
                     if columns != set(table.columns.keys()):
                         raise ValueError("数据库字段版本不匹配")
-                validate_database_schema(conn)
+                validate_database_schema(conn, required)
                 # Structural validation happens before evaluating CHECK expressions.
                 if conn.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
                     raise ValueError("数据库完整性检查失败")
                 if conn.execute("PRAGMA foreign_key_check").fetchall():
                     raise ValueError("数据库包含无效关联")
                 version = conn.execute("SELECT version_num FROM alembic_version").fetchone()
-                if not version or version[0] != SCHEMA_VERSION:
+                if not version or version[0] != manifest["schema_version"]:
                     raise ValueError("数据库迁移版本不兼容")
+                if manifest["version"] == FORMAT_VERSION:
+                    validate_source_snapshots(conn, archive, expected)
                 for storage_key, size, digest in conn.execute(
                     "SELECT storage_key,size,sha256 FROM attachments"
                 ):
@@ -351,6 +429,28 @@ def restore_backup(raw):
             target.parent.mkdir(parents=True, exist_ok=True)
             with archive.open(name) as source, target.open("wb") as dest:
                 shutil.copyfileobj(source, dest, 1024 * 1024)
+    if manifest["version"] == 1:
+        # Migrate only the isolated copy; the live database remains in place until validation succeeds.
+        try:
+            target = stage / "database.sqlite3"
+            subprocess.run(
+                [sys.executable, "-m", "alembic", "-c", str(ROOT / "backend/alembic.ini"), "upgrade", "head"],
+                cwd=ROOT,
+                env={**os.environ, "WORKSPACE_DATA_DIR": str(stage), "DATABASE_URL": f"sqlite:///{target}"},
+                check=True,
+                capture_output=True,
+            )
+            with sqlite3.connect(target) as migrated:
+                validate_database_schema(migrated)
+                if (
+                    migrated.execute("PRAGMA foreign_key_check").fetchall()
+                    or migrated.execute("PRAGMA integrity_check").fetchone()[0] != "ok"
+                ):
+                    raise ValueError("升级后数据库完整性检查失败")
+                migrated.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        except Exception as exc:
+            shutil.rmtree(stage)
+            raise HTTPException(422, "旧备份升级或完整性验证失败") from exc
     old_db = DATA_DIR / f".old-database-{token}"
     old_uploads = DATA_DIR / f".old-uploads-{token}"
     journal = {
@@ -359,8 +459,12 @@ def restore_backup(raw):
         "stage": str(stage),
         "phase": "prepared",
     }
+    from . import ai, project_scheduler
+    from .ai_models import AIJob
     from .ocr_worker import start_worker, stop_worker
 
+    ai.stop_worker()
+    project_scheduler.stop_worker()
     stop_worker()
     engine.dispose()
     try:
@@ -379,6 +483,8 @@ def restore_backup(raw):
             from .models import AuthSession, ImportJob
 
             db.execute(delete(AuthSession))
+            for job in db.query(AIJob).filter(AIJob.status.in_(("queued", "running"))):
+                job.status = "interrupted"
             for job in db.query(ImportJob).filter(ImportJob.status == "processing"):
                 job.status = "queued"
                 job.progress = 0
@@ -394,6 +500,8 @@ def restore_backup(raw):
         raise
     finally:
         start_worker()
+        ai.start_worker()
+        project_scheduler.start_worker()
     return {
         "ok": True,
         "previous_backup": previous["filename"],

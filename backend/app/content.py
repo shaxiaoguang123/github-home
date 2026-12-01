@@ -11,6 +11,8 @@ from pydantic import ValidationError
 from sqlalchemy import String, case, cast, func, or_, select, text
 from sqlalchemy.orm import Session
 
+from .answer_models import AnswerEntry, AnswerRevision, QuestionReflection
+from .answers import entries_stmt, followup_text, public_answer, sync_legacy
 from .auth import require_admin
 from .common import audit, descendants, ensure_foreign, module_open, require_item, serialize
 from .db import get_db
@@ -103,6 +105,27 @@ def index_content(db, c):
             json.dumps(c.extra or {}, ensure_ascii=False),
         ]
     )
+    if c.kind == "question":
+        public_projection = public_answer(db, c.id)
+        body = "\n".join([c.body or "", c.code or "", *public_projection.values()])
+        for entry, revision in db.execute(entries_stmt(c.id)):
+            private += "\n" + "\n".join(
+                [
+                    entry.label,
+                    revision.body_md,
+                    revision.oral_md,
+                    revision.explanation_md,
+                    revision.pitfalls_md,
+                    followup_text(revision.followups),
+                ]
+            )
+        private += "\n" + "\n".join(
+            db.scalars(select(QuestionReflection.body_md).where(QuestionReflection.question_id == c.id))
+        )
+    if c.kind == "project":
+        from .projects import project_index_text
+
+        private += "\n" + project_index_text(db, c.id)
     db.execute(
         text(
             "INSERT INTO content_fts(rowid,title,body,tags,private_text) VALUES (:id,:title,:body,:tags,:private)"
@@ -134,15 +157,43 @@ def content_search_condition(db, q, public=False):
     fields = [
         Content.title,
         Content.body,
-        Content.answer,
-        Content.oral_answer,
-        Content.explanation,
-        Content.followups,
         Content.code,
     ]
     if not public:
         fields.extend([Content.personal_notes, Content.pitfalls, Content.source])
     conditions = [field.icontains(q, autoescape=True) for field in fields]
+    legacy_hit = or_(
+        *(
+            f.icontains(q, autoescape=True)
+            for f in (Content.answer, Content.oral_answer, Content.explanation, Content.followups)
+        )
+    )
+    conditions.append((Content.kind != "question") & legacy_hit)
+    ans = entries_stmt(Content.id).where(
+        or_(
+            *(
+                f.icontains(q, autoescape=True)
+                for f in (
+                    AnswerRevision.body_md,
+                    AnswerRevision.oral_md,
+                    AnswerRevision.explanation_md,
+                    cast(AnswerRevision.followups, String),
+                )
+            )
+        )
+    )
+    if public:
+        ans = ans.where(AnswerEntry.status == "approved", AnswerEntry.visibility == "public")
+    else:
+        conditions.append(
+            select(QuestionReflection.id)
+            .where(
+                QuestionReflection.question_id == Content.id,
+                QuestionReflection.body_md.icontains(q, autoescape=True),
+            )
+            .exists()
+        )
+    conditions.append(ans.exists())
     conditions.append(tag_condition(db, q))
     if not public:
         if db.bind.dialect.name == "sqlite":
@@ -212,6 +263,8 @@ def content_view(db, c, public=False):
     values = serialize(c)
     if public:
         result = {k: v for k, v in values.items() if k in PUBLIC_FIELDS}
+        if c.kind == "question":
+            result.update(public_answer(db, c.id))
         result["extra"] = {k: v for k, v in (c.extra or {}).items() if k in PUBLIC_EXTRA}
         result["category_name"] = (
             db.get(Category, c.category_id).name
@@ -295,6 +348,7 @@ def create_content(db, payload, reason="create"):
     db.flush()
     db.add(ContentRevision(content_id=c.id, snapshot=snapshot(db, c), reason=reason))
     db.add(PersonalState(content_id=c.id))
+    sync_legacy(db, c, create=True, reason=reason)
     index_content(db, c)
     audit(db, f"content.{reason}", c.kind, c.id, {"title": c.title})
     db.add(
@@ -327,6 +381,7 @@ def update_content(db, c, payload, reason="save"):
             value = {**{k: v for k, v in value.items() if not k.startswith("_")}, **private_metadata}
         if field != "attachment_ids":
             setattr(c, field, value)
+    sync_legacy(db, c, reason=reason)
     c.version += 1
     c.updated_at = utcnow()
     attach_references(db, c, checked.attachment_ids)

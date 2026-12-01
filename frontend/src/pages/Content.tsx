@@ -64,6 +64,7 @@ import {
   Tabs,
   cn,
 } from "../components/ui";
+import { AnswerLibrary } from "../components/AnswerLibrary";
 import { Markdown } from "../components/markdown/Renderer";
 import { MarkdownEditor } from "../components/markdown/Editor";
 import { ContentRelations } from "../components/ContentRelations";
@@ -804,7 +805,7 @@ export default function ContentList({
               value={answerTab}
               onChange={setAnswerTab}
               items={[
-                { value: "answer", label: "标准答案" },
+                { value: "answer", label: "答案库" },
                 { value: "oral_answer", label: "口述版" },
                 { value: "followups", label: "追问" },
                 { value: "personal_notes", label: "我的笔记" },
@@ -813,12 +814,14 @@ export default function ContentList({
                 { value: "pitfalls", label: "易错点" },
               ]}
             />
+            {answerTab === "answer" ? <AnswerLibrary key={detail.id} questionId={detail.id}/> : (
             <Markdown
               content={
                 (detail as any)[answerTab] ||
                 "*这部分还没有记录，点击编辑逐步完善。*"
               }
             />
+            )}
             <ContentRelations extra={detail.extra || {}} />
             <div className="question-detail-foot">
               <small>掌握程度</small>
