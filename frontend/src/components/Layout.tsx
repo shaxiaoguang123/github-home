@@ -72,7 +72,7 @@ export function Brand() {
       )}
       <span>
         {data?.site_name || "页间"}
-        <span className="brand-en">Margin</span>
+        {!data?.site_name?.toLowerCase().includes("margin") && <span className="brand-en">Margin</span>}
       </span>
     </span>
   );
@@ -382,6 +382,12 @@ export function WorkspaceLayout() {
     path === "/workspace/research" && search.has("run") ? "研究记录" :
     path === "/workspace/practice" && search.has("session") ? "练习会话" : "";
   const up = detailLabel ? (editParent || { to: destination.to }) : { to: overview.to };
+  useEffect(() => {
+    if (!user) return;
+    const previous = document.title;
+    document.title = `${destination.label} · ${appearance?.site_name || "Margin"}`;
+    return () => { document.title = previous; };
+  }, [user, destination.label, appearance?.site_name]);
   if (isLoading) return <Loading />;
   if (!user && isError)
     return <ErrorState error={error} retry={() => void refetch()} />;

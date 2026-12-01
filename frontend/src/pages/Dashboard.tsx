@@ -152,7 +152,8 @@ export default function Dashboard() {
             value: Math.round(s.today_seconds / 60),
             unit: "分钟",
             icon: Clock,
-            detail: `本周 ${Math.round(s.week_seconds / 60)} 分钟`,
+            detail: "专注与复盘",
+            to: "/workspace/study",
           },
           {
             label: "到期复习",

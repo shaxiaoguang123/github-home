@@ -252,7 +252,7 @@ test("J UI · avatar, website name, theme/accent, navigation and home modules re
         "dark",
       );
       await expect(
-        visitor.getByRole("heading", { name: "想法，落地之后。", exact: true }),
+        visitor.getByRole("heading", { name: "公开项目", exact: true }),
       ).toHaveCount(0);
       const links = await visitor
         .locator(".public-nav a")

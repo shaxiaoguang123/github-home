@@ -115,6 +115,7 @@ def main():
             cases = [
                 ('project_training', f'/api/v2/projects/{pid}/training', {}),
                 ('answer_library', f'/api/answers/{question_ids[0]}', {}),
+                ('resume_workbench', '/api/analytics/workbench', {}),
                 ('questions_first_page', '/api/content', {'kind': 'question', 'page': 1, 'page_size': 40}),
                 ('questions_page_25', '/api/content', {'kind': 'question', 'page': 25, 'page_size': 40}),
                 ('search_chinese_two_characters', '/api/search', {'q': '内存'}),

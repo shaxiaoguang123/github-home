@@ -1,10 +1,13 @@
 import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { motion, useReducedMotion } from "motion/react";
-import { useUI } from "../lib/store";
+
 import {
   BookOpen,
+  ArrowUpRight,
+  Upload,
+  NotebookPen,
+  Microscope,
   Code2,
   Feather,
   Search,
@@ -31,84 +34,10 @@ import {
   Badge,
   PageHead,
 } from "../components/ui";
-import { Reveal, TextReveal, Magnetic } from "../components/motion";
+import { Reveal, TextReveal } from "../components/motion";
 import { ContentReading } from "../components/ContentReading";
 import { Markdown } from "../components/markdown/Deferred";
 import { markdownExcerpt } from "../lib/markdownExcerpt";
-function PaperArt() {
-  const reduced = useReducedMotion();
-  const low = useUI((s) => s.motion) === "low";
-  return (
-    <div className="paper-art" aria-hidden="true">
-      <div className="art-caption">A SPACE FOR CURIOUS MINDS</div>
-      <motion.div
-        className="paper-back"
-        animate={reduced || low ? { rotate: -8 } : { rotate: [-9, -7, -9] }}
-        transition={{ duration: 12, repeat: Infinity, ease: "easeInOut" }}
-      />
-      <motion.div
-        className="paper-front"
-        animate={
-          reduced || low
-            ? { y: 0, rotate: 5 }
-            : { y: [0, -7, 0], rotate: [5, 4, 5] }
-        }
-        transition={{ duration: 9, repeat: Infinity, ease: "easeInOut" }}
-      >
-        <div className="paper-top">
-          <span>FIELD NOTES</span>
-          <Feather size={19} />
-        </div>
-        <svg viewBox="0 0 320 260" className="paper-drawing">
-          <defs>
-            <pattern
-              id="paper-grid"
-              width="20"
-              height="20"
-              patternUnits="userSpaceOnUse"
-            >
-              <circle cx="1" cy="1" r=".8" fill="currentColor" opacity=".18" />
-            </pattern>
-          </defs>
-          <rect width="320" height="260" fill="url(#paper-grid)" />
-          <motion.path
-            d="M80 180 C80 120 150 110 157 70 C167 110 235 130 230 185 C207 216 103 220 80 180 Z M157 72 L155 206 M155 147 L105 118 M155 175 L203 137 M107 218 Q163 233 217 217"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.8"
-            strokeLinecap="round"
-            initial={reduced || low ? false : { pathLength: 0 }}
-            animate={{ pathLength: 1 }}
-            transition={{ duration: 2, delay: 0.6 }}
-          />
-          <circle cx="157" cy="66" r="6" fill="currentColor" opacity=".7" />
-          <circle cx="106" cy="118" r="4" fill="currentColor" />
-          <circle cx="203" cy="137" r="4" fill="currentColor" />
-        </svg>
-        <p>
-          Small notes.
-          <br />
-          <em>Growing ideas.</em>
-        </p>
-        <div className="paper-bottom">
-          <span>THINK · BUILD · REFLECT</span>
-          <span>↗</span>
-        </div>
-      </motion.div>
-      <motion.span
-        className="art-sticker"
-        initial={reduced || low ? false : { scale: 0, rotate: -30 }}
-        animate={{ scale: 1, rotate: -15 }}
-        transition={{ delay: 0.8, type: "spring" }}
-      >
-        好奇心
-        <br />
-        持续生长
-      </motion.span>
-      <span className="art-code">{"{ learn, build, repeat }"}</span>
-    </div>
-  );
-}
 export function HomePage() {
   const { data: s = {} } = useQuery<Settings>({
     queryKey: ["public-settings"],
@@ -126,7 +55,7 @@ export function HomePage() {
     "articles",
     "notes",
   ];
-  const heroLines = (s.hero_title || "保持好奇，\n持续构建。").split("\n");
+  const heroLines = (s.hero_title || "个人题库与\n知识工作台").split("\n");
   if (s.modules?.home === false)
     return (
       <div className="public-container">
@@ -137,18 +66,10 @@ export function HomePage() {
     <div className="home" style={{ display: "flex", flexDirection: "column" }}>
       {homeOrder.includes("intro") && (
         <section
-          className="hero"
+          className="hero workbench-entry"
           style={{ order: homeOrder.indexOf("intro") * 10 }}
         >
           <div className="hero-copy">
-            <Reveal>
-              <div className="hero-kicker">
-                <span className="tiny-leaf">✳</span>
-                {s.nickname
-                  ? `${s.nickname} 的数字花园`
-                  : "PERSONAL KNOWLEDGE GARDEN"}
-              </div>
-            </Reveal>
             <h1>
               <TextReveal text={heroLines[0]} />
               {heroLines.length > 1 && (
@@ -156,74 +77,36 @@ export function HomePage() {
                   <br />
                   <span className="hero-italic">
                     <TextReveal text={heroLines.slice(1).join(" ")} />
-                    <svg viewBox="0 0 510 27" preserveAspectRatio="none">
-                      <motion.path
-                        d="M3 17 C100 5 202 11 306 10 S439 9 505 16 M72 25 Q261 16 457 24"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="3"
-                        strokeLinecap="round"
-                        initial={{ pathLength: 0 }}
-                        animate={{ pathLength: 1 }}
-                        transition={{ duration: 1, delay: 0.9 }}
-                      />
-                    </svg>
+
                   </span>
                 </>
               )}
             </h1>
             <Reveal delay={0.2}>
               <p className="hero-description">
-                {s.hero_subtitle ||
-                  "记录学习中的思考，整理技术中的脉络。\n让每一个小小的发现，成为下一次出发的起点。"}
+                {s.hero_subtitle || "把资料整理成题目，从原文核对答案，再用笔记和研究记录理解的过程。"}
               </p>
             </Reveal>
             <Reveal delay={0.3}>
               <div className="hero-actions">
-                {s.modules?.notes !== false && (
-                  <Magnetic>
-                    <Button asChild>
-                      <Link to="/notes">
-                        <BookOpen size={17} />
-                        探索我的笔记
-                      </Link>
-                    </Button>
-                  </Magnetic>
-                )}
-                {s.modules?.about !== false && (
-                  <Link className="text-link" to="/about">
-                    认识一下
-                  </Link>
-                )}
-              </div>
-            </Reveal>
-            <Reveal delay={0.4}>
-              <div className="hero-footnote">
-                <span className="small-rule" />
-                <span>LEARNING IN PUBLIC. THINKING IN DEPTH.</span>
+                <Button asChild><Link to="/workspace"><BookOpen size={16} />进入学习工作台</Link></Button>
+                {s.modules?.notes !== false && <Link className="text-link" to="/notes">阅读公开笔记</Link>}
               </div>
             </Reveal>
           </div>
-          <PaperArt />
+          <nav className="home-workflows" aria-label="学习入口">
+            {[
+              {to: "/workspace/import", icon: Upload, title: "导入题目", detail: "上传图片或 PDF，对照原文校题"},
+              {to: "/workspace/content/note", icon: NotebookPen, title: "整理知识笔记", detail: "编辑 Markdown，查看关联与版本"},
+              {to: "/workspace/research", icon: Microscope, title: "研究资料", detail: "选择来源，核查引文与结论"},
+            ].map(item => <Link key={item.to} to={item.to}>
+              <item.icon size={22} aria-hidden="true" />
+              <span><strong>{item.title}</strong><small>{item.detail}</small></span>
+              <ArrowUpRight size={17} aria-hidden="true" />
+            </Link>)}
+          </nav>
         </section>
       )}
-      <section
-        className="home-index"
-        style={{
-          order: homeOrder.includes("intro")
-            ? homeOrder.indexOf("intro") * 10 + 1
-            : -1,
-        }}
-      >
-        <span className="eyebrow">THE THINGS I KEEP</span>
-        <div className="interest-line">
-          <span>知识与思考</span>
-          <i>✳</i>
-          <span>项目与实践</span>
-          <i>✳</i>
-          <span>记录与生长</span>
-        </div>
-      </section>
       {s.modules?.projects !== false && homeOrder.includes("projects") && (
         <section
           className="home-section"
@@ -232,8 +115,7 @@ export function HomePage() {
           <Reveal>
             <div className="section-heading">
               <div>
-                <span className="eyebrow">SELECTED WORK</span>
-                <h2>想法，落地之后。</h2>
+                <h2>公开项目</h2>
               </div>
               <Link className="text-link" to="/projects">
                 全部项目

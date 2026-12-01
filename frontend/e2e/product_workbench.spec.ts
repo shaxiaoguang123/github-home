@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { randomUUID } from "node:crypto";
-import { create, login, mutate } from "./helpers";
+import { create, login, submitLogin, mutate } from "./helpers";
 
 test("resume a real note and research brief, open a secondary route by keyboard, and return to its parent", async ({
   page,
@@ -71,4 +71,14 @@ test("interview coaching offers configuration before it can send a written answe
       page.getByRole("tab", { name: "AI 与提示词" }),
     ).toHaveAttribute("aria-selected", "true");
   }
+});
+
+test("public entry points reach the requested private workflow after owner login", async ({page}) => {
+  await page.goto("/");
+  const panel = page.getByRole("navigation", {name:"学习入口"});
+  await expect(panel.getByRole("link")).toHaveCount(3);
+  await panel.getByRole("link", {name:/导入题目/}).click();
+  await expect(page).toHaveURL(/\/login$/);
+  await submitLogin(page);
+  await expect(page).toHaveURL(/\/workspace\/import$/);
 });

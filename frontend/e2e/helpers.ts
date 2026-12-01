@@ -21,6 +21,9 @@ if (!fs.existsSync(file) && !process.env.E2E_PASSWORD)
 export const unique = (label: string) => `原创验收 · ${label} · ${Date.now()}`;
 export async function login(page: Page) {
   await page.goto("/login");
+  await submitLogin(page);
+}
+export async function submitLogin(page: Page) {
   await page.getByLabel("用户名", { exact: true }).fill(credentials.username);
   await page.getByLabel("密码", { exact: true }).fill(credentials.password);
   const submit = page.getByRole("button", { name: /^(创建我的空间|登录)$/ });

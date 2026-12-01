@@ -12,7 +12,7 @@ Shared implementation: `frontend/src/components/motion/index.tsx`.
 | easing | cubic-bezier(.22,1,.36,1) | smooth ease-out |
 | spring | stiffness 330 / damping 30 | layout and dialogs |
 
-Public title characters reveal through clipping with stagger. Handwritten SVG paths and marker fills reinforce selected words. The editorial menu uses a paper edge and sequenced categories. Shared navigation indicators and layout animation keep selection continuity visible. Workspace animation should confirm state changes without holding up input.
+Public title characters reveal through clipping with stagger and appear immediately with reduced motion. The landing page provides three stable links into the learning workflows. The editorial menu uses a paper edge and sequenced categories. Shared navigation indicators and layout animation keep selection continuity visible. Workspace animation should confirm state changes without holding up input.
 
 ## Engineering rules
 
