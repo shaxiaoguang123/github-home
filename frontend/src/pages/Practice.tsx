@@ -358,8 +358,8 @@ export function PracticePage() {
       return (
         <div className="practice-session">
           <PageHead
-            eyebrow="SESSION COMPLETE"
-            title="又一次，把知识握得更牢。"
+
+            title="本轮练习复盘"
             description="这次练习已保存，你可以在学习统计中查看积累。"
           />
           <div className="panel practice-question">
@@ -573,9 +573,8 @@ export function PracticePage() {
   return (
     <>
       <PageHead
-        eyebrow="ACTIVE RECALL"
-        title="先回忆，再看答案。"
-        description="用主动回忆检验理解，逐步建立自己的知识表达。"
+
+        title="主动回忆"
       />
       <div className="practice-setup-grid">
         <section className="panel practice-setup">
@@ -820,8 +819,8 @@ export function ReviewsPage() {
   return (
     <>
       <PageHead
-        eyebrow="SPACED REPETITION"
-        title="在恰好的时候，重逢知识。"
+
+        title="间隔复习"
         description="Py-FSRS 根据真实反馈安排复习，掌握程度与调度状态分别记录。"
         actions={
           <Button asChild variant="secondary">

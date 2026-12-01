@@ -55,7 +55,7 @@ export function DraftNavigation() {
     ({ currentLocation, nextLocation }) =>
       !!activeDraftSession() &&
       (currentLocation.pathname !== nextLocation.pathname ||
-        currentLocation.search !== nextLocation.search) &&
+        (currentLocation.pathname !== "/workspace/settings" && currentLocation.search !== nextLocation.search)) &&
       pending().length > 0,
   );
   const [working, setWorking] = useState(false);

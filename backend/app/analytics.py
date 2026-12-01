@@ -83,13 +83,17 @@ def study_days(db, start, end, tz, now, category_ids=None):
         if lower <= started < upper:
             days[started.astimezone(tz).date().isoformat()]["study_sessions"] += 1
         for segment in effective_segments(session, now):
-            cursor = max(lower, aware(datetime.fromisoformat(segment["start"])).astimezone(UTC))
+            segment_start = aware(datetime.fromisoformat(segment["start"])).astimezone(UTC)
+            cursor = max(lower, segment_start)
             stop = min(upper, aware(datetime.fromisoformat(segment["end"])).astimezone(UTC))
             while cursor < stop:
                 day = cursor.astimezone(tz).date()
                 midnight = datetime.combine(day + timedelta(days=1), time.min, tzinfo=tz).astimezone(UTC)
                 boundary = min(stop, midnight)
-                seconds = int((boundary - cursor).total_seconds())
+                # Cumulative rounding preserves whole elapsed seconds across a fractional local midnight.
+                seconds = int((boundary - segment_start).total_seconds()) - int(
+                    (cursor - segment_start).total_seconds()
+                )
                 days[day.isoformat()]["seconds"] += seconds
                 by_category[session.category_id] += seconds
                 cursor = boundary

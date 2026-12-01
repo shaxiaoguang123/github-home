@@ -508,8 +508,8 @@ export function StudyPage() {
   return (
     <>
       <PageHead
-        eyebrow="ONE THING AT A TIME"
-        title="给专注，留一点时间。"
+
+        title="专注与复盘"
         description="开始、暂停、继续。刷新页面后，学习会话依然会保留。"
         actions={
           <Button

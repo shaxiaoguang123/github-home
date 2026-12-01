@@ -180,7 +180,7 @@ test("E UI · category/random session, autosaved answer, rating, pause/resume, w
   // Rating the final unanswered question completes the persisted session.
   await expect(
     page.getByRole("heading", {
-      name: "又一次，把知识握得更牢。",
+      name: "本轮练习复盘",
       exact: true,
     }),
   ).toBeVisible();
@@ -229,6 +229,8 @@ test("J UI · avatar, website name, theme/accent, navigation and home modules re
       )
       .toBe(name);
     await page.reload();
+    await expect(page.getByRole("tab", {name: "外观与导航", exact: true})).toHaveAttribute("aria-selected", "true");
+    await page.getByRole("tab", {name: "网站信息", exact: true}).click();
     await expect(page.getByLabel("网站名称", { exact: true })).toHaveValue(
       name,
     );

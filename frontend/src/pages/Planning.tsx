@@ -145,9 +145,8 @@ export function PlansPage() {
   return (
     <>
       <PageHead
-        eyebrow="MAKE ROOM FOR GROWTH"
-        title="把目标，写进每一天。"
-        description="长期计划指引方向，短期任务让进步真实发生。"
+
+        title="学习计划"
         actions={
           <Button onClick={create}>
             <Plus size={16} />
@@ -632,9 +631,8 @@ export function TasksPage() {
   return (
     <>
       <PageHead
-        eyebrow="SMALL STEPS, REAL PROGRESS"
-        title="今天，做一点具体的事。"
-        description="把计划落在可以完成的任务上，照顾好自己的学习节奏。"
+
+        title="学习任务"
         actions={
           <>
             <Button
@@ -1072,9 +1070,8 @@ export function CalendarPage() {
   return (
     <>
       <PageHead
-        eyebrow="A RECORD OF YOUR DAYS"
-        title="看见，每一天的积累。"
-        description="任务、学习时长与每日复盘，沿着时间慢慢连成线。"
+
+        title="学习日历"
         actions={
           <Button asChild variant="secondary">
             <Link to="/workspace/study">记录今日复盘</Link>

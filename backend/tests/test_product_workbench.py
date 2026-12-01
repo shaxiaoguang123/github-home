@@ -130,3 +130,28 @@ def test_upgrade_snapshot_includes_wal_and_original_revision(tmp_path):
     with closing(sqlite3.connect(saved)) as restored:
         assert restored.execute("select version_num from alembic_version").fetchone() == ("previous",)
         assert restored.execute("select body from notes").fetchone() == ("committed in WAL",)
+
+
+def test_cross_midnight_allocation_preserves_fractional_start_seconds(db):
+    from datetime import UTC, date, datetime, timedelta
+    from zoneinfo import ZoneInfo
+
+    from app.analytics import study_days
+    from app.models import StudySession
+
+    start = datetime(2026, 8, 1, 23, 59, 59, 500000, tzinfo=UTC)
+    end = start + timedelta(seconds=10)
+    db.add(
+        StudySession(
+            started_at=start,
+            ended_at=end,
+            status="completed",
+            elapsed_seconds=10,
+            segments=[{"start": start.isoformat(), "end": end.isoformat(), "seconds": 10}],
+        )
+    )
+    db.flush()
+    days, _ = study_days(db, date(2026, 8, 1), date(2026, 8, 2), ZoneInfo("UTC"), end)
+    assert sum(d["seconds"] for d in days.values()) == 10
+    last, _ = study_days(db, date(2026, 8, 2), date(2026, 8, 2), ZoneInfo("UTC"), end)
+    assert last["2026-08-02"]["seconds"] == days["2026-08-02"]["seconds"]

@@ -447,8 +447,8 @@ export function WorkspaceLayout() {
           <div className="nav-group" key={group.label}>
             <div className="nav-group-label">{group.label}</div>
             {group.primary.map(navLink)}
-            <details key={group.more.some(item => item.to === destination.to) ? "active" : "rest"}
-              open={group.more.some(item => item.to === destination.to) || undefined}>
+            <details key={[...group.primary, ...group.more].some(item => item.to === destination.to) ? "active" : "rest"}
+              open={[...group.primary, ...group.more].some(item => item.to === destination.to) || undefined}>
               <summary aria-label={group.label + "更多入口"}>更多<ChevronDown size={13} /></summary>
               {group.more.map(navLink)}
             </details>

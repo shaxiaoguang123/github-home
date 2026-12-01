@@ -374,9 +374,8 @@ export function SettingsPage() {
   return (
     <>
       <PageHead
-        eyebrow="MAKE IT YOURS"
+
         title="设置与管理"
-        description="从个人介绍到公开边界，让这个空间按你的方式工作。"
         actions={
           <>
             <Button asChild variant="secondary">
@@ -1288,7 +1287,7 @@ function TaxonomyManagement() {
   return (
     <>
       <PageHead
-        eyebrow="MAKE CONNECTIONS"
+
         title="分类与标签"
         description="知识的结构由你定义。移动、合并与重命名都保留内容关联。"
         actions={
@@ -1648,7 +1647,7 @@ export function FilesPage() {
   return (
     <>
       <PageHead
-        eyebrow="EVERY SOURCE, IN PLACE"
+
         title="文件与附件"
         description="管理原始资料、内容插图与引用关系。文件默认仅自己可见。"
         actions={
