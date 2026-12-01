@@ -33,9 +33,9 @@
 |---|---|---|
 | 最新36项完整远端门禁 | 已实现且验证通过 | **23功能＋13视觉＝36项全部通过**，0失败/跳过；[CI6运行46156370828](https://github.com/shaxiaoguang123/github-home/actions/runs/46156370828)、源码`1f74bf18`，两job实际success。功能2.5分钟、视觉9.5分钟；[结果快照](docs/testing/ci6-results.json)。 |
 | 最终main分支交付 | 已实现且验证通过 | 经CI6验证的应用源码与最终文字/JSON证据交付到`main`；源码验收提交`1f74bf18`，最终报告提交仅文档变化，完整SHA和远端文件树核验见交付回复及[交付报告](docs/testing/DELIVERY_REPORT.md)。 |
-| WSL2与macOS运行路径 | 已实现但尚未完成验证 | 已提供WSL脚本及运行说明，但未在WSL2或macOS实际执行；Windows原生也未实测，当前实测平台为Linux。 |
+| WSL2与macOS运行路径 | 已实现但尚未完成验证 | V2 已在 macOS arm64 实测；WSL2 和 Windows 原生仍缺少本次实机验收。 |
 | 用户目标笔记本上的性能 | 外部条件阻塞 | 没有该Ryzen 5 5600H／32GB／RTX 3050 Ti设备的实测条件。当前性能数字仅描述报告中的Linux执行环境。 |
-| 可选DOCX导入 | 未实现 | 本版本支持已列出的PDF、图像、Markdown和TXT；DOCX不列为已提供功能。 |
+| DOCX 导入 | 已实现且验证通过 | V2 正文段落和表格夹具见 geometry 门禁。 |
 
 ## 交付与证据规则
 

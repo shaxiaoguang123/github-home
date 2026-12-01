@@ -8,7 +8,11 @@
 
 > 功能覆盖、实测结果及最终 Git 交付状态见 [交付报告](docs/testing/DELIVERY_REPORT.md)与[任务状态](TASKS.md)。最新完整 CI 与最终 main 状态须分别核验，不能用前一轮通过代替后一轮结果。
 
-## 当前验证状态
+## V2 验收
+
+当前分支的功能和模型质量见 [V2 交付报告](docs/testing/V2_DELIVERY_REPORT.md)和 [AI 对比评估](docs/testing/V2_AI_EVALUATION.md)。
+
+## V1 基线验证
 
 记录日期：2026-11-28。以下结果来自真实数据库、文件、浏览器及实际截图审查；组件测试、接口测试和浏览器测试分别计数。
 
@@ -40,13 +44,13 @@ CI5保留为历史快照；后续窄屏分类、摘要清理、图表专项与�
 
 初次启动不附带管理员密码，也不虚构个人履历。演示内容须在设置页主动添加，所有示例都明确标记为原创演示。
 
-DOCX导入是原任务的可选项，本版本状态为**未实现**。已支持格式和真实OCR材料范围见[OCR验收报告](docs/testing/OCR_ACCEPTANCE_REPORT.md)；识别结果需要校对，不将格式支持等同于任意版式都能准确拆题。
+V2 支持 DOCX 正文段落和表格，按段落定位。原生 PDF 和 OCR 图片支持在预览中高亮。复杂图表及跨页代码仍需在入库前复核。
 
 ## 运行环境
 
 本地已在Linux实际执行迁移、构建、维护命令和生产服务验证，使用Python 3.12、Node 24；远端CI使用Ubuntu、Python 3.12、Node 22。安装按Python 3.12、Node 22或24、pnpm 10准备。精确依赖分别锁定在 `uv.lock` 和 `frontend/pnpm-lock.yaml`，实测版本见 `docs/testing/`。
 
-Windows 11的使用路径为WSL2 Ubuntu，代码和数据库放在Linux用户目录；仓库提供WSL启动脚本。**WSL2、Windows原生和macOS尚未进行对应系统的实机验收**，不能把Linux运行结果视为这些平台已经通过。默认OCR使用CPU；没有在用户的Ryzen 5 5600H／32GB／RTX 3050 Ti设备上测量速度，GPU不参与默认OCR流程。
+Windows 11的使用路径为WSL2 Ubuntu，代码和数据库放在Linux用户目录；仓库提供WSL启动脚本。V2 已在 macOS arm64 实测。WSL2 和 Windows 原生运行尚无本次实机验收记录。默认OCR使用CPU；没有在用户的Ryzen 5 5600H／32GB／RTX 3050 Ti设备上测量速度，GPU不参与默认OCR流程。
 
 首次安装需要联网获取依赖。RapidOCR 模型随锁定的 `rapidocr-onnxruntime` 包安装；安装和模型加载检查完成后，笔记、训练、计划、搜索、OCR 和备份使用本地服务与资源，网页使用本地打包资源和系统字体。这是当前实现方式；本次未额外执行断网条件下的整套复验，不能将联网环境的通过直接称为断网实测。
 
