@@ -59,7 +59,7 @@ async def lifespan(app):
 
 app = FastAPI(
     title="Margin Knowledge Workspace",
-    version="1.0.0",
+    version="2.0.0",
     description="Local-first single-admin knowledge, active recall, OCR and learning workspace.",
     lifespan=lifespan,
     docs_url="/api/docs",
@@ -117,7 +117,7 @@ async def database_error(request, exc):
 def health():
     with SessionLocal() as db:
         db.execute(text("SELECT 1"))
-    return {"status": "ok", "version": "1.0.0", "database": "ready"}
+    return {"status": "ok", "version": app.version, "database": "ready"}
 
 
 for router in (

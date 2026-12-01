@@ -1,6 +1,6 @@
 [project]
 name = "folio-workspace-backend"
-version = "1.0.0"
+version = "2.0.0"
 description = "Local personal knowledge and interview workspace"
 requires-python = ">=3.12,<3.14"
 dependencies = [
