@@ -77,7 +77,7 @@ export function ExtractionControls({
             <Field label="提取模型">
               <select value={model} onChange={(e) => setModel(e.target.value)}>
                 <option value="">
-                  文本角色 · {config.data?.roles.text || "尚未配置"}
+                  {config.data?.roles.text ? `文本角色 · ${config.data.roles.text}` : "尚未配置"}
                 </option>
                 {config.data?.models.map((m) => (
                   <option key={m.id} value={m.id}>
