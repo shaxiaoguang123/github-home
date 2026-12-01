@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 from sqlalchemy import func, select
 
+from app.backup import SCHEMA_VERSION
 from app.config import BACKUP_DIR, ROOT, UPLOAD_DIR
 from app.db import SessionLocal, engine
 from app.models import (
@@ -588,7 +589,7 @@ def test_database_migration_from_empty_and_foreign_keys(tmp_path):
     )
     assert result.returncode == 0, result.stderr
     conn = sqlite3.connect(tmp_path / "workspace.sqlite3")
-    assert conn.execute("SELECT version_num FROM alembic_version").fetchone()[0] == "0001_initial"
+    assert conn.execute("SELECT version_num FROM alembic_version").fetchone()[0] == SCHEMA_VERSION
     assert conn.execute("SELECT name FROM sqlite_master WHERE name='content_fts'").fetchone()
     conn.close()
     with engine.connect() as connection:

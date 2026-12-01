@@ -23,5 +23,5 @@ if __name__ == '__main__':
     environment['PYTHONPATH']=str(root/'backend')
     environment['OCR_WORKER_ENABLED']=os.getenv('E2E_OCR_WORKER','1')
     environment.pop('DATABASE_URL',None)
-    subprocess.run([str(root/'.venv/bin/alembic'),'-c','backend/alembic.ini','upgrade','head'],env=environment,check=True)
+    subprocess.run([sys.executable,'-m','alembic','-c','backend/alembic.ini','upgrade','head'],env=environment,check=True)
     os.execve(sys.executable,[sys.executable,'-m','uvicorn','app.main:app','--host','127.0.0.1','--port','8137'],environment)

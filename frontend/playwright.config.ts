@@ -14,7 +14,7 @@ export default defineConfig({
   webServer: process.env.E2E_BASE_URL
     ? undefined
     : {
-        command: "../.venv/bin/python ../scripts/e2e_server.py",
+        command: "uv run --directory .. --locked python scripts/e2e_server.py",
         url: "http://127.0.0.1:8137/api/health",
         timeout: 120000,
         reuseExistingServer: false,

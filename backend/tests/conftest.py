@@ -18,6 +18,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 
+from app.backup import SCHEMA_VERSION
 from app.bootstrap import seed_defaults
 from app.config import BACKUP_DIR, UPLOAD_DIR
 from app.content import setup_fts
@@ -37,7 +38,7 @@ def isolated_database():
     with engine.begin() as conn:
         setup_fts(conn)
         conn.execute(text("CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL PRIMARY KEY)"))
-        conn.execute(text("INSERT INTO alembic_version VALUES ('0001_initial')"))
+        conn.execute(text("INSERT INTO alembic_version VALUES (:head)"), {"head": SCHEMA_VERSION})
         conn.execute(
             text(
                 "CREATE UNIQUE INDEX one_active_study ON study_sessions((1)) WHERE status IN ('running','paused')"
