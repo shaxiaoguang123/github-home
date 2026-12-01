@@ -225,7 +225,8 @@ export default function ContentList({
       deleted: trash,
     }),
   );
-  const remember = useCollectionScroll(!!query.data);
+  const waitingForResults = q !== search || query.isPending;
+  const remember = useCollectionScroll(!waitingForResults && !!query.data);
   const openEditor = (id: number) =>
     nav(`/workspace/editor/${id}`, { state: remember() });
   const cats = useQuery<PageResult<Category>>({
@@ -491,7 +492,7 @@ export default function ContentList({
             细线表示已标记掌握内容的比例。
           </p>
         </aside>
-        <section className="content-results">
+        <section className="content-results" aria-busy={waitingForResults}>
           <label className="responsive-category-filter">
             <span>分类筛选</span>
             <select
@@ -793,7 +794,7 @@ export default function ContentList({
             <Button
               variant="ghost"
               size="sm"
-              disabled={page === 1}
+              disabled={waitingForResults || page === 1}
               onClick={() => change("page", page - 1)}
             >
               上一页
@@ -802,7 +803,9 @@ export default function ContentList({
             <Button
               variant="ghost"
               size="sm"
-              disabled={page * 30 >= (query.data?.total || 0)}
+              disabled={
+                waitingForResults || page * 30 >= (query.data?.total || 0)
+              }
               onClick={() => change("page", page + 1)}
             >
               下一页

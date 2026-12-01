@@ -94,10 +94,38 @@ test("filtered page and reading position return from an editor; favorite refresh
     expect(result.status()).toBe(201);
   }
   await page.goto("/workspace/content/note");
+  const pageTwoSearchTerms: (string | null)[] = [];
+  page.on("request", (request) => {
+    const { pathname, searchParams } = new URL(request.url());
+    if (pathname === "/api/content" && searchParams.get("page") === "2")
+      pageTwoSearchTerms.push(searchParams.get("q"));
+  });
   await page.getByLabel("搜索内容").fill(term);
   await page.getByLabel("发布状态筛选").selectOption("draft");
   await page.getByLabel("排序方式").selectOption("title");
+  const filteredPage = page.waitForResponse((response) => {
+    const { pathname, searchParams } = new URL(response.url());
+    return (
+      pathname === "/api/content" &&
+      searchParams.get("q") === term &&
+      searchParams.get("page") === "2" &&
+      searchParams.get("status") === "draft" &&
+      searchParams.get("sort") === "title"
+    );
+  });
   await page.getByRole("button", { name: "下一页" }).click();
+  const response = await filteredPage;
+  expect(response.ok()).toBe(true);
+  const result = await response.json();
+  const titles = Array.from({ length: 30 }, (_, i) => term + "-" + (i + 31));
+  expect(result.total).toBe(60);
+  expect(result.items.map((entry: { title: string }) => entry.title)).toEqual(
+    titles,
+  );
+  await expect(
+    page.locator(".data-table tbody .content-title-cell strong"),
+  ).toHaveText(titles);
+  expect(new Set(pageTwoSearchTerms)).toEqual(new Set([term]));
   const lastRow = page.getByRole("row").filter({ hasText: term + "-60" });
   await expect(lastRow).toBeVisible();
   const listUrl = page.url();

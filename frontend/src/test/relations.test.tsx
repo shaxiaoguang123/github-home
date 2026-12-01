@@ -290,6 +290,33 @@ describe("persisted knowledge and task links", () => {
 });
 
 describe("responsive content categories", () => {
+  it("holds pagination until the pending search has a page count", async () => {
+    const result = {
+      items: [record({ kind: "note", title: "筛选结果" })],
+      total: 60,
+    };
+    let finishSearch: (() => void) | undefined;
+    mocks.api.mockImplementation(async (path: string) => {
+      if (!path.startsWith("/content?")) return { items: [], total: 0 };
+      if (!new URLSearchParams(path.split("?")[1]).has("q")) return result;
+      return new Promise((resolve) => {
+        finishSearch = () => resolve({ ...result, total: 1 });
+      });
+    });
+    shell(<ContentList forcedKind="note" />, "/workspace/content/note");
+    const next = await screen.findByRole("button", { name: "下一页" });
+    await waitFor(() => expect(next).toBeEnabled());
+    fireEvent.change(screen.getByLabelText("搜索内容"), {
+      target: { value: "筛选" },
+    });
+    expect(next).toBeDisabled();
+    await waitFor(() => expect(finishSearch).toBeDefined());
+    expect(next).toBeDisabled();
+    finishSearch!();
+    await screen.findByRole("button", { name: /筛选结果/ });
+    expect(next).toBeDisabled();
+  });
+
   it("keeps a personal answer in progress while the filtered list is loading", async () => {
     const question = record({ kind: "question", title: "稳定的答案编辑" });
     const results = { items: [question], total: 1 };
