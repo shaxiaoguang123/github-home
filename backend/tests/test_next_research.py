@@ -435,6 +435,28 @@ def test_web_discovery_contacts_only_search_service_with_user_query(admin_client
     assert [(x["locator"], x["body"]) for x in result] == [("https://example.org/one", "公开资料摘要")]
 
 
+def test_published_research_prompt_is_preserved_and_requires_new_consent(admin_client, db):
+    c = admin_client
+    fixture_model(db)
+    rid = brief(c)["id"]
+    scope = {"source_ids": [source(c, rid)["id"]], "max_calls": 4}
+    base = f"/research/{rid}"
+    old = post(c, base + "/preview", scope)
+    group = "/ai/prompts/evidence_research"
+    custom = post(c, group, {"system_prompt": "使用我的研究格式，精确引用。"})
+    post(c, group + f"/publish/{custom['id']}", {})
+    assert (
+        c.post("/api" + base + "/start", json={**scope, "approved_hash": old["approved_hash"]}).status_code
+        == 409
+    )
+    updated = post(c, base + "/preview", scope)
+    assert updated["prompt_version_id"] == custom["id"]
+    receipt = post(c, base + "/start", {**scope, "approved_hash": updated["approved_hash"]})
+    assert (
+        db.get(AIJob, receipt["job"]["id"]).prompt_snapshot["system_prompt"] == "使用我的研究格式，精确引用。"
+    )
+
+
 def _model_worker(connection, stop_in_synthesis):
     next_unit = ai.run_next
 

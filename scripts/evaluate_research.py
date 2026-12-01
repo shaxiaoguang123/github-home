@@ -58,6 +58,18 @@ CASES = [
         "sources": [("记录表", "流萤传感器只做了一次快照，电流是 83 毫安；没有时间序列。")],
         "expected": [],
     },
+    {
+        "key": "heldout_powercut",
+        "goal": "面试时怎样比较两种日志刷盘策略的断电结果？能否判断哪种延迟更低？",
+        "plan": ["比较每次刷盘的条数和断电后实际缺失的条数。", "实验能否说明尾延迟？"],
+        "sources": [
+            ("试验甲", "原创台架记录。策略甲每 8 条刷盘，这次断电重启后缺失 3 条日志。"),
+            ("试验乙", "策略乙每 20 条刷盘，这次断电重启后缺失 9 条日志。两个试验均未记录延迟。"),
+        ],
+        "expected": [("8", "试验甲"), ("3", "试验甲"), ("20", "试验乙"), ("9", "试验乙")],
+        "condition": "断电",
+        "requires_gap": True,
+    },
 ]
 
 
@@ -167,6 +179,7 @@ def main():
                     "passed_fixture": bool(r["report"])
                     and intact
                     and condition_kept
+                    and (not case.get("requires_gap") or abstained)
                     and (all(matches) if matches else abstained),
                 }
                 with SessionLocal() as db:
