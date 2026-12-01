@@ -268,9 +268,12 @@ export default function ContentList({
     setSelected([]);
   }, [kind, filter, location.search]);
   useEffect(() => {
-    setDetail(
-      item ? query.data?.items.find((c) => c.id === item) || null : null,
-    );
+    setDetail((previous) => {
+      if (!item) return null;
+      // A debounced list query may still be loading after the reader starts writing an answer.
+      if (!query.data) return previous?.id === item ? previous : null;
+      return query.data.items.find((c) => c.id === item) ?? null;
+    });
   }, [item, query.data]);
   const list = query.data?.items || [];
   async function batch(action: string, changes?: any) {

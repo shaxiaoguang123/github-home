@@ -290,6 +290,45 @@ describe("persisted knowledge and task links", () => {
 });
 
 describe("responsive content categories", () => {
+  it("keeps a personal answer in progress while the filtered list is loading", async () => {
+    const question = record({ kind: "question", title: "稳定的答案编辑" });
+    const results = { items: [question], total: 1 };
+    let finishSearch: (() => void) | undefined;
+    mocks.api.mockImplementation(async (path: string) => {
+      if (path === "/answers/1") return { entries: [], reflections: [] };
+      if (path.startsWith("/content?")) {
+        if (!new URLSearchParams(path.split("?")[1]).has("q")) return results;
+        return new Promise((resolve) => {
+          finishSearch = () => resolve(results);
+        });
+      }
+      return { items: [], total: 0 };
+    });
+    shell(<ContentList forcedKind="question" />, "/workspace/content/question");
+    const row = await screen.findByRole("button", { name: /稳定的答案编辑/ });
+    fireEvent.change(screen.getByLabelText("搜索内容"), {
+      target: { value: question.title },
+    });
+    fireEvent.click(row);
+    fireEvent.click(await screen.findByRole("tab", { name: "我的答案" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "撰写我的答案" }),
+    );
+    const editor = await screen.findByLabelText("编辑答案正文");
+    fireEvent.change(editor, { target: { value: "继续撰写的私有答案" } });
+    await waitFor(() => expect(finishSearch).toBeDefined());
+    expect(editor).toBeInTheDocument();
+    finishSearch!();
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: /稳定的答案编辑/ }),
+      ).toBeVisible(),
+    );
+    expect(screen.getByLabelText("编辑答案正文")).toHaveValue(
+      "继续撰写的私有答案",
+    );
+  });
+
   it("offers hierarchical category selection on the initial list and resets pagination", async () => {
     vi.spyOn(window, "scrollTo").mockImplementation(() => {});
     const client = new QueryClient({
