@@ -78,15 +78,18 @@ def _editable(job: ImportJob):
 
 def _normalized(text: str) -> str:
     # C, C++ and C# are different subjects, even when their prose matches.
-    return re.sub(r"[^\w+#]+|_", "", unicodedata.normalize("NFKC", text)).casefold()
+    title = unicodedata.normalize("NFKC", text).strip()
+    title = re.sub(r"^(?:>>\s*)?(?:第\s*\d+\s*题[：:]?|\d{1,4}(?:、|[.)]\s+))\s*", "", title)
+    return re.sub(r"[^\w+#]+|_", "", title).casefold()
 
 
-def _duplicates(db: Session) -> dict[str, int]:
+def _duplicates(db: Session, *, questions_only=False) -> dict[str, int]:
     return {
         _normalized(title): cid
         for cid, title in db.execute(
             select(Content.id, Content.title).where(
-                Content.kind.in_(["question", "note"]), Content.deleted_at.is_(None)
+                Content.kind.in_(["question"] if questions_only else ["question", "note"]),
+                Content.deleted_at.is_(None),
             )
         )
     }
@@ -321,6 +324,7 @@ def edit_drafts(job_id: int, data: DraftsIn, db: Session = Depends(get_db)):
 
 from .ingestion import Confirm as ReviewConfirm  # noqa: E402
 
+
 @router.post("/{job_id}/confirm")
 def confirm_import(job_id: int, data: ReviewConfirm | ConfirmIn, db: Session = Depends(get_db)):
     from .common import audit
@@ -330,8 +334,10 @@ def confirm_import(job_id: int, data: ReviewConfirm | ConfirmIn, db: Session = D
     job = _job(db, job_id)
     if isinstance(data, ReviewConfirm):
         from .ingestion import confirm
+
         return confirm(db, job_id, data)
     from .v2_models import ImportReview
+
     if db.get(ImportReview, job_id):
         raise HTTPException(409, "此文件已有智能复核记录，请在智能复核中确认")
     if job.status == "imported":

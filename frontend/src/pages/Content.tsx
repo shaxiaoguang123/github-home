@@ -179,6 +179,7 @@ export default function ContentList({
     [answerTab, setAnswerTab] = useState("answer"),
     [tree, setTree] = useState(true),
     [trash, setTrash] = useState(false),
+    [generatingBatch, setGeneratingBatch] = useState(false),
     [batchOpen, setBatchOpen] = useState(false),
     [batchCategory, setBatchCategory] = useState(""),
     [batchVisibility, setBatchVisibility] = useState(""),
@@ -633,6 +634,30 @@ export default function ContentList({
           {selected.length > 0 && (
             <div className="batch-toolbar">
               <span>已选 {selected.length} 条</span>
+              {kind === "question" && !trash && (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  busy={generatingBatch}
+                  onClick={async () => {
+                    setGeneratingBatch(true);
+                    try {
+                      const result = await post<{ job_ids: number[] }>(
+                        "/v2/generate",
+                        { question_ids: selected },
+                      );
+                      toast(`已加入 ${result.job_ids.length} 个答案生成任务`);
+                      setSelected([]);
+                    } catch (e) {
+                      errorToast(e);
+                    } finally {
+                      setGeneratingBatch(false);
+                    }
+                  }}
+                >
+                  批量生成 AI 答案
+                </Button>
+              )}
               <Button
                 size="sm"
                 variant="secondary"
@@ -814,13 +839,15 @@ export default function ContentList({
                 { value: "pitfalls", label: "易错点" },
               ]}
             />
-            {answerTab === "answer" ? <AnswerLibrary key={detail.id} questionId={detail.id}/> : (
-            <Markdown
-              content={
-                (detail as any)[answerTab] ||
-                "*这部分还没有记录，点击编辑逐步完善。*"
-              }
-            />
+            {answerTab === "answer" ? (
+              <AnswerLibrary key={detail.id} questionId={detail.id} />
+            ) : (
+              <Markdown
+                content={
+                  (detail as any)[answerTab] ||
+                  "*这部分还没有记录，点击编辑逐步完善。*"
+                }
+              />
             )}
             <ContentRelations extra={detail.extra || {}} />
             <div className="question-detail-foot">

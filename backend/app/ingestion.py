@@ -158,6 +158,8 @@ def assigned(unit, result, previous=None):
 
 def open_question(results):
     for result in reversed(results):
+        if result.get("validation") == "unassigned_invalid_output":
+            return None
         if result["questions"]:
             return result["questions"][-1]["question"]
     return None
@@ -182,9 +184,11 @@ def finish_extraction(db, job, results):
     previous = None
     from .imports import _duplicates, _normalized
 
-    known = _duplicates(db)
+    known = _duplicates(db, questions_only=True)
     for unit, result in zip(job.units, results, strict=True):
         drafts, skipped, unknown = assigned(unit, result, previous)
+        if result.get("validation") == "unassigned_invalid_output":
+            previous = None
         ignored += skipped
         unassigned += unknown
         for row in drafts:
@@ -313,7 +317,7 @@ def revise(jid: int, data: ReviewEdits, db: Session = Depends(get_db)):
     rows = []
     from .imports import _duplicates, _normalized
 
-    known = _duplicates(db)
+    known = _duplicates(db, questions_only=True)
     draft_ids = set()
     for d in data.drafts:
         ids = d.question_block_ids + d.answer_block_ids

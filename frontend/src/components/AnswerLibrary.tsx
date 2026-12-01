@@ -107,6 +107,8 @@ export function AnswerLibrary({
     [picked, setPicked] = useState<number[]>([]),
     [jobId, setJobId] = useState<number | null>(null),
     [generation, setGeneration] = useState(""),
+    [modelId, setModelId] = useState(""),
+    [promptId, setPromptId] = useState(0),
     [depth, setDepth] = useState("standard"),
     [targetProject, setTargetProject] = useState(projectId || 0);
   const defaultEntry =
@@ -124,6 +126,25 @@ export function AnswerLibrary({
       .find(Boolean) ||
     entries[0];
   const activeType = type || defaultEntry?.answer_type || "source";
+  const group =
+    activeType === "project" ? "project_grounding" : "knowledge_enrichment";
+  const generating = activeType === "project" || activeType === "ai";
+  const profiles = useQuery({
+    queryKey: ["ai-generation-models"],
+    queryFn: () =>
+      api<{ models: { id: string; model_id: string; provider_id: string }[] }>(
+        "/ai/config",
+      ),
+    enabled: generating,
+  });
+  const prompts = useQuery({
+    queryKey: ["generation-prompts", group],
+    queryFn: () =>
+      api<{ versions: { id: number; version: number }[] }>(
+        "/ai/prompts/" + group,
+      ),
+    enabled: generating,
+  });
   const candidates = entries.filter((e) => e.answer_type === activeType);
   const entry =
     candidates.find((e) => e.id === selected) ||
@@ -200,6 +221,13 @@ export function AnswerLibrary({
         question_ids: [questionId],
         kind,
         depth,
+        ...(modelId && kind !== "personal_suggestion"
+          ? { model_id: modelId }
+          : {}),
+        ...(kind !== "personal_suggestion" &&
+        prompts.data?.versions.some((v) => v.id === promptId)
+          ? { prompt_version_id: promptId }
+          : {}),
         ...(kind === "project" ? { project_id: targetProject } : {}),
         ...(kind === "personal_suggestion" ? { reflection_ids: picked } : {}),
         ...(entry &&
@@ -501,6 +529,38 @@ export function AnswerLibrary({
       )}
       {(activeType === "ai" || activeType === "project") && (
         <div className="answer-actions">
+          <label>
+            生成模型{" "}
+            <select
+              value={modelId}
+              onChange={(e) => setModelId(e.target.value)}
+            >
+              <option value="">使用角色绑定</option>
+              {profiles.data?.models.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.model_id} · {m.provider_id}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            提示词版本{" "}
+            <select
+              value={
+                prompts.data?.versions.some((v) => v.id === promptId)
+                  ? promptId
+                  : 0
+              }
+              onChange={(e) => setPromptId(Number(e.target.value))}
+            >
+              <option value={0}>当前发布版本</option>
+              {prompts.data?.versions.map((v) => (
+                <option key={v.id} value={v.id}>
+                  v{v.version}
+                </option>
+              ))}
+            </select>
+          </label>
           <select
             aria-label="口述深度"
             value={depth}

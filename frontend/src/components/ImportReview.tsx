@@ -812,6 +812,34 @@ function Workbench({
                       ))}
                     </select>
                   </Field>
+                  {!row.category_id &&
+                    row.chapter?.trim() &&
+                    row.chapter.trim().length <= 120 && (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        disabled={pending}
+                        onClick={() =>
+                          void run(async () => {
+                            const name = row.chapter!.trim();
+                            const found = categories.find(
+                              (c) => c.name === name,
+                            );
+                            const category =
+                              found ||
+                              (await post<{ id: number }>("/categories", {
+                                name,
+                              }));
+                            await qc.invalidateQueries({
+                              queryKey: ["categories"],
+                            });
+                            change({ category_id: category.id });
+                          })
+                        }
+                      >
+                        采用章节分类「{row.chapter}」
+                      </Button>
+                    )}
                   <Field label="标签（逗号分隔）">
                     <input
                       key={row.id + "tags"}
