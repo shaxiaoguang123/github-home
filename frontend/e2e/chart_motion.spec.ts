@@ -13,6 +13,7 @@ const buildHash = () =>
 type CanvasSample = {
   at_ms: number;
   generation: number;
+  after_click: boolean;
   hash: string;
   painted: boolean;
   width: number;
@@ -103,48 +104,67 @@ async function openAnalytics(
   return { data, chart };
 }
 
-async function beginCanvasProbe(page: Page) {
-  await page.evaluate(() => {
-    const state = { samples: [] as CanvasSample[], active: true };
-    (window as any).__chartMotionProbe = state;
+async function beginCanvasProbe(tab: Locator) {
+  await tab.evaluate((trigger) => {
     const started = performance.now();
+    const state = {
+      samples: [] as CanvasSample[],
+      active: true,
+      clicked: false,
+      sample,
+    };
+    (window as any).__chartMotionProbe = state;
     let previous: HTMLCanvasElement | null = null;
     let generation = 0;
-    const read = () => {
+    trigger.addEventListener(
+      "click",
+      () => {
+        state.clicked = true;
+      },
+      { capture: true, once: true },
+    );
+    function sample(): CanvasSample | null {
       const canvas = document.querySelector<HTMLCanvasElement>(
         '.analytics-charts [role="img"][aria-label="每日学习分钟趋势"] canvas',
       );
-      if (canvas && canvas.width && canvas.height) {
-        if (canvas !== previous) {
-          generation++;
-          previous = canvas;
-        }
-        const pixels = canvas
-          .getContext("2d")!
-          .getImageData(0, 0, canvas.width, canvas.height).data;
-        let hash = 2166136261;
-        let painted = false;
-        for (let n = 0; n < pixels.length; n += 16) {
-          hash = Math.imul(hash ^ pixels[n], 16777619);
-          hash = Math.imul(hash ^ pixels[n + 1], 16777619);
-          hash = Math.imul(hash ^ pixels[n + 2], 16777619);
-          hash = Math.imul(hash ^ pixels[n + 3], 16777619);
-          if (pixels[n + 3]) painted = true;
-        }
-        state.samples.push({
-          at_ms: performance.now() - started,
-          generation,
-          hash: (hash >>> 0).toString(16),
-          painted,
-          width: canvas.width,
-          height: canvas.height,
-        });
+      if (!canvas?.width || !canvas.height) return null;
+      if (canvas !== previous) {
+        generation++;
+        previous = canvas;
       }
-      if (state.active && performance.now() - started < 1500)
+      const pixels = canvas
+        .getContext("2d")!
+        .getImageData(0, 0, canvas.width, canvas.height).data;
+      let hash = 2166136261,
+        painted = false;
+      for (let n = 0; n < pixels.length; n += 16) {
+        for (let channel = 0; channel < 4; channel++) {
+          hash = Math.imul(hash ^ pixels[n + channel], 16777619);
+        }
+        if (pixels[n + 3]) painted = true;
+      }
+      return {
+        at_ms: performance.now() - started,
+        generation,
+        after_click: state.clicked,
+        hash: (hash >>> 0).toString(16),
+        painted,
+        width: canvas.width,
+        height: canvas.height,
+      };
+    }
+    function read() {
+      const observed = sample();
+      if (observed) state.samples.push(observed);
+      if (state.active && performance.now() - started < 5000)
         requestAnimationFrame(read);
-    };
-    requestAnimationFrame(read);
+    }
+    read(); // Capture the settled daily frame before Playwright dispatches the real click.
   });
+}
+
+async function currentCanvas(page: Page): Promise<CanvasSample | null> {
+  return page.evaluate(() => (window as any).__chartMotionProbe.sample());
 }
 
 async function captureFrames(
@@ -294,13 +314,29 @@ test("chart motion · real data, day/week/month, number changes and reduced moti
       expect(
         data.trend.reduce((sum: number, row: any) => sum + row.seconds, 0),
       ).toBe(253 * 60);
-      await beginCanvasProbe(page);
+      const weekTab = page.getByRole("tab", { name: "按周汇总", exact: true });
+      const instanceId = await chart.getAttribute("_echarts_instance_");
+      expect(instanceId).toBeTruthy();
+      await beginCanvasProbe(weekTab);
       const chartFrames = await captureFrames(
         page,
         chart,
         `${mode}-chart`,
-        () => page.getByRole("tab", { name: "按周汇总", exact: true }).click(),
+        () => weekTab.click(),
       );
+      // The chart animates for 400ms. Observe its settled weekly endpoint as well as the transition.
+      await page.waitForFunction(() => {
+        const after = (
+          (window as any).__chartMotionProbe.samples as CanvasSample[]
+        ).filter((s) => s.after_click);
+        return (
+          after.length >= 3 &&
+          after.at(-1)!.at_ms - after[0].at_ms >= 650 &&
+          after
+            .slice(-3)
+            .every((s) => s.painted && s.hash === after.at(-1)!.hash)
+        );
+      });
       const canvasSamples = await page.evaluate(() => {
         (window as any).__chartMotionProbe.active = false;
         return (window as any).__chartMotionProbe.samples as CanvasSample[];
@@ -308,13 +344,41 @@ test("chart motion · real data, day/week/month, number changes and reduced moti
       const generation = Math.max(
         ...canvasSamples.map((sample) => sample.generation),
       );
-      const currentCanvas = canvasSamples.filter(
-        (sample) => sample.generation === generation && sample.painted,
+      expect(generation).toBe(1);
+      await expect(chart).toHaveAttribute("_echarts_instance_", instanceId!);
+      const before = canvasSamples.filter((sample) => !sample.after_click);
+      const afterClick = canvasSamples.filter((sample) => sample.after_click);
+      expect(before.length).toBeGreaterThan(0);
+      const dailyHash = before[0].hash,
+        weeklyHash = afterClick.at(-1)!.hash;
+      expect(
+        before.every((sample) => sample.painted && sample.hash === dailyHash),
+      ).toBeTruthy();
+      expect(weeklyHash).not.toBe(dailyHash);
+      const firstChange = afterClick.findIndex(
+        (sample) => sample.hash !== dailyHash,
       );
-      expect(currentCanvas.length).toBeGreaterThan(2);
-      const hashes = new Set(currentCanvas.map((sample) => sample.hash));
-      if (mode === "normal") expect(hashes.size).toBeGreaterThan(1);
-      else expect(hashes.size).toBe(1);
+      expect(firstChange).toBeGreaterThanOrEqual(0);
+      const updating = afterClick.slice(firstChange);
+      const intermediates = new Set(
+        updating
+          .filter(
+            (sample) =>
+              sample.painted &&
+              sample.hash !== dailyHash &&
+              sample.hash !== weeklyHash,
+          )
+          .map((sample) => sample.hash),
+      );
+      if (mode === "normal") {
+        expect(intermediates.size).toBeGreaterThan(1);
+      } else {
+        expect(
+          updating.every(
+            (sample) => sample.painted && sample.hash === weeklyHash,
+          ),
+        ).toBeTruthy();
+      }
       await expect(
         page.getByRole("tab", { name: "按周汇总", exact: true }),
       ).toHaveAttribute("aria-selected", "true");
@@ -327,6 +391,9 @@ test("chart motion · real data, day/week/month, number changes and reduced moti
       await chart.screenshot({
         path: path.join(evidenceDirectory, `${mode}-month-settled.png`),
       });
+      const month = await currentCanvas(page);
+      expect(month?.painted).toBeTruthy();
+      expect(month!.hash).not.toBe(weeklyHash);
       for (const name of ["按日观察", "按周汇总", "按月汇总"])
         await page.getByRole("tab", { name, exact: true }).click();
       await expect(
@@ -335,6 +402,12 @@ test("chart motion · real data, day/week/month, number changes and reduced moti
       await expect(page.locator(".analytics-charts [role='img']")).toHaveCount(
         4,
       );
+
+      await page.waitForTimeout(650);
+      const settled = await currentCanvas(page);
+      expect(settled?.hash).toBe(month!.hash);
+      expect(settled?.generation).toBe(1);
+      await expect(chart).toHaveAttribute("_echarts_instance_", instanceId!);
 
       const reviewStat = page
         .locator(".stat-card")
@@ -352,12 +425,14 @@ test("chart motion · real data, day/week/month, number changes and reduced moti
       await expect(page).toHaveURL(/\/workspace$/);
       const exitMs = performance.now() - exitStarted;
       await expect(page.locator(".analytics-charts canvas")).toHaveCount(0);
-      const before = await (await page.request.get("/api/analytics")).json();
+      const beforeStats = await (
+        await page.request.get("/api/analytics")
+      ).json();
       const number = page
         .locator(".dashboard-stats .stat-number > span")
         .nth(3);
       const numberCard = page.locator(".dashboard-stats .stat-card").nth(3);
-      const beforeValue = before.summary.mastered as number;
+      const beforeValue = beforeStats.summary.mastered as number;
       await expect(number).toHaveText(beforeValue.toLocaleString());
       // A new genuine rating changes a controlled question from forgotten to
       // mastered. Unlike "today minutes", this fixture is safe at midnight.
@@ -416,7 +491,17 @@ test("chart motion · real data, day/week/month, number changes and reduced moti
         chart_frames: chartFrames,
         canvas_samples: canvasSamples,
         final_canvas_generation: generation,
-        distinct_canvas_states: hashes.size,
+        distinct_canvas_states: new Set(
+          canvasSamples
+            .filter((sample) => sample.painted)
+            .map((sample) => sample.hash),
+        ).size,
+        settled_daily_hash: dailyHash,
+        settled_weekly_hash: weeklyHash,
+        intermediate_painted_states: intermediates.size,
+        settled_monthly_hash: month!.hash,
+        rapid_final_hash: settled!.hash,
+        same_chart_instance_after_rapid_switches: true,
         number_frames: numberFrames,
         number_label: "已掌握知识",
         number_before: beforeValue,

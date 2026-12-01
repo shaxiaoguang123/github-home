@@ -40,3 +40,11 @@
 
 - 复习、时区和工作区关联后端回归共 44 项通过。Node 24.21.0 完成类型检查、lint、生产构建，以及 Vitest 11 个文件的 54 项。
 - 再次构建同源生产前端与独立 SQLite，连续运行 `next_learning.spec.ts` 和 `next_knowledge.spec.ts`，10 项全部通过，46.7 秒。原始证据位于 `tmp/learning-check/review-race-before.log`、`review-reload-before.log`、`review-race-after.log` 和 `review-final-browser.log`。
+
+## 图表动态效果全量门禁复核
+
+`chart_motion.spec.ts` 的旧探针从点击之前就开始读取像素，仅按画布代次过滤。复用同一画布后，稳定的按日图和切换后的按周图都落在同一代次。独立生产构建复现了减少动态效果模式下得到两个哈希、旧断言只接受一个的失败。
+
+验收现在记录真实点击发生的边界，分别识别稳定的按日图、稳定的按周图及中间帧。减少动态效果时，首次像素变化后每一帧都必须是已绘制的按周终态。常规模式必须出现至少两个独立于起点和终点的中间画面。快速日→周→月切换必须回到先前测得的月图，原画布和 ECharts 实例均须保留。
+
+同一份 Vite 生产构建、独立端口 8293、真实 FastAPI 和 SQLite，Chromium 运行 `chart_motion.spec.ts --project=chromium --workers=1 --repeat-each=2`，2/2 通过，44.1 秒。两遍常规模式分别观测到 30 和 31 个中间像素状态；减少动态效果模式均为 0。两种模式的快速切换结果均与月图终态逐像素采样一致。构建入口 SHA-256 为 `08c09a7a6d4e5453d6332357dc9f6ae5d99bacaf012da1c9f68c9ec69ce6b15f`。两轮逐帧 JSON、截图和日志位于本机 `tmp/chart-check/`。
