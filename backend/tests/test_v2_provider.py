@@ -288,3 +288,33 @@ def test_local_api2_is_separate_and_preferred(tmp_path, monkeypatch):
     with pytest.raises(ValueError):
         ai_config.credentials({**second, "base_url": first["base_url"]})
     assert "second-fixture" not in r.model_dump_json()
+
+
+def test_smoke_schema_can_pass_while_business_schema_requires_plain_json(db, monkeypatch):
+    install(db)
+    job = ai.enqueue(
+        db,
+        kind="inspect",
+        role="text",
+        prompt_group="content_normalization",
+        payload={},
+        units=[{"output_schema": {"type": "object"}}],
+    )
+    ai_config.put_private(
+        db, "ai_probes", {ai_config.digest(job.model_snapshot): {"json_schema": {"status": "supported"}}}
+    )
+    db.commit()
+    modes = []
+
+    def respond(profile, prompt, unit, *, probe, schema_mode):
+        modes.append(schema_mode)
+        if schema_mode:
+            raise ai_provider.ProviderError("http_400")
+        return {"body_md": "fixture"}, {"tokens": 10}
+
+    monkeypatch.setattr(ai_provider, "generate", respond)
+    assert ai.run_next() and ai.run_next()
+    db.refresh(job)
+    assert modes == [True, False]
+    assert job.status == "completed" and len(job.results) == 1
+    assert [r["status"] for r in job.runs] == ["failed", "validated"]

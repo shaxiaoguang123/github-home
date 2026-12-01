@@ -412,7 +412,6 @@ def run_next():
             db.commit()
             return True
         record = {"index": idx, "reserve": estimate, "input_hash": cfg.digest(unit), "status": "sent"}
-        j.runs = [*j.runs, record]
         mode = j.payload["probe"] if kind == "probe" else None
         validated_schema = (
             cfg.read_private(db, "ai_probes", {})
@@ -421,6 +420,15 @@ def run_next():
             .get("status")
             == "supported"
         )
+        schema_key = cfg.digest(unit["output_schema"]) if unit.get("output_schema") else None
+        if schema_key and validated_schema:
+            validated_schema = not any(
+                r.get("strict_schema") == schema_key and r.get("error_code") in ("http_400", "http_422")
+                for r in j.runs
+            )
+            if validated_schema:
+                record["strict_schema"] = schema_key
+        j.runs = [*j.runs, record]
         db.commit()
     start = time.monotonic()
     info = {}
@@ -481,8 +489,18 @@ def run_next():
                 attempts = sum(r["index"] == idx for r in j.runs)
                 retry = (
                     kind not in ("probe", "evaluation")
-                    and code
-                    in ("timeout", "rate_limited", "http_502", "http_503", "invalid_result", "invalid_output")
+                    and (
+                        code
+                        in (
+                            "timeout",
+                            "rate_limited",
+                            "http_502",
+                            "http_503",
+                            "invalid_result",
+                            "invalid_output",
+                        )
+                        or (record.get("strict_schema") and code in ("http_400", "http_422"))
+                    )
                     and attempts < 2
                     and len(j.runs) < j.max_calls
                 )
