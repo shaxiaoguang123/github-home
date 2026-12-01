@@ -1,6 +1,7 @@
 import { defineConfig, devices } from "@playwright/test";
 export default defineConfig({
   testDir: "./e2e",
+  testIgnore: process.env.E2E_SUITE === "flows" ? ["**/visual.spec.ts"] : [],
   timeout: 90000,
   expect: { timeout: 12000 },
   fullyParallel: false,

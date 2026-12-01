@@ -71,7 +71,7 @@ jobs:
           if [ "$E2E_SUITE" = "visual" ]; then
             pnpm --dir frontend exec playwright test e2e/visual.spec.ts
           else
-            pnpm --dir frontend exec playwright test --test-ignore='**/visual.spec.ts'
+            pnpm --dir frontend exec playwright test
           fi
       - name: Preserve test evidence
         if: always()
