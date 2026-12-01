@@ -1,5 +1,9 @@
 # Margin · 页间：项目交付与验收报告
 
+## 本地研究迭代
+
+本轮在 `feature/margin-research-next` 上从 V2 增量交付。研究账号、资料选择和报告均在私有工作台中。下文第 1–12 节保留早期交付的环境、数量与线上 CI 状态。本轮改动及证据见[任务登记与产品决策](../iterations/RESEARCH_NEXT.md)、[研究质量及运行实测](NEXT_RESEARCH.md)和[知识检索](NEXT_KNOWLEDGE.md)。
+
 记录日期：2026-11-28。目标仓库：[shaxiaoguang123/github-home](https://github.com/shaxiaoguang123/github-home)。
 
 **当前状态：核心功能、68 项真实后端测试、47 项组件测试、生产构建、真实浏览器流程及全部 260 张矩阵的人工审查已有完成证据；已执行验收范围内，未解决 P0／P1 为 0。** 最新源码 `1f74bf18ef298b8c05cfe30e930fbdbf8a7713b5` 对应的 **CI6 已完整通过36项：23功能＋13视觉／交互／axe，0失败／跳过**；两job均success。正式状态表另列9组尚未逐项执行的UI或断网验证，以及可选DOCX未实现，核心流程通过不覆盖这些边界。最终Git记录见第12节。保留的非阻断 P2 和未实测边界见第 10 节，既往失败见 [CI_HISTORY.md](CI_HISTORY.md)。

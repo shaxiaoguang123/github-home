@@ -84,4 +84,8 @@ Backups contain the SQLite snapshot, attachment bytes and a versioned integrity 
 
 ## V2 扩展
 
+研究工作台复用现有会话、SQLite、AIJob 单工作进程和版本化提示词。迁移 `0005_integrity` 保留附件历史、创建回执和任务领取次数；`0006_research` 增加研究记录、不可变的来源片段、追加式运行事件和内容间版本化引用。项目启动在取得数据目录互斥锁后检查恢复日志并执行迁移。
+
+研究的授权摘要绑定问题、计划、确切片段、模型端点、提示词版本和预算。每个阶段调用前重查选中快照及本地来源资格，结论通过引句原文、位置与来源验证后才能进入报告。SSE 可以从持久游标续读。用户显式保存时才写一篇现有资料库的私有笔记，并在同一事务写入引用和用户操作来源。离线资料笔记使用相同归档路径。[研究与备份验证](docs/testing/NEXT_RESEARCH.md) · [检索及反链](docs/testing/NEXT_KNOWLEDGE.md)
+
 原始文件、文档版本、题目和答案版本具有独立身份。智能复核、答案库、项目档案、模型配置和 Prompt Studio 共用现有会话与 SQLite。OCR 和模型推理分别在独立进程运行。数据流、恢复和事务边界见 [V2 接口约定](docs/architecture/V2_CONTRACTS.md)。
