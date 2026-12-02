@@ -4,21 +4,22 @@ from __future__ import annotations
 
 import json
 import os
+import secrets
 import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from filelock import FileLock, Timeout
-from pydantic import Field
+from pydantic import AfterValidator, Field, SecretStr, ValidationError, model_validator
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from . import ai_config as cfg
+from . import ai_keys, ai_provider
 from . import ai_prompts as prompts
-from . import ai_provider
 from .ai_config import ID, Strict
 from .ai_models import AIJob, PromptVersion
 from .auth import require_admin
@@ -130,6 +131,154 @@ def config(db: Session = Depends(get_db)):
 @router.get("/config/export")
 def export_config(db: Session = Depends(get_db)):
     return cfg.current(db).model_dump()
+
+
+class SensitiveRequest(Strict):
+    @model_validator(mode="wrap")
+    @classmethod
+    def avoid_echoing_credentials(cls, value, handler):
+        try:
+            return handler(value)
+        except ValidationError:
+            # FastAPI validation errors include raw input, which could contain a pasted key.
+            raise HTTPException(422, "服务配置无效，请检查接口地址、协议和密钥设置。") from None
+
+
+def valid_secret(secret: SecretStr):
+    if not ai_keys.valid_key(secret.get_secret_value()):
+        raise ValueError("密钥无效")
+    return secret
+
+
+KeyInput = Annotated[SecretStr, AfterValidator(valid_secret)]
+
+
+class DraftProvider(cfg.Provider):
+    credential_ref: Literal["direct"] | cfg.CredentialRef
+
+
+class DiscoverRequest(SensitiveRequest):
+    provider: DraftProvider
+    api_key: KeyInput | None = None
+
+    @model_validator(mode="after")
+    def validate_source(self):
+        if (self.provider.credential_ref == "direct") != (self.api_key is not None):
+            raise HTTPException(422, "直接填写时需要 API Key，其他凭据方式无需填写。")
+        return self
+
+
+def check_key_fields(secret, *fields):
+    # A pasted key in a URL, display name or model ID would otherwise be exported and logged as metadata.
+    if any(ai_keys.in_metadata(secret, value) for value in fields):
+        raise HTTPException(422, "请只在 API Key 输入框填写密钥。")
+
+
+@router.post("/config/discover")
+def discover_models(req: DiscoverRequest, db: Session = Depends(get_db)) -> dict[str, list[str]]:
+    if not req.provider.enabled:
+        raise HTTPException(422, "此服务已停用。")
+    provider = req.provider.model_dump()
+    if provider["credential_ref"].startswith("key:"):
+        saved = next((p for p in cfg.current(db).providers if p.id == req.provider.id), None)
+        if not saved or not saved.enabled or saved.model_dump() != provider:
+            raise HTTPException(409, "服务连接已变化，请刷新后重试。")
+    secret = req.api_key.get_secret_value() if req.api_key is not None else None
+    if secret is not None:
+        check_key_fields(secret, provider["id"], provider["name"], provider["base_url"])
+    try:
+        catalog, _ = ai_provider.generate(
+            {"provider": provider}, {}, {}, probe="list", timeout=12, catalog_key=secret
+        )
+    except ai_provider.ProviderError as exc:
+        if exc.code == "credential_unavailable":
+            raise HTTPException(422, "服务端凭据不可用，请核对凭据引用及对应的服务地址。") from None
+        detail = {
+            "http_401": "服务商拒绝了凭据，请检查服务端密钥。",
+            "http_403": "此凭据没有访问模型目录的权限，可以手动填写模型 ID。",
+            "http_404": "未找到模型目录，请检查接口地址，或手动填写模型 ID。",
+            "http_405": "服务商不支持读取模型目录，可以手动填写模型 ID。",
+            "rate_limited": "服务商请求过于频繁，请稍后重试。",
+            "timeout": "获取模型目录超时，请检查连接后重试。",
+        }.get(exc.code, "未能获取模型目录，请检查连接，或手动填写模型 ID。")
+        raise HTTPException(502, detail) from None
+    return catalog
+
+
+class DirectModelRequest(SensitiveRequest):
+    provider: DraftProvider
+    api_key: KeyInput
+    model: cfg.Model
+
+
+def save_secret(db, registry, provider, secret, model=None):
+    try:
+        with ai_keys.new_key(provider.model_dump(), secret) as ref:
+            saved_provider = cfg.Provider.model_validate({**provider.model_dump(), "credential_ref": ref})
+            incoming = cfg.Registry(providers=[saved_provider], models=[model] if model else [])
+            merged, _ = cfg.merge_config(registry, incoming, "update")
+            cfg.put_private(db, "ai_registry", merged.model_dump())
+            db.commit()
+    except (ValueError, OSError):
+        raise HTTPException(503, "无法保存本机密钥，请检查工作区密钥目录权限。") from None
+    return config(db)
+
+
+@router.post("/config/models")
+def add_direct_model(req: DirectModelRequest, db: Session = Depends(get_db)):
+    provider, model = req.provider, req.model
+    if provider.credential_ref != "direct" or model.provider_id != provider.id or not provider.enabled:
+        raise HTTPException(422, "请核对服务及模型的连接设置。")
+    secret = req.api_key.get_secret_value()
+    check_key_fields(secret, provider.name, provider.base_url, provider.id, model.id, model.model_id)
+    registry = cfg.current(db)
+    old = next((p for p in registry.providers if p.id == provider.id), None)
+    duplicate = next(
+        (
+            m
+            for m in registry.models
+            if m.id == model.id or (m.provider_id, m.model_id) == (provider.id, model.model_id)
+        ),
+        None,
+    )
+    if old:
+        # A retry after a lost success response is read-only; IDs never authorize replacement.
+        if (
+            duplicate == model
+            and old.credential_ref.startswith("key:")
+            and old.model_dump(exclude={"credential_ref"}) == provider.model_dump(exclude={"credential_ref"})
+            and cfg.configured(old.model_dump())
+            and secrets.compare_digest(cfg.credentials(old.model_dump())[0], secret)
+        ):
+            return config(db)
+        raise HTTPException(409, "服务 ID 已存在，请选择已有服务或重新添加。")
+    if duplicate:
+        raise HTTPException(409, "模型已存在，请刷新模型列表。")
+    return save_secret(db, registry, provider, secret, model)
+
+
+class KeyUpdate(SensitiveRequest):
+    expected_ref: str = Field(pattern=rf"^{ai_keys.KEY_REF}$")
+    api_key: KeyInput
+
+
+@router.put("/config/providers/{provider_id}/key")
+def update_direct_key(provider_id: str, req: KeyUpdate, db: Session = Depends(get_db)):
+    registry = cfg.current(db)
+    old = next((p for p in registry.providers if p.id == provider_id), None)
+    if old is None:
+        raise HTTPException(404, "服务不存在。")
+    if old.credential_ref != req.expected_ref:
+        raise HTTPException(409, "密钥设置已变化，请刷新后重试。")
+    secret = req.api_key.get_secret_value()
+    check_key_fields(
+        secret,
+        old.name,
+        old.base_url,
+        old.id,
+        *(m.model_id for m in registry.models if m.provider_id == old.id),
+    )
+    return save_secret(db, registry, old, secret)
 
 
 @router.post("/config/preview")

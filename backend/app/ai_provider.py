@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from .ai_config import credentials
+from .ai_keys import in_metadata
 
 TIMEOUT = 120.0
 BOUNDARY = (
@@ -86,7 +87,7 @@ async def _first_delta_and_close(model, limit, kwargs, headers, proxy):
         return {"first_delta_ms": first_delta_ms, "client_stream_closed": True}
 
 
-def generate(profile, prompt, unit, *, probe=None, schema_mode=False):
+def generate(profile, prompt, unit, *, probe=None, schema_mode=False, timeout=TIMEOUT, catalog_key=None):
     from openai import OpenAI
 
     start = time.monotonic()
@@ -94,7 +95,12 @@ def generate(profile, prompt, unit, *, probe=None, schema_mode=False):
     if probe == "stream_close" and provider["protocol"] != "openai_responses":
         raise ProviderError("probe_not_applicable")
     try:
-        key, headers = credentials(provider)
+        if catalog_key is not None:
+            if probe != "list" or provider["credential_ref"] != "direct":
+                raise ValueError("直接填写的密钥仅用于本次目录查询")
+            key, headers = catalog_key, {}
+        else:
+            key, headers = credentials(provider)
     except (ValueError, OSError):
         raise ProviderError("credential_unavailable") from None
     proxy = (
@@ -103,12 +109,13 @@ def generate(profile, prompt, unit, *, probe=None, schema_mode=False):
         else os.getenv("MARGIN_MODEL_PROXY")
     )
     proto = provider["protocol"]
-    kwargs = {"api_key": key, "base_url": provider["base_url"], "timeout": TIMEOUT, "max_retries": 0}
-    model = profile["model_id"]
-    limit = profile["max_output_tokens"]
-    instruction = BOUNDARY + "\n" + prompt["system_prompt"]
-    if prompt["examples"]:
-        instruction += "\n示例\n" + json.dumps(prompt["examples"], ensure_ascii=False)
+    kwargs = {"api_key": key, "base_url": provider["base_url"], "timeout": timeout, "max_retries": 0}
+    if probe != "list":
+        model = profile["model_id"]
+        limit = profile["max_output_tokens"]
+        instruction = BOUNDARY + "\n" + prompt["system_prompt"]
+        if prompt["examples"]:
+            instruction += "\n示例\n" + json.dumps(prompt["examples"], ensure_ascii=False)
     body, image = _messages(probe, unit)
     image_mime = "image/jpeg" if "image_jpeg" in unit else "image/png"
     schema = unit.get("output_schema") if not probe else None
@@ -134,7 +141,7 @@ def generate(profile, prompt, unit, *, probe=None, schema_mode=False):
                 default_headers=headers,
                 http_client=httpx.Client(
                     follow_redirects=False,
-                    timeout=TIMEOUT,
+                    timeout=timeout,
                     trust_env=False,
                     proxy=proxy,
                 ),
@@ -217,7 +224,7 @@ def generate(profile, prompt, unit, *, probe=None, schema_mode=False):
                 **kwargs,
                 http_client=httpx.Client(
                     follow_redirects=False,
-                    timeout=TIMEOUT,
+                    timeout=timeout,
                     trust_env=False,
                     proxy=proxy,
                 ),
@@ -256,14 +263,13 @@ def generate(profile, prompt, unit, *, probe=None, schema_mode=False):
             from google import genai
             from google.genai import types
 
+            # Gemini constructs both transports, including during a synchronous catalog request.
+            client_args = {"follow_redirects": False, "trust_env": False, "proxy": proxy}
             options = types.HttpOptions(
                 base_url=provider["base_url"],
-                timeout=int(TIMEOUT * 1000),
-                client_args={
-                    "follow_redirects": False,
-                    "trust_env": False,
-                    "proxy": proxy,
-                },
+                timeout=int(timeout * 1000),
+                client_args=client_args,
+                async_client_args=client_args,
                 retry_options=types.HttpRetryOptions(attempts=1),
             )
             with genai.Client(api_key=key, vertexai=False, http_options=options) as client:
@@ -293,6 +299,18 @@ def generate(profile, prompt, unit, *, probe=None, schema_mode=False):
             parsed = json.loads(text)
         if not isinstance(parsed, dict):
             raise ValueError
+        if probe == "list":
+            parsed["models"] = list(
+                dict.fromkeys(
+                    item
+                    for item in parsed["models"][:200]
+                    if isinstance(item, str)
+                    and 0 < len(item) <= 160
+                    and item.isprintable()
+                    and item.strip() == item
+                    and (provider["credential_ref"] == "none" or not in_metadata(key, item))
+                )
+            )
         if probe in ("text", "json", "json_schema") and parsed.get("ok") is not True:
             raise ValueError
         if probe == "vision" and parsed.get("color") != "red":

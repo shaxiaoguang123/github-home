@@ -14,6 +14,7 @@ import yaml
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
+from . import ai_keys
 from .config import ROOT
 from .models import SiteSetting
 
@@ -22,6 +23,9 @@ Role = Literal["text", "vision", "review", "answer", "project"]
 ROLES = ("text", "vision", "review", "answer", "project")
 ID = Annotated[str, Field(pattern=r"^[A-Za-z0-9_.-]{1,80}$")]
 Protocol = Literal["openai_compatible", "openai_responses", "anthropic", "gemini"]
+CredentialRef = Annotated[
+    str, Field(pattern=rf"^(local:api2?|none|env:[A-Z][A-Z0-9_]{{1,79}}_API_KEY|{ai_keys.KEY_REF})$")
+]
 
 
 class Strict(BaseModel):
@@ -33,7 +37,7 @@ class Provider(Strict):
     name: str = Field(max_length=100)
     protocol: Protocol
     base_url: str = Field(max_length=512)
-    credential_ref: str = Field(pattern=r"^(local:api2?|none|env:[A-Z][A-Z0-9_]{1,79}_API_KEY)$")
+    credential_ref: CredentialRef
     enabled: bool = True
 
     @field_validator("base_url")
@@ -151,10 +155,13 @@ def local_registry():
 
 def credentials(p):
     ref = p["credential_ref"]
+    if ref.startswith("key:"):
+        return ai_keys.read_key(p), {}
     if ref in ("local:api", "local:api2"):
         _, private = local_data(ref)
         if (
             private is None
+            or not isinstance(private.get("base_url"), str)
             or private["base_url"].rstrip("/") != p["base_url"].rstrip("/")
             or (
                 {"responses": "openai_responses", "chat": "openai_compatible"}.get(private["wire_api"])
@@ -245,6 +252,16 @@ def merge_config(old, incoming, conflict):
             action = ("unchanged" if base[obj.id] == obj else conflict) if obj.id in base else "add"
             changes[key].append({"id": obj.id, "action": action})
             if action not in ("skip", "unchanged"):
+                if key == "providers" and obj.credential_ref.startswith("key:"):
+                    owner = next((p for p in old.providers if p.credential_ref == obj.credential_ref), None)
+                    if owner and ai_keys.binding(owner.model_dump()) != ai_keys.binding(obj.model_dump()):
+                        raise HTTPException(422, "本机凭据与服务不匹配。")
+                    try:
+                        ai_keys.read_key(obj.model_dump())
+                    except FileNotFoundError:
+                        pass  # Portable references are unconfigured on another host.
+                    except (OSError, ValueError):
+                        raise HTTPException(422, "本机凭据与服务不匹配，或无法读取。") from None
                 base[obj.id] = obj
         merged[key] = list(base.values())
     roles = {

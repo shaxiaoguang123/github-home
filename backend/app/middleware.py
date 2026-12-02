@@ -29,9 +29,11 @@ class BodySizeLimitMiddleware:
         headers = Headers(scope=scope)
         length = headers.get("content-length")
         if length and (not length.isdigit() or int(length) > limit):
-            await JSONResponse({"detail": "请求体超过此接口的容量限制"}, status_code=413)(
-                scope, receive, send
-            )
+            await JSONResponse(
+                {"detail": "请求体超过此接口的容量限制"},
+                status_code=413,
+                headers={"Cache-Control": "no-store"},
+            )(scope, receive, send)
             return
         size = 0
         started = False
@@ -74,6 +76,8 @@ class BodySizeLimitMiddleware:
             await self.app(scope, bounded_receive, tracked_send)
         except BodyLimitExceeded:
             if not started:
-                await JSONResponse({"detail": "请求体超过此接口的容量限制"}, status_code=413)(
-                    scope, receive, send
-                )
+                await JSONResponse(
+                    {"detail": "请求体超过此接口的容量限制"},
+                    status_code=413,
+                    headers={"Cache-Control": "no-store"},
+                )(scope, receive, send)

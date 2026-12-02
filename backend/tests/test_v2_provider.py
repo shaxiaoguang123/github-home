@@ -132,6 +132,22 @@ def service():
         def log_message(self, *args):
             pass
 
+        def do_GET(self):
+            self.server.seen.append((self.path, "catalog"))
+            ids = ("first", "second", "first", "x" * 161)
+            if self.path.startswith("/v1beta/"):
+                response = {"models": [{"name": "models/" + name} for name in ids]}
+            else:
+                response = {"object": "list", "data": [{"id": name} for name in ids]}
+            if self.server.status != 200:
+                response = {"error": {"message": "private-upstream-detail"}}
+            body = json.dumps(response).encode()
+            self.send_response(self.server.status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
         def do_POST(self):
             raw = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             self.server.seen.append((self.path, raw))
@@ -183,6 +199,59 @@ def service():
         server.shutdown()
         thread.join()
         server.server_close()
+
+
+@pytest.mark.parametrize(
+    ("protocol", "base_path", "list_path", "prefix"),
+    [
+        ("openai_responses", "/v1", "/v1/models", ""),
+        ("openai_compatible", "/v1", "/v1/models", ""),
+        ("anthropic", "", "/v1/models", ""),
+        ("gemini", "", "/v1beta/models", "models/"),
+    ],
+)
+def test_discover_lists_unsaved_provider_without_creating_config_or_jobs(
+    admin_client, service, monkeypatch, protocol, base_path, list_path, prefix
+):
+    monkeypatch.setenv("ALL_PROXY", "unsupported-scheme://ignored.invalid")
+    provider = registry(f"http://127.0.0.1:{service.server_port}{base_path}")["providers"][0]
+    request = {"provider": {**provider, "protocol": protocol}}
+    path = "/api/ai/config/discover"
+    assert admin_client.post(path, json=request, headers={"X-CSRF-Token": ""}).status_code == 403
+    response = admin_client.post(path, json=request)
+    assert response.status_code == 200 and response.json() == {
+        "models": [prefix + "first", prefix + "second"]
+    }
+    assert [(path.split("?")[0], action) for path, action in service.seen] == [(list_path, "catalog")]
+    service.status = 403
+    rejected = admin_client.post(path, json=request)
+    assert rejected.status_code == 502 and "权限" in rejected.json()["detail"]
+    assert "private-upstream-detail" not in rejected.text
+    assert admin_client.get("/api/ai/config/export").json()["providers"] == []
+    assert admin_client.get("/api/ai/jobs").json()["items"] == []
+
+
+def test_discover_validates_before_request_and_redacts_input(admin_client, service, monkeypatch, tmp_path):
+    provider = registry(f"http://127.0.0.1:{service.server_port}")["providers"][0]
+    monkeypatch.setenv("DISCOVER_API_KEY", "private-fixture-key")
+    monkeypatch.setenv("DISCOVER_BASE_URL", "https://other.invalid")
+    private = tmp_path / ".api"
+    private.write_text(
+        'model_provider = "gateway"\n[model_providers.gateway]\nwire_api = "responses"\n'
+        'experimental_bearer_token = "private-fixture-key"\n'
+    )
+    monkeypatch.setattr(ai_config, "LOCAL_API", private)
+    for change in [
+        {"credential_ref": "private-fixture-key"},
+        {"base_url": "https://example.invalid/?key=private-fixture-key"},
+        {"enabled": False},
+        {"credential_ref": "env:DISCOVER_API_KEY"},
+        {"credential_ref": "local:api"},
+        {"api_key": "private-fixture-key"},
+    ]:
+        response = admin_client.post("/api/ai/config/discover", json={"provider": {**provider, **change}})
+        assert response.status_code == 422 and "private-fixture-key" not in response.text
+    assert service.seen == []
 
 
 def test_two_protocols_real_sdk_and_rate_limit(db, service):
@@ -264,6 +333,8 @@ def test_private_surfaces(client):
     for path in ("config", "config/export", "prompts", "prompts/qa_extraction", "jobs", "jobs/1"):
         assert client.get("/api/ai/" + path).status_code == 401
     for path in (
+        "config/discover",
+        "config/models",
         "config/preview",
         "config/confirm",
         "probe",
@@ -272,6 +343,7 @@ def test_private_surfaces(client):
         "prompts/qa_extraction",
     ):
         assert client.post("/api/ai/" + path, json={}).status_code == 401
+    assert client.put("/api/ai/config/providers/sample/key", json={}).status_code == 401
 
 
 def test_local_api2_is_separate_and_preferred(tmp_path, monkeypatch):

@@ -79,14 +79,18 @@ async def request_guard(request: Request, call_next):
         if request.method not in ("GET", "HEAD", "OPTIONS"):
             length = request.headers.get("content-length")
             if length and (not length.isdigit() or int(length) > 520 * 1024 * 1024):
-                return JSONResponse({"detail": "请求体过大"}, status_code=413)
+                return JSONResponse(
+                    {"detail": "请求体过大"}, status_code=413, headers={"Cache-Control": "no-store"}
+                )
             origin = request.headers.get("origin")
             allowed = {
                 f"{request.url.scheme}://{request.headers.get('host', '')}",
                 *os.getenv("TRUSTED_ORIGINS", "http://127.0.0.1:5173,http://localhost:5173").split(","),
             }
             if origin and origin.rstrip("/") not in allowed:
-                return JSONResponse({"detail": "请求来源不受信任"}, status_code=403)
+                return JSONResponse(
+                    {"detail": "请求来源不受信任"}, status_code=403, headers={"Cache-Control": "no-store"}
+                )
         response = await call_next(request)
         response.headers["Cache-Control"] = "no-store"
     else:
