@@ -675,8 +675,8 @@ function RunDetail({
                 />
               )}
               {models.isSuccess && !models.data?.models.length && (
-                <Link to="/workspace/settings">
-                  前往设置中的「AI 与提示词」配置模型
+                <Link to="/workspace/models">
+                  添加研究模型
                 </Link>
               )}
               <div className="rs-budgets">

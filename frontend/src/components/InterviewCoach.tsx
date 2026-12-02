@@ -101,7 +101,7 @@ export function InterviewCoach({
             </Button>
           </>
         ) : (
-          <Link className="text-link" to="/workspace/settings?tab=ai">
+          <Link className="text-link" to="/workspace/models">
             配置复盘模型
           </Link>
         ))}

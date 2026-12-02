@@ -94,11 +94,7 @@ test("import two model profiles and compare saved prompt outputs", async ({
     await login(page);
     await page.goto("/workspace/settings");
     await page.getByRole("tab", { name: "AI 与提示词" }).click();
-    const details = page
-      .locator("details")
-      .filter({ has: page.getByText("导入或更新服务", { exact: true }) });
-    if ((await details.getAttribute("open")) === null)
-      await details.locator("summary").click();
+    await page.getByRole("button", { name: "导入配置" }).click();
     await page.getByLabel("配置来源").selectOption("json");
     const providers = ["sample-a", "sample-b"].map((id) => ({
       id,

@@ -1,11 +1,11 @@
 import { readDraft, clearDraft } from "../lib/privateDrafts";
 import { useRecoverableChanges } from "../components/DraftNavigation";
 import { ProjectDossier } from "../components/ProjectDossier";
-import { AIStudio } from "../components/AIStudio";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   Link,
+  Navigate,
   useNavigate,
   useLocation,
   useSearchParams,
@@ -365,6 +365,7 @@ export function SettingsPage() {
       setRestoring(false);
     }
   }
+  if (tab === "ai") return <Navigate to="/workspace/models" replace />;
   if (query.isLoading) return <Loading />;
   if (query.isError)
     return (
@@ -395,7 +396,6 @@ export function SettingsPage() {
       />
       <Tabs group="settings" items={settingsTabs} value={tab} onChange={setTab} />
       <div {...tabPanel("settings", tab)} className="settings-content">
-        {tab === "ai" && <AIStudio />}
         {tab === "dossiers" && <ProjectDossier />}
         {tab === "site" && (
           <>

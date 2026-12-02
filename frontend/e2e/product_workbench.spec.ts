@@ -68,7 +68,7 @@ test("interview coaching offers configuration before it can send a written answe
   } else {
     await region.getByRole("link", { name: "配置复盘模型" }).click();
     await expect(
-      page.getByRole("tab", { name: "AI 与提示词" }),
+      page.getByRole("tab", { name: "AI 模型", exact: true }),
     ).toHaveAttribute("aria-selected", "true");
   }
 });

@@ -1,3 +1,4 @@
+import { Link } from "react-router-dom";
 import { useState, type RefObject } from "react";
 import { editorText, suggestedEdit } from "./sourceText";
 import type { EditorView } from "@codemirror/view";
@@ -146,7 +147,7 @@ export function SelectionAssistant({
       ) : config.isLoading ? (
         <Loading />
       ) : !model ? (
-        <p>在模型设置中启用文本模型后即可使用。</p>
+        <Link className="text-link" to="/workspace/models">配置文本模型</Link>
       ) : (
         <div className="selection-controls">
           <Field label="发送至模型">

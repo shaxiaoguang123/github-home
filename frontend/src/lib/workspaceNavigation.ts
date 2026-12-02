@@ -1,5 +1,6 @@
 import {
   BookOpen,
+  Cable,
   CalendarDays,
   ChartNoAxesCombined,
   Code2,
@@ -105,6 +106,7 @@ export const workspaceSections: Section[] = [
         keywords: "证据 来源 报告 research evidence",
       },
       { to: "/workspace/plans", label: "学习计划", icon: Target },
+      { to: "/workspace/models", label: "模型服务", icon: Cable, keywords: "AI API Key Base URL 模型配置 提示词" },
     ],
     more: [
       { to: "/workspace/tasks", label: "今日任务", icon: ListChecks },

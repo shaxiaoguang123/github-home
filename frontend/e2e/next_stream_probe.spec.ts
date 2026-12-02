@@ -58,6 +58,7 @@ test("Responses stream probe reports first delta and local close while skipping 
     });
     await page.goto("/workspace/settings");
     await page.getByRole("tab", { name: "AI 与提示词" }).click();
+    await page.getByText("高级能力检测", { exact: true }).click();
     const choices = page.getByRole("group", { name: "测试项" });
     await choices
       .getByRole("checkbox", { name: "文本", exact: true })
@@ -87,6 +88,7 @@ test("Responses stream probe reports first delta and local close while skipping 
         .first(),
     ).toContainText("已完成");
     await page.getByRole("tab", { name: "AI 模型", exact: true }).click();
+    await page.getByText("高级能力检测", { exact: true }).click();
     const result = page
       .locator(".ai-stack p")
       .filter({

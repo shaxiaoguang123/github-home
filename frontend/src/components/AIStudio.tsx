@@ -1,6 +1,10 @@
 import "./AIStudio.css";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { ArrowLeft, FileInput, Plus } from "lucide-react";
+import { useSearchParams } from "react-router-dom";
+import { ModelSetup, protocols, type Model, type Registry } from "./ModelSetup";
+import { ProviderModels } from "./ProviderModels";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, post, put, download } from "../lib/api";
 import { errorToast, toast } from "../lib/store";
@@ -16,28 +20,6 @@ import {
 } from "./ui";
 import { MarkdownEditor } from "./markdown/Editor";
 
-interface Provider {
-  id: string;
-  name: string;
-  protocol: string;
-  base_url: string;
-  credential_ref: string;
-  enabled: boolean;
-}
-interface Model {
-  id: string;
-  provider_id: string;
-  model_id: string;
-  capabilities: string[];
-}
-interface Registry {
-  providers: Provider[];
-  models: Model[];
-  roles: Record<string, string>;
-  configured: Record<string, boolean>;
-  observations: Record<string, Record<string, any>>;
-  active_profiles?: Record<string, string>;
-}
 interface Preview {
   preview_hash: string;
   config: Registry;
@@ -148,22 +130,194 @@ function Checklist({
     </fieldset>
   );
 }
-function ConfigPanel({ data, onJobs }: { data: Registry; onJobs: () => void }) {
+function ImportConfig({
+  onClose,
+  onSaved,
+}: {
+  onClose: () => void;
+  onSaved: () => void;
+}) {
   const { act, busy } = useAction();
   const [source, setSource] = useState("local"),
     [body, setBody] = useState(""),
     [conflict, setConflict] = useState("skip"),
     [preview, setPreview] = useState<Preview | null>(null);
-  const [pid, setPid] = useState(""),
-    [protocol, setProtocol] = useState("openai_compatible"),
-    [base, setBase] = useState(""),
-    [credential, setCredential] = useState(""),
-    [mid, setMid] = useState("");
+  const req = () => ({
+    source,
+    text: source === "local" ? "" : body,
+    conflict,
+  });
+  const reset = () => setPreview(null);
+  return (
+    <div className="model-import">
+      <Button
+        autoFocus
+        className="model-back"
+        variant="ghost"
+        onClick={onClose}
+      >
+        <ArrowLeft size={16} /> 模型列表
+      </Button>
+      <h3>导入配置</h3>
+      <div className="model-section">
+        <Field label="配置来源">
+          <select
+            value={source}
+            onChange={(e) => {
+              setSource(e.target.value);
+              reset();
+            }}
+          >
+            <option value="local">服务端 .api</option>
+            <option value="json">应用 JSON</option>
+            <option value="yaml">LiteLLM YAML</option>
+          </select>
+        </Field>
+        {source !== "local" ? (
+          <>
+            <Field label="选择配置文件">
+              <input
+                type="file"
+                accept=".yaml,.yml,.json"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file)
+                    void act(async () => {
+                      if (file.size > 256000)
+                        throw new Error("文件超过 256 KB");
+                      setBody(await file.text());
+                      reset();
+                    });
+                }}
+              />
+            </Field>
+            <Field label="配置内容" hint="只填写服务端凭据引用。">
+              <textarea
+                rows={6}
+                value={body}
+                onChange={(e) => {
+                  setBody(e.target.value);
+                  reset();
+                }}
+              />
+            </Field>
+          </>
+        ) : (
+          <p className="muted">
+            从项目根目录读取已配置的模型及服务地址。密钥保留在服务端。
+          </p>
+        )}
+        <Field label="相同 ID">
+          <select
+            value={conflict}
+            onChange={(e) => {
+              setConflict(e.target.value);
+              reset();
+            }}
+          >
+            <option value="skip">保留原配置</option>
+            <option value="update">更新已有配置</option>
+          </select>
+        </Field>
+        <div>
+          <Button
+            busy={busy}
+            onClick={() =>
+              void act(async () =>
+                setPreview(await post("/ai/config/preview", req())),
+              )
+            }
+          >
+            预览配置
+          </Button>
+        </div>
+        {preview && (
+          <div className="panel ai-stack">
+            <h4>确认导入</h4>
+            {preview.config.providers.map((p) => (
+              <p key={p.id}>
+                {p.name} · {protocols[p.protocol]} · {p.base_url} ·{" "}
+                {preview.configured[p.id] ? "已配置凭据" : "凭据未配置"}
+              </p>
+            ))}
+            <p>
+              {preview.config.providers.length} 个服务 ·{" "}
+              {preview.config.models.length} 个模型
+            </p>
+            {Object.entries(preview.changes).map(([k, rows]) => (
+              <div key={k}>
+                {rows.map((x) => (
+                  <p key={x.id}>
+                    {x.id} ·{" "}
+                    {
+                      (
+                        {
+                          add: "新增",
+                          skip: "跳过",
+                          unchanged: "相同",
+                          update: "更新",
+                        } as Record<string, string>
+                      )[x.action]
+                    }
+                  </p>
+                ))}
+              </div>
+            ))}
+            {preview.ignored_fields.length > 0 && (
+              <p>未支持的字段：{preview.ignored_fields.join("、")}</p>
+            )}
+            <div>
+              <Button
+                busy={busy}
+                onClick={() =>
+                  void act(async () => {
+                    await post("/ai/config/confirm", {
+                      ...req(),
+                      preview_hash: preview.preview_hash,
+                    });
+                    setPreview(null);
+                    onSaved();
+                    toast("模型配置已保存");
+                  })
+                }
+              >
+                确认保存
+              </Button>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function ConfigPanel({ data, onJobs }: { data: Registry; onJobs: () => void }) {
+  const { act, busy } = useAction();
+  const client = useQueryClient();
+  const [params, setParams] = useSearchParams();
+  const view = params.get("view") ?? (data.providers.length ? "list" : "add");
+  function setView(next: string) {
+    setParams(next === "list" ? {} : { view: next }, { replace: true });
+  }
+  const listRef = useRef<HTMLDivElement>(null);
+  function back() {
+    setView("list");
+    requestAnimationFrame(() =>
+      listRef.current
+        ?.querySelector<HTMLButtonElement>(
+          view === "import" ? ".model-import-button" : ".model-add-button",
+        )
+        ?.focus(),
+    );
+  }
   const [binding, setBinding] = useState<Record<string, string>>({}),
     [selected, setSelected] = useState<string[]>([]),
     [tests, setTests] = useState(["text"]);
   const options = Object.fromEntries(
-    data.models.map((m) => [m.id, `${m.model_id} · ${m.id}`]),
+    data.models.map((m) => [
+      m.id,
+      `${m.model_id} · ${data.providers.find((p) => p.id === m.provider_id)?.name ?? m.provider_id}`,
+    ]),
   );
   const streamChoices = tests.includes("stream_close")
     ? Object.fromEntries(
@@ -175,340 +329,197 @@ function ConfigPanel({ data, onJobs }: { data: Registry; onJobs: () => void }) {
         }),
       )
     : options;
-  const req = () => ({
-    source: source === "manual" ? "json" : source,
-    text:
-      source === "manual"
-        ? JSON.stringify({
-            schema_version: 1,
-            providers: [
-              {
-                id: pid,
-                name: pid,
-                protocol,
-                base_url: base,
-                credential_ref: credential,
-              },
-            ],
-            models: [{ id: pid + "-model", model_id: mid, provider_id: pid }],
-            roles: {},
-          })
-        : source === "local"
-          ? ""
-          : body,
-    conflict,
-  });
-  function reset() {
-    setPreview(null);
-  }
+  if (view === "add")
+    return (
+      <ModelSetup
+        data={data}
+        onClose={data.providers.length ? back : undefined}
+        onImport={() => setView("import")}
+        initialProvider={params.get("provider")}
+        onSaved={(config, message) => {
+          client.setQueryData(["ai", "config"], config);
+          toast(message || "模型已添加");
+          back();
+        }}
+      />
+    );
+  if (view === "import")
+    return (
+      <ImportConfig
+        onClose={back}
+        onSaved={() => {
+          setBinding({});
+          back();
+        }}
+      />
+    );
   return (
-    <div className="ai-stack">
-      <h3>服务与模型</h3>
-      {data.providers.length ? (
-        data.providers.map((p) => (
-          <div key={p.id} className="ai-row">
-            <strong>{p.name}</strong>
-            <span>
-              {p.protocol} · {p.base_url}
-            </span>
-            <span>
-              {p.enabled
-                ? data.configured[p.id]
-                  ? "凭据就绪"
-                  : "待配置凭据"
-                : "已停用"}
-            </span>
-          </div>
-        ))
-      ) : (
-        <p className="muted">
-          导入服务配置后即可为提取、复核和答案生成分配模型。
-        </p>
-      )}
-      <details open={!data.providers.length}>
-        <summary>导入或更新服务</summary>
-        <div className="ai-stack">
-          <Field label="配置来源">
-            <select
-              value={source}
-              onChange={(e) => {
-                setSource(e.target.value);
-                reset();
-              }}
-            >
-              <option value="local">服务端 .api</option>
-              <option value="manual">手动添加</option>
-              <option value="json">应用 JSON</option>
-              <option value="yaml">LiteLLM YAML</option>
-            </select>
-          </Field>
-          {source === "manual" ? (
-            <div className="ai-grid">
-              {[
-                [pid, setPid, "服务 ID"],
-                [base, setBase, "Base URL"],
-                [
-                  credential,
-                  setCredential,
-                  "凭据引用（env:NAME_API_KEY 或本机 none）",
-                ],
-                [mid, setMid, "模型名称"],
-              ].map(([value, setter, label]) => (
-                <Field key={String(label)} label={String(label)}>
-                  <input
-                    value={String(value)}
-                    onChange={(e) => {
-                      (setter as (s: string) => void)(e.target.value);
-                      reset();
-                    }}
-                  />
-                </Field>
-              ))}
-              <Field label="协议">
-                <select
-                  value={protocol}
-                  onChange={(e) => {
-                    setProtocol(e.target.value);
-                    reset();
-                  }}
-                >
-                  {[
-                    "openai_compatible",
-                    "openai_responses",
-                    "anthropic",
-                    "gemini",
-                  ].map((p) => (
-                    <option key={p}>{p}</option>
-                  ))}
-                </select>
-              </Field>
-            </div>
-          ) : source !== "local" ? (
-            <>
-              <Field label="选择配置文件">
-                <input
-                  type="file"
-                  accept=".yaml,.yml,.json"
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    if (file)
-                      void act(async () => {
-                        if (file.size > 256000)
-                          throw new Error("文件超过 256 KB");
-                        setBody(await file.text());
-                        reset();
-                      });
-                  }}
-                />
-              </Field>
-              <Field label="配置内容" hint="只填写服务端凭据引用。">
-                <textarea
-                  rows={6}
-                  value={body}
-                  onChange={(e) => {
-                    setBody(e.target.value);
-                    reset();
-                  }}
-                />
-              </Field>
-            </>
-          ) : (
-            <p className="muted">
-              从项目根目录读取已配置的模型及服务地址。密钥保留在服务端。
-            </p>
-          )}
-          <Field label="相同 ID">
-            <select
-              value={conflict}
-              onChange={(e) => {
-                setConflict(e.target.value);
-                reset();
-              }}
-            >
-              <option value="skip">保留原配置</option>
-              <option value="update">更新已有配置</option>
-            </select>
-          </Field>
-          <div>
-            <Button
-              busy={busy}
-              onClick={() =>
-                void act(async () =>
-                  setPreview(await post("/ai/config/preview", req())),
-                )
-              }
-            >
-              预览配置
-            </Button>
-          </div>
-          {preview && (
-            <div className="panel ai-stack">
-              <h4>确认导入</h4>
-              {preview.config.providers.map((p) => (
-                <p key={p.id}>
-                  {p.name} · {p.protocol} · {p.base_url} ·{" "}
-                  {preview.configured[p.id] ? "已配置凭据" : "凭据未配置"}
-                </p>
-              ))}
-              <p>
-                {preview.config.providers.length} 个服务 ·{" "}
-                {preview.config.models.length} 个模型
-              </p>
-              {Object.entries(preview.changes).map(([k, rows]) => (
-                <div key={k}>
-                  {rows.map((x) => (
-                    <p key={x.id}>
-                      {x.id} ·{" "}
-                      {
-                        (
-                          {
-                            add: "新增",
-                            skip: "跳过",
-                            unchanged: "相同",
-                            update: "更新",
-                          } as Record<string, string>
-                        )[x.action]
+    <div className="model-library" ref={listRef}>
+      <div className="model-toolbar">
+        <div>
+          <h3>模型库</h3>
+          <p className="model-hint">
+            {data.providers.length} 个服务 · {data.models.length} 个模型
+          </p>
+        </div>
+        <div className="ai-actions">
+          <Button className="model-add-button" onClick={() => setView("add")}>
+            <Plus size={16} />
+            添加模型
+          </Button>
+          <Button
+            className="model-import-button"
+            variant="secondary"
+            onClick={() => setView("import")}
+          >
+            <FileInput size={16} />
+            导入配置
+          </Button>
+        </div>
+      </div>
+      {data.providers.map((p) => (
+        <ProviderModels
+          key={p.id}
+          provider={p}
+          roles={roles}
+          data={data}
+          onManage={() =>
+            setParams({ view: "add", provider: p.id }, { replace: true })
+          }
+        />
+      ))}
+      {!!data.models.length && (
+        <>
+          <details className="model-disclosure">
+            <summary>
+              任务默认模型{" "}
+              <span>
+                {Object.keys(data.roles).length} / {Object.keys(roles).length}{" "}
+                已分配
+              </span>
+            </summary>
+            <div className="model-section">
+              <div className="ai-grid">
+                {Object.entries(roles).map(([role, label]) => (
+                  <Field key={role} label={label}>
+                    <select
+                      value={binding[role] ?? data.roles[role] ?? ""}
+                      onChange={(e) =>
+                        setBinding({ ...binding, [role]: e.target.value })
                       }
-                    </p>
-                  ))}
-                </div>
-              ))}
-              {preview.ignored_fields.length > 0 && (
-                <p>未支持的字段：{preview.ignored_fields.join("、")}</p>
-              )}
-              <div>
+                    >
+                      <option value="">未绑定</option>
+                      {Object.entries(options).map(([id, name]) => (
+                        <option key={id} value={id}>
+                          {name}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+                ))}
+              </div>
+              <div className="ai-actions">
                 <Button
                   busy={busy}
                   onClick={() =>
                     void act(async () => {
-                      await post("/ai/config/confirm", {
-                        ...req(),
-                        preview_hash: preview.preview_hash,
+                      await put("/ai/config/roles", {
+                        roles: Object.fromEntries(
+                          Object.entries({ ...data.roles, ...binding }).filter(
+                            ([, v]) => v,
+                          ),
+                        ),
                       });
-                      setPreview(null);
-                      setBinding({});
-                      toast("模型配置已保存");
+                      toast("角色绑定已保存");
                     })
                   }
                 >
-                  确认保存
+                  保存角色
+                </Button>
+                <Button
+                  variant="secondary"
+                  onClick={() =>
+                    void act(() =>
+                      download("/ai/config/export", "ai-config.json"),
+                    )
+                  }
+                >
+                  导出配置
                 </Button>
               </div>
             </div>
-          )}
-        </div>
-      </details>
-      {!!data.models.length && (
-        <>
-          <div className="ai-grid">
-            {Object.entries(roles).map(([role, label]) => (
-              <Field key={role} label={label}>
-                <select
-                  value={binding[role] ?? data.roles[role] ?? ""}
-                  onChange={(e) =>
-                    setBinding({ ...binding, [role]: e.target.value })
+          </details>
+          <details className="model-disclosure">
+            <summary>高级能力检测</summary>
+            <div className="model-section">
+              <Checklist
+                label="选择模型"
+                choices={streamChoices}
+                value={selected}
+                onChange={setSelected}
+              />
+              <Checklist
+                label="测试项"
+                choices={probes}
+                value={tests}
+                onChange={setTests}
+              />
+              {tests.includes("stream_close") && (
+                <p className="muted">
+                  仅向 Responses
+                  模型发送固定计数提示，收到首段文本后立即关闭客户端连接。服务端最终用量以供应商记录为准。
+                </p>
+              )}
+              <div>
+                <Button
+                  disabled={!selected.length || !tests.length}
+                  busy={busy}
+                  onClick={() =>
+                    void act(async () => {
+                      const result = await post<{
+                        job_ids: number[];
+                        skipped: { model_id: string }[];
+                      }>("/ai/probe", { models: selected, tests });
+                      if (result.skipped?.length)
+                        toast(
+                          `${result.skipped.length} 个检测不适用于所选协议，已跳过`,
+                        );
+                      if (result.job_ids.length) onJobs();
+                    })
                   }
                 >
-                  <option value="">未绑定</option>
-                  {Object.entries(options).map(([id, name]) => (
-                    <option key={id} value={id}>
-                      {name}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-            ))}
-          </div>
-          <div className="ai-actions">
-            <Button
-              busy={busy}
-              onClick={() =>
-                void act(async () => {
-                  await put("/ai/config/roles", {
-                    roles: Object.fromEntries(
-                      Object.entries({ ...data.roles, ...binding }).filter(
-                        ([, v]) => v,
-                      ),
-                    ),
-                  });
-                  toast("角色绑定已保存");
-                })
-              }
-            >
-              保存角色
-            </Button>
-            <Button
-              variant="secondary"
-              onClick={() =>
-                void act(() => download("/ai/config/export", "ai-config.json"))
-              }
-            >
-              导出配置
-            </Button>
-          </div>
-          <h3>能力检测</h3>
-          <Checklist
-            label="选择模型"
-            choices={streamChoices}
-            value={selected}
-            onChange={setSelected}
-          />
-          <Checklist
-            label="测试项"
-            choices={probes}
-            value={tests}
-            onChange={setTests}
-          />
-          {tests.includes("stream_close") && (
-            <p className="muted">
-              仅向 Responses
-              模型发送固定计数提示，收到首段文本后立即关闭客户端连接。服务端最终用量以供应商记录为准。
-            </p>
-          )}
-          <div>
-            <Button
-              disabled={!selected.length || !tests.length}
-              busy={busy}
-              onClick={() =>
-                void act(async () => {
-                  const result = await post<{
-                    job_ids: number[];
-                    skipped: { model_id: string }[];
-                  }>("/ai/probe", { models: selected, tests });
-                  if (result.skipped?.length)
-                    toast(
-                      `${result.skipped.length} 个检测不适用于所选协议，已跳过`,
-                    );
-                  if (result.job_ids.length) onJobs();
-                })
-              }
-            >
-              运行所选检测
-            </Button>
-          </div>
-          {Object.entries(data.observations).map(([key, v]) => (
-            <p key={key}>
-              {v.id} · {data.active_profiles?.[v.id] !== key && "历史配置 · "}
-              {Object.entries(v)
-                .filter(([k]) => k !== "id")
-                .map(([k, r]) => {
-                  const label = (
-                    {
-                      supported: "支持",
-                      unsupported: "未通过",
-                      unknown: "未确认",
-                      not_applicable: "该协议不适用",
-                    } as Record<string, string>
-                  )[r.status];
-                  const observation = `${probes[k] || k} ${label}`;
-                  if (k === "stream_close" && r.client_stream_closed === true) {
-                    return `${observation}，首段 ${r.first_delta_ms} ms，客户端已关闭`;
-                  }
-                  return observation;
-                })
-                .join(" / ")}
-            </p>
-          ))}
+                  运行所选检测
+                </Button>
+              </div>
+              {Object.entries(data.observations).map(([key, v]) => (
+                <p key={key}>
+                  {v.id} ·{" "}
+                  {data.active_profiles?.[v.id] !== key && "历史配置 · "}
+                  {Object.entries(v)
+                    .filter(([k]) => k !== "id")
+                    .map(([k, r]) => {
+                      const label = (
+                        {
+                          supported: "支持",
+                          unsupported: "未通过",
+                          unknown: "未确认",
+                          not_applicable: "该协议不适用",
+                        } as Record<string, string>
+                      )[r.status];
+                      const observation = `${probes[k] || k} ${label}`;
+                      if (
+                        k === "stream_close" &&
+                        r.client_stream_closed === true
+                      ) {
+                        return `${observation}，首段 ${r.first_delta_ms} ms，客户端已关闭`;
+                      }
+                      return observation;
+                    })
+                    .join(" / ")}
+                </p>
+              ))}
+            </div>
+          </details>
         </>
       )}
     </div>
@@ -846,20 +857,23 @@ export function AIStudio() {
     queryFn: () => api<Registry>("/ai/config"),
   });
   return (
-    <section className="panel ai-stack">
-      <Tabs
-        group="ai-studio"
-        value={tab}
-        onChange={(next) => {
-          setTab(next);
-          if (next === "config") void q.refetch();
-        }}
-        items={[
-          { value: "config", label: "AI 模型" },
-          { value: "prompts", label: "Prompt Studio" },
-          { value: "jobs", label: "AI 任务" },
-        ]}
-      />
+    <section className="ai-stack model-studio">
+      <header className="studio-head">
+        <h1>模型服务</h1>
+        <Tabs
+          group="ai-studio"
+          value={tab}
+          onChange={(next) => {
+            setTab(next);
+            if (next === "config") void q.refetch();
+          }}
+          items={[
+            { value: "config", label: "AI 模型" },
+            { value: "prompts", label: "Prompt Studio" },
+            { value: "jobs", label: "AI 任务" },
+          ]}
+        />
+      </header>
       <div {...tabPanel("ai-studio", tab)}>
         {tab === "jobs" ? (
           <JobsPanel />

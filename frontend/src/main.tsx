@@ -60,6 +60,7 @@ const Auth = lazy(() => import("./pages/Auth")),
   Analytics = lazy(() =>
     import("./pages/Analytics").then((m) => ({ default: m.AnalyticsPage })),
   ),
+  ModelStudio = lazy(() => import("./components/AIStudio").then(m => ({ default: m.AIStudio }))),
   Settings = lazy(() =>
     import("./pages/Admin").then((m) => ({ default: m.SettingsPage })),
   ),
@@ -169,6 +170,7 @@ function App() {
                   <Route path="calendar" element={<Calendar />} />
                   <Route path="study" element={<Study />} />
                   <Route path="analytics" element={<Analytics />} />
+                  <Route path="models" element={<ModelStudio />} />
                   <Route path="settings" element={<Settings />} />
                   <Route path="categories" element={<Categories />} />
                   <Route path="tags" element={<Categories />} />
