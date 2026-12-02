@@ -111,3 +111,11 @@ PYTHONPATH=backend .venv/bin/python -m app.cli reset-password
 ```
 
 `WORKSPACE_DATA_DIR` (or `DATA_DIR`) defaults to `<repo>/data`; optional `DATABASE_URL`; `COOKIE_SECURE=false` for local HTTP, `SESSION_HOURS=336`. `OCR_WORKER_ENABLED=0` disables app-owned worker (tests or separately managed worker). Production serves `frontend/dist` from FastAPI. No plaintext password CLI option. `ALLOWED_HOSTS` defaults to `localhost,127.0.0.1,[::1],testserver`; explicitly add a trusted deployment hostname when needed. `TRUSTED_ORIGINS` defaults to the two local Vite origins on port 5173; same-origin requests are accepted automatically.
+
+## 私有模型连接
+
+- `POST /api/ai/config/discover` 接受 `{provider, api_key?}`。草稿连接使用 `credential_ref: "direct"` 携带临时密钥，或使用已保存连接的引用。返回 `{models: string[]}`。查询只读取供应商目录的一批结果，手动输入其他模型 ID 始终可用。
+- `POST /api/ai/config/models` 接受 `{provider, api_key, model}`。直填模式将密钥写入本工作区私有目录，SQLite 和响应只保存引用。相同请求重试可复用结果，碰撞或尝试覆盖已登记的连接返回 409。
+- `PUT /api/ai/config/providers/{provider_id}/key` 接受 `{expected_ref, api_key}`。后端使用库中固定的协议与地址，过期引用返回 409。更新密钥使用新引用，历史任务保留原快照。
+- 以上端点使用管理员会话、CSRF 和 `Cache-Control: no-store`。工作区下的 `.model-keys/` 权限为 0700，文件为 0600。配置导出和应用备份只包含引用，换机恢复后通过“管理连接 → 更换密钥”补录。
+- 原有 `.api`、环境变量及本机免密方式继续可用。回退至不识别 `key:` 引用的旧版本前，应恢复升级前的完整数据备份或先在新版替换相关服务配置，同时保留新增学习数据。

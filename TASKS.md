@@ -1,5 +1,9 @@
 # 执行状态
 
+## 模型服务
+
+已将添加模型移至独立的模型服务页。新连接直接填写 Base URL、API Key 和模型 ID，已有服务可以添加更多模型或更换密钥。服务目录、文本检测、任务默认模型分别呈现。[设计取舍与验收](docs/testing/MODEL_CONNECTIONS.md)
+
 ## 三条学习主线重构
 
 本轮基线、用户研究包、导航取舍、数据回滚与待决定事项见[产品工作台](docs/iterations/PRODUCT_WORKSPACE.md)。验收以[本次交付](docs/testing/PRODUCT_RELEASE.md)为准。a15f496 完成全站冻结回归，db6a80a 完成最后一处平板文案补验。真实资料的自动提取与人工确认指标分别列出。

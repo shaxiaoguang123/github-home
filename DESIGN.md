@@ -4,6 +4,10 @@
 
 侧栏按个人题库、知识笔记、AI 研究与学习分组，低频目的地折叠。顶部路径用链接返回实际集合或上级任务；长文标题保留在独立阅读区。首页以三行真实资料作为继续入口，统计放在其后。桌面导入把题目、原文与编辑分区；手机一次专注于一个区域。沿用现有纸色、前景与强调色变量，中文界面使用系统字形，图标采用现有 Lucide。研究报告证据与答案版本独立展现。[设计依据](docs/iterations/PRODUCT_WORKSPACE.md)
 
+## 模型服务
+
+桌面在左栏选择服务，右侧编辑连接。手机把服务列表收为下拉，在同一屏展示 Base URL、API Key、模型 ID 和保存操作。服务名称、协议与环境变量移入高级设置。模型库按服务分组，在模型行展示已绑定的学习任务和最近一次文本检测状态。颜色、尺寸和对照来源见[模型连接验收](docs/testing/MODEL_CONNECTIONS.md)。
+
 ## Purpose
 
 Public pages express a personal reading and writing space. Private screens support repeated learning operations without decorative interruptions. The same paper, ink, emerald accent, typography and interaction vocabulary connect both areas.
