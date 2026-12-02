@@ -109,11 +109,10 @@ export function useContentDraft(
   }, [id, server, adopt]);
   useEffect(() => {
     if (!dirty) return;
-    const timer = window.setTimeout(keep, 300);
     const flush = () => {
-      if (state.current.dirty && session.current === activeDraftSession())
-        keep();
+      if (state.current.dirty) keep();
     };
+    const timer = window.setTimeout(flush, 300);
     window.addEventListener("pagehide", flush);
     return () => {
       window.clearTimeout(timer);
