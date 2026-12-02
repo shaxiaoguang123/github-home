@@ -25,6 +25,7 @@ from .ai_models import AIJob, PromptVersion
 from .auth import require_admin
 from .config import DATA_DIR
 from .db import SessionLocal, get_db
+from .reasoning import effort_levels
 
 router = APIRouter(prefix="/api/ai", dependencies=[Depends(require_admin)], tags=["AI"])
 _process = None
@@ -39,7 +40,7 @@ def profile_for(db, role, model_id=None):
     provider = next((p for p in conf.providers if p.id == model.provider_id), None)
     if not provider or not provider.enabled or not cfg.configured(provider.model_dump()):
         raise HTTPException(422, "模型服务未启用或服务端凭据未配置")
-    return {**model.model_dump(), "provider": provider.model_dump()}
+    return model.snapshot(provider)
 
 
 def enqueue(
@@ -56,10 +57,29 @@ def enqueue(
     prompt_version_id=None,
 ):
     profile = profile_for(db, role, model_id)
-    active = prompts.active_ids(db)
-    version = db.get(PromptVersion, prompt_version_id or active.get(prompt_group))
-    if not version or version.group_name != prompt_group:
-        raise HTTPException(422, "Prompt 版本与任务不匹配")
+    if kind == "probe":
+        # Fixed diagnostics must not change when an owner publishes new business prompts.
+        prompt_group = "capability_probe"
+        version = db.scalar(
+            select(PromptVersion)
+            .where(PromptVersion.group_name == prompt_group)
+            .order_by(PromptVersion.version.desc())
+            .limit(1)
+        )
+        if version is None or version.system_prompt != ai_provider.PROBE_INSTRUCTION:
+            version = PromptVersion(
+                group_name=prompt_group,
+                version=1 if version is None else version.version + 1,
+                system_prompt=ai_provider.PROBE_INSTRUCTION,
+                examples=[],
+            )
+            db.add(version)
+            db.flush()
+    else:
+        active = prompts.active_ids(db)
+        version = db.get(PromptVersion, prompt_version_id or active.get(prompt_group))
+        if not version or version.group_name != prompt_group:
+            raise HTTPException(422, "Prompt 版本与任务不匹配")
     units = [payload] if units is None else units
     if (
         not 0 < len(units) <= 1000
@@ -115,11 +135,16 @@ def config_preview(db, req):
 @router.get("/config")
 def config(db: Session = Depends(get_db)):
     conf = cfg.current(db)
-    providers = {p.id: p.model_dump() for p in conf.providers}
+    providers = {p.id: p for p in conf.providers}
     return {
         **conf.model_dump(),
         "active_profiles": {
-            m.id: cfg.digest({**m.model_dump(), "provider": providers[m.provider_id]})
+            m.id: cfg.digest(m.snapshot(providers[m.provider_id]))
+            for m in conf.models
+            if m.provider_id in providers
+        },
+        "reasoning_options": {
+            m.id: effort_levels(providers[m.provider_id].protocol, m.model_id)
             for m in conf.models
             if m.provider_id in providers
         },
@@ -142,6 +167,37 @@ class SensitiveRequest(Strict):
         except ValidationError:
             # FastAPI validation errors include raw input, which could contain a pasted key.
             raise HTTPException(422, "服务配置无效，请检查接口地址、协议和密钥设置。") from None
+
+
+class ReasoningQuery(SensitiveRequest):
+    protocol: cfg.Protocol
+    model_id: str = Field(min_length=1, max_length=160)
+
+
+@router.post("/config/reasoning-options")
+def reasoning_options(req: ReasoningQuery):
+    return {"levels": effort_levels(req.protocol, req.model_id)}
+
+
+class ReasoningUpdate(SensitiveRequest):
+    reasoning_effort: cfg.Effort | None
+    expected_profile: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+
+@router.put("/config/models/{model_id}/reasoning")
+def update_reasoning(model_id: ID, req: ReasoningUpdate, db: Session = Depends(get_db)):
+    registry = cfg.current(db)
+    model = next((m for m in registry.models if m.id == model_id), None)
+    if model is None:
+        raise HTTPException(404, "模型不存在")
+    provider = next(p for p in registry.providers if p.id == model.provider_id)
+    if cfg.digest(model.snapshot(provider)) != req.expected_profile:
+        raise HTTPException(409, "模型配置已变化，请刷新后重新设置。")
+    incoming = cfg.Registry(models=[model.model_copy(update={"reasoning_effort": req.reasoning_effort})])
+    updated, _ = cfg.merge_config(registry, incoming, "update")
+    cfg.put_private(db, "ai_registry", updated.model_dump())
+    db.commit()
+    return config(db)
 
 
 def valid_secret(secret: SecretStr):
@@ -419,7 +475,7 @@ def probe(req: Probe, db: Session = Depends(get_db)):
                 kind="probe",
                 role="text",
                 model_id=model,
-                prompt_group="document_analysis",
+                prompt_group="capability_probe",
                 payload={"probe": mode},
                 max_calls=1,
             )

@@ -17,6 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 from . import ai_keys
 from .config import ROOT
 from .models import SiteSetting
+from .reasoning import Effort, effort_levels
 
 LOCAL_API = ROOT / ".api"
 Role = Literal["text", "vision", "review", "answer", "project"]
@@ -67,6 +68,11 @@ class Model(Strict):
     )
     context_limit: int = Field(default=128000, ge=512, le=2_000_000)
     max_output_tokens: int = Field(default=4096, ge=64, le=32768)
+    # Omit the default so pre-existing snapshots, observation hashes and exports remain byte-compatible.
+    reasoning_effort: Effort | None = Field(default=None, exclude_if=lambda level: level is None)
+
+    def snapshot(self, provider: Provider) -> dict:
+        return {**self.model_dump(), "provider": provider.model_dump()}
 
 
 class Registry(Strict):
@@ -272,8 +278,14 @@ def merge_config(old, incoming, conflict):
         result = Registry(**merged, roles=roles)
     except ValidationError:
         raise HTTPException(422, "配置数量超限") from None
-    if not {m.provider_id for m in result.models} <= {p.id for p in result.providers} or not set(
-        roles.values()
-    ) <= {m.id for m in result.models}:
+    protocols = {p.id: p.protocol for p in result.providers}
+    if not {m.provider_id for m in result.models} <= protocols.keys() or not set(roles.values()) <= {
+        m.id for m in result.models
+    }:
         raise HTTPException(422, "绑定的服务商或模型不存在")
+    for model in result.models:
+        if model.reasoning_effort is not None and model.reasoning_effort not in effort_levels(
+            protocols[model.provider_id], model.model_id
+        ):
+            raise HTTPException(422, "该模型没有列出所选推理强度，请选择可用档位或使用服务默认。")
     return result, changes
