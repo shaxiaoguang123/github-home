@@ -760,13 +760,18 @@ function JobsPanel() {
           <div className="ai-row" key={j.id}>
             <div>
               <strong>
-                #{j.id} {groups[j.prompt_group] || j.kind}
+                #{j.id}{" "}
+                {j.kind === "probe"
+                  ? "能力检测"
+                  : groups[j.prompt_group] || j.kind}
               </strong>
               <p>
                 {j.kind} · {j.model_id} · v{j.prompt_version} ·{" "}
                 {statuses[j.status]} · {j.progress_done}/{j.progress_total}
               </p>
-              {j.error_code && <small>{reasoningErrors[j.error_code] ?? j.error_code}</small>}
+              {j.error_code && (
+                <small>{reasoningErrors[j.error_code] ?? j.error_code}</small>
+              )}
             </div>
             <div className="ai-actions">
               <Button
