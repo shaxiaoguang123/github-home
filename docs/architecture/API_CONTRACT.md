@@ -119,3 +119,9 @@ PYTHONPATH=backend .venv/bin/python -m app.cli reset-password
 - `PUT /api/ai/config/providers/{provider_id}/key` 接受 `{expected_ref, api_key}`。后端使用库中固定的协议与地址，过期引用返回 409。更新密钥使用新引用，历史任务保留原快照。
 - 以上端点使用管理员会话、CSRF 和 `Cache-Control: no-store`。工作区下的 `.model-keys/` 权限为 0700，文件为 0600。配置导出和应用备份只包含引用，换机恢复后通过“管理连接 → 更换密钥”补录。
 - 原有 `.api`、环境变量及本机免密方式继续可用。回退至不识别 `key:` 引用的旧版本前，应恢复升级前的完整数据备份或先在新版替换相关服务配置，同时保留新增学习数据。
+
+### 模型推理强度
+
+- `POST /api/ai/config/reasoning-options` 的请求体为 `{protocol, model_id}`，按协议和供应商模型 ID 返回 `{levels: string[]}`。该查询读取本地模型能力表，不触发推理。未收录的型号返回空列表。
+- `GET /api/ai/config` 的 `reasoning_options` 按已登记模型的内部 ID 返回档位。创建或导入模型可指定 `model.reasoning_effort`。修改时使用 `PUT /api/ai/config/models/{model_id}/reasoning`，传入 `{reasoning_effort, expected_profile}`。过时快照返回 409，不支持的档位返回 422。
+- `null` 恢复服务商默认，导出时省略字段。显式 `"none"` 保留在配置与实际请求中。任务入队时固定模型快照，变更只影响之后入队的任务。回退到不识别此字段的旧版之前，应在新版将各模型恢复为服务商默认并处理已有队列，或恢复匹配版本的备份。

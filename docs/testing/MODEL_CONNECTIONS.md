@@ -30,3 +30,17 @@
 - 前端 TypeScript、ESLint、生产构建通过，Vitest 通过 63 项。
 - 用 Playwright 随附的 Chromium 在真实服务上运行 `model_setup`、`next_stream_probe`、`v2_library_studio`、`product_workbench` 和 `next_editor`，21 项全部通过。此前指定系统 Chrome 的一次运行中，两个用例的浏览器进程中途关闭，整组复跑保留了原断言。
 - 修复上一轮 PR 在 390px 浅色主题出现的放弃编辑后草稿恢复问题。使用可控时钟让延迟自动保存恰好在放弃后触发，修前可复现，修后通过；原有桌面、手机明暗用例也已通过。
+
+## 推理强度设置
+
+新建连接时填写或选择模型 ID，直接选择档位后保存。已有模型通过模型行的「推理强度」打开相同选择器，点击「保存强度」提交。切换模型或协议会清除上一个选择，已有任务保留各自入队时的设置。
+
+指定 api2 的 `gpt-6-luna` 使用真实 Responses 请求逐档验证。每个请求使用相同的微型算术题，串行执行且关闭重试。`none / low / medium / high / xhigh / max` 各返回 HTTP 200，回包模型与所选档位相符，答案正确，六次成功调用合计 195 tokens。`minimal` 返回 HTTP 400。该测试验证可设置的档位，未比较复杂任务的质量。
+
+其他模型根据官方说明匹配协议和模型 ID，兼容网关的实际支持情况取决于服务商。来源见 [GPT-6 Luna 模型页](https://developers.openai.com/api/docs/models/gpt-6-luna)、[Claude 推理档位](https://platform.claude.com/docs/en/build-with-claude/effort)和 [Gemini thinking level](https://ai.google.dev/gemini-api/docs/thinking#thinking-levels)。
+
+Chromium 浏览器通过新建表单选 high、刷新后更改为 none、再恢复服务商默认的完整流程。环回服务记录真实 worker 请求，分别收到 high、none 和未传参数。对新建和已保存模型的控件打开检查 5 种尺寸 × 2 种主题，共 20 张截图，没有横向溢出。390px 下选项自动换行，触控高度 44px。桌面和手机的两种主题、两种状态共 8 次 axe 检查未报违规。
+
+在独立 SQLite 中用正常保存接口将指定模型设为 high 后，由实际 worker 运行文本检测。初次运行模型输出未通过固定 JSON 校验。旧探针夹带了“文档结构”业务指令，已将能力检测与业务模板隔离。修复后实际请求与上游回报均为 high，固定 JSON 校验通过。该测试使用临时工作区，体验库的档位留给使用者选择。
+
+最终代码执行 `uv run --locked pytest -q backend/tests` 通过 239 项（含 CPU OCR）。前端 Vitest 通过 63 项，ESLint、TypeScript 和生产构建通过。四个模型相关 Playwright 文件共 6 项流程全部通过，覆盖推理强度、连接、流式探针和提示词评估。
