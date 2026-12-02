@@ -57,9 +57,8 @@ def enqueue(
     prompt_version_id=None,
 ):
     profile = profile_for(db, role, model_id)
-    if kind == "probe":
+    if kind == "probe" and prompt_group == "capability_probe":
         # Fixed diagnostics must not change when an owner publishes new business prompts.
-        prompt_group = "capability_probe"
         version = db.scalar(
             select(PromptVersion)
             .where(PromptVersion.group_name == prompt_group)
