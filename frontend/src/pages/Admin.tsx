@@ -1,6 +1,15 @@
+import { readDraft, clearDraft } from "../lib/privateDrafts";
+import { useRecoverableChanges } from "../components/DraftNavigation";
+import { ProjectDossier } from "../components/ProjectDossier";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Link, useNavigate } from "react-router-dom";
+import {
+  Link,
+  Navigate,
+  useNavigate,
+  useLocation,
+  useSearchParams,
+} from "react-router-dom";
 import {
   Save,
   Plus,
@@ -45,6 +54,7 @@ import {
   Empty,
   Badge,
   Tabs,
+  tabPanel,
   Field,
   Modal,
 } from "../components/ui";
@@ -162,14 +172,28 @@ function OrderedChoices({
   );
 }
 
+const settingsTabs = [
+    { value: "site", label: "网站信息" },
+    { value: "privacy", label: "公开权限" },
+    { value: "appearance", label: "外观与导航" },
+    { value: "review", label: "复习设置" },
+    { value: "ai", label: "AI 与提示词" },
+    { value: "dossiers", label: "项目档案" },
+    { value: "account", label: "账号与安全" },
+    { value: "backup", label: "备份恢复" },
+    { value: "audit", label: "操作记录" },
+  ];
+
 export function SettingsPage() {
+  const [search, setSearch] = useSearchParams();
+  const tab = settingsTabs.find(item => item.value === search.get("tab"))?.value || "site";
+  const setTab = (next: string) => setSearch(next === "site" ? {} : { tab: next }, { replace: true });
   const query = useQuery<Settings>({
     queryKey: ["settings"],
     queryFn: () => api("/settings"),
   });
   const [draft, setDraft] = useState<Dict>({}),
     [dirty, setDirty] = useState(false),
-    [tab, setTab] = useState("site"),
     [busy, setBusy] = useState(false);
   const [account, setAccount] = useState({
       username: "",
@@ -196,66 +220,77 @@ export function SettingsPage() {
     queryFn: () => api(`/admin/audit?page=${auditPage}&page_size=30`),
     enabled: tab === "audit",
   });
+  const latestSettings = useRef(draft);
+  const baseSettings = useRef<Dict>({});
+  const savingSettings = useRef(false);
   useEffect(() => {
     if (query.data && !initial.current) {
-      setDraft(query.data);
+      baseSettings.current = query.data;
+      const changes = readDraft<Dict>("settings");
+      latestSettings.current = { ...query.data, ...changes };
+      setDraft(latestSettings.current);
+      setDirty(!!changes);
       initial.current = true;
     }
   }, [query.data]);
-  useEffect(() => {
-    const handler = (event: BeforeUnloadEvent) => {
-      if (dirty) {
-        event.preventDefault();
-        event.returnValue = "";
-      }
-    };
-    const navigateAway = (event: MouseEvent) => {
-      const anchor = (event.target as HTMLElement).closest("a");
-      if (
-        !dirty ||
-        !anchor ||
-        anchor.target === "_blank" ||
-        anchor.getAttribute("href")?.startsWith("#")
-      )
-        return;
-      const target = new URL(anchor.href, window.location.href);
-      if (
-        target.pathname !== window.location.pathname &&
-        !window.confirm("设置尚未保存，确定离开？")
-      ) {
-        event.preventDefault();
-        event.stopPropagation();
-      }
-    };
-    window.addEventListener("beforeunload", handler);
-    document.addEventListener("click", navigateAway, true);
-    return () => {
-      window.removeEventListener("beforeunload", handler);
-      document.removeEventListener("click", navigateAway, true);
-    };
-  }, [dirty]);
+  function changesSince(base: Dict, now: Dict) {
+    return Object.fromEntries(
+      Object.entries(now).filter(([key, v]) => base[key] !== v),
+    );
+  }
+  useRecoverableChanges(
+    "settings",
+    dirty ? changesSince(baseSettings.current, draft) : null,
+    busy,
+    save,
+  );
   function change(key: string, value: any) {
-    setDraft((s) => ({ ...s, [key]: value }));
+    latestSettings.current = { ...latestSettings.current, [key]: value };
+    setDraft(latestSettings.current);
     setDirty(true);
   }
   async function save() {
+    if (savingSettings.current) return false;
+    savingSettings.current = true;
     setBusy(true);
+    const snapshot = latestSettings.current;
     try {
-      const saved = await patch("/settings", draft);
+      const saved = await patch(
+        "/settings",
+        changesSince(baseSettings.current, snapshot),
+      );
       queryClient.setQueryData(["settings"], saved);
-      setDraft(saved);
-      setDirty(false);
+      const newer = changesSince(snapshot, latestSettings.current);
+      baseSettings.current = saved;
+      latestSettings.current = { ...saved, ...newer };
+      setDraft(latestSettings.current);
+      const remains = Object.keys(newer).length > 0;
+      setDirty(remains);
+      if (!remains) clearDraft("settings");
       useUI.getState().setMotion(saved.motion || "standard");
       if (saved.theme) useUI.getState().setTheme(saved.theme);
       document.documentElement.style.setProperty(
         "--custom-accent-light",
         saved.accent_color || "#2F7A63",
       );
-      await refresh();
-      toast("设置已保存");
+      await refresh(
+        "settings",
+        "public-settings",
+        "public-content",
+        "public-detail",
+        "public-plans",
+        "public-analytics",
+        "home-content",
+        "search",
+        "analytics",
+      );
+      toast(remains ? "此前修改已保存，新输入仍待保存" : "设置已保存");
+      return !remains;
     } catch (e) {
       errorToast(e);
+      return false;
     } finally {
+      savingSettings.current = false;
       setBusy(false);
     }
   }
@@ -330,26 +365,18 @@ export function SettingsPage() {
       setRestoring(false);
     }
   }
+  if (tab === "ai") return <Navigate to="/workspace/models" replace />;
   if (query.isLoading) return <Loading />;
   if (query.isError)
     return (
       <ErrorState error={query.error} retry={() => void query.refetch()} />
     );
-  const tabs = [
-    { value: "site", label: "网站信息" },
-    { value: "privacy", label: "公开权限" },
-    { value: "appearance", label: "外观与导航" },
-    { value: "review", label: "复习设置" },
-    { value: "account", label: "账号与安全" },
-    { value: "backup", label: "备份恢复" },
-    { value: "audit", label: "操作记录" },
-  ];
+
   return (
     <>
       <PageHead
-        eyebrow="MAKE IT YOURS"
+
         title="设置与管理"
-        description="从个人介绍到公开边界，让这个空间按你的方式工作。"
         actions={
           <>
             <Button asChild variant="secondary">
@@ -367,8 +394,9 @@ export function SettingsPage() {
           </>
         }
       />
-      <Tabs items={tabs} value={tab} onChange={setTab} />
-      <div className="settings-content">
+      <Tabs group="settings" items={settingsTabs} value={tab} onChange={setTab} />
+      <div {...tabPanel("settings", tab)} className="settings-content">
+        {tab === "dossiers" && <ProjectDossier />}
         {tab === "site" && (
           <>
             <Section
@@ -748,7 +776,7 @@ export function SettingsPage() {
                   }
                 />
               </Field>
-              <Field label="每日复习量">
+              <Field label="每批待复习数量" hint="控制每次加载的待复习卡片数。">
                 <input
                   type="number"
                   min="1"
@@ -1012,6 +1040,11 @@ export function SettingsPage() {
 }
 
 export function CategoriesPage() {
+  const location = useLocation();
+  return <TaxonomyManagement key={location.key} />;
+}
+
+function TaxonomyManagement() {
   const categories = useQuery<PageResult<Category>>({
     queryKey: ["categories"],
     queryFn: () => api("/categories"),
@@ -1020,8 +1053,26 @@ export function CategoriesPage() {
     queryKey: ["tags"],
     queryFn: () => api("/tags"),
   });
-  const [tab, setTab] = useState("categories"),
-    [q, setQ] = useState(""),
+  const location = useLocation(),
+    nav = useNavigate();
+  const [selection, setSelection] = useSearchParams();
+  const tab = location.pathname.endsWith("/tags") ? "tags" : "categories";
+  const focusId = Number(selection.get("selected")) || 0;
+  const displayed = tab === "categories" ? categories : tags;
+  const highlighted = displayed.data?.items.find((row) => row.id === focusId);
+  useEffect(() => {
+    if (highlighted) {
+      const frame = requestAnimationFrame(() => {
+        const row = document.getElementById("taxonomy-selected-" + focusId);
+        row?.focus({ preventScroll: true });
+        row?.scrollIntoView({ block: "center" });
+      });
+      return () => cancelAnimationFrame(frame);
+    }
+  }, [focusId, highlighted]);
+  const setTab = (next: string) =>
+    nav(next === "tags" ? "/workspace/tags" : "/workspace/categories");
+  const [q, setQ] = useState(""),
     [editing, setEditing] = useState<Dict | null>(null),
     [kind, setKind] = useState<"categories" | "tags">("categories"),
     [busy, setBusy] = useState(false),
@@ -1160,6 +1211,9 @@ export function CategoriesPage() {
         return (
           <div key={c.id}>
             <div
+              id={c.id === focusId ? "taxonomy-selected-" + c.id : undefined}
+              tabIndex={c.id === focusId ? -1 : undefined}
+              aria-current={c.id === focusId ? "true" : undefined}
               className="taxonomy-row"
               style={{ paddingLeft: 16 + depth * 20 }}
             >
@@ -1233,7 +1287,7 @@ export function CategoriesPage() {
   return (
     <>
       <PageHead
-        eyebrow="MAKE CONNECTIONS"
+
         title="分类与标签"
         description="知识的结构由你定义。移动、合并与重命名都保留内容关联。"
         actions={
@@ -1244,6 +1298,7 @@ export function CategoriesPage() {
         }
       />
       <Tabs
+        group="taxonomy"
         items={[
           {
             value: "categories",
@@ -1255,6 +1310,14 @@ export function CategoriesPage() {
         value={tab}
         onChange={setTab}
       />
+      {focusId > 0 && displayed.isSuccess && !highlighted && (
+        <p role="status">
+          此项已不存在。{" "}
+          <button onClick={() => setSelection({}, { replace: true })}>
+            返回全部
+          </button>
+        </p>
+      )}
       <div className="list-toolbar">
         <div className="search-field">
           <Search size={17} />
@@ -1266,72 +1329,86 @@ export function CategoriesPage() {
           />
         </div>
       </div>
-      {tab === "categories" ? (
-        categories.isLoading ? (
+      <div {...tabPanel("taxonomy", tab)}>
+        {tab === "categories" ? (
+          categories.isLoading ? (
+            <Loading />
+          ) : categories.isError ? (
+            <ErrorState error={categories.error} />
+          ) : (
+            <div className="taxonomy-tree">
+              {list.length ? (
+                tree(null)
+              ) : (
+                <Empty
+                  title="从一个分类开始"
+                  action={
+                    <Button onClick={() => begin("categories")}>
+                      新建分类
+                    </Button>
+                  }
+                />
+              )}
+            </div>
+          )
+        ) : tags.isLoading ? (
           <Loading />
-        ) : categories.isError ? (
-          <ErrorState error={categories.error} />
+        ) : tags.isError ? (
+          <ErrorState error={tags.error} />
         ) : (
-          <div className="taxonomy-tree">
-            {list.length ? (
-              tree(null)
-            ) : (
+          <div className="tag-management">
+            {tags.data?.items
+              .filter((t) => t.name.toLowerCase().includes(q.toLowerCase()))
+              .map((t) => (
+                <div
+                  className="tag-management-row"
+                  key={t.id}
+                  id={
+                    t.id === focusId ? "taxonomy-selected-" + t.id : undefined
+                  }
+                  tabIndex={t.id === focusId ? -1 : undefined}
+                  aria-current={t.id === focusId ? "true" : undefined}
+                >
+                  <span className="tag-color" style={{ background: t.color }} />
+                  <div>
+                    <strong>{t.name}</strong>
+                    <small>
+                      {t.aliases?.length
+                        ? "别名：" + t.aliases.join("、")
+                        : "暂无别名"}
+                    </small>
+                  </div>
+                  <div className="row-actions">
+                    <IconButton
+                      label={`编辑标签${t.name}`}
+                      onClick={() => begin("tags", t)}
+                    >
+                      <Edit3 size={16} />
+                    </IconButton>
+                    <IconButton
+                      label={`合并标签${t.name}`}
+                      onClick={() => void ask(t, "merge", "tags")}
+                    >
+                      <Merge size={16} />
+                    </IconButton>
+                    <IconButton
+                      label={`删除标签${t.name}`}
+                      onClick={() => void ask(t, "delete", "tags")}
+                    >
+                      <Trash2 size={16} />
+                    </IconButton>
+                  </div>
+                </div>
+              ))}
+            {!tags.data?.total && (
               <Empty
-                title="从一个分类开始"
-                action={
-                  <Button onClick={() => begin("categories")}>新建分类</Button>
-                }
+                title="标签让内容更容易找到"
+                action={<Button onClick={() => begin("tags")}>新建标签</Button>}
               />
             )}
           </div>
-        )
-      ) : tags.isLoading ? (
-        <Loading />
-      ) : (
-        <div className="tag-management">
-          {tags.data?.items
-            .filter((t) => t.name.toLowerCase().includes(q.toLowerCase()))
-            .map((t) => (
-              <div className="tag-management-row" key={t.id}>
-                <span className="tag-color" style={{ background: t.color }} />
-                <div>
-                  <strong>{t.name}</strong>
-                  <small>
-                    {t.aliases?.length
-                      ? "别名：" + t.aliases.join("、")
-                      : "暂无别名"}
-                  </small>
-                </div>
-                <div className="row-actions">
-                  <IconButton
-                    label={`编辑标签${t.name}`}
-                    onClick={() => begin("tags", t)}
-                  >
-                    <Edit3 size={16} />
-                  </IconButton>
-                  <IconButton
-                    label={`合并标签${t.name}`}
-                    onClick={() => void ask(t, "merge", "tags")}
-                  >
-                    <Merge size={16} />
-                  </IconButton>
-                  <IconButton
-                    label={`删除标签${t.name}`}
-                    onClick={() => void ask(t, "delete", "tags")}
-                  >
-                    <Trash2 size={16} />
-                  </IconButton>
-                </div>
-              </div>
-            ))}
-          {!tags.data?.total && (
-            <Empty
-              title="标签让内容更容易找到"
-              action={<Button onClick={() => begin("tags")}>新建标签</Button>}
-            />
-          )}
-        </div>
-      )}
+        )}
+      </div>
       <Modal
         open={!!editing}
         onOpenChange={(v) => !v && setEditing(null)}
@@ -1497,6 +1574,9 @@ type Attachment = {
   is_public: boolean;
   references: { content_id: number; public: boolean }[];
   import_count: number;
+  revision_count: number;
+  profile_fields: string[];
+  public_reusable: boolean;
   sha256: string;
 };
 export function FilesPage() {
@@ -1567,7 +1647,7 @@ export function FilesPage() {
   return (
     <>
       <PageHead
-        eyebrow="EVERY SOURCE, IN PLACE"
+
         title="文件与附件"
         description="管理原始资料、内容插图与引用关系。文件默认仅自己可见。"
         actions={
@@ -1701,7 +1781,13 @@ export function FilesPage() {
                     </button>
                   </td>
                   <td>{(f.size / 1024).toFixed(1)} KB</td>
-                  <td>{f.references.length + f.import_count} 处</td>
+                  <td>
+                    {f.references.length +
+                      f.import_count +
+                      f.revision_count +
+                      f.profile_fields.length}{" "}
+                    处
+                  </td>
                   <td>
                     <label className="checkbox-field">
                       <input
@@ -1720,7 +1806,11 @@ export function FilesPage() {
                           }
                         }}
                       />
-                      {f.is_public ? "允许公开引用" : "私有"}
+                      {f.public_reusable
+                        ? "允许在公开内容中复用"
+                        : f.is_public
+                          ? "仅授权既有引用"
+                          : "私有（可授权公开复用）"}
                     </label>
                   </td>
                   <td>{dateLabel(f.created_at)}</td>
@@ -1810,9 +1900,32 @@ export function FilesPage() {
                   {preview.import_count} 个文档导入任务
                 </Link>
               )}
-              {!preview.references.length && !preview.import_count && (
-                <p>暂未被内容或导入任务引用。</p>
+              {preview.revision_count > 0 && (
+                <p>保留于 {preview.revision_count} 个历史版本</p>
               )}
+              {preview.profile_fields.length > 0 && (
+                <p>
+                  站点设置 ·{" "}
+                  {preview.profile_fields
+                    .map(
+                      (k) =>
+                        (
+                          ({
+                            avatar: "头像",
+                            logo: "标志",
+                            favicon: "站点图标",
+                          }) as Record<string, string>
+                        )[k] || k,
+                    )
+                    .join("、")}
+                </p>
+              )}
+              {!preview.references.length &&
+                !preview.import_count &&
+                !preview.revision_count &&
+                !preview.profile_fields.length && (
+                  <p>暂未被内容或导入任务引用。</p>
+                )}
               <small className="file-hash">SHA-256: {preview.sha256}</small>
             </div>
           </>
@@ -1855,7 +1968,9 @@ export function FilesPage() {
               <p key={f.id}>
                 <strong>{f.name}</strong>
                 <span>
-                  {f.references.length} 条内容 · {f.import_count} 个导入任务
+                  {f.references.length} 条内容 · {f.import_count} 个导入任务 ·{" "}
+                  {f.revision_count} 个历史版本 · {f.profile_fields.length}{" "}
+                  项设置
                 </span>
               </p>
             ))}
@@ -1870,7 +1985,10 @@ export function FilesPage() {
             disabled={list.some(
               (f) =>
                 deleteIds.includes(f.id) &&
-                (f.references.length > 0 || f.import_count > 0),
+                (f.references.length > 0 ||
+                  f.import_count > 0 ||
+                  f.revision_count > 0 ||
+                  f.profile_fields.length > 0),
             )}
             onClick={() => void remove()}
           >

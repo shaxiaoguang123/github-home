@@ -13,6 +13,8 @@ import {
   Target,
   RotateCcw,
   Sparkles,
+  ArrowUpRight,
+  Microscope,
 } from "lucide-react";
 import { api, patch, post, refresh } from "../lib/api";
 import { errorToast, toast } from "../lib/store";
@@ -27,6 +29,12 @@ import {
 import Heatmap from "../components/charts/Heatmap";
 import { AnimatedNumber, Reveal } from "../components/motion";
 import { dateLabel } from "../lib/hooks";
+interface ResumeItem { id: number; title: string }
+interface Workbench {
+  review_import: ResumeItem | null;
+  recent_note: ResumeItem | null;
+  recent_research: ResumeItem | null;
+}
 export default function Dashboard() {
   const { data: settings } = useQuery({
     queryKey: ["settings"],
@@ -39,6 +47,11 @@ export default function Dashboard() {
   const q = useQuery({
     queryKey: ["analytics", range],
     queryFn: () => api(`/analytics?days=${range}`),
+  });
+  const work = useQuery({
+    queryKey: ["workbench"],
+    queryFn: () => api<Workbench>("/analytics/workbench"),
+    refetchOnMount: "always",
   });
   const interviews = useQuery({
     queryKey: ["dashboard-interviews"],
@@ -90,20 +103,19 @@ export default function Dashboard() {
     <>
       <PageHead
         eyebrow={today}
-        title="让今天，多一点收获。"
-        description="沉下心来，每一个小进步都算数。"
+        title="学习工作台"
         actions={
           <>
-            <Button variant="secondary" asChild>
+            <Button asChild>
               <Link to="/workspace/import">
                 <Upload size={16} />
                 导入资料
               </Link>
             </Button>
-            <Button asChild>
+            <Button variant="secondary" asChild>
               <Link to="/workspace/new/note">
                 <Plus size={16} />
-                记一笔
+                写笔记
               </Link>
             </Button>
             <Button variant="secondary" asChild>
@@ -115,6 +127,24 @@ export default function Dashboard() {
           </>
         }
       />
+      <section className="resume-work" aria-label="继续学习">
+        {work.isLoading ? <Loading /> : work.isError ? <ErrorState error={work.error} retry={() => void work.refetch()} /> : work.data && [
+          { label: "个人题库", icon: BookOpen, title: work.data.review_import?.title || "打开个人题库",
+            action: work.data.review_import ? "继续校对" : "查看题目",
+            url: work.data.review_import ? `/workspace/import/${work.data.review_import.id}` : "/workspace/content/question" },
+          { label: "知识笔记", icon: Feather, title: work.data.recent_note?.title || "创建第一篇技术笔记",
+            action: work.data.recent_note ? "继续编辑" : "写笔记",
+            url: work.data.recent_note ? `/workspace/editor/${work.data.recent_note.id}` : "/workspace/new/note" },
+          { label: "AI 研究与学习", icon: Microscope, title: work.data.recent_research?.title || "打开研究工作台",
+            action: work.data.recent_research ? "查看研究" : "选择资料",
+            url: work.data.recent_research ? `/workspace/research?run=${work.data.recent_research.id}` : "/workspace/research" },
+        ].map(item => (
+          <Link className="resume-row" key={item.label} to={item.url}>
+            <span className="resume-label"><item.icon size={17} />{item.label}</span>
+            <strong>{item.title}</strong><span className="resume-action">{item.action}<ArrowUpRight size={15} /></span>
+          </Link>
+        ))}
+      </section>
       <div className="dashboard-stats">
         {[
           {
@@ -122,10 +152,11 @@ export default function Dashboard() {
             value: Math.round(s.today_seconds / 60),
             unit: "分钟",
             icon: Clock,
-            detail: `本周 ${Math.round(s.week_seconds / 60)} 分钟`,
+            detail: "专注与复盘",
+            to: "/workspace/study",
           },
           {
-            label: "待复习知识",
+            label: "到期复习",
             value: s.due,
             unit: "道",
             icon: RotateCcw,
@@ -137,14 +168,14 @@ export default function Dashboard() {
             value: s.streak,
             unit: "天",
             icon: Flame,
-            detail: "每一天，都在积累",
+            detail: "连续活跃日",
           },
           {
             label: "已掌握知识",
             value: s.mastered,
             unit: "道",
             icon: BookOpen,
-            detail: `共 ${s.questions} 道八股`,
+            detail: `共 ${s.questions} 道题目`,
             to: "/workspace/content/question",
           },
         ].map((stat, i) => (
@@ -173,7 +204,7 @@ export default function Dashboard() {
         {show("today") && (
           <section className="panel today-panel" style={order("today")}>
             <div className="panel-head">
-              <h2>今日，按计划前进</h2>
+              <h2>今日任务</h2>
               <Link to="/workspace/tasks" className="text-link">
                 全部任务
               </Link>
@@ -230,8 +261,7 @@ export default function Dashboard() {
               </div>
             ) : (
               <Empty
-                title="给今天定一个小目标"
-                description="一条任务，就是一个具体的起点。"
+                title="今天没有待办任务"
                 action={
                   <Button asChild variant="secondary" size="sm">
                     <Link to="/workspace/tasks">
@@ -245,35 +275,20 @@ export default function Dashboard() {
           </section>
         )}
         {show("reviews") && (
-          <section className="focus-card" style={order("reviews")}>
-            <div className="focus-card-top">
-              <span className="eyebrow">ACTIVE RECALL</span>
-              <Layers size={25} strokeWidth={1.4} />
+          <section className="panel dashboard-practice" style={order("reviews")}>
+            <div className="panel-head"><h2>练习与复习</h2><Layers size={18} /></div>
+            <p>今天有 <strong>{s.due}</strong> 道到期题目，其中 {s.overdue} 道已逾期。</p>
+            <div className="button-row">
+              <Button asChild><Link to="/workspace/reviews">进入复习队列</Link></Button>
+              <Button asChild variant="secondary"><Link to="/workspace/practice">开始一轮练习</Link></Button>
             </div>
-            <h2>
-              真正记住，
-              <br />
-              从主动回忆开始。
-            </h2>
-            <p>
-              先尝试回答，再核对答案。
-              <br />
-              让知识变成随时可以调用的能力。
-            </p>
-            <Button asChild>
-              <Link to="/workspace/practice">开始一轮练习</Link>
-            </Button>
-            <span className="focus-card-footer">
-              今天还有 {s.due} 道知识等待回顾
-            </span>
           </section>
         )}
         {show("heatmap") && (
           <section className="panel activity-panel" style={order("heatmap")}>
             <div className="panel-head">
               <div>
-                <h2>学习的痕迹</h2>
-                <p>每一个方格，都是与知识相处的一天。</p>
+                <h2>学习活动</h2>
               </div>
               <span className="muted">
                 {range === 365 ? "最近一年" : `最近 ${range} 天`}
@@ -298,7 +313,7 @@ export default function Dashboard() {
         {show("goals") && (
           <section className="panel" style={order("goals")}>
             <div className="panel-head">
-              <h2>正在前往的方向</h2>
+              <h2>进行中的计划</h2>
               <Link to="/workspace/plans" className="text-link">
                 学习计划
               </Link>
@@ -331,7 +346,7 @@ export default function Dashboard() {
               ))
             ) : (
               <Empty
-                title="为长期成长留一个方向"
+                title="暂无学习计划"
                 action={
                   <Button asChild variant="ghost">
                     <Link to="/workspace/plans">创建学习计划</Link>
@@ -376,7 +391,7 @@ export default function Dashboard() {
               </div>
             ) : (
               <Empty
-                title="你的记录会出现在这里"
+                title="暂无学习记录"
                 description="创建笔记、完成任务或开始一次复习。"
               />
             )}
@@ -398,7 +413,7 @@ export default function Dashboard() {
         <section className="onboarding-banner">
           <Sparkles size={25} />
           <div>
-            <h3>从自己的第一份知识开始</h3>
+            <h3>添加演示资料</h3>
             <p>直接创建内容，或载入明确标记的原创演示资料，熟悉整个工作流。</p>
           </div>
           <Button

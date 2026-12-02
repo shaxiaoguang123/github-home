@@ -14,7 +14,7 @@ test("timer UI · real ticks, pause/resume, reload, stop and CSV download", asyn
   await login(page);
   await page.getByRole("link", { name: "专注与复盘", exact: true }).click();
   await expect(
-    page.getByRole("heading", { name: "给专注，留一点时间。", exact: true }),
+    page.getByRole("heading", { name: "专注与复盘", exact: true }),
   ).toBeVisible();
   const title = unique("UI 专注计时");
   const clock = page.getByLabel("累计学习时间", { exact: true });

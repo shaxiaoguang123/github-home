@@ -1,10 +1,12 @@
 """FSRS 6 scheduling and resumable, idempotent active-recall practice."""
 
 import random
+from datetime import datetime, time
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fsrs import Card, Rating, Scheduler
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from .auth import require_admin
@@ -27,6 +29,14 @@ from .schemas import AnswerIn, PracticeIn, PracticePatch, ReviewIn, ReviewPatch
 router = APIRouter(prefix="/api", tags=["learning and review"], dependencies=[Depends(require_admin)])
 
 
+def reviewable_content():
+    return (
+        Content.kind.in_(("question", "algorithm")),
+        Content.deleted_at.is_(None),
+        Content.status != "archived",
+    )
+
+
 def review_view(db, c):
     data = content_view(db, c)
     card = db.get(ReviewCard, c.id)
@@ -39,11 +49,26 @@ def review_view(db, c):
 def apply_review(db, c, payload, practice_id=None):
     if c.kind not in ("question", "algorithm") or c.deleted_at:
         raise HTTPException(422, "仅能复习未删除的题目或算法笔记")
+    # A new card has no scheduler row to lock. Acquire the parent row before reading
+    # either the idempotency key or FSRS state, preserving its editorial timestamp.
+    locked = db.execute(
+        update(Content)
+        .where(Content.id == c.id, Content.deleted_at.is_(None))
+        .values(updated_at=Content.updated_at)
+        .execution_options(synchronize_session=False)
+    )
+    if not locked.rowcount:
+        raise HTTPException(422, "仅能复习未删除的题目或算法笔记")
     if payload.request_id:
         existing = db.scalar(select(ReviewLog).where(ReviewLog.request_id == payload.request_id))
         if existing:
-            if existing.content_id != c.id:
-                raise HTTPException(409, "请求编号已用于其他题目")
+            if (existing.content_id, existing.rating, existing.answer, existing.duration_seconds) != (
+                c.id,
+                payload.rating,
+                payload.answer,
+                payload.duration_seconds,
+            ):
+                raise HTTPException(409, "请求编号已用于不同的复习提交")
             state = db.get(PersonalState, c.id)
             record = db.get(ReviewCard, c.id)
             return {
@@ -131,11 +156,7 @@ def reviews(
     stmt = (
         select(Content)
         .outerjoin(ReviewCard, Content.id == ReviewCard.content_id)
-        .where(
-            Content.kind.in_(["question", "algorithm"]),
-            Content.deleted_at.is_(None),
-            Content.status != "archived",
-        )
+        .where(*reviewable_content())
     )
     if scope == "suspended":
         stmt = stmt.where(ReviewCard.suspended.is_(True))
@@ -145,7 +166,11 @@ def reviews(
         stmt = stmt.where(Content.category_id.in_(descendants(db, Category, category_id)))
     if scope == "new":
         stmt = stmt.where(ReviewCard.content_id.is_(None))
-    elif scope in ("due", "overdue"):
+    elif scope == "overdue":
+        tz = ZoneInfo(get_settings(db)["timezone"])
+        midnight = datetime.combine(utcnow().astimezone(tz).date(), time.min, tzinfo=tz)
+        stmt = stmt.where(ReviewCard.due < midnight)
+    elif scope == "due":
         stmt = stmt.where(ReviewCard.due <= utcnow())
     elif scope == "difficult":
         stmt = stmt.where(ReviewCard.lapse_count > 0)
@@ -235,6 +260,22 @@ def create_practice(payload: PracticeIn, db: Session = Depends(get_db)):
         .outerjoin(ReviewCard, Content.id == ReviewCard.content_id)
         .where(Content.kind == "question", Content.deleted_at.is_(None), Content.status != "archived")
     )
+    if payload.project_id is not None:
+        from .projects import training
+
+        items = training(payload.project_id, db)["items"]
+        permitted = [
+            x["question_id"]
+            for x in items
+            if x["confirmed"]
+            and (
+                payload.project_answer == "any"
+                or (payload.project_answer == "approved" and x["has_approved_answer"])
+                or (payload.project_answer == "missing" and not x["has_answer"])
+                or (payload.project_answer == "weak" and x["mastery"] < 2)
+            )
+        ]
+        stmt = stmt.where(Content.id.in_(permitted))
     if payload.question_ids:
         stmt = stmt.where(Content.id.in_(payload.question_ids))
     if payload.category_ids:

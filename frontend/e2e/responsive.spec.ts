@@ -1,9 +1,10 @@
 import { test, expect, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
+import { evidencePath } from "./evidence";
 import { login, mutate, create, unique } from "./helpers";
 
-const evidence = path.resolve("../docs/testing/screenshots");
+const evidence = evidencePath("screenshots");
 const sizes = [
   { width: 390, height: 844 },
   { width: 768, height: 1024 },

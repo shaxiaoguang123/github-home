@@ -1,11 +1,11 @@
 {
   "name": "margin-personal-workspace",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
   "scripts": {
-    "dev": "python3 scripts/manage.py dev",
-    "build": "bash scripts/build.sh",
-    "start": "python3 scripts/manage.py start",
+    "dev": "uv run --locked python scripts/manage.py dev",
+    "build": "pnpm --dir frontend build",
+    "start": "uv run --locked python scripts/manage.py start",
     "test": "bash scripts/test.sh"
   }
 }

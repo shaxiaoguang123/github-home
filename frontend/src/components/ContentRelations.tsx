@@ -80,11 +80,15 @@ export function ContentRelations({
           <div className="content-relation-row" key={`content-${id}`}>
             <div>
               {missing ? (
-                <span className="muted">知识 #{id} 已删除或无法访问</span>
+                <span className="muted">
+                  {item?.deleted_at
+                    ? `${item.title} · 已在回收站`
+                    : `知识 #${id} 已删除或无法访问`}
+                </span>
+              ) : item ? (
+                <Link to={`/workspace/editor/${id}`}>{item.title}</Link>
               ) : (
-                <Link to={`/workspace/editor/${id}`}>
-                  {item?.title || `正在读取知识 #${id}…`}
-                </Link>
+                <span className="muted">正在读取知识 #{id}…</span>
               )}
               {item && !missing && (
                 <small>

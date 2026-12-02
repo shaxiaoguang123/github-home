@@ -15,22 +15,5 @@ export default defineConfig({
   },
   build: {
     chunkSizeWarningLimit: 800,
-    rollupOptions: {
-      output: {
-        manualChunks: {
-          react: ["react", "react-dom", "react-router-dom"],
-          motion: ["motion"],
-          markdown: [
-            "react-markdown",
-            "remark-gfm",
-            "remark-math",
-            "rehype-katex",
-            "rehype-sanitize",
-            "rehype-highlight",
-          ],
-          editor: ["@uiw/react-codemirror", "@codemirror/lang-markdown"],
-        },
-      },
-    },
   },
 });

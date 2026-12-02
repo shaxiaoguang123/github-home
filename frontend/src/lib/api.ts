@@ -1,4 +1,9 @@
 import { QueryClient } from "@tanstack/react-query";
+import {
+  activeDraftSession,
+  beginDraftSession,
+  endDraftSession,
+} from "./privateDrafts";
 let csrfToken = "";
 export const queryClient = new QueryClient({
   defaultOptions: {
@@ -10,15 +15,22 @@ export function setCsrf(token: string) {
 }
 export class ApiError extends Error {
   status: number;
-  constructor(message: string, status: number) {
+  detail?: { content_id?: number; current_version?: number };
+  constructor(
+    message: string,
+    status: number,
+    detail?: { content_id?: number; current_version?: number },
+  ) {
     super(message);
     this.status = status;
+    this.detail = detail;
   }
 }
 export async function api<T = any>(
   path: string,
   options: RequestInit = {},
 ): Promise<T> {
+  const startedIn = activeDraftSession();
   const headers = new Headers(options.headers);
   if (options.body && !(options.body instanceof FormData))
     headers.set("Content-Type", "application/json");
@@ -34,20 +46,58 @@ export async function api<T = any>(
   });
   if (!response.ok) {
     let message = "请求失败，请重试";
+    let detail;
     try {
       const err = await response.json();
-      message =
-        typeof err.detail === "string"
+      detail = err.detail;
+      message = Array.isArray(err.detail)
+        ? err.detail
+            .slice(0, 3)
+            .map((item: { loc?: unknown[]; msg?: string }) =>
+              [item.loc?.slice(1).join("."), item.msg]
+                .filter(Boolean)
+                .join(" · "),
+            )
+            .join("，")
+        : typeof err.detail === "string"
           ? err.detail
-          : err.message || JSON.stringify(err.detail || err);
+          : err.detail?.message ||
+            err.message ||
+            JSON.stringify(err.detail || err);
     } catch {
       /* Non-JSON failures use the fallback message. */
     }
-    throw new ApiError(message, response.status);
+    if (
+      response.status === 401 &&
+      startedIn === activeDraftSession() &&
+      (startedIn || path === "/auth/me") &&
+      path !== "/auth/login"
+    ) {
+      setCsrf("");
+      endDraftSession();
+      queryClient.setQueryData(["auth"], null);
+    }
+    throw new ApiError(message, response.status, detail);
   }
   if (response.status === 204) return undefined as T;
   const data = await response.json();
-  if (data?.csrf_token) setCsrf(data.csrf_token);
+  if (
+    path === "/auth/me" &&
+    startedIn !== activeDraftSession() &&
+    data.draft_scope !== activeDraftSession()
+  )
+    throw new DOMException("会话已更换", "AbortError");
+  if (data?.csrf_token) {
+    setCsrf(data.csrf_token);
+    if (data.draft_scope) beginDraftSession(data.draft_scope);
+  }
+  if (
+    startedIn === activeDraftSession() &&
+    (path === "/auth/logout" || path === "/backup/restore")
+  ) {
+    setCsrf("");
+    endDraftSession();
+  }
   return data as T;
 }
 export const post = <T = any>(path: string, body?: any) =>
@@ -112,4 +162,9 @@ export async function download(path: string, filename?: string) {
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
-export const refresh = () => queryClient.invalidateQueries();
+export const refresh = (...families: string[]) =>
+  queryClient.invalidateQueries(
+    families.length
+      ? { predicate: (q) => families.includes(String(q.queryKey[0])) }
+      : undefined,
+  );

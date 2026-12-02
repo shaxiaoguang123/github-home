@@ -1,4 +1,4 @@
-import { useState, useRef, useMemo } from "react";
+import { useEffect, useState, useRef, useMemo } from "react";
 import CodeMirror from "@uiw/react-codemirror";
 import { markdown } from "@codemirror/lang-markdown";
 import { EditorView, keymap } from "@codemirror/view";
@@ -15,11 +15,37 @@ import {
   PanelLeft,
   Eye,
   Pencil,
+  WandSparkles,
 } from "lucide-react";
+import { applySourceEdit, editorText, sourceOffsets } from "./sourceText";
+import { SelectionAssistant, type NoteScope } from "./SelectionAssistant";
 import { Markdown } from "./Renderer";
 import { Button, IconButton, cn } from "../ui";
-import { useUI, errorToast, toast } from "../../lib/store";
+import { useResolvedTheme, errorToast, toast } from "../../lib/store";
 import { upload } from "../../lib/api";
+function EditorPreview({ value, split }: { value: string; split: boolean }) {
+  const [delayed, setDelayed] = useState<string | null>(() =>
+    split && value.length >= 50000 ? null : value,
+  );
+  useEffect(() => {
+    if (!split) return;
+    const timer = setTimeout(
+      () => setDelayed(value),
+      value.length >= 50000 ? 800 : 160,
+    );
+    return () => clearTimeout(timer);
+  }, [split, value]);
+  const shown = split ? delayed : value;
+  return (
+    <div className="editor-preview" aria-busy={shown !== value}>
+      {shown !== value && (
+        <span className="muted preview-pending">预览待更新</span>
+      )}
+      {shown !== null && <Markdown content={shown || "*预览会显示在这里。*"} />}
+    </div>
+  );
+}
+
 export function MarkdownEditor({
   value,
   onChange,
@@ -27,6 +53,7 @@ export function MarkdownEditor({
   minHeight = "360px",
   onSave,
   compact = false,
+  noteScope,
 }: {
   value: string;
   onChange: (v: string) => void;
@@ -34,12 +61,37 @@ export function MarkdownEditor({
   minHeight?: string;
   onSave?: () => void;
   compact?: boolean;
+  noteScope?: NoteScope;
 }) {
   const [mode, setMode] = useState<"edit" | "split" | "preview">(
-      compact ? "edit" : "split",
-    ),
-    [fullscreen, setFullscreen] = useState(false);
-  const theme = useUI((s) => s.theme);
+    compact ? "edit" : "split",
+  );
+  const [fullscreen, setFullscreen] = useState(false);
+  const [selected, setSelected] = useState<{
+    start: number;
+    quote: string;
+  } | null>(null);
+  const region = useRef<HTMLDialogElement>(null);
+  const opener = useRef<HTMLElement | null>(null);
+  function toggleFullscreen(next: boolean) {
+    const dialog = region.current;
+    if (!dialog) return;
+    if (next)
+      opener.current =
+        document.activeElement instanceof HTMLElement
+          ? document.activeElement
+          : null;
+    dialog.close();
+    if (next) {
+      dialog.showModal();
+      view.current?.focus();
+    } else {
+      dialog.show();
+      opener.current?.focus();
+    }
+    setFullscreen(next);
+  }
+  const theme = useResolvedTheme();
   const current = useRef({ value, onChange, onSave });
   current.current = { value, onChange, onSave };
   const view = useRef<EditorView | null>(null),
@@ -113,7 +165,15 @@ export function MarkdownEditor({
     [label],
   );
   return (
-    <div
+    <dialog
+      open
+      ref={region}
+      role={fullscreen ? "dialog" : "group"}
+      aria-label={fullscreen ? label + "全屏编辑" : label + "编辑区"}
+      onCancel={(event) => {
+        event.preventDefault();
+        toggleFullscreen(false);
+      }}
       className={cn(
         "markdown-editor",
         fullscreen && "editor-fullscreen",
@@ -122,6 +182,27 @@ export function MarkdownEditor({
     >
       <div className="editor-toolbar">
         <div className="toolbar-group">
+          {noteScope && mode !== "preview" && (
+            <IconButton
+              label="AI 选区助手"
+              onClick={() => {
+                if (selected) {
+                  setSelected(null);
+                  return;
+                }
+                const editor = view.current;
+                if (!editor) return;
+                const { from, to } = editor.state.selection.main;
+                const offset = sourceOffsets(value, editor.state.doc);
+                setSelected({
+                  start: Array.from(value.slice(0, offset(from))).length,
+                  quote: value.slice(offset(from), offset(to)),
+                });
+              }}
+            >
+              <WandSparkles size={16} />
+            </IconButton>
+          )}
           <IconButton label="二级标题" onClick={() => insert("## ")}>
             <Heading2 size={16} />
           </IconButton>
@@ -185,26 +266,44 @@ export function MarkdownEditor({
           </IconButton>
           <IconButton
             label={fullscreen ? "退出全屏" : "全屏编辑"}
-            onClick={() => setFullscreen(!fullscreen)}
+            onClick={() => toggleFullscreen(!fullscreen)}
           >
             {fullscreen ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
           </IconButton>
         </div>
       </div>
+      {noteScope && selected && mode !== "preview" && (
+        <SelectionAssistant
+          scope={noteScope}
+          source={value}
+          view={view}
+          {...selected}
+          close={() => setSelected(null)}
+        />
+      )}
       <div className={cn("editor-panels", `editor-${mode}`)}>
         {mode !== "preview" && (
           <div className="editor-code">
             <CodeMirror
-              value={value}
+              value={editorText(value)}
               aria-label={label}
               height={fullscreen ? "calc(100vh - 100px)" : undefined}
               minHeight={minHeight}
               extensions={extensions}
-              theme={theme === "dark" ? "dark" : "light"}
+              theme={theme}
               onCreateEditor={(v) => {
                 view.current = v;
               }}
-              onChange={onChange}
+              onChange={(next, update) => {
+                const raw = applySourceEdit(
+                  current.current.value,
+                  update.startState.doc,
+                  update.changes,
+                  next,
+                );
+                current.current.value = raw;
+                onChange(raw);
+              }}
               basicSetup={{
                 lineNumbers: !compact,
                 foldGutter: !compact,
@@ -215,9 +314,7 @@ export function MarkdownEditor({
           </div>
         )}
         {mode !== "edit" && (
-          <div className="editor-preview">
-            <Markdown content={value || "*预览会显示在这里。*"} />
-          </div>
+          <EditorPreview value={value} split={mode === "split"} />
         )}
       </div>
       <div className="editor-status">
@@ -228,12 +325,12 @@ export function MarkdownEditor({
           <Button
             size="sm"
             variant="ghost"
-            onClick={() => setFullscreen(false)}
+            onClick={() => toggleFullscreen(false)}
           >
             完成
           </Button>
         )}
       </div>
-    </div>
+    </dialog>
   );
 }

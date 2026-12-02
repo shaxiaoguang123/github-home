@@ -1,7 +1,7 @@
 name: Verify application
 on:
   push:
-    branches: [main]
+    branches: [main, 'feature/margin-v2']
     paths-ignore: ['docs/**', '**/*.md']
   pull_request:
     paths-ignore: ['docs/**', '**/*.md']
@@ -25,6 +25,7 @@ jobs:
       PYTHONPATH: backend
     steps:
       - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -38,8 +39,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y fonts-noto-cjk
-          python -m venv .venv
-          .venv/bin/pip install -r backend/requirements.lock
+          uv sync --locked
           pnpm --dir frontend install --frozen-lockfile
           pnpm --dir frontend exec playwright install --with-deps chromium
       - name: Backend lint and tests
@@ -71,7 +71,7 @@ jobs:
           if [ "$E2E_SUITE" = "visual" ]; then
             pnpm --dir frontend exec playwright test e2e/visual.spec.ts
           else
-            pnpm --dir frontend exec playwright test e2e/workspace.spec.ts e2e/core_ui.spec.ts e2e/advanced.spec.ts e2e/usability.spec.ts e2e/responsive.spec.ts e2e/chart_motion.spec.ts
+            pnpm --dir frontend exec playwright test
           fi
       - name: Preserve test evidence
         if: always()

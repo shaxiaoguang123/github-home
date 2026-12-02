@@ -109,6 +109,14 @@ class Content(Base, Timestamp):
     __mapper_args__ = {"version_id_col": version}
 
 
+class ContentCreateReceipt(Base):
+    __tablename__ = "content_create_receipts"
+    request_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    content_id: Mapped[int] = mapped_column(ForeignKey("contents.id", ondelete="CASCADE"))
+    request_hash: Mapped[str] = mapped_column(String(64))
+    base_version: Mapped[int]
+
+
 class ContentRevision(Base):
     __tablename__ = "content_revisions"
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -241,9 +249,7 @@ class StudySession(Base, Timestamp):
     status: Mapped[str] = mapped_column(String(20), default="running", index=True)
     elapsed_seconds: Mapped[int] = mapped_column(default=0)
     started_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
-    last_resumed_at: Mapped[datetime | None] = mapped_column(
-        UTCDateTime(), default=utcnow, nullable=True
-    )
+    last_resumed_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), default=utcnow, nullable=True)
     ended_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
     note: Mapped[str] = mapped_column(Text, default="")
     segments: Mapped[list] = mapped_column(JSON, default=list)
@@ -295,6 +301,7 @@ class ImportJob(Base, Timestamp):
     __tablename__ = "import_jobs"
     id: Mapped[int] = mapped_column(primary_key=True)
     attachment_id: Mapped[int] = mapped_column(ForeignKey("attachments.id", ondelete="RESTRICT"), index=True)
+    attempt: Mapped[int] = mapped_column(default=0, server_default="0")
     status: Mapped[str] = mapped_column(String(20), default="queued", index=True)
     progress: Mapped[int] = mapped_column(default=0)
     error: Mapped[str] = mapped_column(Text, default="")
@@ -314,3 +321,25 @@ class AuditLog(Base):
     entity_id: Mapped[str] = mapped_column(String(80), default="")
     details: Mapped[dict] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow, index=True)
+
+
+class RevisionFile(Base):
+    """A retained revision keeps its source files available without publishing them."""
+
+    __tablename__ = "revision_files"
+    __table_args__ = (CheckConstraint("(revision_id IS NULL) != (answer_revision_id IS NULL)"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    attachment_id: Mapped[int] = mapped_column(ForeignKey("attachments.id", ondelete="RESTRICT"), index=True)
+    revision_id: Mapped[int | None] = mapped_column(ForeignKey("content_revisions.id", ondelete="CASCADE"))
+    answer_revision_id: Mapped[int | None] = mapped_column(
+        ForeignKey("answer_revisions.id", ondelete="CASCADE")
+    )
+
+
+class PublicFileReuse(Base):
+    """An explicit post-migration grant extends a file's permission to future references."""
+
+    __tablename__ = "public_file_reuse"
+    attachment_id: Mapped[int] = mapped_column(
+        ForeignKey("attachments.id", ondelete="CASCADE"), primary_key=True
+    )

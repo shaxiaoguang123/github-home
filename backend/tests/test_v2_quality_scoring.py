@@ -1,0 +1,121 @@
+"""Deterministic scoring counts duplicate predictions and incomplete continuations."""
+
+import importlib.util
+from pathlib import Path
+
+module = Path(__file__).resolve().parents[2] / "scripts/evaluate_v2_extraction.py"
+spec = importlib.util.spec_from_file_location("quality", module)
+quality = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(quality)
+
+
+def test_duplicate_questions_and_wrong_source_blocks_are_penalized():
+    blocks = [
+        {"id": str(i), "page": 1 if i < 2 else 2, "raw_text": raw}
+        for i, raw in enumerate(["1、Question A", "line A", "line B", "2、Question B", "line C"])
+    ]
+    predictions = quality.map_text(
+        [
+            {"title": "Question A", "answer": "line A\ninvented"},
+            {"title": "Question A", "answer": "line A"},
+            {"title": "Question B", "answer": "line C"},
+        ],
+        blocks,
+    )
+    result = quality.score(predictions, blocks, ["0", "3"])
+    assert (result["correct_titles"], result["titles"], result["gold_titles"]) == (2, 3, 2)
+    assert (result["answer_tp"], result["answer_fp"], result["answer_fn"]) == (1, 2, 1)
+    assert (result["cross_complete"], result["cross_gold"]) == (0, 1)
+
+
+def test_evaluation_copy_only_selected_document(tmp_path):
+    import hashlib
+    import json
+    import sqlite3
+
+    runner = module.with_name("run_v2_extraction_eval.py")
+    loader = importlib.util.spec_from_file_location("eval_runner", runner)
+    selected = importlib.util.module_from_spec(loader)
+    loader.loader.exec_module(selected)
+    source, destination = tmp_path / "source", tmp_path / "destination"
+    for directory in (source, destination):
+        (directory / "uploads").mkdir(parents=True)
+        with sqlite3.connect(directory / "workspace.sqlite3") as conn:
+            conn.executescript(
+                "create table attachments (id integer primary key,storage_key text,sha256 text);"
+                "create table import_jobs (id integer primary key,attachment_id integer,options text,status text)"
+            )
+    raw = b"original"
+    (source / "uploads" / "a.txt").write_bytes(raw)
+    version = "a" * 32
+    ir = source / "uploads" / "import-7"
+    ir.mkdir()
+    previews = [b"test first preview", b"test last preview"]
+    digests = [hashlib.sha256(image).hexdigest() for image in previews]
+    for digest, image in zip(digests, previews, strict=True):
+        (ir / f"{digest}.png").write_bytes(image)
+    (ir / f"{version}.json").write_text(
+        json.dumps({"pages": [{"page": i, "preview_sha256": digest} for i, digest in enumerate(digests, 1)]})
+    )
+    with sqlite3.connect(source / "workspace.sqlite3") as conn:
+        conn.execute("insert into attachments values(1,'a.txt',?)", (hashlib.sha256(raw).hexdigest(),))
+        conn.execute(
+            "insert into import_jobs values(7,1,?,'ready')", (json.dumps({"document_version": version}),)
+        )
+        conn.execute("insert into import_jobs values(8,1,'{}','ready')")
+    assert selected.copy_source(source, destination, 7, 1, 1) == {"verified": 1, "unavailable": 0}
+    assert (destination / "uploads" / "import-7" / (digests[0] + ".png")).read_bytes() == previews[0]
+    assert not (destination / "uploads" / "import-7" / (digests[1] + ".png")).exists()
+    assert (destination / "uploads" / "a.txt").read_bytes() == raw
+    assert (destination / "uploads" / "import-7" / f"{version}.json").is_file()
+    with sqlite3.connect(destination / "workspace.sqlite3") as conn:
+        assert conn.execute("select id from import_jobs").fetchall() == [(7,)]
+
+
+def test_explicit_gold_binds_snapshot_and_distinguishes_missing_answers(tmp_path):
+    import json
+
+    import pytest
+
+    info = {"document_version": "fixed", "file_sha256": "abc"}
+    blocks = [{"id": s, "page": p, "raw_text": s} for s, p in [("a", 1), ("b", 1), ("c", 2), ("d", 2)]]
+    labels = {
+        "questions": [
+            {"id": "a", "question_block_ids": ["a", "b"], "answer_block_ids": []},
+            {"id": "c", "answer_block_ids": ["d"]},
+        ],
+        **info,
+    }
+    path = tmp_path / "gold.json"
+    path.write_text(json.dumps(labels))
+    keys, refs, stems = quality.read_gold(path, info, blocks)
+    result = quality.score([("a", ["d"])], blocks, keys, refs)
+    assert (result["answer_exact"], result["answer_scored"]) == (0, 2)
+    assert result["answer_block_insertions_or_deletions"] == 2
+    assert result["title_insertions_or_deletions"] == 1
+    assert stems == {"a": ["a", "b"]}
+    with pytest.raises(ValueError, match="snapshot"):
+        quality.read_gold(path, {**info, "document_version": "different"}, blocks)
+    labels["questions"][1]["answer_block_ids"] = ["b"]
+    path.write_text(json.dumps(labels))
+    with pytest.raises(ValueError, match="multiply owned"):
+        quality.read_gold(path, info, blocks)
+
+
+def test_gap_simulation_excludes_page_order_conflicts_and_keeps_actual_score():
+    blocks = [{"id": str(i), "page": 1 if i < 3 else 2, "raw_text": str(i)} for i in range(6)]
+    draft = {
+        "id": "0",
+        "answer_block_ids": ["1", "3"],
+        "gap_suggestions": [
+            {"block_ids": ["2"], "reason": "inside_answer"},
+            {"block_ids": ["4"], "reason": "check_layout"},
+        ],
+    }
+    predictions = [("0", draft["answer_block_ids"]), ("5", [])]
+    originals = quality.score(predictions, blocks, ["0", "5"])
+    simulated = quality.proposal_score([draft, {"id": "5", "answer_block_ids": []}], blocks, ["0", "5"])
+    assert originals["omissions"] == {"numeric_only": 2} and originals["cross_complete"] == 0
+    assert simulated["answer_fn_if_accepted"] == 1 and simulated["suggested_correct"] == 1
+    assert simulated["blocks_by_reason"] == {"inside_answer": 1, "check_layout": 1}
+    assert draft["answer_block_ids"] == ["1", "3"]

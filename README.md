@@ -8,7 +8,15 @@
 
 > 功能覆盖、实测结果及最终 Git 交付状态见 [交付报告](docs/testing/DELIVERY_REPORT.md)与[任务状态](TASKS.md)。最新完整 CI 与最终 main 状态须分别核验，不能用前一轮通过代替后一轮结果。
 
-## 当前验证状态
+## 私有研究工作台
+
+研究工作台位于「我的工作台 → 研究工作台」。可以直接从本地资料整理一篇私有笔记，也可以选定模型、原文和预算后生成带引文的报告。引文可打开到实际片段，保存的笔记与原资料双向关联。联网检索与模型发送分别确认。[工作台操作](docs/testing/NEXT_RESEARCH_UI.md) · [本轮改动和重大决策](docs/iterations/RESEARCH_NEXT.md) · [真实 api2 评测](docs/testing/NEXT_RESEARCH.md)
+
+## V2 验收
+
+当前分支的功能和模型质量见 [V2 交付报告](docs/testing/V2_DELIVERY_REPORT.md)和 [AI 对比评估](docs/testing/V2_AI_EVALUATION.md)。
+
+## V1 基线验证
 
 记录日期：2026-11-28。以下结果来自真实数据库、文件、浏览器及实际截图审查；组件测试、接口测试和浏览器测试分别计数。
 
@@ -40,13 +48,13 @@ CI5保留为历史快照；后续窄屏分类、摘要清理、图表专项与�
 
 初次启动不附带管理员密码，也不虚构个人履历。演示内容须在设置页主动添加，所有示例都明确标记为原创演示。
 
-DOCX导入是原任务的可选项，本版本状态为**未实现**。已支持格式和真实OCR材料范围见[OCR验收报告](docs/testing/OCR_ACCEPTANCE_REPORT.md)；识别结果需要校对，不将格式支持等同于任意版式都能准确拆题。
+V2 支持 DOCX 正文段落和表格，按段落定位。原生 PDF 和 OCR 图片支持在预览中高亮。复杂图表及跨页代码仍需在入库前复核。
 
 ## 运行环境
 
-本地已在Linux实际执行迁移、构建、维护命令和生产服务验证，使用Python 3.12、Node 24；远端CI使用Ubuntu、Python 3.12、Node 22。安装按Python 3.12、Node 22或24、pnpm 10准备。精确依赖分别锁定在 `backend/requirements.lock` 和 `frontend/pnpm-lock.yaml`，实测版本见 `docs/testing/`。
+本地已在Linux实际执行迁移、构建、维护命令和生产服务验证，使用Python 3.12、Node 24；远端CI使用Ubuntu、Python 3.12、Node 22。安装按Python 3.12、Node 22或24、pnpm 10准备。精确依赖分别锁定在 `uv.lock` 和 `frontend/pnpm-lock.yaml`，实测版本见 `docs/testing/`。
 
-Windows 11的使用路径为WSL2 Ubuntu，代码和数据库放在Linux用户目录；仓库提供WSL启动脚本。**WSL2、Windows原生和macOS尚未进行对应系统的实机验收**，不能把Linux运行结果视为这些平台已经通过。默认OCR使用CPU；没有在用户的Ryzen 5 5600H／32GB／RTX 3050 Ti设备上测量速度，GPU不参与默认OCR流程。
+Windows 11的使用路径为WSL2 Ubuntu，代码和数据库放在Linux用户目录；仓库提供WSL启动脚本。V2 已在 macOS arm64 实测。WSL2 和 Windows 原生运行尚无本次实机验收记录。默认OCR使用CPU；没有在用户的Ryzen 5 5600H／32GB／RTX 3050 Ti设备上测量速度，GPU不参与默认OCR流程。
 
 首次安装需要联网获取依赖。RapidOCR 模型随锁定的 `rapidocr-onnxruntime` 包安装；安装和模型加载检查完成后，笔记、训练、计划、搜索、OCR 和备份使用本地服务与资源，网页使用本地打包资源和系统字体。这是当前实现方式；本次未额外执行断网条件下的整套复验，不能将联网环境的通过直接称为断网实测。
 
@@ -60,18 +68,32 @@ cd github-home
 # 如系统提供 Corepack：
 corepack enable
 corepack prepare pnpm@10.11.0 --activate
-# uv 可选；没有 uv 时安装脚本使用 venv + pip
+# 安装 uv 后在项目根目录执行 uv sync --locked（setup.sh 也会执行）
 bash scripts/setup.sh
 bash scripts/install-ocr.sh
 ```
 
-`setup.sh` 建立 `.venv`、安装锁定依赖、安装前端依赖并执行 Alembic 迁移。若使用没有预装 pip 的 Linux Python，请先安装对应的 `python3-venv` 软件包。
+`setup.sh` 建立 `.venv`、安装锁定依赖、安装前端依赖并执行 Alembic 迁移。uv 会按根目录的 `.python-version` 选择 Python 3.12。
 
 Windows PowerShell 也可在安装好 WSL2、Ubuntu 和上述工具后运行：
 
 ```powershell
 .\scripts\setup-wsl.ps1
 ```
+
+## V2 本地开发与模型
+
+在已安装 uv、Node 和 pnpm 的机器上，以下命令适用于仓库根目录。uv 使用项目的 `.venv`。如使用现有 Conda 环境，可以先 `conda activate test`。
+
+```sh
+uv sync --locked
+pnpm --dir frontend install --frozen-lockfile
+uv run python scripts/manage.py dev
+```
+
+在「设置与管理 → AI 与提示词」预览并确认本机 `.api` 配置，或导入 JSON / LiteLLM YAML，然后绑定文本、视觉、复核及生成角色。Luna 使用本地文件指定的模型 ID 和 Responses 接口。配置文件包含独立的 `# api2` 段时，本地导入会列出两个端点，默认角色建议绑定 api2。已有绑定需在预览时选“更新已有配置”或单独保存角色。模型 Worker 每次处理一个分块。需要 Clash 时，在本机 `.env` 设置 `MARGIN_MODEL_PROXY`。迁移电脑时请单独配置密钥与代理。
+
+在导入详情中可从规则校对进入智能复核，按页查看题目、答案与原文位置。在知识库题目详情或刷题揭示答案后打开答案库，在设置页管理项目档案与训练。
 
 ## 管理员初始化
 
@@ -230,3 +252,9 @@ docs/testing/       真实测试结果、视觉审查、交互审查和交付报
 新增功能前先阅读 [AGENTS.md](AGENTS.md)、[架构](ARCHITECTURE.md)、[接口约定](docs/architecture/API_CONTRACT.md)、[视觉规范](DESIGN.md)和[动效规范](MOTION.md)。数据库变更必须增加迁移；公开 API 必须保持字段白名单；私有状态不得通过内容发布、附件、搜索或统计泄露。
 
 完整原始需求保留在 [任务书](docs/REQUIREMENTS.zh-CN.md)，持续状态保留在 [TASKS.md](TASKS.md)。
+
+## 产品工作台分支
+
+进入 `/workspace` 后，可以从首页继续校对资料、续写上次编辑的技术笔记，或打开最近的研究。资料上传后，在“智能拆题与复核”中逐题对照原文，检查跨页块及无答案项，选择确认的题目后入库。确认结果提供资料来源与针对本次资料的练习。自测中的 AI 追问、笔记选区建议和研究执行均有独立的发送动作。
+
+已有空间升级前可先在设置中生成完整备份。启动应用执行旧版 SQLite 迁移时还会生成一份数据库快照。[产品结构与回滚](docs/iterations/PRODUCT_WORKSPACE.md) · [测试与质量数据](docs/testing/PRODUCT_RELEASE.md)

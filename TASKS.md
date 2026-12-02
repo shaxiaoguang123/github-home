@@ -1,5 +1,17 @@
 # 执行状态
 
+## 模型服务
+
+已将添加模型移至独立的模型服务页。新连接直接填写 Base URL、API Key 和模型 ID，已有服务可以添加更多模型或更换密钥。新建及已有模型均可选推理强度，选择按模型保存并固定在新任务的快照中。服务目录、文本检测、任务默认模型分别呈现。[设计取舍与验收](docs/testing/MODEL_CONNECTIONS.md)
+
+## 三条学习主线重构
+
+本轮基线、用户研究包、导航取舍、数据回滚与待决定事项见[产品工作台](docs/iterations/PRODUCT_WORKSPACE.md)。验收以[本次交付](docs/testing/PRODUCT_RELEASE.md)为准。a15f496 完成全站冻结回归，db6a80a 完成最后一处平板文案补验。真实资料的自动提取与人工确认指标分别列出。
+
+## 研究报告驱动的本地迭代
+
+本轮从 V2 提交 `3a25252` 开发。P0 编辑及发布、P1 执行与学习可靠性、P2 知识引用与受限研究均已落到生产入口。各项测试、仍待授权的质量评估、公开快照及保留期限见[本轮任务与决策](docs/iterations/RESEARCH_NEXT.md)。[本机完整门禁](docs/testing/NEXT_RELEASE.md)和[真实 api2 评测](docs/testing/NEXT_RESEARCH.md)分别记录产品回归与模型结果。下方日期和数值属于历史交付快照。
+
 记录日期：2026-11-28。状态统一使用以下五种，结论只覆盖对应证据中的范围：
 
 - **已实现且验证通过**：实现存在，列出的实际检查已执行并通过。
@@ -33,9 +45,9 @@
 |---|---|---|
 | 最新36项完整远端门禁 | 已实现且验证通过 | **23功能＋13视觉＝36项全部通过**，0失败/跳过；[CI6运行46156370828](https://github.com/shaxiaoguang123/github-home/actions/runs/46156370828)、源码`1f74bf18`，两job实际success。功能2.5分钟、视觉9.5分钟；[结果快照](docs/testing/ci6-results.json)。 |
 | 最终main分支交付 | 已实现且验证通过 | 经CI6验证的应用源码与最终文字/JSON证据交付到`main`；源码验收提交`1f74bf18`，最终报告提交仅文档变化，完整SHA和远端文件树核验见交付回复及[交付报告](docs/testing/DELIVERY_REPORT.md)。 |
-| WSL2与macOS运行路径 | 已实现但尚未完成验证 | 已提供WSL脚本及运行说明，但未在WSL2或macOS实际执行；Windows原生也未实测，当前实测平台为Linux。 |
+| WSL2与macOS运行路径 | 已实现但尚未完成验证 | V2 已在 macOS arm64 实测；WSL2 和 Windows 原生仍缺少本次实机验收。 |
 | 用户目标笔记本上的性能 | 外部条件阻塞 | 没有该Ryzen 5 5600H／32GB／RTX 3050 Ti设备的实测条件。当前性能数字仅描述报告中的Linux执行环境。 |
-| 可选DOCX导入 | 未实现 | 本版本支持已列出的PDF、图像、Markdown和TXT；DOCX不列为已提供功能。 |
+| DOCX 导入 | 已实现且验证通过 | V2 正文段落和表格夹具见 geometry 门禁。 |
 
 ## 交付与证据规则
 
@@ -44,3 +56,9 @@
 图片附件解压到仓库根目录后恢复报告中的相对路径；README提供清单和复现方式，不引用未入Git的本地图片作为GitHub展示链接。Actions产物保留14天，任何使用者都可运行Playwright生成当前构建的新证据。
 
 已编写测试、已生成截图或接口已经存在，均不单独构成“已实现且验证通过”。最终状态根据真实结果更新；历史失败及其修复继续保留在CI、浏览器与专项报告中。
+
+## Margin V2
+
+- The feature branch is feature/margin-v2. See PROJECT_SPEC_V2.md for scope and docs/architecture/V2_CONTRACTS.md for interfaces.
+- Reproduce focused checks through scripts/v2_gate.py. Track local and remote test results separately in docs/testing/V2_DELIVERY_REPORT.md.
+- Re-run model quality acceptance after changing the model, its service endpoint, the active extraction Prompt, or the document parser.

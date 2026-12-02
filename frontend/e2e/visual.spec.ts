@@ -1,10 +1,11 @@
 import { test, expect, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { evidencePath } from "./evidence";
 
-const evidence = path.resolve("../docs/testing/screenshots");
+const evidence = evidencePath("screenshots");
 const credentialsFile = path.resolve("../data/e2e/credentials.json");
 fs.mkdirSync(path.dirname(credentialsFile), { recursive: true });
 const credentials = process.env.E2E_PASSWORD
@@ -90,6 +91,7 @@ for (const size of sizes) {
             algorithms: true,
             interviews: true,
             plans: true,
+            analytics: true, about: true, pages: true,
           },
         },
         "PATCH",
@@ -112,6 +114,11 @@ for (const size of sizes) {
         question_ids: [question.id],
         limit: 1,
       });
+      const study = await write(page, "/research", {
+        request_key: randomUUID(), question: "原创演示 · 如何验证笔记中的结论？", plan: ["查找可验证的原始记录"],
+      });
+      await write(page, `/research/${study.id}/sources/excerpt`, {title: "原创演示 · 样本记录", body: "先记录测试条件，保存原始观测，再用相同条件重复测量。"});
+      const assessment = await write(page, "/practice", {mode: "selftest", question_ids: [question.id]});
       const me = await (await page.request.get("/api/auth/me")).json();
       const uploaded = await page.request.post("/api/import", {
         headers: { "X-CSRF-Token": me.csrf_token },
@@ -141,6 +148,18 @@ for (const size of sizes) {
         url: string;
         action?: (p: Page) => Promise<unknown>;
       }[] = [
+        ...[
+          ["about", "/about"], ["public-plans", "/plans"], ["public-analytics", "/analytics"],
+          ...["notes", "knowledge", "algorithms", "interviews", "pages"].map(k => ["public-" + k, "/" + k]),
+          ...["favorites", "wrong", "study", "categories", "research"].map(k => [k, "/workspace/" + k]),
+          ...["note", "article", "project", "page"].map(k => ["collection-" + k, "/workspace/content/" + k]),
+          ["new-question", "/workspace/new/question"], ["new-note", "/workspace/new/note"],
+          ["ai-settings", "/workspace/settings?tab=ai"], ["practice-setup", "/workspace/practice"],
+          ["self-interview", "/workspace/practice?session=" + assessment.id],
+          ["research-evidence", "/workspace/research?run=" + study.id],
+          ["not-found", "/no-such-margin-page"],
+        ].map(([key, url]) => ({ key, url })),
+        { key: "review-studio", url: "/workspace/import/" + job.id, action: p => p.getByRole("button", {name: "智能拆题与复核", exact: true}).click() },
         { key: "home", url: "/" },
         { key: "projects", url: "/projects" },
         { key: "project-detail", url: `/projects/${project.id}` },
@@ -160,7 +179,7 @@ for (const size of sizes) {
         },
         { key: "reviews", url: "/workspace/reviews" },
         { key: "ocr-upload", url: "/workspace/import" },
-        { key: "ocr-correction", url: `/workspace/import/${job.id}` },
+        { key: "ocr-correction", url: `/workspace/import/${job.id}`, action: p => p.getByRole("button", { name: "文字校对", exact: true }).click() },
         {
           key: "import-preview",
           url: `/workspace/import/${job.id}`,
@@ -372,8 +391,14 @@ test("interaction · task drag, keyboard alternative and reduced-motion continui
     path: path.join(evidence, "motion-task-completed.png"),
   });
   const statusControl = page.getByLabel(`移动任务 ${title}`, { exact: true });
-  await statusControl.focus();
-  await statusControl.press("ArrowUp");
+  // macOS opens an OS-owned picker on arrows. Native select type-ahead works on all Chromium hosts.
+  const input = await page.context().newCDPSession(page);
+  const selectByFirstCharacter = async (key: string) => {
+    await statusControl.focus();
+    await input.send("Input.dispatchKeyEvent", {type: "keyDown", key, text: key});
+    await input.send("Input.dispatchKeyEvent", {type: "keyUp", key});
+  };
+  await selectByFirstCharacter("进");
   await expect(statusControl).toHaveValue("doing");
   await expect
     .poll(
@@ -391,8 +416,7 @@ test("interaction · task drag, keyboard alternative and reduced-motion continui
   await page.reload();
   await page.getByRole("tab", { name: "全部任务", exact: true }).click();
   await page.getByRole("button", { name: "看板视图", exact: true }).click();
-  await statusControl.focus();
-  await statusControl.press("ArrowDown");
+  await selectByFirstCharacter("已");
   await expect(statusControl).toHaveValue("done");
   await expect
     .poll(
@@ -443,7 +467,7 @@ test("accessibility · core pages automated critical/serious checks", async ({
       .toEqual([]);
   }
   fs.writeFileSync(
-    path.resolve("../docs/testing/accessibility-results.json"),
+    evidencePath("accessibility-results.json"),
     JSON.stringify(findings, null, 2),
   );
   await testInfo.attach("axe-results", {

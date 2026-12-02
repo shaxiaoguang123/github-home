@@ -1,12 +1,19 @@
 import React, { Suspense, lazy, useEffect } from "react";
 import ReactDOM from "react-dom/client";
-import { BrowserRouter, Routes, Route, useLocation } from "react-router-dom";
+import {
+  createBrowserRouter,
+  RouterProvider,
+  Routes,
+  Route,
+  useLocation,
+} from "react-router-dom";
 import { QueryClientProvider } from "@tanstack/react-query";
 import * as TooltipPrimitive from "@radix-ui/react-tooltip";
 import { MotionConfig } from "motion/react";
 import { queryClient } from "./lib/api";
 import { useUI, resolvedTheme } from "./lib/store";
 import { PublicLayout, WorkspaceLayout } from "./components/Layout";
+import { DraftNavigation } from "./components/DraftNavigation";
 import { CommandPalette } from "./components/CommandPalette";
 import { Loading, Toasts, Button } from "./components/ui";
 import "./styles.css";
@@ -36,6 +43,7 @@ const Auth = lazy(() => import("./pages/Auth")),
   Reviews = lazy(() =>
     import("./pages/Practice").then((m) => ({ default: m.ReviewsPage })),
   ),
+  Research = lazy(() => import("./pages/Research")),
   ImportPage = lazy(() => import("./pages/Import")),
   Plans = lazy(() =>
     import("./pages/Planning").then((m) => ({ default: m.PlansPage })),
@@ -52,6 +60,7 @@ const Auth = lazy(() => import("./pages/Auth")),
   Analytics = lazy(() =>
     import("./pages/Analytics").then((m) => ({ default: m.AnalyticsPage })),
   ),
+  ModelStudio = lazy(() => import("./components/AIStudio").then(m => ({ default: m.AIStudio }))),
   Settings = lazy(() =>
     import("./pages/Admin").then((m) => ({ default: m.SettingsPage })),
   ),
@@ -105,7 +114,8 @@ function App() {
       transition={{ duration: motion === "enhanced" ? 0.3 : 0.2 }}
     >
       <TooltipPrimitive.Provider>
-        <BrowserRouter>
+        <>
+          <DraftNavigation />
           <ScrollReset />
           <ErrorBoundary>
             <Suspense fallback={<Loading />}>
@@ -152,6 +162,7 @@ function App() {
                   />
                   <Route path="practice" element={<Practice />} />
                   <Route path="reviews" element={<Reviews />} />
+                  <Route path="research" element={<Research />} />
                   <Route path="import" element={<ImportPage />} />
                   <Route path="import/:id" element={<ImportPage />} />
                   <Route path="plans" element={<Plans />} />
@@ -159,6 +170,7 @@ function App() {
                   <Route path="calendar" element={<Calendar />} />
                   <Route path="study" element={<Study />} />
                   <Route path="analytics" element={<Analytics />} />
+                  <Route path="models" element={<ModelStudio />} />
                   <Route path="settings" element={<Settings />} />
                   <Route path="categories" element={<Categories />} />
                   <Route path="tags" element={<Categories />} />
@@ -169,15 +181,16 @@ function App() {
           </ErrorBoundary>
           <CommandPalette />
           <Toasts />
-        </BrowserRouter>
+        </>
       </TooltipPrimitive.Provider>
     </MotionConfig>
   );
 }
+const router = createBrowserRouter([{ path: "*", element: <App /> }]);
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
     <QueryClientProvider client={queryClient}>
-      <App />
+      <RouterProvider router={router} />
     </QueryClientProvider>
   </React.StrictMode>,
 );

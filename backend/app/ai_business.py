@@ -1,0 +1,335 @@
+"""Task-specific validation and writes run in the worker's checkpoint transaction."""
+
+from __future__ import annotations
+
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import Field
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from .ai import enqueue
+from .ai_config import Strict
+from .answer_models import AnswerEntry, QuestionReflection
+from .answers import get_entry, save_answer
+from .auth import require_admin
+from .db import get_db
+from .ingestion import finish_extraction
+from .models import Content
+from .projects import checked_content, evidence_query
+from .question_extraction import (
+    assigned,
+    earlier_questions,
+    expand_starts,
+    open_question,
+    starts_request,
+)
+from .v2_models import Evidence, ProjectLink, ProjectProfile
+
+router = APIRouter(prefix="/api/v2", dependencies=[Depends(require_admin)])
+
+
+class Generate(Strict):
+    question_ids: list[int] = Field(min_length=1, max_length=200)
+    kind: Literal["ai", "project", "personal_suggestion"] = "ai"
+    project_id: int | None = None
+    reflection_ids: list[int] = Field(default_factory=list, max_length=50)
+    entry_id: int | None = None
+    model_id: str | None = None
+    prompt_version_id: int | None = None
+    depth: Literal["brief", "standard", "deep"] = "standard"
+
+
+class Followup(Strict):
+    question: str = Field(min_length=1, max_length=500)
+    answer: str = Field(default="", max_length=5000)
+
+
+class AnswerOutput(Strict):
+    body_md: str = Field(min_length=1, max_length=100000)
+    oral_md: str = Field(default="", max_length=12000)
+    explanation_md: str = Field(default="", max_length=30000)
+    pitfalls_md: str = Field(default="", max_length=8000)
+    followups: list[Followup] = Field(default_factory=list, max_length=12)
+    evidence_ids: list[int] = Field(default_factory=list, max_length=24)
+    unverified_claims: list[str] = Field(default_factory=list, max_length=30)
+    questions_for_owner: list[str] = Field(default_factory=list, max_length=30)
+
+
+def queue_answers(db, data):
+    ids = []
+    for qid in dict.fromkeys(data.question_ids):
+        q = checked_content(db, qid, "question")
+        payload = {
+            "question_id": qid,
+            "content_version": q.version,
+            "entry_id": data.entry_id,
+            "project_id": data.project_id,
+            "expected_revision": None,
+            "reflection_ids": data.reflection_ids,
+        }
+        unit = {
+            "question": q.title,
+            "context": q.body,
+            "reference": q.answer,
+            "depth": data.depth,
+            "output_schema": AnswerOutput.model_json_schema(),
+            "external_verification": "not_checked",
+        }
+        group, role = "knowledge_enrichment", "answer"
+        if data.entry_id:
+            entry, rev = get_entry(db, qid, data.entry_id)
+            if (
+                entry.answer_type != ("personal" if data.kind == "personal_suggestion" else data.kind)
+                or entry.project_id != data.project_id
+            ):
+                raise HTTPException(422, "目标答案的类型不匹配")
+            payload["expected_revision"] = entry.current_revision
+            unit["current_answer"] = rev.body_md
+        if data.kind == "project":
+            project = checked_content(db, data.project_id, "project")
+            link = db.scalar(
+                select(ProjectLink).where(
+                    ProjectLink.project_id == project.id,
+                    ProjectLink.question_id == qid,
+                    ProjectLink.confirmed.is_(True),
+                )
+            )
+            if not link or not link.evidence_ids:
+                raise HTTPException(422, "请先确认题目关联并选择项目证据")
+            evidence = db.scalars(evidence_query(project.id).where(Evidence.id.in_(link.evidence_ids))).all()
+            if len(evidence) != len(set(link.evidence_ids)):
+                raise HTTPException(409, "部分证据已过期，请重新选择")
+            profile = db.get(ProjectProfile, project.id)
+            unit.update(
+                project=project.title,
+                dossier=profile.dossier if profile else "",
+                confirmed_contribution=profile.contribution if profile else "",
+                evidence=[
+                    {
+                        "id": e.id,
+                        "path": e.path,
+                        "line_start": e.line_start,
+                        "line_end": e.line_end,
+                        "snapshot_id": e.snapshot_id,
+                        "text": e.body,
+                    }
+                    for e in evidence
+                ],
+                _contract="仅引用输入的 evidence.id。证据不足时使用空 evidence_ids 并说明待核实问题。源码不能证明个人贡献。",
+            )
+            role, group = "project", "project_grounding"
+        elif data.kind == "personal_suggestion":
+            reflections = db.scalars(
+                select(QuestionReflection).where(
+                    QuestionReflection.question_id == qid, QuestionReflection.id.in_(data.reflection_ids)
+                )
+            ).all()
+            if len(reflections) != len(set(data.reflection_ids)):
+                raise HTTPException(422, "感悟不属于当前题目")
+            unit.update(
+                reflections=[r.body_md for r in reflections],
+                _contract="整理为个人答案建议，保留我的不确定项。",
+            )
+            group, role = "review_and_reflection", "review"
+        elif not unit["reference"]:
+            from .answers import entries_stmt
+
+            first = db.execute(entries_stmt(qid).where(AnswerEntry.answer_type == "source")).first()
+            if first:
+                unit["reference"] = first[1].body_md
+        j = enqueue(
+            db,
+            kind=data.kind,
+            role=role,
+            prompt_group=group,
+            payload=payload,
+            units=[unit],
+            model_id=data.model_id,
+            prompt_version_id=data.prompt_version_id,
+        )
+        ids.append(j.id)
+    return ids
+
+
+@router.post("/generate")
+def generate(data: Generate, db: Session = Depends(get_db)):
+    ids = queue_answers(db, data)
+    db.commit()
+    return {"job_ids": ids}
+
+
+class Recommend(Strict):
+    query: str = Field(min_length=1, max_length=150)
+
+
+@router.post("/projects/{pid}/recommend")
+def recommend(pid: int, data: Recommend, db: Session = Depends(get_db)):
+    project = checked_content(db, pid, "project")
+    evid = db.scalars(
+        evidence_query(pid).where(Evidence.body.icontains(data.query, autoescape=True)).limit(12)
+    ).all()
+    from .content import content_search_condition
+    from .models import Category
+
+    candidates = db.execute(
+        select(Content.id, Content.title)
+        .where(
+            Content.kind == "question",
+            Content.deleted_at.is_(None),
+            content_search_condition(db, data.query)
+            | Content.category_id.in_(
+                select(Category.id).where(Category.name.icontains(data.query, autoescape=True))
+            ),
+        )
+        .limit(50)
+    ).all()
+    if not evid or not candidates:
+        raise HTTPException(422, "没有匹配的项目证据或已有题目")
+    unit = {
+        "project": project.title,
+        "evidence": [[e.id, e.path, e.body[:3000]] for e in evid],
+        "questions": [list(r) for r in candidates],
+        "_contract": "返回 {links:[{question_id:int,evidence_ids:[int],reason:str}]}。仅推荐有直接依据的给定题目，允许空列表。",
+    }
+    j = enqueue(
+        db,
+        kind="recommend",
+        role="project",
+        prompt_group="project_grounding",
+        payload={"project_id": pid},
+        units=[unit],
+    )
+    db.commit()
+    return {"job_id": j.id}
+
+
+def use_starts(job, index):
+    return job.units[index].get("boundary_contract") == "starts_v1" and any(
+        r["index"] == index and r.get("error_code") in ("invalid_result", "invalid_output") for r in job.runs
+    )
+
+
+def prepare_unit(db, job, index):
+    if job.kind == "research":
+        from .research_workflow import prepare
+
+        return prepare(db, job, index)
+    unit = job.units[index]
+    if job.kind == "extract":
+        previous = open_question(job.results, job.units)
+        line = next(
+            (value for u in reversed(job.units[:index]) for k, value in u["blocks"] if k == previous), None
+        )
+        if use_starts(job, index):
+            return starts_request(unit, line)
+        request = {**unit, "previous_open_question": {"id": previous, "title": line} if previous else None}
+        if unit.get("reference_contract") == "indexed_stems_v1":
+            request["earlier_questions"] = earlier_questions(job.units[:index], job.results)
+        return request
+    return unit
+
+
+def apply_unit(db, job, index, result):
+    if job.kind == "interview_followup":
+        from .interview import verify
+
+        return verify(job.units[index], result)
+    if job.kind == "research":
+        from .research_workflow import apply
+
+        return apply(db, job, index, result)
+    if job.kind == "extract":
+        try:
+            previous = open_question(job.results, job.units)
+            if use_starts(job, index):
+                expanded = expand_starts(job.units[index], result, previous)
+                result.clear()
+                result.update(expanded)
+            assigned(job.units[index], result, previous, earlier_questions(job.units[:index], job.results))
+        except ValueError:
+            # After a rejected response and one fresh attempt, keep this whole chunk for human review.
+            if not any(
+                r["index"] == index and r.get("error_code") in ("invalid_result", "invalid_output")
+                for r in job.runs
+            ):
+                raise
+            result.clear()
+            result.update(questions=[], ignored=[], validation="unassigned_invalid_output")
+
+        if index + 1 == len(job.units):
+            finish_extraction(db, job, [*job.results, result])
+        return
+    p = job.payload
+    if job.kind == "recommend":
+        candidates = {q[0] for q in job.units[0]["questions"]}
+        evidence = {e[0] for e in job.units[0]["evidence"]}
+        if not isinstance(result.get("links"), list) or len(result["links"]) > len(candidates):
+            raise ValueError("invalid_links")
+        for row in result["links"]:
+            if (
+                row["question_id"] not in candidates
+                or not row["evidence_ids"]
+                or not set(row["evidence_ids"]) <= evidence
+                or not isinstance(row.get("reason"), str)
+            ):
+                raise ValueError("invalid_evidence")
+        return
+    if job.kind == "inspect":
+        if job.units[index].get("vision_review"):
+            from .import_vision import validate_vision
+
+            validate_vision(job.units[index], result)
+        if not isinstance(result.get("body_md"), str) or len(result["body_md"]) > 100000:
+            raise ValueError("invalid_review")
+        return
+    if job.kind not in ("ai", "project", "personal_suggestion"):
+        raise ValueError("unknown_task")
+    output = AnswerOutput.model_validate(result)
+    q = checked_content(db, p["question_id"], "question")
+    if q.version != p["content_version"]:
+        raise ValueError("question_changed")
+    if job.kind == "personal_suggestion":
+        return
+    if job.kind == "project":
+        allowed = {e["id"] for e in job.units[0]["evidence"]}
+        if not set(output.evidence_ids) <= allowed:
+            raise ValueError("invalid_evidence")
+        if not output.evidence_ids:
+            result["status"] = "insufficient_evidence"
+            return
+        valid = set(
+            db.scalars(
+                evidence_query(p["project_id"])
+                .with_only_columns(Evidence.id)
+                .where(Evidence.id.in_(output.evidence_ids))
+            )
+        )
+        if valid != set(output.evidence_ids):
+            raise ValueError("stale_evidence")
+    result_revision = save_answer(
+        db,
+        q.id,
+        job.kind,
+        output.body_md,
+        entry_id=p["entry_id"],
+        expected_revision=p["expected_revision"],
+        project_id=p["project_id"],
+        oral_md=output.oral_md,
+        explanation_md=output.explanation_md,
+        pitfalls_md=output.pitfalls_md,
+        followups=[n.model_dump() for n in output.followups],
+        provenance={
+            "evidence_ids": output.evidence_ids,
+            "unverified_claims": output.unverified_claims,
+            "questions_for_owner": output.questions_for_owner,
+            "model": job.model_snapshot["model_id"],
+            "prompt_version": job.prompt_version_id,
+            "external_verification": "not_checked",
+        },
+        origin_kind="model",
+        created_by="ai",
+        ai_run_id=job.id,
+    )
+    result["answer_revision_id"] = result_revision.id

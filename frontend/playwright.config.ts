@@ -1,6 +1,8 @@
 import { defineConfig, devices } from "@playwright/test";
+import { evidencePath } from "./e2e/evidence";
 export default defineConfig({
   testDir: "./e2e",
+  testIgnore: process.env.E2E_SUITE === "flows" ? ["**/visual.spec.ts"] : [],
   timeout: 90000,
   expect: { timeout: 12000 },
   fullyParallel: false,
@@ -8,13 +10,16 @@ export default defineConfig({
   retries: 0,
   reporter: [
     ["list"],
-    ["json", { outputFile: "../docs/testing/playwright-results.json" }],
-    ["html", { outputFolder: "../playwright-report", open: "never" }],
+    ["json", { outputFile: evidencePath("playwright-results.json") }],
+    ["html", {
+      outputFolder: process.env.E2E_EVIDENCE_DIR ? evidencePath("html") : "../playwright-report",
+      open: "never",
+    }],
   ],
   webServer: process.env.E2E_BASE_URL
     ? undefined
     : {
-        command: "../.venv/bin/python ../scripts/e2e_server.py",
+        command: "uv run --directory .. --locked python scripts/e2e_server.py",
         url: "http://127.0.0.1:8137/api/health",
         timeout: 120000,
         reuseExistingServer: false,
@@ -43,5 +48,5 @@ export default defineConfig({
       },
     },
   ],
-  outputDir: "../test-results",
+  outputDir: process.env.E2E_EVIDENCE_DIR ? evidencePath("traces") : "../test-results",
 });

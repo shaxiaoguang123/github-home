@@ -8,25 +8,58 @@ import re
 import shutil
 import sqlite3
 import stat
+import subprocess
+import sys
 import tempfile
 import uuid
 import zipfile
+from contextlib import ExitStack, closing, contextmanager
 from datetime import UTC, datetime
+from functools import lru_cache
 from pathlib import Path, PurePosixPath
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from alembic.config import Config
+from alembic.script import ScriptDirectory
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
+from filelock import FileLock, Timeout
 from sqlalchemy import delete
 from sqlalchemy.orm import Session
 
 from .auth import require_admin
 from .common import audit
-from .config import BACKUP_DIR, DATA_DIR, DB_PATH, MAX_BACKUP_BYTES, UPLOAD_DIR
-from .db import Base, SessionLocal, engine, get_db
+from .config import BACKUP_DIR, DATA_DIR, DB_PATH, MAX_BACKUP_BYTES, ROOT, UPLOAD_DIR
+from .db import SessionLocal, engine, get_db
 
 router = APIRouter(prefix="/api/backup", tags=["backup"], dependencies=[Depends(require_admin)])
-FORMAT_VERSION = 1
-SCHEMA_VERSION = "0001_initial"
+FORMAT_VERSION = 2
+SCHEMA_VERSION = ScriptDirectory.from_config(Config(str(ROOT / "backend/alembic.ini"))).get_current_head()
+V1_TABLES = frozenset(
+    [
+        "admin_users",
+        "attachment_references",
+        "attachments",
+        "audit_logs",
+        "auth_sessions",
+        "categories",
+        "content_revisions",
+        "contents",
+        "daily_reflections",
+        "import_jobs",
+        "learning_events",
+        "login_attempts",
+        "personal_states",
+        "plans",
+        "practice_answers",
+        "practice_sessions",
+        "review_cards",
+        "review_logs",
+        "site_settings",
+        "study_sessions",
+        "tags",
+        "tasks",
+    ]
+)
 JOURNAL = DATA_DIR / "restore-journal.json"
 
 
@@ -89,6 +122,33 @@ def recover_interrupted_restore():
     if stage.exists():
         shutil.rmtree(stage)
     JOURNAL.unlink(missing_ok=True)
+
+
+def snapshot_before_upgrade(db_path, backup_dir, target_revision):
+    """Preserve the WAL-consistent SQLite file before Alembic can change it."""
+    if not db_path.is_file():
+        return None
+    with closing(sqlite3.connect(db_path.as_uri() + "?mode=ro", uri=True)) as source:
+        if not source.execute("SELECT 1 FROM sqlite_master WHERE name='alembic_version'").fetchone():
+            return None
+        previous = source.execute("SELECT version_num FROM alembic_version").fetchone()
+        if previous is None or previous[0] == target_revision:
+            return None
+        stage = tempfile.NamedTemporaryFile(dir=backup_dir, prefix=".pre-upgrade-", delete=False)
+        stage.close()
+        path = Path(stage.name)
+        try:
+            with closing(sqlite3.connect(path)) as target:
+                source.backup(target)
+                if target.execute("PRAGMA quick_check").fetchone() != ("ok",):
+                    raise RuntimeError("升级前数据库快照未通过完整性检查")
+            destination = (
+                backup_dir / f"pre-upgrade-{datetime.now(UTC):%Y%m%dT%H%M%S}-{uuid.uuid4().hex[:8]}.sqlite3"
+            )
+            os.replace(path, destination)
+            return destination
+        finally:
+            path.unlink(missing_ok=True)
 
 
 def create_backup():
@@ -155,65 +215,182 @@ def safe_member(name):
     )
 
 
-def validate_database_schema(conn):
-    """Compare constraints and indexes to code-generated trusted schema, not just names."""
-    from sqlalchemy.dialects.sqlite import dialect
-    from sqlalchemy.schema import CreateIndex, CreateTable
+def table_signature(connection, table):
+    columns = sorted(tuple(row[1:]) for row in connection.execute(f'PRAGMA table_xinfo("{table}")'))
+    keys = sorted(tuple(row[2:]) for row in connection.execute(f'PRAGMA foreign_key_list("{table}")'))
+    indexes = []
+    for row in connection.execute(f'PRAGMA index_list("{table}")'):
+        index_name = row[1].replace('"', '""')
+        fields = tuple(info[2] for info in connection.execute(f'PRAGMA index_info("{index_name}")'))
+        index_sql = connection.execute(
+            "SELECT sql FROM sqlite_master WHERE type='index' AND name=?", (row[1],)
+        ).fetchone()
+        expression = re.sub(r"\s+", "", (index_sql[0] or "").lower()) if index_sql and row[4] else ""
+        indexes.append((row[2], fields, row[4], expression))
+    sql = connection.execute(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name=?", (table,)
+    ).fetchone()[0]
+    checks = sorted(
+        re.sub(r"\s+", "", item.lower()) for item in re.findall(r"CHECK\s*\(([^)]*)\)", sql, re.I)
+    )
+    return columns, keys, sorted(indexes, key=repr), checks
 
-    trusted = sqlite3.connect(":memory:")
-    try:
-        for table in Base.metadata.sorted_tables:
-            trusted.execute(str(CreateTable(table).compile(dialect=dialect())))
-            for index in table.indexes:
-                trusted.execute(str(CreateIndex(index).compile(dialect=dialect())))
-        trusted.execute(
-            "CREATE UNIQUE INDEX one_active_study ON study_sessions((1)) WHERE status IN ('running','paused')"
+
+@lru_cache(maxsize=5)
+def trusted_schema(revision):
+    # Compare each supported backup to the original migration, before opening it for migration.
+    with tempfile.TemporaryDirectory(prefix="margin-schema-") as tmp:
+        path = Path(tmp) / "trusted.sqlite3"
+        migrate_copy(path, revision)
+        with closing(sqlite3.connect(path)) as conn:
+            names = {
+                r[0]
+                for r in conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table' AND name != 'sqlite_sequence'"
+                )
+            }
+            tables = {name: table_signature(conn, name) for name in names}
+            virtual_sql = conn.execute("SELECT sql FROM sqlite_master WHERE name='content_fts'").fetchone()[0]
+            return tables, virtual_sql
+
+
+def migrate_copy(path, revision):
+    subprocess.run(
+        [sys.executable, "-m", "alembic", "-c", str(ROOT / "backend/alembic.ini"), "upgrade", revision],
+        cwd=ROOT,
+        env={**os.environ, "WORKSPACE_DATA_DIR": str(path.parent), "DATABASE_URL": f"sqlite:///{path}"},
+        capture_output=True,
+        check=True,
+    )
+
+
+def validate_database_schema(conn, revision=SCHEMA_VERSION):
+    tables, fts = trusted_schema(revision)
+    names = {
+        r[0]
+        for r in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name != 'sqlite_sequence'"
         )
-        trusted.execute(
-            "CREATE VIRTUAL TABLE content_fts USING fts5(title,body,tags,private_text, tokenize='trigram')"
-        )
+    }
+    if names != tables.keys():
+        raise ValueError("数据库表结构不符")
+    if conn.execute("SELECT name FROM sqlite_master WHERE type IN ('trigger','view')").fetchone():
+        raise ValueError("数据库包含不允许的触发器或视图")
+    for name, expected in tables.items():
+        if table_signature(conn, name) != expected:
+            raise ValueError(f"数据库约束或索引版本不匹配：{name}")
+    actual = conn.execute("SELECT sql FROM sqlite_master WHERE name='content_fts'").fetchone()[0]
+    if re.sub(r"\s+", "", actual.lower()) != re.sub(r"\s+", "", fts.lower()):
+        raise ValueError("全文索引结构不兼容")
 
-        def signature(connection, table):
-            columns = sorted(tuple(row[1:]) for row in connection.execute(f'PRAGMA table_xinfo("{table}")'))
-            keys = sorted(tuple(row[2:]) for row in connection.execute(f'PRAGMA foreign_key_list("{table}")'))
-            indexes = []
-            for row in connection.execute(f'PRAGMA index_list("{table}")'):
-                index_name = row[1].replace('"', '""')
-                fields = tuple(info[2] for info in connection.execute(f'PRAGMA index_info("{index_name}")'))
-                index_sql = connection.execute(
-                    "SELECT sql FROM sqlite_master WHERE type='index' AND name=?", (row[1],)
-                ).fetchone()
-                expression = re.sub(r"\s+", "", (index_sql[0] or "").lower()) if index_sql and row[4] else ""
-                indexes.append((row[2], fields, row[4], expression))
-            sql = connection.execute(
-                "SELECT sql FROM sqlite_master WHERE type='table' AND name=?", (table,)
-            ).fetchone()[0]
-            checks = sorted(
-                re.sub(r"\s+", "", item.lower()) for item in re.findall(r"CHECK\s*\(([^)]*)\)", sql, re.I)
-            )
-            return columns, keys, sorted(indexes, key=repr), checks
 
-        table_names = list(Base.metadata.tables) + [
-            "content_fts",
-            "content_fts_data",
-            "content_fts_idx",
-            "content_fts_content",
-            "content_fts_docsize",
-            "content_fts_config",
-        ]
-        for table in table_names:
-            if signature(conn, table) != signature(trusted, table):
-                raise ValueError(f"数据库约束或索引版本不匹配：{table}")
+def validate_source_snapshots(conn, archive, manifest):
+    """Resolve document versions, preview hashes and source-answer block references."""
+    required = {}
+    docs = {}
+    for jid, options, aid, digest in conn.execute(
+        "SELECT j.id,j.options,a.id,a.sha256 FROM import_jobs j JOIN attachments a ON a.id=j.attachment_id"
+    ):
+        docs[jid] = (aid, digest)
+        version = json.loads(options or "{}").get("document_version")
+        if version:
+            required[(jid, version)] = set()
+    for jid, version, drafts, unassigned, ignored in conn.execute(
+        "SELECT import_id,document_version,drafts,unassigned,ignored FROM import_reviews"
+    ):
+        owned = list(json.loads(unassigned)) + [b["id"] for b in json.loads(ignored)]
+        for draft in json.loads(drafts):
+            owned.extend(draft["question_block_ids"])
+            owned.extend(draft["answer_block_ids"])
+        if len(owned) != len(set(owned)):
+            raise ValueError("复核快照中的原文块重复归属")
+        required.setdefault((jid, version), set()).update(owned)
+    for (value,) in conn.execute(
+        "SELECT provenance FROM answer_revisions r JOIN answer_entries a ON a.id=r.answer_entry_id "
+        "WHERE a.origin_kind='document' AND a.answer_type='source'"
+    ):
+        provenance = json.loads(value)
+        ids = required.setdefault((provenance["document_id"], provenance["document_version"]), set())
+        ids.update(provenance["question_block_ids"])
+        ids.update(provenance["block_ids"])
+    if (
+        manifest
+        and conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='question_document_sources'"
+        ).fetchone()
+    ):
+        for jid, version, question, answer in conn.execute(
+            "SELECT import_id,document_version,question_block_ids,answer_block_ids FROM question_document_sources"
+        ):
+            ids = required.setdefault((jid, version), set())
+            ids.update(json.loads(question))
+            ids.update(json.loads(answer))
+    for (jid, version), ids in required.items():
+        if not re.fullmatch(r"[a-f0-9]{32}", version):
+            raise ValueError("文档版本无效")
+        prefix = f"uploads/import-{jid}/"
+        data = json.loads(archive.read(prefix + version + ".json"))
+        if (
+            data["document_version"] != version
+            or data["document_id"] != jid
+            or (data["attachment_id"], data["file_sha256"]) != docs[jid]
+            or not ids.issubset({block["id"] for block in data["blocks"]})
+        ):
+            raise ValueError("文档来源引用不完整")
+        for page in data["pages"]:
+            image = page["preview_sha256"]
+            if image is not None and manifest[prefix + image + ".png"]["sha256"] != image:
+                raise ValueError("预览图版本不匹配")
+            expected_url = f"/api/import/{jid}/ir/{version}/pages/{page['page']}" if image else None
+            if page.get("preview_url") != expected_url:
+                raise ValueError("预览地址无效")
 
-        def normalize(value):
-            return re.sub(r"\s+", "", value.lower())
 
-        expected = trusted.execute("SELECT sql FROM sqlite_master WHERE name='content_fts'").fetchone()[0]
-        actual = conn.execute("SELECT sql FROM sqlite_master WHERE name='content_fts'").fetchone()[0]
-        if normalize(expected) != normalize(actual):
-            raise ValueError("全文索引结构不兼容")
-    finally:
-        trusted.close()
+def validate_research_snapshots(conn):
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='research_runs'").fetchone():
+        return
+    for rid, selected_json, report_json, job_id in conn.execute(
+        "SELECT id,selected,report,job_id FROM research_runs"
+    ):
+        selected = json.loads(selected_json)
+        report = json.loads(report_json)
+        sources = {}
+        for sid, body, digest in conn.execute(
+            "SELECT id,body,digest FROM research_sources WHERE run_id=?", (rid,)
+        ):
+            if hashlib.sha256(body.encode("utf-8")).hexdigest() != digest:
+                raise ValueError("研究来源快照的哈希不一致")
+            sources[sid] = (body, digest)
+        if (
+            not isinstance(selected, list)
+            or not set(selected) <= sources.keys()
+            or len(selected) != len(set(selected))
+        ):
+            raise ValueError("研究授权来源不完整")
+        if job_id:
+            kind, payload = conn.execute("SELECT kind,payload FROM ai_jobs WHERE id=?", (job_id,)).fetchone()
+            if kind != "research" or json.loads(payload)["run_id"] != rid:
+                raise ValueError("研究任务归属不一致")
+        if not isinstance(report, dict):
+            raise ValueError("研究报告格式无效")
+        seen = set()
+        for f in report.get("findings", []):
+            sid = f["source_id"]
+            if sid not in selected or f["id"] in seen:
+                raise ValueError("研究报告引用了未选来源或重复发现")
+            body, digest = sources[sid]
+            a, b = f["start"], f["end"]
+            if (
+                type(a) is not int
+                or type(b) is not int
+                or not 0 <= a < b <= len(body)
+                or f["digest"] != digest
+                or body[a:b] != f["quote"]
+            ):
+                raise ValueError("研究引句无法定位到快照")
+            seen.add(f["id"])
+        if any(not set(section["finding_ids"]) <= seen for section in report.get("sections", [])):
+            raise ValueError("研究结论缺少来源引用")
 
 
 def validate_backup(raw):
@@ -246,10 +423,15 @@ def validate_backup(raw):
         if archive.getinfo("manifest.json").file_size > 5_000_000:
             raise ValueError("备份清单过大")
         manifest = json.loads(archive.read("manifest.json"))
-        if (
-            manifest.get("format") != "folio-workspace"
-            or manifest.get("version") != FORMAT_VERSION
-            or manifest.get("schema_version") != SCHEMA_VERSION
+        if manifest.get("format") != "folio-workspace" or (
+            manifest.get("version"),
+            manifest.get("schema_version"),
+        ) not in (
+            (1, "0001_initial"),
+            (2, "0004_projects"),
+            (2, "0005_integrity"),
+            (2, "0006_research"),
+            (FORMAT_VERSION, SCHEMA_VERSION),
         ):
             raise ValueError("不兼容的备份版本")
         declared = manifest.get("files")
@@ -276,37 +458,18 @@ def validate_backup(raw):
             path.write_bytes(archive.read("database.sqlite3"))
             conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
             try:
-                names_db = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-                required = set(Base.metadata.tables)
-                if not required.issubset(names_db):
-                    raise ValueError("数据库表结构不完整")
-                allowed = required | {
-                    "alembic_version",
-                    "content_fts",
-                    "content_fts_data",
-                    "content_fts_idx",
-                    "content_fts_content",
-                    "content_fts_docsize",
-                    "content_fts_config",
-                    "sqlite_sequence",
-                }
-                if names_db - allowed:
-                    raise ValueError("数据库包含未知表")
-                if conn.execute("SELECT name FROM sqlite_master WHERE type IN ('trigger','view')").fetchall():
-                    raise ValueError("数据库包含不允许的触发器或视图")
-                for name, table in Base.metadata.tables.items():
-                    columns = {x[1] for x in conn.execute(f'PRAGMA table_info("{name}")')}
-                    if columns != set(table.columns.keys()):
-                        raise ValueError("数据库字段版本不匹配")
-                validate_database_schema(conn)
+                validate_database_schema(conn, manifest["schema_version"])
                 # Structural validation happens before evaluating CHECK expressions.
                 if conn.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
                     raise ValueError("数据库完整性检查失败")
                 if conn.execute("PRAGMA foreign_key_check").fetchall():
                     raise ValueError("数据库包含无效关联")
                 version = conn.execute("SELECT version_num FROM alembic_version").fetchone()
-                if not version or version[0] != SCHEMA_VERSION:
+                if not version or version[0] != manifest["schema_version"]:
                     raise ValueError("数据库迁移版本不兼容")
+                if manifest["version"] == FORMAT_VERSION:
+                    validate_source_snapshots(conn, archive, expected)
+                    validate_research_snapshots(conn)
                 for storage_key, size, digest in conn.execute(
                     "SELECT storage_key,size,sha256 FROM attachments"
                 ):
@@ -336,9 +499,39 @@ def validate_backup(raw):
         raise HTTPException(422, f"备份验证失败：{str(exc)[:180]}") from exc
 
 
-def restore_backup(raw):
-    manifest = validate_backup(raw)
-    previous = create_backup()
+@contextmanager
+def stopped_workers(restart):
+    from . import ai, ocr_worker, project_scheduler
+
+    ai.stop_worker()
+    project_scheduler.stop_worker()
+    ocr_worker.stop_worker()
+    try:
+        with ExitStack() as locks:
+            try:
+                # Standalone workers may have been started by another process.
+                for name in (
+                    ".workspace-cli-write.lock",
+                    ".ai-worker.lock",
+                    ".ocr-worker.lock",
+                    ".version-check.lock",
+                ):
+                    locks.enter_context(FileLock(DATA_DIR / name, timeout=0))
+            except Timeout:
+                raise HTTPException(409, "仍有独立后台任务运行，请等待其结束再恢复") from None
+            yield
+    finally:
+        if restart:
+            ocr_worker.start_worker()
+            ai.start_worker()
+            project_scheduler.start_worker()
+
+
+def restore_backup(raw, *, restart_workers=True):
+    return _restore_validated(raw, validate_backup(raw), restart_workers=restart_workers)
+
+
+def _restore_validated(raw, manifest, *, restart_workers):
     token = uuid.uuid4().hex
     stage = DATA_DIR / f".restore-{token}"
     stage.mkdir()
@@ -351,6 +544,23 @@ def restore_backup(raw):
             target.parent.mkdir(parents=True, exist_ok=True)
             with archive.open(name) as source, target.open("wb") as dest:
                 shutil.copyfileobj(source, dest, 1024 * 1024)
+    if manifest["schema_version"] != SCHEMA_VERSION:
+        # Migrate only the isolated copy; the live database remains in place until validation succeeds.
+        try:
+            target = stage / "database.sqlite3"
+            migrate_copy(target, SCHEMA_VERSION)
+            # Release the staged WAL handle before moving the database to its live filename.
+            with closing(sqlite3.connect(target)) as migrated:
+                validate_database_schema(migrated)
+                if (
+                    migrated.execute("PRAGMA foreign_key_check").fetchall()
+                    or migrated.execute("PRAGMA integrity_check").fetchone()[0] != "ok"
+                ):
+                    raise ValueError("升级后数据库完整性检查失败")
+                migrated.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        except Exception as exc:
+            shutil.rmtree(stage)
+            raise HTTPException(422, "旧备份升级或完整性验证失败") from exc
     old_db = DATA_DIR / f".old-database-{token}"
     old_uploads = DATA_DIR / f".old-uploads-{token}"
     journal = {
@@ -359,14 +569,24 @@ def restore_backup(raw):
         "stage": str(stage),
         "phase": "prepared",
     }
-    from .ocr_worker import start_worker, stop_worker
+    from .ai_models import AIJob
 
-    stop_worker()
+    try:
+        with stopped_workers(restart_workers):
+            return _replace_staged(stage, staged_uploads, old_db, old_uploads, journal, AIJob)
+    finally:
+        if stage.exists() and not JOURNAL.exists():
+            shutil.rmtree(stage)
+
+
+def _replace_staged(stage, staged_uploads, old_db, old_uploads, journal, AIJob):
+    # The pre-restore snapshot covers even the last worker commit before its exit.
+    previous = create_backup()
     engine.dispose()
     try:
-        # No application requests run concurrently: main.py serializes API requests.
+        # The ASGI restore barrier has drained ordinary requests, including downloads.
         # SQLite backup already includes WAL; checkpoint before replacing the old DB.
-        with sqlite3.connect(DB_PATH) as conn:
+        with closing(sqlite3.connect(DB_PATH)) as conn:
             conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         atomic_json(JOURNAL, journal)
         for suffix in ("-wal", "-shm"):
@@ -379,6 +599,12 @@ def restore_backup(raw):
             from .models import AuthSession, ImportJob
 
             db.execute(delete(AuthSession))
+            for job in db.query(AIJob).filter(AIJob.status.in_(("queued", "running"))):
+                job.status = "interrupted"
+                if job.kind == "research":
+                    from .research import job_event
+
+                    job_event(db, job, "run.interrupted", reason="backup_restored")
             for job in db.query(ImportJob).filter(ImportJob.status == "processing"):
                 job.status = "queued"
                 job.progress = 0
@@ -392,8 +618,6 @@ def restore_backup(raw):
         engine.dispose()
         recover_interrupted_restore()
         raise
-    finally:
-        start_worker()
     return {
         "ok": True,
         "previous_backup": previous["filename"],
@@ -443,7 +667,9 @@ async def validate(file: UploadFile = File(...)):
 
 
 @router.post("/restore")
-async def restore(file: UploadFile = File(...), confirm: str = Form(...), db: Session = Depends(get_db)):
+async def restore(
+    request: Request, file: UploadFile = File(...), confirm: str = Form(...), db: Session = Depends(get_db)
+):
     if confirm != "RESTORE":
         raise HTTPException(409, "请输入RESTORE确认恢复")
     raw = await read_backup_upload(file)
@@ -451,7 +677,10 @@ async def restore(file: UploadFile = File(...), confirm: str = Form(...), db: Se
     # Processing happens in a worker thread without blocking the event loop.
     from starlette.concurrency import run_in_threadpool
 
-    return await run_in_threadpool(restore_backup, raw)
+    # Hashing and old-schema validation use an isolated DB, so readers can keep using the workspace.
+    manifest = await run_in_threadpool(validate_backup, raw)
+    async with request.app.state.request_barrier.drain_readers():
+        return await run_in_threadpool(_restore_validated, raw, manifest, restart_workers=True)
 
 
 @router.get("/{filename}")

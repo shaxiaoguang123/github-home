@@ -3,8 +3,11 @@
 import hashlib
 import io
 import uuid
+import zipfile
 from pathlib import Path
+from xml.etree.ElementTree import ParseError
 
+from defusedxml.common import DefusedXmlException
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse
 from PIL import Image, UnidentifiedImageError
@@ -16,11 +19,13 @@ from .auth import optional_admin, require_admin
 from .common import audit, get_settings, module_open, require_item, serialize
 from .config import MAX_PDF_PAGES, MAX_UPLOAD_BYTES, UPLOAD_DIR
 from .db import get_db
-from .models import Attachment, AttachmentReference, Content, ImportJob
+from .document_ir import DOCX_MIME, read_docx
+from .file_usage import inline_ids, profile_ids
+from .models import Attachment, AttachmentReference, Content, ImportJob, PublicFileReuse, RevisionFile
 from .schemas import FilePatch, OrderIn
 
 router = APIRouter(prefix="/api/files", tags=["files"])
-ALLOWED_EXTENSIONS = {".pdf", ".png", ".jpg", ".jpeg", ".webp", ".md", ".txt"}
+ALLOWED_EXTENSIONS = {".pdf", ".png", ".jpg", ".jpeg", ".webp", ".md", ".txt", ".docx"}
 
 
 def attachment_path(attachment):
@@ -38,7 +43,25 @@ def file_view(db, a):
     value["import_count"] = db.scalar(
         select(func.count()).select_from(ImportJob).where(ImportJob.attachment_id == a.id)
     )
+    value["public_reusable"] = db.get(PublicFileReuse, a.id) is not None
+    value["profile_fields"] = [k for k, fid in profile_ids(get_settings(db)).items() if fid == a.id]
+    value["revision_count"] = db.scalar(
+        select(func.count()).select_from(RevisionFile).where(RevisionFile.attachment_id == a.id)
+    )
     return value
+
+
+def ensure_unused(db, a):
+    uses = file_view(db, a)
+    if any(uses[key] for key in ("references", "import_count", "revision_count", "profile_fields")):
+        raise HTTPException(
+            409,
+            {
+                "message": "请先解除当前引用；历史版本引用的附件会保留",
+                "id": a.id,
+                **{k: uses[k] for k in ("references", "import_count", "revision_count", "profile_fields")},
+            },
+        )
 
 
 async def store_upload(db, upload):
@@ -47,7 +70,7 @@ async def store_upload(db, upload):
         raise HTTPException(422, "文件名无效")
     suffix = Path(name).suffix.lower()
     if suffix not in ALLOWED_EXTENSIONS:
-        raise HTTPException(415, "支持PDF、PNG、JPEG、WebP、Markdown和TXT文件")
+        raise HTTPException(415, "支持PDF、PNG、JPEG、WebP、Markdown、TXT和DOCX文件")
     chunks = []
     size = 0
     while chunk := await upload.read(1024 * 1024):
@@ -76,6 +99,20 @@ async def store_upload(db, upload):
         except Exception as exc:
             raise HTTPException(422, f"PDF无法读取：{str(exc)[:120]}") from exc
         mime = "application/pdf"
+    elif suffix == ".docx":
+        try:
+            read_docx(io.BytesIO(raw))
+        except (
+            zipfile.BadZipFile,
+            KeyError,
+            ValueError,
+            ParseError,
+            DefusedXmlException,
+            RuntimeError,
+            OSError,
+        ) as exc:
+            raise HTTPException(422, "DOCX 无法解析，请检查文档格式及大小") from exc
+        mime = DOCX_MIME
     elif suffix in {".png", ".jpg", ".jpeg", ".webp"}:
         try:
             im = Image.open(io.BytesIO(raw))
@@ -136,6 +173,8 @@ def list_files(
         stmt = stmt.where(
             ~Attachment.id.in_(select(AttachmentReference.attachment_id)),
             ~Attachment.id.in_(select(ImportJob.attachment_id)),
+            ~Attachment.id.in_(select(RevisionFile.attachment_id)),
+            ~Attachment.id.in_(list(profile_ids(get_settings(db)).values())),
         )
     total = db.scalar(select(func.count()).select_from(stmt.subquery()))
     return {
@@ -153,12 +192,7 @@ def list_files(
 def batch_delete(payload: OrderIn, user=Depends(require_admin), db: Session = Depends(get_db)):
     files = [require_item(db, Attachment, i) for i in set(payload.ids)]
     for a in files:
-        if db.scalar(
-            select(func.count())
-            .select_from(AttachmentReference)
-            .where(AttachmentReference.attachment_id == a.id)
-        ) or db.scalar(select(func.count()).select_from(ImportJob).where(ImportJob.attachment_id == a.id)):
-            raise HTTPException(409, {"message": "存在被引用的附件", "id": a.id})
+        ensure_unused(db, a)
     paths = [attachment_path(a) for a in files]
     for a in files:
         audit(db, "file.delete", "attachment", a.id)
@@ -175,26 +209,48 @@ def download_file(id: int, user=Depends(optional_admin), db: Session = Depends(g
     if not user:
         if not a.is_public:
             raise HTTPException(404, "附件不存在")
-        refs = list(
+        from .answer_models import AnswerEntry, AnswerRevision
+        from .content import content_view
+
+        candidate_ids = set(
             db.scalars(
-                select(AttachmentReference).where(
+                select(AttachmentReference.content_id).where(
                     AttachmentReference.attachment_id == id, AttachmentReference.public.is_(True)
                 )
             )
         )
+        if db.get(PublicFileReuse, id):
+            candidate_ids.update(
+                db.scalars(
+                    select(AnswerEntry.question_id)
+                    .join(
+                        AnswerRevision,
+                        (AnswerRevision.answer_entry_id == AnswerEntry.id)
+                        & (AnswerRevision.revision_number == AnswerEntry.current_revision),
+                    )
+                    .join(RevisionFile, RevisionFile.answer_revision_id == AnswerRevision.id)
+                    .where(
+                        RevisionFile.attachment_id == id,
+                        AnswerEntry.visibility == "public",
+                        AnswerEntry.status == "approved",
+                    )
+                )
+            )
         allowed = any(
-            (c := db.get(Content, r.content_id))
+            (c := db.get(Content, cid))
             and c.deleted_at is None
             and c.visibility == "public"
             and c.status == "published"
             and module_open(db, c.kind)
-            for r in refs
+            and (c.kind != "interview" or c.extra.get("_published_summary"))
+            and (
+                id in inline_ids(content_view(db, c, public=True))
+                or id in c.extra.get("_explicit_attachment_ids", [])
+            )
+            for cid in candidate_ids
         )
         settings = get_settings(db)
-        profile_ref = any(
-            settings.get(k) == f"/api/files/{id}/download" for k in ("avatar", "logo", "favicon")
-        )
-        if not allowed and not (profile_ref and settings["modules"].get("home")):
+        if not allowed and not (id in profile_ids(settings).values() and settings["modules"].get("home")):
             raise HTTPException(404, "附件不存在")
     path = attachment_path(a)
     if not path.is_file():
@@ -233,6 +289,11 @@ def patch_file(id: int, payload: FilePatch, user=Depends(require_admin), db: Ses
         a.name = payload.name
     if payload.is_public is not None:
         a.is_public = payload.is_public
+        grant = db.get(PublicFileReuse, id)
+        if payload.is_public and grant is None:
+            db.add(PublicFileReuse(attachment_id=id))
+        elif not payload.is_public and grant is not None:
+            db.delete(grant)
         for ref in db.scalars(select(AttachmentReference).where(AttachmentReference.attachment_id == id)):
             ref.public = payload.is_public
     audit(db, "file.update", "attachment", id)
@@ -243,16 +304,7 @@ def patch_file(id: int, payload: FilePatch, user=Depends(require_admin), db: Ses
 @router.delete("/{id}")
 def delete_file(id: int, confirm: bool = False, user=Depends(require_admin), db: Session = Depends(get_db)):
     a = require_item(db, Attachment, id)
-    info = file_view(db, a)
-    if info["references"] or info["import_count"]:
-        raise HTTPException(
-            409,
-            {
-                "message": "附件正在被引用，请先解除引用",
-                "references": info["references"],
-                "import_count": info["import_count"],
-            },
-        )
+    ensure_unused(db, a)
     if not confirm:
         raise HTTPException(409, "永久删除附件需要确认")
     path = attachment_path(a)

@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useLocation } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   useReactTable,
   getCoreRowModel,
@@ -40,10 +40,25 @@ import {
   upload,
   params,
 } from "../lib/api";
+import {
+  type ContentInput,
+  collectionQuery,
+  contentQuery,
+  invalidateContent,
+  invalidatePersonal,
+} from "../lib/contentApi";
+import {
+  collectionBack,
+  useCollectionRoute,
+  useCollectionScroll,
+} from "../lib/collectionRoute";
+import { useContentDraft } from "../lib/useContentDraft";
 import { dateLabel, useDebounce } from "../lib/hooks";
 import { toast, errorToast, useUI } from "../lib/store";
 import {
   kindLabels,
+  kindModules,
+  type Settings,
   difficultyLabels,
   masteryLabels,
   type Kind,
@@ -62,12 +77,19 @@ import {
   Modal,
   Field,
   Tabs,
+  tabPanel,
   cn,
 } from "../components/ui";
-import { Markdown } from "../components/markdown/Renderer";
-import { MarkdownEditor } from "../components/markdown/Editor";
+import { AnswerLibrary } from "../components/AnswerLibrary";
+import { Markdown, MarkdownEditor } from "../components/markdown/Deferred";
+import { KnowledgeLinks } from "../components/KnowledgeLinks";
 import { ContentRelations } from "../components/ContentRelations";
+import { RevisionChanges } from "../components/RevisionChanges";
+import { ContentReading } from "../components/ContentReading";
 import { DelimitedInput } from "../components/DelimitedInput";
+const Dossier = lazy(() =>
+  import("../components/ProjectDossier").then((m) => ({ default: m.Dossier })),
+);
 const kindDescriptions: Record<Kind, string> = {
   question: "把知识串成体系，把答案变成自己的表达。",
   note: "记录值得留下的理解，连接每一次新的发现。",
@@ -162,22 +184,28 @@ export default function ContentList({
   const { kind: routeKind } = useParams();
   const location = useLocation();
   const kind = (forcedKind || routeKind || "note") as Kind;
-  const [q, setQ] = useState(""),
-    [category, setCategory] = useState<number | null>(null),
-    [difficulty, setDifficulty] = useState(""),
-    [mastery, setMastery] = useState(""),
-    [frequency, setFrequency] = useState(""),
-    [tag, setTag] = useState(""),
-    [categorySearch, setCategorySearch] = useState(""),
-    [status, setStatus] = useState(""),
-    [visibility, setVisibility] = useState(""),
-    [sort, setSort] = useState("updated_at"),
-    [page, setPage] = useState(1),
+  const qc = useQueryClient();
+  const {
+    q,
+    category,
+    difficulty,
+    mastery,
+    frequency,
+    tag,
+    status,
+    visibility,
+    sort,
+    page,
+    trash,
+    item,
+    change,
+  } = useCollectionRoute();
+  const [categorySearch, setCategorySearch] = useState(""),
     [selected, setSelected] = useState<number[]>([]),
     [detail, setDetail] = useState<Content | null>(null),
     [answerTab, setAnswerTab] = useState("answer"),
     [tree, setTree] = useState(true),
-    [trash, setTrash] = useState(false),
+    [generatingBatch, setGeneratingBatch] = useState(false),
     [batchOpen, setBatchOpen] = useState(false),
     [batchCategory, setBatchCategory] = useState(""),
     [batchVisibility, setBatchVisibility] = useState(""),
@@ -185,12 +213,11 @@ export default function ContentList({
     [deleteOpen, setDeleteOpen] = useState(false);
   const nav = useNavigate();
   const search = useDebounce(q);
-  const query = useQuery<PageResult<Content>>({
-    queryKey: [
-      "content",
+  const query = useQuery(
+    collectionQuery({
       kind,
-      search,
-      category,
+      q: search,
+      category_id: category,
       difficulty,
       mastery,
       frequency,
@@ -199,32 +226,21 @@ export default function ContentList({
       visibility,
       sort,
       page,
-      filter,
-      trash,
-    ],
-    queryFn: () =>
-      api(
-        `/content?${params({ kind, q: search, category_id: category, difficulty, mastery, frequency, tag, status, visibility, sort, page, page_size: 30, favorite: filter === "favorite" ? true : undefined, wrong: filter === "wrong" ? true : undefined, deleted: trash })}`,
-      ),
-  });
+      page_size: 30,
+      favorite: filter === "favorite" || undefined,
+      wrong: filter === "wrong" || undefined,
+      deleted: trash,
+    }),
+  );
+  const waitingForResults = q !== search || query.isPending;
+  const remember = useCollectionScroll(!waitingForResults && !!query.data);
+  const openEditor = (id: number) =>
+    nav(`/workspace/editor/${id}`, { state: remember() });
   const cats = useQuery<PageResult<Category>>({
     queryKey: ["categories"],
     queryFn: () => api("/categories"),
   });
   const tags = useQuery({ queryKey: ["tags"], queryFn: () => api("/tags") });
-  useEffect(() => {
-    const deep = new URLSearchParams(location.search);
-    setCategory(Number(deep.get("category_id")) || null);
-    setMastery(deep.get("mastery") || "");
-    setFrequency(deep.get("frequency") || "");
-    setTag(deep.get("tag") || "");
-    setDifficulty(deep.get("difficulty") || "");
-    setStatus("");
-    setVisibility("");
-    setTrash(false);
-    setQ("");
-    setPage(1);
-  }, [kind, filter, location.search]);
   const categoryItems = cats.data?.items || [];
   const categoryOptions: { category: Category; depth: number }[] = [];
   function appendCategoryOptions(parentId: number | null, depth = 0) {
@@ -258,14 +274,20 @@ export default function ContentList({
   );
   useEffect(() => {
     setSelected([]);
-    setDetail(null);
-    setPage(1);
-  }, [kind, filter]);
+  }, [kind, filter, location.search]);
+  useEffect(() => {
+    setDetail((previous) => {
+      if (!item) return null;
+      // A debounced list query may still be loading after the reader starts writing an answer.
+      if (!query.data) return previous?.id === item ? previous : null;
+      return query.data.items.find((c) => c.id === item) ?? null;
+    });
+  }, [item, query.data]);
   const list = query.data?.items || [];
   async function batch(action: string, changes?: any) {
     try {
       await post("/content/batch", { ids: selected, action, changes });
-      await refresh();
+      await invalidateContent(qc);
       toast("批量操作已保存");
       setSelected([]);
       setBatchOpen(false);
@@ -277,7 +299,7 @@ export default function ContentList({
   async function favorite(c: Content) {
     try {
       await patch(`/content/${c.id}/personal`, { favorite: !c.favorite });
-      await refresh();
+      await invalidatePersonal(qc);
       if (detail?.id === c.id) setDetail({ ...c, favorite: !c.favorite });
     } catch (e) {
       errorToast(e);
@@ -319,8 +341,8 @@ export default function ContentList({
           className="content-title-cell"
           onClick={() =>
             kind === "question"
-              ? setDetail(row.original)
-              : nav(`/workspace/editor/${row.original.id}`)
+              ? change("item", row.original.id)
+              : openEditor(row.original.id)
           }
         >
           <strong>
@@ -373,9 +395,21 @@ export default function ContentList({
               fill={row.original.favorite ? "currentColor" : "none"}
             />
           </IconButton>
+          {!trash && kind !== "question" && (
+            <IconButton
+              label="阅读内容"
+              onClick={() =>
+                nav(`/workspace/editor/${row.original.id}?view=read`, {
+                  state: remember(),
+                })
+              }
+            >
+              <BookOpen size={16} />
+            </IconButton>
+          )}
           <IconButton
             label="编辑内容"
-            onClick={() => nav(`/workspace/editor/${row.original.id}`)}
+            onClick={() => openEditor(row.original.id)}
           >
             <Edit3 size={16} />
           </IconButton>
@@ -388,39 +422,92 @@ export default function ContentList({
     columns,
     getCoreRowModel: getCoreRowModel(),
   });
+  const settings = useQuery<Settings>({
+    queryKey: ["settings"],
+    queryFn: () => api("/settings"),
+  });
   const title =
     filter === "favorite"
       ? "收藏夹"
       : filter === "wrong"
         ? "错题本"
-        : kindLabels[kind];
+        : settings.data?.page_titles?.[kindModules[kind]] ||
+          (kind === "question" ? "个人题库" : kindLabels[kind]);
+  const narrowed = !!(
+    q ||
+    category ||
+    difficulty ||
+    mastery ||
+    frequency ||
+    tag ||
+    status ||
+    visibility ||
+    page > 1
+  );
+  const empty = trash
+    ? { title: "回收站是空的", label: "返回列表", to: location.pathname }
+    : narrowed
+      ? { title: "没有匹配的内容", label: "清除筛选", to: location.pathname }
+      : filter === "favorite"
+        ? {
+            title: "还没有收藏的题目",
+            description: "在题库点亮星标，便可回到这里复习。",
+            label: "浏览题库",
+            to: "/workspace/content/question",
+          }
+        : filter === "wrong"
+          ? {
+              title: "还没有错题",
+              description: "练习中评为“完全忘记”或“回答困难”的题目会进入这里。",
+              label: "前往练习",
+              to: "/workspace/practice",
+            }
+          : kind === "question"
+            ? {
+                title: "题库还是空的",
+                label: "导入资料",
+                to: "/workspace/import",
+              }
+            : {
+                title: `还没有${kindLabels[kind]}`,
+                label: `新建${kindLabels[kind]}`,
+                to: `/workspace/new/${kind}`,
+              };
   return (
     <>
       <PageHead
-        eyebrow="YOUR KNOWLEDGE, CONNECTED"
         title={title}
-        description={kindDescriptions[kind]}
+        description={filter ? undefined : kindDescriptions[kind]}
         actions={
-          <>
-            <Button
-              variant="secondary"
-              onClick={() =>
-                download(
-                  `/content/export?${params({ kind, category_id: category, format: "markdown" })}`,
-                  `${kind}-export.zip`,
-                ).catch(errorToast)
-              }
-            >
-              <Download size={16} />
-              导出
-            </Button>
-            <Button asChild>
-              <Link to={`/workspace/new/${kind}`}>
-                <Plus size={16} />
-                新建{kind === "question" ? "题目" : kindLabels[kind]}
-              </Link>
-            </Button>
-          </>
+          !filter && (
+            <>
+              <Button
+                variant="secondary"
+                onClick={() =>
+                  download(
+                    `/content/export?${params({ kind, category_id: category, format: "markdown" })}`,
+                    `${kind}-export.zip`,
+                  ).catch(errorToast)
+                }
+              >
+                <Download size={16} />
+                导出
+              </Button>
+              <Button asChild>
+                <Link
+                  to={`/workspace/new/${kind}`}
+                  state={{
+                    collection: location.pathname + location.search,
+                    collectionKey: location.key,
+                  }}
+                  onClick={remember}
+                >
+                  <Plus size={16} />
+                  新建{kind === "question" ? "题目" : kindLabels[kind]}
+                </Link>
+              </Button>
+            </>
+          )
         }
       />
       <div className="content-browser">
@@ -443,8 +530,7 @@ export default function ContentList({
           <button
             className={cn("category-all", category === null && "active")}
             onClick={() => {
-              setCategory(null);
-              setPage(1);
+              change("category_id", null);
             }}
           >
             <BookOpen size={16} />
@@ -459,8 +545,7 @@ export default function ContentList({
                 all={visibleCategories}
                 selected={category}
                 onSelect={(id) => {
-                  setCategory(id);
-                  setPage(1);
+                  change("category_id", id);
                 }}
               />
             ))}
@@ -472,15 +557,14 @@ export default function ContentList({
             细线表示已标记掌握内容的比例。
           </p>
         </aside>
-        <section className="content-results">
+        <section className="content-results" aria-busy={waitingForResults}>
           <label className="responsive-category-filter">
             <span>分类筛选</span>
             <select
               aria-label="分类筛选"
               value={category ?? ""}
               onChange={(event) => {
-                setCategory(Number(event.target.value) || null);
-                setPage(1);
+                change("category_id", Number(event.target.value) || null);
               }}
             >
               <option value="">全部分类</option>
@@ -501,18 +585,18 @@ export default function ContentList({
               <Search size={17} />
               <input
                 aria-label="搜索内容"
+                maxLength={200}
                 value={q}
                 placeholder="搜索题目、笔记或标签…"
                 onChange={(e) => {
-                  setQ(e.target.value);
-                  setPage(1);
+                  change("q", e.target.value);
                 }}
               />
             </div>
             <select
               aria-label="排序方式"
               value={sort}
-              onChange={(e) => setSort(e.target.value)}
+              onChange={(e) => change("sort", e.target.value)}
             >
               <option value="updated_at">最近更新</option>
               <option value="created_at">创建时间</option>
@@ -531,8 +615,7 @@ export default function ContentList({
                 aria-label="熟练度筛选"
                 value={mastery}
                 onChange={(event) => {
-                  setMastery(event.target.value);
-                  setPage(1);
+                  change("mastery", event.target.value);
                 }}
               >
                 <option value="">所有熟练度</option>
@@ -548,8 +631,7 @@ export default function ContentList({
                 aria-label="面试频率筛选"
                 value={frequency}
                 onChange={(event) => {
-                  setFrequency(event.target.value);
-                  setPage(1);
+                  change("frequency", event.target.value);
                 }}
               >
                 <option value="">所有面试频率</option>
@@ -564,8 +646,7 @@ export default function ContentList({
               aria-label="标签筛选"
               value={tag}
               onChange={(event) => {
-                setTag(event.target.value);
-                setPage(1);
+                change("tag", event.target.value);
               }}
             >
               <option value="">所有标签</option>
@@ -579,8 +660,7 @@ export default function ContentList({
               aria-label="难度筛选"
               value={difficulty}
               onChange={(e) => {
-                setDifficulty(e.target.value);
-                setPage(1);
+                change("difficulty", e.target.value);
               }}
             >
               <option value="">所有难度</option>
@@ -594,8 +674,7 @@ export default function ContentList({
               aria-label="发布状态筛选"
               value={status}
               onChange={(e) => {
-                setStatus(e.target.value);
-                setPage(1);
+                change("status", e.target.value);
               }}
             >
               <option value="">所有状态</option>
@@ -607,8 +686,7 @@ export default function ContentList({
               aria-label="权限筛选"
               value={visibility}
               onChange={(e) => {
-                setVisibility(e.target.value);
-                setPage(1);
+                change("visibility", e.target.value);
               }}
             >
               <option value="">全部权限</option>
@@ -618,8 +696,7 @@ export default function ContentList({
             <button
               className={cn("filter-chip", trash && "active")}
               onClick={() => {
-                setTrash(!trash);
-                setPage(1);
+                change("deleted", !trash);
               }}
             >
               <Trash2 size={13} />
@@ -632,6 +709,30 @@ export default function ContentList({
           {selected.length > 0 && (
             <div className="batch-toolbar">
               <span>已选 {selected.length} 条</span>
+              {kind === "question" && !trash && (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  busy={generatingBatch}
+                  onClick={async () => {
+                    setGeneratingBatch(true);
+                    try {
+                      const result = await post<{ job_ids: number[] }>(
+                        "/v2/generate",
+                        { question_ids: selected },
+                      );
+                      toast(`已加入 ${result.job_ids.length} 个答案生成任务`);
+                      setSelected([]);
+                    } catch (e) {
+                      errorToast(e);
+                    } finally {
+                      setGeneratingBatch(false);
+                    }
+                  }}
+                >
+                  批量生成 AI 答案
+                </Button>
+              )}
               <Button
                 size="sm"
                 variant="secondary"
@@ -657,14 +758,13 @@ export default function ContentList({
             <ErrorState error={query.error} />
           ) : !list.length ? (
             <Empty
-              title={trash ? "回收站是空的" : "从第一条记录开始"}
-              description="可以手动创建，也可以从 PDF、图片或 Markdown 导入。"
+              title={empty.title}
+              description={
+                "description" in empty ? empty.description : undefined
+              }
               action={
                 <Button asChild variant="secondary">
-                  <Link to="/workspace/import">
-                    <Upload size={16} />
-                    导入资料
-                  </Link>
+                  <Link to={empty.to}>{empty.label}</Link>
                 </Button>
               }
             />
@@ -693,7 +793,7 @@ export default function ContentList({
                   <button
                     className="question-open"
                     onClick={() => {
-                      setDetail(c);
+                      change("item", c.id);
                       setAnswerTab("answer");
                     }}
                   >
@@ -722,12 +822,16 @@ export default function ContentList({
             </div>
           ) : (
             <div className="data-table-wrap">
-              <table className="data-table">
+              <table className="data-table collection-table">
                 <thead>
                   {table.getHeaderGroups().map((h) => (
                     <tr key={h.id}>
                       {h.headers.map((header) => (
-                        <th key={header.id}>
+                        <th
+                          key={header.id}
+                          scope="col"
+                          data-column={header.column.id}
+                        >
                           {flexRender(
                             header.column.columnDef.header,
                             header.getContext(),
@@ -741,7 +845,7 @@ export default function ContentList({
                   {table.getRowModel().rows.map((row) => (
                     <tr key={row.id}>
                       {row.getVisibleCells().map((cell) => (
-                        <td key={cell.id}>
+                        <td key={cell.id} data-column={cell.column.id}>
                           {flexRender(
                             cell.column.columnDef.cell,
                             cell.getContext(),
@@ -758,8 +862,8 @@ export default function ContentList({
             <Button
               variant="ghost"
               size="sm"
-              disabled={page === 1}
-              onClick={() => setPage((p) => p - 1)}
+              disabled={waitingForResults || page === 1}
+              onClick={() => change("page", page - 1)}
             >
               上一页
             </Button>
@@ -767,8 +871,10 @@ export default function ContentList({
             <Button
               variant="ghost"
               size="sm"
-              disabled={page * 30 >= (query.data?.total || 0)}
-              onClick={() => setPage((p) => p + 1)}
+              disabled={
+                waitingForResults || page * 30 >= (query.data?.total || 0)
+              }
+              onClick={() => change("page", page + 1)}
             >
               下一页
             </Button>
@@ -781,13 +887,13 @@ export default function ContentList({
               <div>
                 <IconButton
                   label="编辑题目"
-                  onClick={() => nav(`/workspace/editor/${detail.id}`)}
+                  onClick={() => openEditor(detail.id)}
                 >
                   <Edit3 size={16} />
                 </IconButton>
                 <IconButton
                   label="关闭题目详情"
-                  onClick={() => setDetail(null)}
+                  onClick={() => change("item", null)}
                 >
                   <X size={17} />
                 </IconButton>
@@ -801,10 +907,11 @@ export default function ContentList({
             </div>
             <Markdown content={detail.body} />
             <Tabs
+              group="question-details"
               value={answerTab}
               onChange={setAnswerTab}
               items={[
-                { value: "answer", label: "标准答案" },
+                { value: "answer", label: "答案库" },
                 { value: "oral_answer", label: "口述版" },
                 { value: "followups", label: "追问" },
                 { value: "personal_notes", label: "我的笔记" },
@@ -813,13 +920,20 @@ export default function ContentList({
                 { value: "pitfalls", label: "易错点" },
               ]}
             />
-            <Markdown
-              content={
-                (detail as any)[answerTab] ||
-                "*这部分还没有记录，点击编辑逐步完善。*"
-              }
-            />
+            <div {...tabPanel("question-details", answerTab)}>
+              {answerTab === "answer" ? (
+                <AnswerLibrary key={detail.id} questionId={detail.id} />
+              ) : (
+                <Markdown
+                  content={
+                    (detail as any)[answerTab] ||
+                    "*这部分还没有记录，点击编辑逐步完善。*"
+                  }
+                />
+              )}
+            </div>
             <ContentRelations extra={detail.extra || {}} />
+            <KnowledgeLinks key={detail.id} contentId={detail.id} />
             <div className="question-detail-foot">
               <small>掌握程度</small>
               <select
@@ -830,7 +944,7 @@ export default function ContentList({
                     const mastery = Number(e.target.value);
                     await patch(`/content/${detail.id}/personal`, { mastery });
                     setDetail({ ...detail, mastery });
-                    await refresh();
+                    await invalidatePersonal(qc);
                   } catch (err) {
                     errorToast(err);
                   }
@@ -920,7 +1034,7 @@ export default function ContentList({
     </>
   );
 }
-function blank(kind: Kind): any {
+function blank(kind: Kind): Required<ContentInput> {
   return {
     kind,
     title: "",
@@ -956,32 +1070,41 @@ const questionFields = [
   ["pitfalls", "易错点"],
 ];
 export function ContentEditor() {
+  const loc = useLocation();
   const { id, kind: routeKind } = useParams();
   const nav = useNavigate(),
-    [draft, setDraft] = useState<any>(blank((routeKind || "note") as Kind)),
-    [dirty, setDirty] = useState(false),
-    [busy, setBusy] = useState(false),
-    [savedAt, setSavedAt] = useState(""),
+    [converting, setConverting] = useState(false),
     [tab, setTab] = useState("body"),
     [history, setHistory] = useState(false),
-    [preview, setPreview] = useState(false),
+    [dossierOpen, setDossierOpen] = useState(false),
+    [preview, setPreview] = useState(
+      new URLSearchParams(loc.search).get("view") === "read",
+    ),
     [remove, setRemove] = useState(false),
     [convert, setConvert] = useState<"question" | "task" | "summary" | null>(
       null,
     ),
     [convertTitle, setConvertTitle] = useState(""),
     [convertBody, setConvertBody] = useState("");
-  const draftRef = useRef(draft);
-  draftRef.current = draft;
   const fileInput = useRef<HTMLInputElement>(null);
-  const loadedId = useRef("");
-  const kind = draft.kind as Kind;
   const { setFocus, focus } = useUI();
-  const query = useQuery<Content>({
-    queryKey: ["content-detail", id],
-    queryFn: () => api(`/content/${id}`),
-    enabled: !!id,
-  });
+  const query = useQuery(contentQuery(id));
+  const {
+    draft,
+    dirty,
+    busy: saving,
+    conflict,
+    failed,
+    savedAt,
+    change,
+    extra,
+    save,
+    adopt,
+    privateCopy,
+    reloadServer,
+  } = useContentDraft(id, blank((routeKind || "note") as Kind), query.data);
+  const kind = draft.kind as Kind,
+    busy = saving || converting;
   const cats = useQuery<PageResult<Category>>({
     queryKey: ["categories"],
     queryFn: () => api("/categories"),
@@ -991,104 +1114,6 @@ export function ContentEditor() {
     queryFn: () => api(`/content/${id}/revisions`),
     enabled: !!id && history,
   });
-  useEffect(() => {
-    if (id && query.data && loadedId.current !== id) {
-      setDraft(query.data);
-      loadedId.current = id;
-      setDirty(false);
-    }
-    if (!id) {
-      setDraft(blank((routeKind || "note") as Kind));
-      loadedId.current = "";
-      setDirty(false);
-    }
-  }, [id, query.data, routeKind]);
-  function change(key: string, value: any) {
-    setDraft((s: any) => ({ ...s, [key]: value }));
-    setDirty(true);
-  }
-  function extra(key: string, value: any) {
-    setDraft((s: any) => ({ ...s, extra: { ...s.extra, [key]: value } }));
-    setDirty(true);
-  }
-  async function save(auto = false) {
-    if (busy || !draft.title.trim()) return;
-    setBusy(true);
-    const snapshot = JSON.stringify(draft);
-    try {
-      const payload: any = Object.fromEntries(
-        Object.keys(blank(kind))
-          .filter((k) => k !== "kind")
-          .map((k) => [k, draft[k]]),
-      );
-      if (id) payload.version = draft.version;
-      else payload.kind = kind;
-      const data = await (id
-        ? patch(`/content/${id}`, payload)
-        : post("/content", payload));
-      if (JSON.stringify(draftRef.current) === snapshot) {
-        setDraft(data);
-        setDirty(false);
-      } else {
-        setDraft((current: any) => ({ ...current, version: data.version }));
-        setDirty(true);
-      }
-      setSavedAt(
-        new Date().toLocaleTimeString("zh-CN", {
-          hour: "2-digit",
-          minute: "2-digit",
-        }),
-      );
-      if (!auto) toast("内容已保存");
-      await refresh();
-      if (!id) nav(`/workspace/editor/${data.id}`, { replace: true });
-      return data;
-    } catch (e) {
-      errorToast(e);
-    } finally {
-      setBusy(false);
-    }
-  }
-  const saveRef = useRef(save);
-  saveRef.current = save;
-  useEffect(() => {
-    if (id && dirty && draft.title.trim()) {
-      const timeout = setTimeout(() => void saveRef.current(true), 2500);
-      return () => clearTimeout(timeout);
-    }
-  }, [draft, dirty, id, busy]);
-  useEffect(() => {
-    const handler = (e: BeforeUnloadEvent) => {
-      if (dirty) {
-        e.preventDefault();
-        e.returnValue = "";
-      }
-    };
-    const navigateAway = (e: MouseEvent) => {
-      const anchor = (e.target as HTMLElement).closest("a");
-      if (
-        !dirty ||
-        !anchor ||
-        anchor.target === "_blank" ||
-        anchor.getAttribute("href")?.startsWith("#")
-      )
-        return;
-      const url = new URL(anchor.href, window.location.href);
-      if (
-        url.pathname !== window.location.pathname &&
-        !window.confirm("还有未保存的更改，确定离开当前编辑页面？")
-      ) {
-        e.preventDefault();
-        e.stopPropagation();
-      }
-    };
-    window.addEventListener("beforeunload", handler);
-    document.addEventListener("click", navigateAway, true);
-    return () => {
-      window.removeEventListener("beforeunload", handler);
-      document.removeEventListener("click", navigateAway, true);
-    };
-  }, [dirty]);
   async function attach(file: File) {
     try {
       const result = await upload(file);
@@ -1101,7 +1126,7 @@ export function ContentEditor() {
   async function convertAction() {
     if (!id || busy) return;
     if (dirty && !(await save())) return;
-    setBusy(true);
+    setConverting(true);
     try {
       const path =
         convert === "question"
@@ -1115,8 +1140,7 @@ export function ContentEditor() {
         category_id: draft.category_id,
       });
       const current = await api<Content>(`/content/${id}`);
-      setDraft(current);
-      setDirty(false);
+      adopt(current);
       await refresh();
       toast("已创建并建立关联");
       setConvert(null);
@@ -1124,20 +1148,25 @@ export function ContentEditor() {
     } catch (e) {
       errorToast(e);
     } finally {
-      setBusy(false);
+      setConverting(false);
     }
   }
   if (id && query.isLoading) return <Loading />;
   if (id && query.isError) return <ErrorState error={query.error} />;
   return (
-    <div className="content-editor-page">
+    <div className={cn("content-editor-page", preview && "content-read-mode")}>
       <div className="editor-page-head">
-        <Link to={`/workspace/content/${kind}`} className="back-link">
+        <Link
+          {...collectionBack(loc.state, `/workspace/content/${kind}`)}
+          className="back-link"
+        >
           {kindLabels[kind]}
         </Link>
         <div className="editor-save-status">
           {busy ? (
             <span>保存中…</span>
+          ) : failed ? (
+            <span role="status">保存失败，可重试</span>
           ) : dirty ? (
             <span className="unsaved-dot">尚未保存</span>
           ) : savedAt ? (
@@ -1146,7 +1175,7 @@ export function ContentEditor() {
               已保存 {savedAt}
             </span>
           ) : (
-            <span>Markdown 编辑器</span>
+            <span>{preview ? "阅读视图" : "Markdown 编辑器"}</span>
           )}
         </div>
         <div className="editor-head-actions">
@@ -1156,9 +1185,11 @@ export function ContentEditor() {
           >
             <BookOpen size={17} />
           </IconButton>
-          <IconButton label="预览内容" onClick={() => setPreview(!preview)}>
-            <Eye size={17} />
-          </IconButton>
+          {!preview && (
+            <IconButton label="预览内容" onClick={() => setPreview(true)}>
+              <Eye size={17} />
+            </IconButton>
+          )}
           {id && (
             <>
               <IconButton label="历史版本" onClick={() => setHistory(true)}>
@@ -1190,28 +1221,53 @@ export function ContentEditor() {
               </IconButton>
             </>
           )}
-          <Button
-            busy={busy}
-            disabled={!draft.title.trim()}
-            onClick={() => void save()}
-          >
-            <Save size={16} />
-            保存
-          </Button>
+          {preview ? (
+            <Button onClick={() => setPreview(false)}>
+              <Edit3 size={16} />
+              返回编辑
+            </Button>
+          ) : (
+            <Button
+              busy={busy}
+              disabled={!draft.title.trim() || conflict}
+              onClick={() => void save()}
+            >
+              <Save size={16} />
+              保存
+            </Button>
+          )}
         </div>
       </div>
+      {conflict && (
+        <section role="alert" className="panel">
+          <h2>有更新的服务器版本</h2>
+          <p>
+            已暂停自动保存。可以将当前修改另存为私有草稿，或丢弃本机修改并加载服务器版本。
+          </p>
+          <Button variant="secondary" onClick={privateCopy}>
+            另存为私有草稿
+          </Button>
+          <Button variant="ghost" onClick={() => void reloadServer()}>
+            放弃本机修改并载入
+          </Button>
+        </section>
+      )}
       <div className="editor-main-grid">
         <section className="editor-main">
-          <input
-            className="title-input"
-            aria-label="标题"
-            placeholder={
-              kind === "question" ? "写下你的问题…" : "为这篇记录起一个标题…"
-            }
-            value={draft.title}
-            onChange={(e) => change("title", e.target.value)}
-            maxLength={300}
-          />
+          {preview ? (
+            <h1 className="private-reading-title">{draft.title || "未命名"}</h1>
+          ) : (
+            <input
+              className="title-input"
+              aria-label="标题"
+              placeholder={
+                kind === "question" ? "写下你的问题…" : "为这篇记录起一个标题…"
+              }
+              value={draft.title}
+              onChange={(e) => change("title", e.target.value)}
+              maxLength={300}
+            />
+          )}
           <div className="editor-content-meta">
             <Badge>{kindLabels[kind]}</Badge>
             <span>
@@ -1223,27 +1279,56 @@ export function ContentEditor() {
           </div>
           {kind === "question" && (
             <Tabs
+              group="question-editor"
               value={tab}
               onChange={setTab}
               items={questionFields.map(([value, label]) => ({ value, label }))}
             />
           )}{" "}
-          {preview ? (
-            <Markdown content={draft[tab] || draft.body} toc />
-          ) : (
-            <MarkdownEditor
-              value={draft[kind === "question" ? tab : "body"] || ""}
-              onChange={(v) => change(kind === "question" ? tab : "body", v)}
-              label={
-                kind === "question"
-                  ? questionFields.find((f) => f[0] === tab)?.[1]
-                  : "Markdown 正文"
-              }
-              onSave={() => void saveRef.current()}
-              minHeight="420px"
-            />
-          )}
-          {kind === "algorithm" && (
+          <div
+            {...(kind === "question" ? tabPanel("question-editor", tab) : {})}
+          >
+            {preview ? (
+              kind === "question" ? (
+                <Markdown content={draft[tab] || ""} toc />
+              ) : (
+                <div className="content-reading">
+                  <ContentReading
+                    privateView
+                    content={{
+                      ...draft,
+                      kind,
+                      title: draft.title,
+                      body: draft.body,
+                      extra: draft.extra,
+                    }}
+                  />
+                </div>
+              )
+            ) : (
+              <MarkdownEditor
+                value={draft[kind === "question" ? tab : "body"] || ""}
+                onChange={(v) => change(kind === "question" ? tab : "body", v)}
+                label={
+                  kind === "question"
+                    ? questionFields.find((f) => f[0] === tab)?.[1]
+                    : "Markdown 正文"
+                }
+                onSave={() => void save()}
+                noteScope={
+                  id && kind === "note"
+                    ? {
+                        id: Number(id),
+                        version: draft.version,
+                        saved: !busy && !dirty && !conflict,
+                      }
+                    : undefined
+                }
+                minHeight="420px"
+              />
+            )}
+          </div>
+          {!preview && kind === "algorithm" && (
             <section className="rich-module-fields">
               <div className="panel-head">
                 <h2>解法与复杂度</h2>
@@ -1365,7 +1450,7 @@ export function ContentEditor() {
               ))}
             </section>
           )}
-          {kind === "interview" && !draft.is_published_summary && (
+          {!preview && kind === "interview" && !draft.is_published_summary && (
             <section className="rich-module-fields">
               <div className="panel-head">
                 <h2>面试复盘</h2>
@@ -1399,6 +1484,7 @@ export function ContentEditor() {
               {[
                 ["questions", "实际提问"],
                 ["my_answers", "我的回答"],
+                ["followups", "后续追问"],
                 ["unanswered", "未回答的问题"],
                 ["feedback", "面试反馈"],
                 ["weaknesses", "技术薄弱点"],
@@ -1432,10 +1518,24 @@ export function ContentEditor() {
               </p>
             </section>
           )}
+          {id && kind === "project" && (
+            <details
+              className="private-project-dossier"
+              onToggle={(e) => setDossierOpen(e.currentTarget.open)}
+            >
+              <summary>私有项目档案与证据</summary>
+              {dossierOpen && (
+                <Suspense fallback={<Loading />}>
+                  <Dossier pid={Number(id)} />
+                </Suspense>
+              )}
+            </details>
+          )}
           <ContentRelations
             extra={draft.extra || {}}
             allowReview={kind === "interview" && !draft.is_published_summary}
           />
+          {id && <KnowledgeLinks key={id} contentId={Number(id)} />}
         </section>
         <aside className="editor-properties">
           <h3>内容设置</h3>
@@ -1703,11 +1803,18 @@ export function ContentEditor() {
         <div className="revision-list">
           {revisions.isLoading ? (
             <Loading />
+          ) : revisions.isError ? (
+            <ErrorState
+              error={revisions.error}
+              retry={() => void revisions.refetch()}
+            />
+          ) : !revisions.data?.items.length ? (
+            <p>还没有可恢复的历史版本。</p>
           ) : (
             (revisions.data?.items || []).map((r: any) => (
               <div className="revision-row" key={r.id}>
                 <div>
-                  <strong>版本 {r.version || r.id}</strong>
+                  <strong>历史快照 #{r.id}</strong>
                   <small>{dateLabel(r.created_at, true)}</small>
                   <p>
                     {r.title ||
@@ -1719,21 +1826,28 @@ export function ContentEditor() {
                 <Button
                   variant="secondary"
                   size="sm"
+                  disabled={dirty || busy || conflict}
                   onClick={async () => {
                     try {
-                      const c = await post(`/content/${id}/restore/${r.id}`);
-                      setDraft(c);
-                      setDirty(false);
+                      const c = await post(
+                        `/content/${id}/restore/${r.id}?expected_version=${draft.version}`,
+                      );
+                      adopt(c);
                       setHistory(false);
                       await refresh();
-                      toast("历史版本已恢复");
+                      toast(
+                        ["历史版本已恢复", ...(c.restore_warnings || [])].join(
+                          " · ",
+                        ),
+                      );
                     } catch (e) {
                       errorToast(e);
                     }
                   }}
                 >
-                  恢复此版本
+                  {dirty ? "先保存当前修改" : "恢复此版本"}
                 </Button>
+                <RevisionChanges previous={r.snapshot} current={draft} />
               </div>
             ))
           )}

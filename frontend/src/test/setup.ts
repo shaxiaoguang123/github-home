@@ -1,9 +1,14 @@
 import "@testing-library/jest-dom/vitest";
 import { vi, afterEach } from "vitest";
 import { cleanup } from "@testing-library/react";
+// Node 26 may expose an unavailable native localStorage on the Vitest global.
+const testWindow = (
+  globalThis as typeof globalThis & { jsdom: { window: Window } }
+).jsdom.window;
+vi.stubGlobal("localStorage", testWindow.localStorage);
 Object.defineProperty(window, "matchMedia", {
   writable: true,
-  value: vi.fn().mockImplementation((query) => ({
+  value: (query: string) => ({
     matches: false,
     media: query,
     onchange: null,
@@ -12,7 +17,7 @@ Object.defineProperty(window, "matchMedia", {
     addEventListener: vi.fn(),
     removeEventListener: vi.fn(),
     dispatchEvent: vi.fn(),
-  })),
+  }),
 });
 global.ResizeObserver = class {
   observe() {}

@@ -1,3 +1,4 @@
+import { InterviewCoach } from "../components/InterviewCoach";
 import { useState, useEffect, useRef, useCallback } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
@@ -10,7 +11,8 @@ import {
   History,
   CalendarDays,
 } from "lucide-react";
-import { api, post, patch, refresh } from "../lib/api";
+import { api, ApiError, post, patch, refresh } from "../lib/api";
+import { clearDraft, readDraft, writeDraft } from "../lib/privateDrafts";
 import { errorToast, toast, useUI } from "../lib/store";
 import { dateLabel, zonedInput, zonedToISO } from "../lib/hooks";
 import {
@@ -24,8 +26,10 @@ import {
   Loading,
   ErrorState,
   Tabs,
+  tabPanel,
   cn,
 } from "../components/ui";
+import { AnswerLibrary } from "../components/AnswerLibrary";
 import { Markdown } from "../components/markdown/Renderer";
 import { MarkdownEditor } from "../components/markdown/Editor";
 import {
@@ -45,6 +49,15 @@ const ratings = ["完全忘记", "回答困难", "基本掌握", "熟练掌握"]
 export function PracticePage() {
   const [search, setSearch] = useSearchParams();
   const sessionId = search.get("session");
+  const [projectId, setProjectId] = useState(
+    Number(search.get("project")) || 0,
+  );
+  const [projectAnswer, setProjectAnswer] = useState("any");
+  const projects = useQuery<PageResult<Content>>({
+    queryKey: ["practice-projects"],
+    queryFn: () => api("/content?kind=project&page_size=200"),
+    enabled: !sessionId,
+  });
   const selectedQuestion = Number(search.get("question")) || null;
   const { setFocus } = useUI();
   const [mode, setMode] = useState("recall"),
@@ -227,6 +240,8 @@ export function PracticePage() {
       const data = await post("/practice", {
         mode,
         limit,
+        project_id: projectId || null,
+        project_answer: projectAnswer,
         question_ids: selectedQuestion ? [selectedQuestion] : [],
         category_ids: selectedCats,
         difficulty: difficulty || undefined,
@@ -343,8 +358,8 @@ export function PracticePage() {
       return (
         <div className="practice-session">
           <PageHead
-            eyebrow="SESSION COMPLETE"
-            title="又一次，把知识握得更牢。"
+
+            title="本轮练习复盘"
             description="这次练习已保存，你可以在学习统计中查看积累。"
           />
           <div className="panel practice-question">
@@ -464,6 +479,8 @@ export function PracticePage() {
                 {answerStatus} · 回答在停止输入后自动保存
               </p>
             )}
+            {s.mode === "selftest" && sessionId && question && <InterviewCoach key={question.id}
+              session={sessionId} question={question.id} version={question.version} answer={ownAnswer} />}
             <div className="practice-answer-toggle">
               <Button
                 variant={revealed ? "secondary" : "default"}
@@ -482,23 +499,13 @@ export function PracticePage() {
                   exit={{ height: 0, opacity: 0 }}
                 >
                   <h3>参考答案</h3>
-                  <Markdown
-                    content={
-                      question?.answer ||
-                      "*这道题尚未填写参考答案，可以在题库中逐步补充。*"
-                    }
-                  />
-                  {question?.oral_answer && (
-                    <>
-                      <h3>口述版</h3>
-                      <Markdown content={question.oral_answer} />
-                    </>
-                  )}
-                  {question?.followups && (
-                    <>
-                      <h3>高频追问</h3>
-                      <Markdown content={question.followups} />
-                    </>
+                  {question && (
+                    <AnswerLibrary
+                      key={question.id}
+                      questionId={question.id}
+                      practiceId={Number(sessionId)}
+                      projectId={s.filters?.project_id}
+                    />
                   )}
                   {feedback ? (
                     <div className="recall-hint" role="status">
@@ -566,9 +573,8 @@ export function PracticePage() {
   return (
     <>
       <PageHead
-        eyebrow="ACTIVE RECALL"
-        title="先回忆，再看答案。"
-        description="用主动回忆检验理解，逐步建立自己的知识表达。"
+
+        title="主动回忆"
       />
       <div className="practice-setup-grid">
         <section className="panel practice-setup">
@@ -590,6 +596,32 @@ export function PracticePage() {
               </button>
             ))}
           </div>
+          <Field label="专项项目">
+            <select
+              value={projectId}
+              onChange={(e) => setProjectId(+e.target.value)}
+            >
+              <option value={0}>全部项目与知识点</option>
+              {projects.data?.items?.map((p) => (
+                <option value={p.id} key={p.id}>
+                  {p.title}
+                </option>
+              ))}
+            </select>
+          </Field>
+          {!!projectId && (
+            <Field label="项目答案筛选">
+              <select
+                value={projectAnswer}
+                onChange={(e) => setProjectAnswer(e.target.value)}
+              >
+                <option value="any">所有已确认关联</option>
+                <option value="approved">已有确认答案</option>
+                <option value="missing">缺少项目答案</option>
+                <option value="weak">薄弱知识点</option>
+              </select>
+            </Field>
+          )}
           <Field label="知识范围">
             <div className="category-checks">
               {cats.data?.items
@@ -734,6 +766,9 @@ export function PracticePage() {
     </>
   );
 }
+type ReviewIntent = { rating: number; answer: string; request_id: string };
+const reviewIntentKey = (contentId: number) => `review-intent:${contentId}`;
+
 export function ReviewsPage() {
   const [scope, setScope] = useState("due"),
     [active, setActive] = useState<Content | null>(null),
@@ -743,6 +778,9 @@ export function ReviewsPage() {
     [due, setDue] = useState(""),
     [busy, setBusy] = useState(false),
     [answer, setAnswer] = useState("");
+  const pending = active
+    ? readDraft<ReviewIntent>(reviewIntentKey(active.id))
+    : null;
   const query = useQuery<PageResult<Content>>({
     queryKey: ["reviews", scope],
     queryFn: () => api(`/reviews?scope=${scope}&page_size=100`),
@@ -755,18 +793,24 @@ export function ReviewsPage() {
   async function rate(rating: number) {
     if (!active || busy) return;
     setBusy(true);
+    const key = reviewIntentKey(active.id);
     try {
-      const r = await post(`/reviews/${active.id}`, {
+      const payload = readDraft<ReviewIntent>(key) || {
         rating,
         answer,
         request_id: crypto.randomUUID(),
-      });
+      };
+      writeDraft(key, payload);
+      const r = await post(`/reviews/${active.id}`, payload);
+      clearDraft(key);
       toast(`已保存，下次复习 ${dateLabel(r.due, true)}`);
-      await refresh();
       setActive(null);
       setShown(false);
       setAnswer("");
+      await refresh();
     } catch (e) {
+      if (e instanceof ApiError && [400, 403, 404, 409, 422].includes(e.status))
+        clearDraft(key);
       errorToast(e);
     } finally {
       setBusy(false);
@@ -775,8 +819,8 @@ export function ReviewsPage() {
   return (
     <>
       <PageHead
-        eyebrow="SPACED REPETITION"
-        title="在恰好的时候，重逢知识。"
+
+        title="间隔复习"
         description="Py-FSRS 根据真实反馈安排复习，掌握程度与调度状态分别记录。"
         actions={
           <Button asChild variant="secondary">
@@ -785,6 +829,7 @@ export function ReviewsPage() {
         }
       />
       <Tabs
+        group="reviews"
         value={scope}
         onChange={setScope}
         items={[
@@ -795,84 +840,89 @@ export function ReviewsPage() {
           { value: "all", label: "全部卡片" },
         ]}
       />
-      {query.isLoading ? (
-        <Loading />
-      ) : query.isError ? (
-        <ErrorState error={query.error} />
-      ) : !query.data?.items.length ? (
-        <Empty
-          title="这个队列已经清空"
-          description="可以学习新题，或去记录新的知识。"
-          action={
-            <Button variant="secondary" onClick={() => setScope("new")}>
-              看看新题
-            </Button>
-          }
-        />
-      ) : (
-        <div className="review-list">
-          {query.data.items.map((c) => (
-            <div className="review-row" key={c.id}>
-              <div>
-                <Badge>{difficultyLabels[c.difficulty || "easy"]}</Badge>
-                <h3>{c.title}</h3>
-                <small>
-                  {c.review_due
-                    ? `计划复习 ${dateLabel(c.review_due, true)}`
-                    : "尚未开始复习"}
-                  {c.review_suspended ? " · 已暂停" : ""}
-                </small>
+      <div {...tabPanel("reviews", scope)}>
+        {query.isLoading ? (
+          <Loading />
+        ) : query.isError ? (
+          <ErrorState error={query.error} />
+        ) : !query.data?.items.length ? (
+          <Empty
+            title="这个队列已经清空"
+            description="可以学习新题，或去记录新的知识。"
+            action={
+              <Button variant="secondary" onClick={() => setScope("new")}>
+                看看新题
+              </Button>
+            }
+          />
+        ) : (
+          <div className="review-list">
+            {query.data.items.map((c) => (
+              <div className="review-row" key={c.id}>
+                <div>
+                  <Badge>{difficultyLabels[c.difficulty || "easy"]}</Badge>
+                  <h3>{c.title}</h3>
+                  <small>
+                    {c.review_due
+                      ? `计划复习 ${dateLabel(c.review_due, true)}`
+                      : "尚未开始复习"}
+                    {c.review_suspended ? " · 已暂停" : ""}
+                  </small>
+                </div>
+                <div className="review-controls">
+                  <IconButton
+                    label="查看复习历史"
+                    onClick={() => setHistoryId(c.id)}
+                  >
+                    <History size={16} />
+                  </IconButton>
+                  <IconButton
+                    label="调整复习日期"
+                    onClick={() => {
+                      setSchedule(c);
+                      setDue(c.review_due ? zonedInput(c.review_due) : "");
+                    }}
+                  >
+                    <CalendarDays size={16} />
+                  </IconButton>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={async () => {
+                      try {
+                        await patch(`/reviews/${c.id}`, {
+                          suspended: !c.review_suspended,
+                        });
+                        await refresh();
+                      } catch (e) {
+                        errorToast(e);
+                      }
+                    }}
+                  >
+                    {c.review_suspended ? "恢复" : "暂停"}
+                  </Button>
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      setActive(c);
+                      const intent = readDraft<ReviewIntent>(
+                        reviewIntentKey(c.id),
+                      );
+                      setShown(!!intent);
+                      setAnswer(intent?.answer || "");
+                    }}
+                  >
+                    开始复习
+                  </Button>
+                </div>
               </div>
-              <div className="review-controls">
-                <IconButton
-                  label="查看复习历史"
-                  onClick={() => setHistoryId(c.id)}
-                >
-                  <History size={16} />
-                </IconButton>
-                <IconButton
-                  label="调整复习日期"
-                  onClick={() => {
-                    setSchedule(c);
-                    setDue(c.review_due ? zonedInput(c.review_due) : "");
-                  }}
-                >
-                  <CalendarDays size={16} />
-                </IconButton>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={async () => {
-                    try {
-                      await patch(`/reviews/${c.id}`, {
-                        suspended: !c.review_suspended,
-                      });
-                      await refresh();
-                    } catch (e) {
-                      errorToast(e);
-                    }
-                  }}
-                >
-                  {c.review_suspended ? "恢复" : "暂停"}
-                </Button>
-                <Button
-                  size="sm"
-                  onClick={() => {
-                    setActive(c);
-                    setShown(false);
-                    setAnswer("");
-                  }}
-                >
-                  开始复习
-                </Button>
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
+            ))}
+          </div>
+        )}
+      </div>
       <Modal
         open={!!active}
-        onOpenChange={(v) => !v && setActive(null)}
+        onOpenChange={(v) => !v && !busy && setActive(null)}
         title={active?.title || "复习"}
         wide
       >
@@ -880,6 +930,8 @@ export function ReviewsPage() {
         <Field label="我的回答">
           <textarea
             rows={4}
+            readOnly={busy || !!pending}
+            maxLength={500000}
             value={answer}
             onChange={(e) => setAnswer(e.target.value)}
           />
@@ -895,12 +947,52 @@ export function ReviewsPage() {
               exit={{ height: 0, opacity: 0 }}
               className="practice-answer"
             >
-              <Markdown content={active?.answer || "*暂无参考答案*"} />
+              {active?.kind === "question" ? (
+                <AnswerLibrary key={active.id} questionId={active.id} />
+              ) : (
+                active && (
+                  <Markdown
+                    content={
+                      [
+                        active.answer,
+                        active.explanation,
+                        ...(active.extra?.solutions || []).map(
+                          (solution: {
+                            title?: string;
+                            approach?: string;
+                            language?: string;
+                            code?: string;
+                          }) =>
+                            [
+                              solution.title && "### " + solution.title,
+                              solution.approach,
+                              solution.code &&
+                                "\n```" +
+                                  (solution.language || "") +
+                                  "\n" +
+                                  solution.code +
+                                  "\n```",
+                            ]
+                              .filter(Boolean)
+                              .join("\n\n"),
+                        ),
+                      ]
+                        .filter(Boolean)
+                        .join("\n\n") || "*尚未记录解法。*"
+                    }
+                  />
+                )
+              )}
+              {pending && !busy && (
+                <p role="status">
+                  上次提交的结果尚未确认。再次提交同一评分即可核对。
+                </p>
+              )}
               <div className="rating-buttons">
                 {ratings.map((r, i) => (
                   <button
                     key={r}
-                    disabled={busy}
+                    disabled={busy || (!!pending && pending.rating !== i + 1)}
                     onClick={() => void rate(i + 1)}
                   >
                     {r}

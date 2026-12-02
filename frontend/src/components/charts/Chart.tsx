@@ -9,7 +9,8 @@ import {
   VisualMapComponent,
 } from "echarts/components";
 import { CanvasRenderer } from "echarts/renderers";
-import { useUI } from "../../lib/store";
+import { useReducedMotion } from "motion/react";
+import { useUI, useResolvedTheme } from "../../lib/store";
 echarts.use([
   BarChart,
   LineChart,
@@ -32,30 +33,45 @@ export default function Chart({
   label?: string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  const theme = useUI((s) => s.theme);
+  const theme = useResolvedTheme();
+  const systemReduced = useReducedMotion();
+  const reduced = useUI((s) => s.motion) === "low" || !!systemReduced;
+  const instance = useRef<ReturnType<typeof echarts.init> | null>(null);
   useEffect(() => {
     if (!ref.current) return;
     const chart = echarts.init(ref.current, undefined, { renderer: "canvas" });
-    const text = getComputedStyle(document.documentElement)
-      .getPropertyValue("--text-muted")
-      .trim();
-    const reduced =
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches ||
-      useUI.getState().motion === "low";
-    chart.setOption({
-      color: ["#2f7a63", "#cba76b", "#7b8fbe", "#b77f79"],
-      textStyle: { fontFamily: "inherit", color: text },
-      animation: !reduced,
-      animationDuration: 400,
-      ...option,
+    instance.current = chart;
+    const observer = new ResizeObserver(() => {
+      const el = ref.current;
+      if (
+        el &&
+        (el.clientWidth !== chart.getWidth() ||
+          el.clientHeight !== chart.getHeight())
+      )
+        chart.resize();
     });
-    const observer = new ResizeObserver(() => chart.resize());
     observer.observe(ref.current);
     return () => {
       observer.disconnect();
       chart.dispose();
+      instance.current = null;
     };
-  }, [option, theme]);
+  }, []);
+  useEffect(() => {
+    const text = getComputedStyle(document.documentElement)
+      .getPropertyValue("--text-muted")
+      .trim();
+    instance.current?.setOption(
+      {
+        color: ["#2f7a63", "#cba76b", "#7b8fbe", "#b77f79"],
+        textStyle: { fontFamily: "inherit", color: text },
+        animationDuration: 400,
+        ...option,
+        animation: reduced ? false : (option.animation ?? true),
+      },
+      { notMerge: true },
+    );
+  }, [option, theme, reduced]);
   return (
     <div
       ref={ref}

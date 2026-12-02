@@ -1,0 +1,898 @@
+import "./AIStudio.css";
+import { reasoningErrors } from "../lib/modelErrors";
+
+import { useRef, useState } from "react";
+import { ArrowLeft, FileInput, Plus } from "lucide-react";
+import { useSearchParams } from "react-router-dom";
+import { ModelSetup, protocols, type Model, type Registry } from "./ModelSetup";
+import { ProviderModels } from "./ProviderModels";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { api, post, put, download } from "../lib/api";
+import { errorToast, toast } from "../lib/store";
+import {
+  Button,
+  Empty,
+  ErrorState,
+  Field,
+  Loading,
+  Modal,
+  Tabs,
+  tabPanel,
+} from "./ui";
+import { MarkdownEditor } from "./markdown/Editor";
+
+interface Preview {
+  preview_hash: string;
+  config: Registry;
+  configured: Record<string, boolean>;
+  changes: Record<string, { id: string; action: string }[]>;
+  ignored_fields: string[];
+}
+interface Version {
+  id: number;
+  version: number;
+  group: string;
+  system_prompt: string;
+  examples: unknown[];
+}
+interface Job {
+  id: number;
+  kind: string;
+  status: string;
+  model_id: string;
+  prompt_group: string;
+  prompt_version: number;
+  progress_done: number;
+  progress_total: number;
+  error_code: string;
+  calls: number;
+  tokens: number | null;
+  latency_ms: number;
+}
+const roles: Record<string, string> = {
+  text: "文本提取",
+  vision: "视觉识别",
+  review: "质量复核",
+  answer: "参考答案",
+  project: "项目答案",
+};
+const probes: Record<string, string> = {
+  list: "模型列表",
+  text: "文本",
+  json: "JSON",
+  json_schema: "JSON Schema",
+  vision: "图片",
+  stream_close: "Responses 流式首段与关流",
+};
+const groups: Record<string, string> = {
+  document_analysis: "文档结构",
+  qa_extraction: "题目提取",
+  content_normalization: "Markdown 整理",
+  knowledge_enrichment: "知识与作答",
+  project_grounding: "项目证据",
+  review_and_reflection: "复核与感悟",
+};
+const statuses: Record<string, string> = {
+  queued: "排队中",
+  running: "运行中",
+  paused: "已暂停",
+  completed: "已完成",
+  failed: "失败",
+  interrupted: "已中断",
+  cancelled: "已取消",
+  budget_exceeded: "已达预算",
+};
+const pretty = (v: unknown) => JSON.stringify(v, null, 2);
+
+function useAction() {
+  const [busy, setBusy] = useState(false);
+  const client = useQueryClient();
+  async function act(fn: () => Promise<void>) {
+    setBusy(true);
+    try {
+      await fn();
+      await client.invalidateQueries({ queryKey: ["ai"] });
+    } catch (e) {
+      errorToast(e);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return { act, busy };
+}
+function Checklist({
+  label,
+  choices,
+  value,
+  onChange,
+}: {
+  label: string;
+  choices: Record<string, string>;
+  value: string[];
+  onChange: (v: string[]) => void;
+}) {
+  return (
+    <fieldset className="ai-checks">
+      <legend>{label}</legend>
+      {Object.entries(choices).map(([k, l]) => (
+        <label key={k}>
+          <input
+            type="checkbox"
+            checked={value.includes(k)}
+            onChange={(e) =>
+              onChange(
+                e.target.checked ? [...value, k] : value.filter((x) => x !== k),
+              )
+            }
+          />
+          {l}
+        </label>
+      ))}
+    </fieldset>
+  );
+}
+function ImportConfig({
+  onClose,
+  onSaved,
+}: {
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const { act, busy } = useAction();
+  const [source, setSource] = useState("local"),
+    [body, setBody] = useState(""),
+    [conflict, setConflict] = useState("skip"),
+    [preview, setPreview] = useState<Preview | null>(null);
+  const req = () => ({
+    source,
+    text: source === "local" ? "" : body,
+    conflict,
+  });
+  const reset = () => setPreview(null);
+  return (
+    <div className="model-import">
+      <Button
+        autoFocus
+        className="model-back"
+        variant="ghost"
+        onClick={onClose}
+      >
+        <ArrowLeft size={16} /> 模型列表
+      </Button>
+      <h3>导入配置</h3>
+      <div className="model-section">
+        <Field label="配置来源">
+          <select
+            value={source}
+            onChange={(e) => {
+              setSource(e.target.value);
+              reset();
+            }}
+          >
+            <option value="local">服务端 .api</option>
+            <option value="json">应用 JSON</option>
+            <option value="yaml">LiteLLM YAML</option>
+          </select>
+        </Field>
+        {source !== "local" ? (
+          <>
+            <Field label="选择配置文件">
+              <input
+                type="file"
+                accept=".yaml,.yml,.json"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file)
+                    void act(async () => {
+                      if (file.size > 256000)
+                        throw new Error("文件超过 256 KB");
+                      setBody(await file.text());
+                      reset();
+                    });
+                }}
+              />
+            </Field>
+            <Field label="配置内容" hint="只填写服务端凭据引用。">
+              <textarea
+                rows={6}
+                value={body}
+                onChange={(e) => {
+                  setBody(e.target.value);
+                  reset();
+                }}
+              />
+            </Field>
+          </>
+        ) : (
+          <p className="muted">
+            从项目根目录读取已配置的模型及服务地址。密钥保留在服务端。
+          </p>
+        )}
+        <Field label="相同 ID">
+          <select
+            value={conflict}
+            onChange={(e) => {
+              setConflict(e.target.value);
+              reset();
+            }}
+          >
+            <option value="skip">保留原配置</option>
+            <option value="update">更新已有配置</option>
+          </select>
+        </Field>
+        <div>
+          <Button
+            busy={busy}
+            onClick={() =>
+              void act(async () =>
+                setPreview(await post("/ai/config/preview", req())),
+              )
+            }
+          >
+            预览配置
+          </Button>
+        </div>
+        {preview && (
+          <div className="panel ai-stack">
+            <h4>确认导入</h4>
+            {preview.config.providers.map((p) => (
+              <p key={p.id}>
+                {p.name} · {protocols[p.protocol]} · {p.base_url} ·{" "}
+                {preview.configured[p.id] ? "已配置凭据" : "凭据未配置"}
+              </p>
+            ))}
+            <p>
+              {preview.config.providers.length} 个服务 ·{" "}
+              {preview.config.models.length} 个模型
+            </p>
+            {Object.entries(preview.changes).map(([k, rows]) => (
+              <div key={k}>
+                {rows.map((x) => (
+                  <p key={x.id}>
+                    {x.id} ·{" "}
+                    {
+                      (
+                        {
+                          add: "新增",
+                          skip: "跳过",
+                          unchanged: "相同",
+                          update: "更新",
+                        } as Record<string, string>
+                      )[x.action]
+                    }
+                  </p>
+                ))}
+              </div>
+            ))}
+            {preview.ignored_fields.length > 0 && (
+              <p>未支持的字段：{preview.ignored_fields.join("、")}</p>
+            )}
+            <div>
+              <Button
+                busy={busy}
+                onClick={() =>
+                  void act(async () => {
+                    await post("/ai/config/confirm", {
+                      ...req(),
+                      preview_hash: preview.preview_hash,
+                    });
+                    setPreview(null);
+                    onSaved();
+                    toast("模型配置已保存");
+                  })
+                }
+              >
+                确认保存
+              </Button>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function ConfigPanel({ data, onJobs }: { data: Registry; onJobs: () => void }) {
+  const { act, busy } = useAction();
+  const client = useQueryClient();
+  const [params, setParams] = useSearchParams();
+  const view = params.get("view") ?? (data.providers.length ? "list" : "add");
+  function setView(next: string) {
+    setParams(next === "list" ? {} : { view: next }, { replace: true });
+  }
+  const listRef = useRef<HTMLDivElement>(null);
+  function back() {
+    setView("list");
+    requestAnimationFrame(() =>
+      listRef.current
+        ?.querySelector<HTMLButtonElement>(
+          view === "import" ? ".model-import-button" : ".model-add-button",
+        )
+        ?.focus(),
+    );
+  }
+  const [binding, setBinding] = useState<Record<string, string>>({}),
+    [selected, setSelected] = useState<string[]>([]),
+    [tests, setTests] = useState(["text"]);
+  const options = Object.fromEntries(
+    data.models.map((m) => [
+      m.id,
+      `${m.model_id} · ${data.providers.find((p) => p.id === m.provider_id)?.name ?? m.provider_id}`,
+    ]),
+  );
+  const streamChoices = tests.includes("stream_close")
+    ? Object.fromEntries(
+        data.models.map((m) => {
+          const responses =
+            data.providers.find((p) => p.id === m.provider_id)?.protocol ===
+            "openai_responses";
+          return [m.id, options[m.id] + (responses ? "" : " · 首段探针不适用")];
+        }),
+      )
+    : options;
+  if (view === "add")
+    return (
+      <ModelSetup
+        data={data}
+        onClose={data.providers.length ? back : undefined}
+        onImport={() => setView("import")}
+        initialProvider={params.get("provider")}
+        onSaved={(config, message) => {
+          client.setQueryData(["ai", "config"], config);
+          toast(message || "模型已添加");
+          back();
+        }}
+      />
+    );
+  if (view === "import")
+    return (
+      <ImportConfig
+        onClose={back}
+        onSaved={() => {
+          setBinding({});
+          back();
+        }}
+      />
+    );
+  return (
+    <div className="model-library" ref={listRef}>
+      <div className="model-toolbar">
+        <div>
+          <h3>模型库</h3>
+          <p className="model-hint">
+            {data.providers.length} 个服务 · {data.models.length} 个模型
+          </p>
+        </div>
+        <div className="ai-actions">
+          <Button className="model-add-button" onClick={() => setView("add")}>
+            <Plus size={16} />
+            添加模型
+          </Button>
+          <Button
+            className="model-import-button"
+            variant="secondary"
+            onClick={() => setView("import")}
+          >
+            <FileInput size={16} />
+            导入配置
+          </Button>
+        </div>
+      </div>
+      {data.providers.map((p) => (
+        <ProviderModels
+          key={p.id}
+          provider={p}
+          roles={roles}
+          data={data}
+          onManage={() =>
+            setParams({ view: "add", provider: p.id }, { replace: true })
+          }
+        />
+      ))}
+      {!!data.models.length && (
+        <>
+          <details className="model-disclosure">
+            <summary>
+              任务默认模型{" "}
+              <span>
+                {Object.keys(data.roles).length} / {Object.keys(roles).length}{" "}
+                已分配
+              </span>
+            </summary>
+            <div className="model-section">
+              <div className="ai-grid">
+                {Object.entries(roles).map(([role, label]) => (
+                  <Field key={role} label={label}>
+                    <select
+                      value={binding[role] ?? data.roles[role] ?? ""}
+                      onChange={(e) =>
+                        setBinding({ ...binding, [role]: e.target.value })
+                      }
+                    >
+                      <option value="">未绑定</option>
+                      {Object.entries(options).map(([id, name]) => (
+                        <option key={id} value={id}>
+                          {name}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+                ))}
+              </div>
+              <div className="ai-actions">
+                <Button
+                  busy={busy}
+                  onClick={() =>
+                    void act(async () => {
+                      await put("/ai/config/roles", {
+                        roles: Object.fromEntries(
+                          Object.entries({ ...data.roles, ...binding }).filter(
+                            ([, v]) => v,
+                          ),
+                        ),
+                      });
+                      toast("角色绑定已保存");
+                    })
+                  }
+                >
+                  保存角色
+                </Button>
+                <Button
+                  variant="secondary"
+                  onClick={() =>
+                    void act(() =>
+                      download("/ai/config/export", "ai-config.json"),
+                    )
+                  }
+                >
+                  导出配置
+                </Button>
+              </div>
+            </div>
+          </details>
+          <details className="model-disclosure">
+            <summary>高级能力检测</summary>
+            <div className="model-section">
+              <Checklist
+                label="选择模型"
+                choices={streamChoices}
+                value={selected}
+                onChange={setSelected}
+              />
+              <Checklist
+                label="测试项"
+                choices={probes}
+                value={tests}
+                onChange={setTests}
+              />
+              {tests.includes("stream_close") && (
+                <p className="muted">
+                  仅向 Responses
+                  模型发送固定计数提示，收到首段文本后立即关闭客户端连接。服务端最终用量以供应商记录为准。
+                </p>
+              )}
+              <div>
+                <Button
+                  disabled={!selected.length || !tests.length}
+                  busy={busy}
+                  onClick={() =>
+                    void act(async () => {
+                      const result = await post<{
+                        job_ids: number[];
+                        skipped: { model_id: string }[];
+                      }>("/ai/probe", { models: selected, tests });
+                      if (result.skipped?.length)
+                        toast(
+                          `${result.skipped.length} 个检测不适用于所选协议，已跳过`,
+                        );
+                      if (result.job_ids.length) onJobs();
+                    })
+                  }
+                >
+                  运行所选检测
+                </Button>
+              </div>
+              {Object.entries(data.observations).map(([key, v]) => (
+                <p key={key}>
+                  {v.id} ·{" "}
+                  {data.active_profiles?.[v.id] !== key && "历史配置 · "}
+                  {Object.entries(v)
+                    .filter(([k]) => k !== "id")
+                    .map(([k, r]) => {
+                      const label = (
+                        {
+                          supported: "支持",
+                          unsupported: "未通过",
+                          unknown: "未确认",
+                          not_applicable: "该协议不适用",
+                        } as Record<string, string>
+                      )[r.status];
+                      const observation = `${probes[k] || k} ${label}`;
+                      if (
+                        k === "stream_close" &&
+                        r.client_stream_closed === true
+                      ) {
+                        return `${observation}，首段 ${r.first_delta_ms} ms，客户端已关闭`;
+                      }
+                      return observation;
+                    })
+                    .join(" / ")}
+                </p>
+              ))}
+            </div>
+          </details>
+        </>
+      )}
+    </div>
+  );
+}
+
+function PromptPanel({
+  models,
+  onJobs,
+}: {
+  models: Model[];
+  onJobs: () => void;
+}) {
+  const [group, setGroup] = useState("qa_extraction");
+  const q = useQuery({
+    queryKey: ["ai", "prompt", group],
+    queryFn: () =>
+      api<{ active_id: number; versions: Version[] }>("/ai/prompts/" + group),
+  });
+  return (
+    <div className="ai-stack">
+      <Field label="模板">
+        <select value={group} onChange={(e) => setGroup(e.target.value)}>
+          {Object.entries(groups).map(([k, label]) => (
+            <option key={k} value={k}>
+              {label}
+            </option>
+          ))}
+        </select>
+      </Field>
+      {q.isError ? (
+        <ErrorState error={q.error} />
+      ) : q.data ? (
+        <VersionEditor
+          key={group}
+          group={group}
+          data={q.data}
+          models={models}
+          onJobs={onJobs}
+        />
+      ) : (
+        <Loading />
+      )}
+    </div>
+  );
+}
+function VersionEditor({
+  group,
+  data,
+  models,
+  onJobs,
+}: {
+  group: string;
+  data: { active_id: number; versions: Version[] };
+  models: Model[];
+  onJobs: () => void;
+}) {
+  const { act, busy } = useAction(),
+    initial = data.versions.find((v) => v.id === data.active_id)!;
+  const [chosen, setChosen] = useState(initial.id),
+    [body, setBody] = useState(initial.system_prompt),
+    [examples, setExamples] = useState(pretty(initial.examples)),
+    [samples, setSamples] = useState(
+      '[{"inputs":{"question":"1+1","output_contract":"Return {answer: 2}"},"expected":{"answer":2}}]',
+    );
+  const [selectedModels, setModels] = useState<string[]>([]),
+    [selectedVersions, setVersions] = useState([String(initial.id)]);
+  const choose = (v: Version) => {
+    setChosen(v.id);
+    setBody(v.system_prompt);
+    setExamples(pretty(v.examples));
+  };
+  const active = data.versions.find((v) => v.id === data.active_id)!;
+  return (
+    <div className="ai-stack">
+      <Field label="已保存版本">
+        <select
+          value={chosen}
+          onChange={(e) =>
+            choose(data.versions.find((v) => v.id === Number(e.target.value))!)
+          }
+        >
+          {data.versions.map((v) => (
+            <option value={v.id} key={v.id}>
+              v{v.version}
+              {v.id === data.active_id ? " · 当前发布" : ""}
+            </option>
+          ))}
+        </select>
+      </Field>
+      <MarkdownEditor
+        label="系统提示词"
+        value={body}
+        onChange={setBody}
+        compact
+        minHeight="150px"
+      />
+      <Field label="Few-shot 示例（JSON 数组）">
+        <textarea
+          value={examples}
+          rows={4}
+          onChange={(e) => setExamples(e.target.value)}
+        />
+      </Field>
+      <details>
+        <summary>与当前发布版本比较</summary>
+        <div className="ai-grid">
+          <div>
+            <h4>当前发布</h4>
+            <pre>{active.system_prompt}</pre>
+            <pre>{pretty(active.examples)}</pre>
+          </div>
+          <div>
+            <h4>编辑内容</h4>
+            <pre>{body}</pre>
+            <pre>{examples}</pre>
+          </div>
+        </div>
+      </details>
+      <div className="ai-actions">
+        <Button
+          busy={busy}
+          onClick={() =>
+            void act(async () => {
+              const v = await post<Version>("/ai/prompts/" + group, {
+                system_prompt: body,
+                examples: JSON.parse(examples),
+              });
+              choose(v);
+              toast("已保存新版本");
+            })
+          }
+        >
+          保存新版本
+        </Button>
+        <Button
+          variant="secondary"
+          disabled={
+            chosen === data.active_id ||
+            body !==
+              data.versions.find((v) => v.id === chosen)?.system_prompt ||
+            examples !==
+              pretty(data.versions.find((v) => v.id === chosen)?.examples)
+          }
+          busy={busy}
+          onClick={() =>
+            void act(async () => {
+              await post(`/ai/prompts/${group}/publish/${chosen}`);
+              toast("已切换发布版本");
+            })
+          }
+        >
+          发布所选版本
+        </Button>
+      </div>
+      <h3>样本评估</h3>
+      <Checklist
+        label="测试版本"
+        choices={Object.fromEntries(
+          data.versions.map((v) => [v.id, "v" + v.version]),
+        )}
+        value={selectedVersions}
+        onChange={setVersions}
+      />
+      <Checklist
+        label="比较模型"
+        choices={Object.fromEntries(
+          models.map((m) => [m.id, m.id + " · " + m.model_id]),
+        )}
+        value={selectedModels}
+        onChange={setModels}
+      />
+      <Field
+        label="测试样本（JSON 数组）"
+        hint="inputs 发给所选模型；expected 留在本地，逐字段比较返回值。"
+      >
+        <textarea
+          rows={5}
+          value={samples}
+          onChange={(e) => setSamples(e.target.value)}
+        />
+      </Field>
+      <div>
+        <Button
+          disabled={!selectedVersions.length || !selectedModels.length}
+          busy={busy}
+          onClick={() =>
+            void act(async () => {
+              await post("/ai/evaluation", {
+                versions: selectedVersions.map(Number),
+                models: selectedModels,
+                samples: JSON.parse(samples),
+              });
+              onJobs();
+            })
+          }
+        >
+          开始评估
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function JobsPanel() {
+  const { act, busy } = useAction(),
+    [selected, setSelected] = useState<number | null>(null),
+    [offset, setOffset] = useState(0);
+  const q = useQuery({
+    queryKey: ["ai", "jobs", offset],
+    queryFn: () => api<{ items: Job[] }>(`/ai/jobs?limit=20&offset=${offset}`),
+    refetchInterval: (query) =>
+      query.state.data?.items.some((j) =>
+        ["queued", "running"].includes(j.status),
+      )
+        ? 2000
+        : false,
+  });
+  const detail = useQuery({
+    queryKey: ["ai", "job", selected],
+    queryFn: () =>
+      api<Job & { runs: unknown[]; results: unknown[]; input_hash: string }>(
+        `/ai/jobs/${selected}`,
+      ),
+    enabled: selected !== null,
+    refetchInterval: (query) =>
+      ["queued", "running"].includes(query.state.data?.status || "")
+        ? 2000
+        : false,
+  });
+  if (q.isError) return <ErrorState error={q.error} />;
+  if (!q.data) return <Loading />;
+  return (
+    <div className="ai-stack">
+      {q.data.items.length ? (
+        q.data.items.map((j) => (
+          <div className="ai-row" key={j.id}>
+            <div>
+              <strong>
+                #{j.id}{" "}
+                {j.kind === "probe"
+                  ? "能力检测"
+                  : groups[j.prompt_group] || j.kind}
+              </strong>
+              <p>
+                {j.kind} · {j.model_id} · v{j.prompt_version} ·{" "}
+                {statuses[j.status]} · {j.progress_done}/{j.progress_total}
+              </p>
+              {j.error_code && (
+                <small>{reasoningErrors[j.error_code] ?? j.error_code}</small>
+              )}
+            </div>
+            <div className="ai-actions">
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => setSelected(j.id)}
+              >
+                查看结果
+              </Button>
+              {(["queued", "running"].includes(j.status)
+                ? ["pause", "cancel"]
+                : ["paused", "failed", "interrupted"].includes(j.status)
+                  ? ["resume", "cancel"]
+                  : []
+              ).map((action) => (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  key={action}
+                  busy={busy}
+                  onClick={() =>
+                    void act(async () => {
+                      await post(`/ai/jobs/${j.id}/${action}`);
+                    })
+                  }
+                >
+                  {action === "pause"
+                    ? "暂停"
+                    : action === "resume"
+                      ? "继续"
+                      : "取消"}
+                </Button>
+              ))}
+            </div>
+          </div>
+        ))
+      ) : (
+        <Empty title="暂无模型任务" />
+      )}
+      {(offset > 0 || q.data.items.length === 20) && (
+        <div className="ai-actions">
+          <Button
+            disabled={offset === 0}
+            onClick={() => setOffset(offset - 20)}
+          >
+            上一页
+          </Button>
+          <Button
+            disabled={q.data.items.length < 20}
+            onClick={() => setOffset(offset + 20)}
+          >
+            下一页
+          </Button>
+        </div>
+      )}
+      <Modal
+        open={selected !== null}
+        onOpenChange={(o) => {
+          if (!o) setSelected(null);
+        }}
+        title={`任务 #${selected} · 执行记录`}
+      >
+        {detail.isError ? (
+          <ErrorState error={detail.error} />
+        ) : detail.data ? (
+          <div className="ai-stack">
+            <p>
+              {statuses[detail.data.status]} · {detail.data.calls} 次调用 ·{" "}
+              {detail.data.tokens ?? "未知"} tokens ·{" "}
+              {(detail.data.latency_ms / 1000).toFixed(1)} 秒
+            </p>
+            <h4>验证记录</h4>
+            <pre>{pretty(detail.data.runs)}</pre>
+            <h4>结果</h4>
+            <pre>{pretty(detail.data.results)}</pre>
+          </div>
+        ) : (
+          <Loading />
+        )}
+      </Modal>
+    </div>
+  );
+}
+
+export function AIStudio() {
+  const [tab, setTab] = useState("config");
+  const q = useQuery({
+    queryKey: ["ai", "config"],
+    queryFn: () => api<Registry>("/ai/config"),
+  });
+  return (
+    <section className="ai-stack model-studio">
+      <header className="studio-head">
+        <h1>模型服务</h1>
+        <Tabs
+          group="ai-studio"
+          value={tab}
+          onChange={(next) => {
+            setTab(next);
+            if (next === "config") void q.refetch();
+          }}
+          items={[
+            { value: "config", label: "AI 模型" },
+            { value: "prompts", label: "Prompt Studio" },
+            { value: "jobs", label: "AI 任务" },
+          ]}
+        />
+      </header>
+      <div {...tabPanel("ai-studio", tab)}>
+        {tab === "jobs" ? (
+          <JobsPanel />
+        ) : q.isError ? (
+          <ErrorState error={q.error} />
+        ) : !q.data ? (
+          <Loading />
+        ) : tab === "config" ? (
+          <ConfigPanel data={q.data} onJobs={() => setTab("jobs")} />
+        ) : (
+          <PromptPanel models={q.data.models} onJobs={() => setTab("jobs")} />
+        )}
+      </div>
+    </section>
+  );
+}

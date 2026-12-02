@@ -3,6 +3,7 @@
 from __future__ import annotations
 import argparse
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -46,12 +47,11 @@ def main() -> int:
     backend_port = int(env.get('BACKEND_PORT', '8000')) if args.mode == 'dev' else port
     if args.mode == 'dev' and backend_port == port:
         parser.error('Development frontend and backend need different ports: e.g. PORT=5173 BACKEND_PORT=8000.')
-    subprocess.run([str(python.parent / 'alembic'), '-c', 'backend/alembic.ini', 'upgrade', 'head'], cwd=ROOT, env=env, check=True)
     commands = [[str(python), '-m', 'uvicorn', 'app.main:app', '--host', '127.0.0.1' if args.mode == 'dev' else host, '--port', str(backend_port)]]
     if args.mode == 'dev':
         commands[0] += ['--reload', '--reload-dir', 'backend/app']
         env['API_TARGET'] = f'http://127.0.0.1:{backend_port}'
-        commands += [['pnpm', '--dir', 'frontend', 'dev', '--host', host, '--port', str(port), '--strictPort']]
+        commands += [[shutil.which('pnpm') or 'pnpm', '--dir', 'frontend', 'dev', '--host', host, '--port', str(port), '--strictPort']]
     elif not (ROOT / 'frontend/dist/index.html').is_file():
         parser.error('Run scripts/build.sh first: production frontend is missing.')
     children: list[subprocess.Popen] = []

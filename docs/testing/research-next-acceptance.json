@@ -1,0 +1,182 @@
+{
+  "local_date": "2026-12-02",
+  "platform": "macOS 27.2.1 arm64",
+  "python": "3.12.15",
+  "node": "24.21.0",
+  "chromium": "159.0.8154.6",
+  "baseline": "3a25252d8784681b55ffdceedf65010610d5dac8",
+  "application_commit": "10a4522ab2c1fab19061709a4b2044c8632c8cc6",
+  "verified_commit": "60a9039ae0fb3e8648f30bd47b0f13fc79e7ff60",
+  "locked_offline_install": true,
+  "frontend_index_sha256": "bf71c46899638787cf06c2a91a4f1d814ecd5af649dc25ae0b1751c8eb48c472",
+  "steps": [
+    {
+      "step": "backend",
+      "exit": 0,
+      "seconds": 63.03,
+      "tests": 189,
+      "failed": 0,
+      "skipped": 0
+    },
+    {
+      "step": "ruff",
+      "exit": 0,
+      "seconds": 0.53
+    },
+    {
+      "step": "schema",
+      "exit": 0,
+      "seconds": 1.06
+    },
+    {
+      "step": "types",
+      "exit": 0,
+      "seconds": 5.39
+    },
+    {
+      "step": "lint",
+      "exit": 0,
+      "seconds": 2.29
+    },
+    {
+      "step": "unit",
+      "exit": 0,
+      "seconds": 6.63,
+      "tests": 56,
+      "failed": 0,
+      "skipped": 0
+    },
+    {
+      "step": "build",
+      "exit": 0,
+      "seconds": 24.34
+    },
+    {
+      "step": "flows",
+      "exit": 0,
+      "seconds": 366.98,
+      "passed": 76,
+      "failed": 0,
+      "flaky": 0,
+      "skipped": 0
+    },
+    {
+      "step": "visual",
+      "exit": 0,
+      "seconds": 515.62,
+      "passed": 13,
+      "failed": 0,
+      "flaky": 0,
+      "skipped": 0
+    }
+  ],
+  "research": {
+    "provider": "local-api2",
+    "model": "gpt-6-luna",
+    "corpus": "original synthetic cases",
+    "cases": [
+      {
+        "case": "window",
+        "status": "partial",
+        "endpoint": "local-api2",
+        "model": "gpt-6-luna",
+        "calls": 3,
+        "reported_tokens": 4398,
+        "latency_ms": 18251,
+        "findings": 4,
+        "quotes_resolve": true,
+        "facts_expected": 3,
+        "facts_quoted": 3,
+        "condition_preserved": null,
+        "gap_reported": true,
+        "passed_fixture": true,
+        "error_code": ""
+      },
+      {
+        "case": "version",
+        "status": "completed",
+        "endpoint": "local-api2",
+        "model": "gpt-6-luna",
+        "calls": 2,
+        "reported_tokens": 3238,
+        "latency_ms": 16103,
+        "findings": 2,
+        "quotes_resolve": true,
+        "facts_expected": 2,
+        "facts_quoted": 2,
+        "condition_preserved": null,
+        "gap_reported": false,
+        "passed_fixture": true,
+        "error_code": ""
+      },
+      {
+        "case": "insufficient",
+        "status": "partial",
+        "endpoint": "local-api2",
+        "model": "gpt-6-luna",
+        "calls": 2,
+        "reported_tokens": 2775,
+        "latency_ms": 13221,
+        "findings": 1,
+        "quotes_resolve": true,
+        "facts_expected": 0,
+        "facts_quoted": 0,
+        "condition_preserved": null,
+        "gap_reported": true,
+        "passed_fixture": true,
+        "error_code": ""
+      },
+      {
+        "case": "heldout_revisions",
+        "status": "partial",
+        "endpoint": "local-api2",
+        "model": "gpt-6-luna",
+        "calls": 2,
+        "reported_tokens": 3544,
+        "latency_ms": 39939,
+        "findings": 2,
+        "quotes_resolve": true,
+        "facts_expected": 2,
+        "facts_quoted": 2,
+        "condition_preserved": true,
+        "gap_reported": true,
+        "passed_fixture": true,
+        "error_code": ""
+      },
+      {
+        "case": "heldout_missing",
+        "status": "partial",
+        "endpoint": "local-api2",
+        "model": "gpt-6-luna",
+        "calls": 2,
+        "reported_tokens": 2976,
+        "latency_ms": 15523,
+        "findings": 1,
+        "quotes_resolve": true,
+        "facts_expected": 0,
+        "facts_quoted": 0,
+        "condition_preserved": null,
+        "gap_reported": true,
+        "passed_fixture": true,
+        "error_code": ""
+      },
+      {
+        "case": "heldout_powercut",
+        "status": "partial",
+        "endpoint": "local-api2",
+        "model": "gpt-6-luna",
+        "calls": 3,
+        "reported_tokens": 5143,
+        "latency_ms": 20444,
+        "findings": 4,
+        "quotes_resolve": true,
+        "facts_expected": 4,
+        "facts_quoted": 4,
+        "condition_preserved": true,
+        "gap_reported": true,
+        "passed_fixture": true,
+        "error_code": ""
+      }
+    ]
+  }
+}

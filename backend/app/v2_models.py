@@ -1,0 +1,84 @@
+"""Private project evidence and import review records."""
+
+from sqlalchemy import JSON, ForeignKey, String, Text, UniqueConstraint
+from sqlalchemy.orm import Mapped, mapped_column
+
+from .db import Base
+from .models import Timestamp
+
+
+class ImportReview(Base, Timestamp):
+    __tablename__ = "import_reviews"
+    import_id: Mapped[int] = mapped_column(ForeignKey("import_jobs.id", ondelete="CASCADE"), primary_key=True)
+    version: Mapped[int] = mapped_column(default=1)
+    document_version: Mapped[str] = mapped_column(String(100))
+    drafts: Mapped[list] = mapped_column(JSON, default=list)
+    unassigned: Mapped[list] = mapped_column(JSON, default=list)
+    ignored: Mapped[list] = mapped_column(JSON, default=list)
+    __mapper_args__ = {"version_id_col": version}
+
+
+class ImportReceipt(Base):
+    __tablename__ = "import_receipts"
+    import_id: Mapped[int] = mapped_column(ForeignKey("import_jobs.id", ondelete="CASCADE"), primary_key=True)
+    key: Mapped[str] = mapped_column(String(128), primary_key=True)
+    fingerprint: Mapped[str] = mapped_column(String(64))
+    result: Mapped[dict] = mapped_column(JSON)
+
+
+class ProjectProfile(Base, Timestamp):
+    __tablename__ = "project_profiles"
+    project_id: Mapped[int] = mapped_column(ForeignKey("contents.id", ondelete="CASCADE"), primary_key=True)
+    dossier: Mapped[str] = mapped_column(Text, default="")
+    contribution: Mapped[str] = mapped_column(Text, default="")
+    github_repo: Mapped[str] = mapped_column(String(180), default="")
+    check_interval: Mapped[str] = mapped_column(String(10), default="off")
+    checked_at: Mapped[str] = mapped_column(String(40), default="")
+    check_result: Mapped[str] = mapped_column(String(80), default="")
+
+
+class ProjectSnapshot(Base, Timestamp):
+    __tablename__ = "project_snapshots"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("contents.id", ondelete="CASCADE"), index=True)
+    source: Mapped[str] = mapped_column(String(255))
+    kind: Mapped[str] = mapped_column(String(20))
+    digest: Mapped[str] = mapped_column(String(64))
+    active: Mapped[bool] = mapped_column(default=True)
+    commit_sha: Mapped[str] = mapped_column(String(40), default="")
+
+
+class Evidence(Base):
+    __tablename__ = "project_evidence"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    snapshot_id: Mapped[int] = mapped_column(
+        ForeignKey("project_snapshots.id", ondelete="CASCADE"), index=True
+    )
+    path: Mapped[str] = mapped_column(String(512))
+    line_start: Mapped[int]
+    line_end: Mapped[int]
+    content_sha256: Mapped[str] = mapped_column(String(64))
+    body: Mapped[str] = mapped_column(Text)
+
+
+class ProjectLink(Base):
+    __tablename__ = "project_links"
+    __table_args__ = (UniqueConstraint("project_id", "question_id"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("contents.id", ondelete="CASCADE"), index=True)
+    question_id: Mapped[int] = mapped_column(ForeignKey("contents.id", ondelete="CASCADE"), index=True)
+    confirmed: Mapped[bool] = mapped_column(default=False)
+    target: Mapped[bool] = mapped_column(default=False)
+    evidence_ids: Mapped[list] = mapped_column(JSON, default=list)
+
+
+class QuestionDocumentSource(Base):
+    """Reviewed source ranges also survive when a question has no source answer."""
+
+    __tablename__ = "question_document_sources"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    question_id: Mapped[int] = mapped_column(ForeignKey("contents.id", ondelete="CASCADE"), index=True)
+    import_id: Mapped[int] = mapped_column(ForeignKey("import_jobs.id", ondelete="RESTRICT"))
+    document_version: Mapped[str] = mapped_column(String(100))
+    question_block_ids: Mapped[list] = mapped_column(JSON)
+    answer_block_ids: Mapped[list] = mapped_column(JSON)

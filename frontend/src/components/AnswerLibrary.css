@@ -1,0 +1,46 @@
+.answer-library,
+.answer-type-panel {
+  display: grid;
+  gap: 0.75rem;
+  min-width: 0;
+}
+.answer-library .tabs {
+  flex-wrap: wrap;
+}
+.answer-library .answer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+}
+.answer-library select,
+.answer-library textarea {
+  max-width: 100%;
+}
+.answer-library details > summary {
+  cursor: pointer;
+}
+.answer-library pre,
+.answer-reflection {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.answer-reflections textarea {
+  width: 100%;
+  display: block;
+  margin: 0.6rem 0;
+}
+.answer-reflection {
+  display: flex;
+  gap: 0.5rem;
+  align-items: flex-start;
+  margin: 0.6rem 0;
+}
+.answer-reflection small {
+  display: block;
+}
+.question-sources {border-bottom: 1px solid var(--border); padding: .5rem 0; font-size: .875rem;}
+.question-sources summary {cursor: pointer; font-weight: 600;}
+.question-source-entry {padding: .75rem 0; overflow-wrap: anywhere;}
+.question-source-entry small {margin-inline-start: .75em; color: var(--text-muted);}
+.question-source-entry a {color: var(--accent); text-decoration: underline; text-underline-offset: .18em;}

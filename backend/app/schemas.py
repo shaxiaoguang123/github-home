@@ -140,6 +140,8 @@ class OrderIn(StrictModel):
 
 
 class PracticeIn(StrictModel):
+    project_id: int | None = None
+    project_answer: Literal["any", "approved", "missing", "weak"] = "any"
     question_ids: list[int] = Field(default_factory=list, max_length=200)
     mode: Literal["random", "sequential", "recall", "focus", "selftest"] = "random"
     limit: int = Field(default=20, ge=1, le=200)

@@ -26,3 +26,11 @@ test-results/
 # Compiler and local acceptance runner caches
 *.tsbuildinfo
 docs/testing/playwright-results.json
+
+# Private local model settings, evaluation material and screenshots
+.api
+.model-keys/
+/api/
+/tmp/
+/*.pdf
+/pic/

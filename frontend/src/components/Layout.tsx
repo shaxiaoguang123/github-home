@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 import {
   Outlet,
   Link,
@@ -11,16 +11,7 @@ import { useQuery } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "motion/react";
 import {
   BookOpen,
-  LayoutDashboard,
-  SquareCheck,
-  Layers,
-  RotateCcw,
   Code2,
-  MessagesSquare,
-  CalendarDays,
-  ChartNoAxesCombined,
-  Upload,
-  Settings,
   Search,
   Sun,
   Moon,
@@ -32,22 +23,24 @@ import {
   Globe,
   FolderOpen,
   ChevronDown,
-  Library,
-  Heart,
-  TriangleAlert,
-  Target,
-  Files,
-  Timer,
   Command,
   UserRound,
   Link2,
 } from "lucide-react";
+import * as DialogPrimitive from "@radix-ui/react-dialog";
+import { markdownExcerpt } from "../lib/markdownExcerpt";
+import { publicPaths, type Content } from "../lib/types";
 import { api, post, queryClient } from "../lib/api";
 import { useAuth } from "../lib/hooks";
 import { useUI, errorToast } from "../lib/store";
 import type { Settings as SiteSettings } from "../lib/types";
-import { Button, IconButton, Loading, cn } from "./ui";
+import { hasUnsavedInputs } from "./DraftNavigation";
+import { hasPrivateDrafts } from "../lib/privateDrafts";
+import { Button, IconButton, Loading, ErrorState, cn } from "./ui";
 import { ScrollProgress } from "./motion";
+import { overview, workspaceDestinations, workspaceSections, workspaceTools } from "../lib/workspaceNavigation";
+import { collectionBack } from "../lib/collectionRoute";
+import { contentQuery } from "../lib/contentApi";
 import { resolvedNavigation } from "../lib/navigation";
 function NavigationIcon({ name }: { name?: string }) {
   const icons: Record<string, typeof BookOpen> = {
@@ -79,7 +72,7 @@ export function Brand() {
       )}
       <span>
         {data?.site_name || "页间"}
-        <span className="brand-en">Margin</span>
+        {!data?.site_name?.toLowerCase().includes("margin") && <span className="brand-en">Margin</span>}
       </span>
     </span>
   );
@@ -161,7 +154,6 @@ export function PublicLayout() {
     if (settings?.theme && !localStorage.getItem("margin-theme")) {
       useUI.getState().setTheme(settings.theme as any);
     }
-    document.title = settings?.site_name || "页间 · Margin";
     if (settings?.favicon?.startsWith("/api/files/")) {
       let link = document.querySelector<HTMLLinkElement>("link[rel=icon]");
       if (!link) {
@@ -171,10 +163,46 @@ export function PublicLayout() {
       }
       link.href = settings.favicon;
     }
-    const meta = document.querySelector("meta[name=description]");
-    if (meta && settings?.description)
-      meta.setAttribute("content", settings.description);
   }, [settings, setMotion]);
+  const publicId = loc.pathname.match(
+    /^\/(?:content|projects|blog|notes|knowledge|algorithms|interviews|pages)\/(\d+)\/?$/,
+  )?.[1];
+  const publicItem = useQuery<Content>({
+    queryKey: ["public-detail", publicId],
+    queryFn: () => api("/public/content/" + publicId),
+    enabled: !!publicId,
+    refetchOnMount: "always",
+  });
+  const item =
+    publicId && publicItem.isSuccess && !publicItem.isFetching
+      ? publicItem.data
+      : null;
+  useEffect(() => {
+    const title = settings?.site_name || "页间 · Margin";
+    const summary =
+      settings?.description || "页间 Margin · 记录知识，让每一次学习留下回响。";
+    document.title = item ? item.title + " · " + title : title;
+    const meta = document.querySelector("meta[name=description]");
+    meta?.setAttribute(
+      "content",
+      item ? markdownExcerpt(item.body, 160) || item.title : summary,
+    );
+    let link: HTMLLinkElement | undefined;
+    if (item) {
+      link = document.createElement("link");
+      link.rel = "canonical";
+      link.href = new URL(
+        "/" + publicPaths[item.kind] + "/" + item.id,
+        window.location.origin,
+      ).href;
+      document.head.appendChild(link);
+    }
+    return () => {
+      link?.remove();
+      document.title = title;
+      meta?.setAttribute("content", summary);
+    };
+  }, [item, settings?.site_name, settings?.description]);
   const links = resolvedNavigation(settings).filter(
     (entry) => entry.key !== "home",
   );
@@ -295,63 +323,16 @@ export function PublicLayout() {
     </div>
   );
 }
-const navigation = [
-  {
-    label: "学习空间",
-    items: [
-      {
-        to: "/workspace",
-        label: "工作台概览",
-        icon: LayoutDashboard,
-        end: true,
-      },
-      { to: "/workspace/tasks", label: "今日任务", icon: SquareCheck },
-      {
-        to: "/workspace/content/question",
-        label: "八股知识库",
-        icon: BookOpen,
-      },
-      { to: "/workspace/practice", label: "主动回忆", icon: Layers },
-      { to: "/workspace/reviews", label: "间隔复习", icon: RotateCcw },
-      { to: "/workspace/favorites", label: "收藏夹", icon: Heart },
-      { to: "/workspace/wrong", label: "错题本", icon: TriangleAlert },
-    ],
-  },
-  {
-    label: "记录与计划",
-    items: [
-      { to: "/workspace/content/note", label: "技术笔记", icon: Library },
-      { to: "/workspace/content/algorithm", label: "算法笔记", icon: Code2 },
-      {
-        to: "/workspace/content/interview",
-        label: "面试总结",
-        icon: MessagesSquare,
-      },
-      { to: "/workspace/plans", label: "学习计划", icon: Target },
-      { to: "/workspace/calendar", label: "学习日历", icon: CalendarDays },
-      {
-        to: "/workspace/analytics",
-        label: "学习统计",
-        icon: ChartNoAxesCombined,
-      },
-      { to: "/workspace/study", label: "专注与复盘", icon: Timer },
-    ],
-  },
-  {
-    label: "内容与管理",
-    items: [
-      { to: "/workspace/import", label: "资料导入", icon: Upload },
-      { to: "/workspace/content/article", label: "博客文章", icon: Files },
-      { to: "/workspace/content/project", label: "项目展示", icon: FolderOpen },
-      { to: "/workspace/content/page", label: "自定义页面", icon: Files },
-      { to: "/workspace/categories", label: "分类与标签", icon: Layers },
-      { to: "/workspace/files", label: "文件与附件", icon: Files },
-      { to: "/workspace/settings", label: "设置与管理", icon: Settings },
-    ],
-  },
-];
 export function WorkspaceLayout() {
-  const { data: user, isLoading } = useAuth();
+  const { data: user, isLoading, isError, error, refetch } = useAuth();
+  useEffect(() => {
+    const reset = () => {
+      queryClient.clear();
+      void refetch();
+    };
+    window.addEventListener("margin:session-ended", reset);
+    return () => window.removeEventListener("margin:session-ended", reset);
+  }, [refetch]);
   const { data: appearance } = useQuery<SiteSettings>({
     queryKey: ["settings"],
     queryFn: () => api("/settings"),
@@ -373,22 +354,138 @@ export function WorkspaceLayout() {
   }, [appearance]);
   const { sidebar, setSidebar, focus, setFocus, setCommand } = useUI();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const drawerTrigger = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const media = matchMedia("(max-width: 800px)");
+    const size = () => {
+      if (!media.matches) setMobileOpen(false);
+    };
+    media.addEventListener("change", size);
+    return () => media.removeEventListener("change", size);
+  }, [mobileOpen]);
   const navigate = useNavigate(),
     loc = useLocation();
-  useEffect(() => setMobileOpen(false), [loc.pathname]);
+  useEffect(() => setMobileOpen(false), [loc.key]);
+  const path = loc.pathname.replace(/\/$/, "") || "/workspace";
+  const editorId = path.match(/^\/workspace\/editor\/(\d+)$/)?.[1];
+  const content = useQuery({ ...contentQuery(editorId), enabled: !!user && !!editorId });
+  const kind = content.data?.kind || path.match(/^\/workspace\/new\/([a-z]+)$/)?.[1];
+  const editParent = (editorId || kind) ? collectionBack(loc.state, kind ? `/workspace/content/${kind}` : "/workspace") : null;
+  const selectedPath = editParent?.to.split("?")[0] ||
+    (path === "/workspace/tags" ? "/workspace/categories" : path);
+  const destination = workspaceDestinations.find(i => selectedPath === i.to) ||
+    workspaceDestinations.find(i => i !== overview && selectedPath.startsWith(i.to + "/")) || overview;
+  const search = new URLSearchParams(loc.search);
+  const detailLabel = editorId ? (content.data?.title || "编辑内容") : kind ? "新建" :
+    path.startsWith("/workspace/import/") ? "资料校对" :
+    path === "/workspace/research" && search.has("run") ? "研究记录" :
+    path === "/workspace/practice" && search.has("session") ? "练习会话" : "";
+  const up = detailLabel ? (editParent || { to: destination.to }) : { to: overview.to };
+  useEffect(() => {
+    if (!user) return;
+    const previous = document.title;
+    document.title = `${destination.label} · ${appearance?.site_name || "Margin"}`;
+    return () => { document.title = previous; };
+  }, [user, destination.label, appearance?.site_name]);
   if (isLoading) return <Loading />;
+  if (!user && isError)
+    return <ErrorState error={error} retry={() => void refetch()} />;
   if (!user)
-    return <Navigate to="/login" replace state={{ from: loc.pathname }} />;
+    return <Navigate to="/login" replace state={{ from: loc.pathname + loc.search }} />;
   async function logout() {
     try {
+      if (
+        (hasPrivateDrafts() || hasUnsavedInputs()) &&
+        !window.confirm("退出将清除此标签页尚未保存的草稿。确定退出？")
+      )
+        return;
       await post("/auth/logout");
-      sessionStorage.removeItem("margin-search-private");
       queryClient.clear();
       navigate("/login");
     } catch (e) {
       errorToast(e);
     }
   }
+  function navLink(item: typeof workspaceDestinations[number]) {
+    return <NavLink key={item.to} to={item.to} end={item === overview}
+      className={item.to === destination.to ? "active" : undefined}>
+      <item.icon size={16} aria-hidden="true" /><span>{item.label}</span>
+    </NavLink>;
+  }
+  const sidebarPanel = (
+    <aside
+      id="workspace-sidebar"
+      className={cn("sidebar", mobileOpen && "mobile-open")}
+    >
+      {mobileOpen && (
+        <DialogPrimitive.Title className="sr-only">
+          工作台导航
+        </DialogPrimitive.Title>
+      )}
+      <div className="sidebar-brand">
+        <Link to="/workspace" aria-label="返回工作台">
+          <Brand />
+        </Link>
+        <IconButton
+          label="收起侧栏"
+          onClick={() =>
+            mobileOpen ? setMobileOpen(false) : setSidebar(false)
+          }
+        >
+          <PanelLeftClose size={17} />
+        </IconButton>
+      </div>
+      <button
+        className="sidebar-search"
+        onClick={() => {
+          setMobileOpen(false);
+          setCommand(true);
+        }}
+      >
+        <Search size={16} />
+        <span>搜索任何内容</span>
+        <kbd>⌘ K</kbd>
+      </button>
+      <nav aria-label="工作台导航">
+        <div className="nav-group workspace-overview">{navLink(overview)}</div>
+        {workspaceSections.map(group => (
+          <div className="nav-group" key={group.label}>
+            <div className="nav-group-label">{group.label}</div>
+            {group.primary.map(navLink)}
+            <details key={[...group.primary, ...group.more].some(item => item.to === destination.to) ? "active" : "rest"}
+              open={[...group.primary, ...group.more].some(item => item.to === destination.to) || undefined}>
+              <summary aria-label={group.label + "更多入口"}>更多<ChevronDown size={13} /></summary>
+              {group.more.map(navLink)}
+            </details>
+          </div>
+        ))}
+        <details className="nav-group workspace-tools" key={workspaceTools.includes(destination) ? "active" : "rest"}
+          open={workspaceTools.includes(destination) || undefined}>
+          <summary>空间管理<ChevronDown size={13} /></summary>
+          {workspaceTools.map(navLink)}
+        </details>
+      </nav>
+      <div className="sidebar-bottom">
+        <Link to="/" className="guest-link">
+          <Globe size={16} />
+          <span>访问公开主页</span>
+        </Link>
+        <div className="sidebar-profile">
+          <div className="avatar-initial">
+            {(user.username || "M").slice(0, 1).toUpperCase()}
+          </div>
+          <div>
+            <strong>{user.username}</strong>
+            <small>个人学习空间</small>
+          </div>
+          <IconButton label="退出登录" onClick={() => void logout()}>
+            <LogOut size={16} />
+          </IconButton>
+        </div>
+      </div>
+    </aside>
+  );
   return (
     <div
       className={cn(
@@ -400,83 +497,55 @@ export function WorkspaceLayout() {
       <a className="skip-link" href="#workspace-main">
         跳转到正文
       </a>
-      {mobileOpen && (
-        <button
-          className="sidebar-scrim"
-          aria-label="关闭侧栏"
-          onClick={() => setMobileOpen(false)}
-        />
+
+      {mobileOpen ? (
+        <DialogPrimitive.Root open onOpenChange={setMobileOpen}>
+          <DialogPrimitive.Portal>
+            <DialogPrimitive.Overlay className="sidebar-scrim" />
+            <DialogPrimitive.Content
+              asChild
+              aria-describedby={undefined}
+              onCloseAutoFocus={(event) => {
+                event.preventDefault();
+                if (!useUI.getState().command) drawerTrigger.current?.focus();
+              }}
+            >
+              {sidebarPanel}
+            </DialogPrimitive.Content>
+          </DialogPrimitive.Portal>
+        </DialogPrimitive.Root>
+      ) : (
+        sidebarPanel
       )}
-      <aside className={cn("sidebar", mobileOpen && "mobile-open")}>
-        <div className="sidebar-brand">
-          <Link to="/">
-            <Brand />
-          </Link>
-          <IconButton label="收起侧栏" onClick={() => setSidebar(false)}>
-            <PanelLeftClose size={17} />
-          </IconButton>
-        </div>
-        <button className="sidebar-search" onClick={() => setCommand(true)}>
-          <Search size={16} />
-          <span>搜索任何内容</span>
-          <kbd>⌘ K</kbd>
-        </button>
-        <nav>
-          {navigation.map((group) => (
-            <div className="nav-group" key={group.label}>
-              <div className="nav-group-label">{group.label}</div>
-              {group.items.map((item) => (
-                <NavLink
-                  key={item.to}
-                  to={item.to}
-                  end={"end" in item && item.end}
-                >
-                  <item.icon size={17} />
-                  <span>{item.label}</span>
-                </NavLink>
-              ))}
-            </div>
-          ))}
-        </nav>
-        <div className="sidebar-bottom">
-          <Link to="/" className="guest-link">
-            <Globe size={16} />
-            <span>访问公开主页</span>
-          </Link>
-          <div className="sidebar-profile">
-            <div className="avatar-initial">
-              {(user.username || "M").slice(0, 1).toUpperCase()}
-            </div>
-            <div>
-              <strong>{user.username}</strong>
-              <small>个人学习空间</small>
-            </div>
-            <IconButton label="退出登录" onClick={() => void logout()}>
-              <LogOut size={16} />
-            </IconButton>
-          </div>
-        </div>
-      </aside>
       <div className="workspace-body">
         <header className="workspace-topbar">
           <div className="topbar-left">
             <IconButton
               label="展开侧栏"
+              ref={drawerTrigger}
+              aria-controls="workspace-sidebar"
+              aria-expanded={
+                mobileOpen ||
+                (!!sidebar && !matchMedia("(max-width: 800px)").matches)
+              }
               className="sidebar-toggle"
               onClick={() => {
-                setSidebar(!sidebar);
-                setMobileOpen(!mobileOpen);
+                if (matchMedia("(max-width: 800px)").matches)
+                  setMobileOpen(true);
+                else setSidebar(!sidebar);
               }}
             >
               <PanelLeftOpen size={19} />
             </IconButton>
-            <span>我的工作台</span>
-            <span className="breadcrumb-slash">/</span>
-            <span className="muted">
-              {navigation
-                .flatMap((g) => g.items)
-                .find((i) => i.to === loc.pathname)?.label || "内容编辑"}
-            </span>
+            <nav className="workspace-crumbs" aria-label="当前位置">
+              {path !== overview.to && (
+                <>
+                  <Link {...up}>{detailLabel && destination !== overview ? destination.label : "工作台"}</Link>
+                  <span aria-hidden="true">/</span>
+                </>
+              )}
+              <span aria-current="page">{detailLabel || destination.label}</span>
+            </nav>
           </div>
           <div className="topbar-right">
             <span className="local-badge">
@@ -499,6 +568,12 @@ export function WorkspaceLayout() {
           </div>
         </header>
         <main id="workspace-main" className="workspace-main">
+          {isError && (
+            <p role="alert">
+              暂时无法验证会话，编辑内容已保留。{" "}
+              <button onClick={() => void refetch()}>重试连接</button>
+            </p>
+          )}
           <motion.div
             key={loc.pathname}
             initial={{ opacity: 0, y: 5 }}

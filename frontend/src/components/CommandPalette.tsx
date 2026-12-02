@@ -17,6 +17,9 @@ import { api, params } from "../lib/api";
 import { useAuth, useDebounce } from "../lib/hooks";
 import { kindLabels, publicPaths, type Kind } from "../lib/types";
 
+import type { SearchResult } from "../lib/contentApi";
+import { workspaceDestinations } from "../lib/workspaceNavigation";
+import { privateSearchKey } from "../lib/privateDrafts";
 type SearchItem = {
   id?: number;
   kind?: string;
@@ -43,11 +46,18 @@ const managementActions: CommandAction[] = [
     icon: LayoutDashboard,
     keywords: "首页 dashboard overview workspace",
   },
+  { title: "新建题目", url: "/workspace/new/question", icon: Plus, keywords: "创建 question" },
   {
     title: "新建技术笔记",
     url: "/workspace/new/note",
     icon: Plus,
     keywords: "创建 编辑 文档 markdown note new",
+  },
+  {
+    title: "研究工作台",
+    url: "/workspace/research",
+    icon: Search,
+    keywords: "证据 来源 报告 research evidence",
   },
   {
     title: "导入 PDF 与图片",
@@ -157,7 +167,7 @@ export function CommandPalette() {
     privateMode = workspaceRoute && Boolean(auth.data),
     query = q.trim(),
     debounced = useDebounce(q);
-  const { data, isFetching, isError } = useQuery<{ items: SearchItem[] }>({
+  const { data, isFetching, isError } = useQuery<SearchResult>({
     queryKey: ["search", privateMode, debounced],
     queryFn: () =>
       api(
@@ -166,7 +176,7 @@ export function CommandPalette() {
     enabled:
       command &&
       debounced.trim().length > 0 &&
-      (!workspaceRoute || !auth.isLoading),
+      (!workspaceRoute || privateMode || (!auth.isError && !auth.isLoading)),
   });
   const words = query
     .normalize("NFKC")
@@ -182,7 +192,7 @@ export function CommandPalette() {
     },
   );
   const recentKey = privateMode
-    ? "margin-search-private"
+    ? privateSearchKey()
     : "margin-search-public";
   const recent = readRecent(recentKey, privateMode);
   const groups: ResultGroup[] = [];
@@ -216,6 +226,15 @@ export function CommandPalette() {
         label: resultLabels[kind] || "其他内容",
         items,
       });
+  }
+  if (privateMode && query) {
+    const routes = workspaceDestinations.filter(route =>
+      !actions.some(action => action.url === route.to) &&
+      words.every(word => `${route.label} ${route.keywords || ""}`.toLocaleLowerCase().includes(word))
+    );
+    if (routes.length) groups.push({ id: "routes", label: "工作台导航", items: routes.map(route => ({
+      title: route.label, url: route.to, icon: route.icon,
+    })) });
   }
   let position = 0;
   const indexedGroups = groups.map((group) => ({

@@ -1,17 +1,19 @@
 import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { motion, useReducedMotion } from "motion/react";
-import { useUI } from "../lib/store";
+
 import {
   BookOpen,
+  ArrowUpRight,
+  Upload,
+  NotebookPen,
+  Microscope,
   Code2,
   Feather,
   Search,
   ExternalLink,
   Clock,
   FolderOpen,
-  GitBranch,
 } from "lucide-react";
 import { api, params } from "../lib/api";
 import { useDebounce, dateLabel, safeUrl } from "../lib/hooks";
@@ -32,83 +34,10 @@ import {
   Badge,
   PageHead,
 } from "../components/ui";
-import { Reveal, TextReveal, Magnetic } from "../components/motion";
-import { Markdown } from "../components/markdown/Renderer";
+import { Reveal, TextReveal } from "../components/motion";
+import { ContentReading } from "../components/ContentReading";
+import { Markdown } from "../components/markdown/Deferred";
 import { markdownExcerpt } from "../lib/markdownExcerpt";
-function PaperArt() {
-  const reduced = useReducedMotion();
-  const low = useUI((s) => s.motion) === "low";
-  return (
-    <div className="paper-art" aria-hidden="true">
-      <div className="art-caption">A SPACE FOR CURIOUS MINDS</div>
-      <motion.div
-        className="paper-back"
-        animate={reduced || low ? { rotate: -8 } : { rotate: [-9, -7, -9] }}
-        transition={{ duration: 12, repeat: Infinity, ease: "easeInOut" }}
-      />
-      <motion.div
-        className="paper-front"
-        animate={
-          reduced || low
-            ? { y: 0, rotate: 5 }
-            : { y: [0, -7, 0], rotate: [5, 4, 5] }
-        }
-        transition={{ duration: 9, repeat: Infinity, ease: "easeInOut" }}
-      >
-        <div className="paper-top">
-          <span>FIELD NOTES</span>
-          <Feather size={19} />
-        </div>
-        <svg viewBox="0 0 320 260" className="paper-drawing">
-          <defs>
-            <pattern
-              id="paper-grid"
-              width="20"
-              height="20"
-              patternUnits="userSpaceOnUse"
-            >
-              <circle cx="1" cy="1" r=".8" fill="currentColor" opacity=".18" />
-            </pattern>
-          </defs>
-          <rect width="320" height="260" fill="url(#paper-grid)" />
-          <motion.path
-            d="M80 180 C80 120 150 110 157 70 C167 110 235 130 230 185 C207 216 103 220 80 180 Z M157 72 L155 206 M155 147 L105 118 M155 175 L203 137 M107 218 Q163 233 217 217"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.8"
-            strokeLinecap="round"
-            initial={reduced || low ? false : { pathLength: 0 }}
-            animate={{ pathLength: 1 }}
-            transition={{ duration: 2, delay: 0.6 }}
-          />
-          <circle cx="157" cy="66" r="6" fill="currentColor" opacity=".7" />
-          <circle cx="106" cy="118" r="4" fill="currentColor" />
-          <circle cx="203" cy="137" r="4" fill="currentColor" />
-        </svg>
-        <p>
-          Small notes.
-          <br />
-          <em>Growing ideas.</em>
-        </p>
-        <div className="paper-bottom">
-          <span>THINK · BUILD · REFLECT</span>
-          <span>↗</span>
-        </div>
-      </motion.div>
-      <motion.span
-        className="art-sticker"
-        initial={reduced || low ? false : { scale: 0, rotate: -30 }}
-        animate={{ scale: 1, rotate: -15 }}
-        transition={{ delay: 0.8, type: "spring" }}
-      >
-        好奇心
-        <br />
-        持续生长
-      </motion.span>
-      <span className="art-code">{"{ learn, build, repeat }"}</span>
-    </div>
-  );
-}
 export function HomePage() {
   const { data: s = {} } = useQuery<Settings>({
     queryKey: ["public-settings"],
@@ -126,7 +55,7 @@ export function HomePage() {
     "articles",
     "notes",
   ];
-  const heroLines = (s.hero_title || "保持好奇，\n持续构建。").split("\n");
+  const heroLines = (s.hero_title || "个人题库与\n知识工作台").split("\n");
   if (s.modules?.home === false)
     return (
       <div className="public-container">
@@ -137,18 +66,10 @@ export function HomePage() {
     <div className="home" style={{ display: "flex", flexDirection: "column" }}>
       {homeOrder.includes("intro") && (
         <section
-          className="hero"
+          className="hero workbench-entry"
           style={{ order: homeOrder.indexOf("intro") * 10 }}
         >
           <div className="hero-copy">
-            <Reveal>
-              <div className="hero-kicker">
-                <span className="tiny-leaf">✳</span>
-                {s.nickname
-                  ? `${s.nickname} 的数字花园`
-                  : "PERSONAL KNOWLEDGE GARDEN"}
-              </div>
-            </Reveal>
             <h1>
               <TextReveal text={heroLines[0]} />
               {heroLines.length > 1 && (
@@ -156,74 +77,36 @@ export function HomePage() {
                   <br />
                   <span className="hero-italic">
                     <TextReveal text={heroLines.slice(1).join(" ")} />
-                    <svg viewBox="0 0 510 27" preserveAspectRatio="none">
-                      <motion.path
-                        d="M3 17 C100 5 202 11 306 10 S439 9 505 16 M72 25 Q261 16 457 24"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="3"
-                        strokeLinecap="round"
-                        initial={{ pathLength: 0 }}
-                        animate={{ pathLength: 1 }}
-                        transition={{ duration: 1, delay: 0.9 }}
-                      />
-                    </svg>
+
                   </span>
                 </>
               )}
             </h1>
             <Reveal delay={0.2}>
               <p className="hero-description">
-                {s.hero_subtitle ||
-                  "记录学习中的思考，整理技术中的脉络。\n让每一个小小的发现，成为下一次出发的起点。"}
+                {s.hero_subtitle || "把资料整理成题目，从原文核对答案，再用笔记和研究记录理解的过程。"}
               </p>
             </Reveal>
             <Reveal delay={0.3}>
               <div className="hero-actions">
-                {s.modules?.notes !== false && (
-                  <Magnetic>
-                    <Button asChild>
-                      <Link to="/notes">
-                        <BookOpen size={17} />
-                        探索我的笔记
-                      </Link>
-                    </Button>
-                  </Magnetic>
-                )}
-                {s.modules?.about !== false && (
-                  <Link className="text-link" to="/about">
-                    认识一下
-                  </Link>
-                )}
-              </div>
-            </Reveal>
-            <Reveal delay={0.4}>
-              <div className="hero-footnote">
-                <span className="small-rule" />
-                <span>LEARNING IN PUBLIC. THINKING IN DEPTH.</span>
+                <Button asChild><Link to="/workspace"><BookOpen size={16} />进入学习工作台</Link></Button>
+                {s.modules?.notes !== false && <Link className="text-link" to="/notes">阅读公开笔记</Link>}
               </div>
             </Reveal>
           </div>
-          <PaperArt />
+          <nav className="home-workflows" aria-label="学习入口">
+            {[
+              {to: "/workspace/import", icon: Upload, title: "导入题目", detail: "上传图片或 PDF，对照原文校题"},
+              {to: "/workspace/content/note", icon: NotebookPen, title: "整理知识笔记", detail: "编辑 Markdown，查看关联与版本"},
+              {to: "/workspace/research", icon: Microscope, title: "研究资料", detail: "选择来源，核查引文与结论"},
+            ].map(item => <Link key={item.to} to={item.to}>
+              <item.icon size={22} aria-hidden="true" />
+              <span><strong>{item.title}</strong><small>{item.detail}</small></span>
+              <ArrowUpRight size={17} aria-hidden="true" />
+            </Link>)}
+          </nav>
         </section>
       )}
-      <section
-        className="home-index"
-        style={{
-          order: homeOrder.includes("intro")
-            ? homeOrder.indexOf("intro") * 10 + 1
-            : -1,
-        }}
-      >
-        <span className="eyebrow">THE THINGS I KEEP</span>
-        <div className="interest-line">
-          <span>知识与思考</span>
-          <i>✳</i>
-          <span>项目与实践</span>
-          <i>✳</i>
-          <span>记录与生长</span>
-        </div>
-      </section>
       {s.modules?.projects !== false && homeOrder.includes("projects") && (
         <section
           className="home-section"
@@ -232,8 +115,7 @@ export function HomePage() {
           <Reveal>
             <div className="section-heading">
               <div>
-                <span className="eyebrow">SELECTED WORK</span>
-                <h2>想法，落地之后。</h2>
+                <h2>公开项目</h2>
               </div>
               <Link className="text-link" to="/projects">
                 全部项目
@@ -443,31 +325,46 @@ export function PublicList({ kind }: { kind: Kind }) {
           title="还没有公开内容"
           description="新的记录会慢慢出现在这里。"
         />
+      ) : kind === "project" ? (
+        <div className="public-project-index">
+          {query.data.items.map((item) => (
+            <Link key={item.id} to={`/projects/${item.id}`}>
+              <div className="project-index-meta">
+                <span>{dateLabel(item.updated_at)}</span>
+                {typeof item.extra.project_status === "string" && (
+                  <span>{item.extra.project_status}</span>
+                )}
+              </div>
+              <div>
+                <h2>{item.title}</h2>
+                <p>
+                  {(typeof item.extra.summary === "string" &&
+                    item.extra.summary.trim()) ||
+                    markdownExcerpt(item.body, 160)}
+                </p>
+                {Array.isArray(item.extra.tech_stack) && (
+                  <small>
+                    {item.extra.tech_stack
+                      .filter((t) => typeof t === "string")
+                      .join(" · ")}
+                  </small>
+                )}
+              </div>
+            </Link>
+          ))}
+        </div>
       ) : (
-        <div
-          className={
-            kind === "project" ? "project-grid" : "public-article-list"
-          }
-        >
+        <div className="public-article-list">
           {query.data.items.map((item, i) => (
             <Reveal key={item.id} delay={i * 0.03}>
               <Link
-                className={
-                  kind === "project"
-                    ? "project-card public-project"
-                    : "public-article"
-                }
+                className="public-article"
                 to={`/${publicPaths[kind]}/${item.id}`}
               >
                 <div className="article-list-meta">
                   <span>{dateLabel(item.created_at)}</span>
                   <span>{item.tags?.[0] || kindLabels[kind]}</span>
                 </div>
-                {kind === "project" && (
-                  <div className="project-symbol">
-                    <GitBranch size={52} strokeWidth={1} />
-                  </div>
-                )}
                 <h2>{item.title}</h2>
                 <p>{markdownExcerpt(item.body, 160)}</p>
                 <div className="tag-list">
@@ -523,82 +420,28 @@ export function PublicDetail() {
     );
   const c = query.data;
   return (
-    <article className="public-container article-detail">
+    <article className="public-container article-detail reading-public">
       <Link className="back-link" to={`/${publicPaths[c.kind]}`}>
         返回{kindLabels[c.kind]}
       </Link>
       <div className="article-title">
-        <div className="eyebrow">{kindLabels[c.kind]}</div>
         <h1>{c.title}</h1>
         <div className="article-meta">
           <span>{dateLabel(c.updated_at)}</span>
-          <span>
-            <Clock size={14} />
-            {Math.max(1, Math.ceil(c.body.length / 400))} 分钟阅读
-          </span>
+          {c.kind === "article" && (
+            <span>
+              <Clock size={14} />
+              {Math.max(1, Math.ceil(c.body.length / 400))} 分钟阅读
+            </span>
+          )}
           {c.tags?.map((t) => (
             <Badge key={t}>{t}</Badge>
           ))}
         </div>
       </div>
-      <Markdown content={c.body} toc />
-      {c.answer && (
-        <section className="answer-section">
-          <h2>参考答案</h2>
-          <Markdown content={c.answer} />
-        </section>
-      )}
-      {c.oral_answer && (
-        <section className="answer-section">
-          <h2>口述思路</h2>
-          <Markdown content={c.oral_answer} />
-        </section>
-      )}
-      {c.extra?.solutions?.map((s: any, i: number) => (
-        <section className="answer-section" key={i}>
-          <h2>{s.title || `解法 ${i + 1}`}</h2>
-          <Markdown
-            content={
-              s.approach +
-              "\n\n```" +
-              (s.language || "cpp") +
-              "\n" +
-              s.code +
-              "\n```"
-            }
-          />
-          <p>
-            时间复杂度 {s.time_complexity} · 空间复杂度 {s.space_complexity}
-          </p>
-        </section>
-      ))}
-      {c.kind === "project" && c.extra?.images?.length > 0 && (
-        <div className="project-gallery">
-          {c.extra.images
-            .filter((u: string) => u.startsWith("/api/files/"))
-            .map((url: string) => (
-              <Markdown key={url} content={`![项目图片](${url})`} />
-            ))}
-        </div>
-      )}
-      {c.kind === "project" && (
-        <div className="project-external">
-          {safeUrl(c.extra.github_url) && (
-            <Button asChild variant="secondary">
-              <a href={c.extra.github_url} target="_blank" rel="noreferrer">
-                GitHub 源码 <ExternalLink size={15} />
-              </a>
-            </Button>
-          )}
-          {safeUrl(c.extra.demo_url) && (
-            <Button asChild>
-              <a href={c.extra.demo_url} target="_blank" rel="noreferrer">
-                在线体验 <ExternalLink size={15} />
-              </a>
-            </Button>
-          )}
-        </div>
-      )}
+      <div className="content-reading">
+        <ContentReading key={c.id} content={c} />
+      </div>
       <div className="article-pagination">
         {c.previous && (
           <Link to={`/${publicPaths[c.kind]}/${c.previous.id}`}>
@@ -612,7 +455,7 @@ export function PublicDetail() {
         )}
       </div>
       <div className="related-articles">
-        <span className="eyebrow">CONTINUE EXPLORING</span>
+        {!!c.related?.length && <h2>相关内容</h2>}
         {c.related
           ?.filter((n) => n.id !== c.id)
           .slice(0, 3)

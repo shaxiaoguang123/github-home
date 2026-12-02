@@ -1,6 +1,16 @@
+import { useRecoverableChanges } from "../components/DraftNavigation";
+import { readDraft, clearDraft, writeDraft } from "../lib/privateDrafts";
+import { invalidateContent } from "../lib/contentApi";
+import { PageImageReview } from "../components/PageImageReview";
+import { ImportReview } from "../components/ImportReview";
 import { useState, useRef, useEffect } from "react";
-import { useNavigate, useParams, Link } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import {
+  useNavigate,
+  useParams,
+  useSearchParams,
+  Link,
+} from "react-router-dom";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Upload,
   FileText,
@@ -35,6 +45,7 @@ import {
   cn,
 } from "../components/ui";
 import { MarkdownEditor } from "../components/markdown/Editor";
+import { DocumentPage, type DocumentIR } from "../components/DocumentPage";
 import type { Category, PageResult } from "../lib/types";
 const statusLabels: Record<string, string> = {
   queued: "等待识别",
@@ -45,15 +56,25 @@ const statusLabels: Record<string, string> = {
   importing: "入库中",
   imported: "已入库",
 };
+interface ImportEdits {
+  signature: string;
+  texts?: Record<number, string>;
+  drafts?: any[];
+  manual?: string;
+}
 export default function ImportPage() {
+  const qc = useQueryClient();
   const { id } = useParams(),
     nav = useNavigate();
+  const [citation, setCitation] = useSearchParams();
+  const citationVersion = citation.get("version");
   const fileRef = useRef<HTMLInputElement>(null);
   const [progress, setProgress] = useState(0),
     [uploading, setUploading] = useState(""),
     [historyPage, setHistoryPage] = useState(1),
     [drag, setDrag] = useState(false),
     [pageIndex, setPageIndex] = useState(0),
+    [activeBlock, setActiveBlock] = useState(""),
     [zoom, setZoom] = useState(100),
     [texts, setTexts] = useState<Record<number, string>>({}),
     [mode, setMode] = useState("numbered"),
@@ -68,7 +89,31 @@ export default function ImportPage() {
     [confirm, setConfirm] = useState(false),
     [findText, setFindText] = useState(""),
     [replaceText, setReplaceText] = useState("");
+  const cacheKey = "import:" + id;
   const loaded = useRef("");
+  const writing = useRef(false);
+  const [baseline, setBaseline] = useState<{
+    texts: Record<number, string>;
+    drafts: any[];
+  } | null>(null);
+  const [oldEdits, setOldEdits] = useState<ImportEdits | null>(null);
+  const latest = useRef({ texts, drafts, manual });
+  latest.current = { texts, drafts, manual };
+  const changed =
+    baseline && loaded.current
+      ? {
+          signature: loaded.current,
+          ...(baseline.texts !== texts ? { texts } : {}),
+          ...(baseline.drafts !== drafts ? { drafts } : {}),
+          ...(manual ? { manual } : {}),
+        }
+      : null;
+  const unsaved = !!(
+    changed &&
+    (changed.texts || changed.drafts || changed.manual)
+  );
+  useRecoverableChanges(cacheKey, unsaved ? changed : null, busy);
+
   const uploadLock = useRef(false);
   const jobs = useQuery({
     queryKey: ["imports", historyPage],
@@ -87,14 +132,24 @@ export default function ImportPage() {
         ? 1500
         : false,
   });
+  const version = citationVersion || job.data?.options?.document_version;
+  const ir = useQuery<DocumentIR>({
+    queryKey: ["document-ir", id, version],
+    queryFn: () =>
+      api(`/import/${id}/ir?version=${encodeURIComponent(version)}`),
+    enabled: !!id && !!version,
+  });
   const cats = useQuery<PageResult<Category>>({
     queryKey: ["categories"],
     queryFn: () => api("/categories"),
   });
   useEffect(() => {
     loaded.current = "";
+    setBaseline(null);
+    setOldEdits(null);
     setPageIndex(0);
     setZoom(100);
+    setActiveBlock("");
     setTexts({});
     setDrafts([]);
     setStep("correct");
@@ -110,7 +165,7 @@ export default function ImportPage() {
       ["queued", "processing", "importing"].includes(job.data.status)
     )
       return;
-    const signature = `${id}:${job.data.options?.retry_count || 0}:${job.data.status}`;
+    const signature = `${id}:${job.data.options?.document_version || job.data.options?.retry_count || 0}:${job.data.status}`;
     if (loaded.current === signature) return;
     const t: Record<number, string> = {};
     job.data.pages?.forEach(
@@ -118,12 +173,32 @@ export default function ImportPage() {
     );
     if (!Object.keys(t).length && job.data.corrected_text)
       t[1] = job.data.corrected_text;
-    setTexts(t);
-    setDrafts(job.data.drafts || []);
+    const previous = readDraft<ImportEdits>(cacheKey);
+    const recovered = previous?.signature === signature ? previous : null;
+    if (previous && !recovered) {
+      if (writeDraft(cacheKey + ":previous", previous)) clearDraft(cacheKey);
+      setOldEdits(previous);
+    } else setOldEdits(readDraft(cacheKey + ":previous"));
+    const savedDrafts = job.data.drafts || [];
+    setBaseline({ texts: t, drafts: savedDrafts });
+    setTexts(recovered?.texts ?? t);
+    setDrafts(recovered?.drafts ?? savedDrafts);
+    setManual(recovered?.manual || "");
+    setStep(
+      recovered?.drafts
+        ? "preview"
+        : recovered?.texts ||
+            recovered?.manual ||
+            savedDrafts.length ||
+            job.data.status !== "ready" ||
+            !job.data.options?.document_version
+          ? "correct"
+          : "smart",
+    );
     setMode(job.data.options?.split_mode || "numbered");
     setPageIndex(0);
     loaded.current = signature;
-  }, [job.data, id]);
+  }, [job.data, id, cacheKey]);
   async function uploadFiles(files: FileList | File[]) {
     if (uploadLock.current) return;
     uploadLock.current = true;
@@ -134,7 +209,7 @@ export default function ImportPage() {
           toast(`${f.name} 超过 50 MB`, true);
           continue;
         }
-        if (!/\.(pdf|png|jpe?g|webp|md|txt)$/i.test(f.name)) {
+        if (!/\.(pdf|docx|png|jpe?g|webp|md|txt)$/i.test(f.name)) {
           toast(`${f.name} 不支持此格式`, true);
           continue;
         }
@@ -147,7 +222,7 @@ export default function ImportPage() {
               ? "检测到重复文件，已返回已有任务"
               : "文件已上传，后台开始处理",
           );
-          await refresh();
+          await refresh("import", "imports", "dossier-imports", "files");
         } catch (e) {
           errorToast(e);
         } finally {
@@ -179,16 +254,40 @@ export default function ImportPage() {
     window.addEventListener("paste", paste);
     return () => window.removeEventListener("paste", paste);
   }, [id, uploading]);
-  async function action(name: string, body?: any) {
-    if (busy) return;
+  async function saveOnly(fn: () => Promise<void>, message: string) {
+    if (writing.current) return;
+    writing.current = true;
     setBusy(true);
     try {
+      await fn();
+      toast(message);
+    } catch (e) {
+      errorToast(e);
+    } finally {
+      writing.current = false;
+      setBusy(false);
+    }
+  }
+  async function action(name: string, body?: any) {
+    if (writing.current) return;
+    writing.current = true;
+    setBusy(true);
+    try {
+      if (
+        name === "retry" &&
+        unsaved &&
+        changed &&
+        !writeDraft(cacheKey, changed)
+      ) {
+        throw new Error("无法保存人工校对副本，请先保存修改");
+      }
       await post(`/import/${id}/${name}`, body);
-      await refresh();
+      await refresh("import", "imports", "dossier-imports");
       toast(name === "cancel" ? "任务已取消" : "任务已重新排队");
     } catch (e) {
       errorToast(e);
     } finally {
+      writing.current = false;
       setBusy(false);
     }
   }
@@ -204,12 +303,30 @@ export default function ImportPage() {
         .map(([, text]) => text)
         .join("\n\n"),
     });
-    await refresh();
+    setBaseline((b) => b && { ...b, texts });
+    if (
+      latest.current.texts === texts &&
+      baseline?.drafts === latest.current.drafts &&
+      !latest.current.manual
+    )
+      clearDraft(cacheKey);
+    else writeDraft(cacheKey, { signature: loaded.current, ...latest.current });
+    await refresh("import", "imports", "dossier-imports");
   }
   async function split() {
+    if (writing.current) return;
+    writing.current = true;
     setBusy(true);
     try {
+      if (
+        baseline &&
+        baseline.drafts !== drafts &&
+        !window.confirm("重新拆分会替换本机未保存的预览草稿，确定继续？")
+      )
+        return;
       await saveCorrection();
+      if (latest.current.texts !== texts)
+        throw new Error("校对文字已改变，请确认后重新拆分");
       const result = await post(`/import/${id}/split`, {
         mode,
         pattern: mode === "regex" ? pattern : undefined,
@@ -219,12 +336,22 @@ export default function ImportPage() {
             ? job.data?.pages?.[pageIndex]?.number || 1
             : undefined,
       });
-      setDrafts(result.drafts || result.items || []);
+      const fresh = result.drafts || result.items || [];
+      setBaseline((b) => b && { ...b, drafts: fresh });
+      if (latest.current.drafts === drafts) setDrafts(fresh);
+      if (latest.current.manual === manual) setManual("");
+      if (
+        latest.current.texts === texts &&
+        latest.current.drafts === drafts &&
+        latest.current.manual === manual
+      )
+        clearDraft(cacheKey);
       setStep("preview");
       toast("拆分结果已生成，请校对后确认入库");
     } catch (e) {
       errorToast(e);
     } finally {
+      writing.current = false;
       setBusy(false);
     }
   }
@@ -258,12 +385,24 @@ export default function ImportPage() {
         }),
       ),
     });
-    await refresh();
+    setBaseline((b) => b && { ...b, drafts });
+    if (
+      latest.current.drafts === drafts &&
+      baseline?.texts === latest.current.texts &&
+      !latest.current.manual
+    )
+      clearDraft(cacheKey);
+    else writeDraft(cacheKey, { signature: loaded.current, ...latest.current });
+    await refresh("import", "imports", "dossier-imports");
   }
   async function confirmImport() {
+    if (writing.current) return;
+    writing.current = true;
     setBusy(true);
     try {
       await saveDrafts();
+      if (latest.current.drafts !== drafts)
+        throw new Error("草稿已改变，请重新确认");
       const result = await post(`/import/${id}/confirm`, {
         category_id: category ? Number(category) : null,
         tags: tags
@@ -274,11 +413,15 @@ export default function ImportPage() {
         kind: mode === "note" ? "note" : "question",
       });
       toast(`已保存 ${result.result_ids?.length || 0} 条内容`);
+      await invalidateContent(qc);
       setConfirm(false);
-      await refresh();
+      clearDraft(cacheKey);
+      setManual("");
+      await refresh("import", "imports", "dossier-imports");
     } catch (e) {
       errorToast(e);
     } finally {
+      writing.current = false;
       setBusy(false);
     }
   }
@@ -294,11 +437,14 @@ export default function ImportPage() {
   }
   if (!id)
     return (
-      <>
+      <div className="import-center">
         <PageHead
-          eyebrow="FROM DOCUMENTS TO KNOWLEDGE"
-          title="把资料，变成自己的知识。"
-          description="上传 PDF、图片或 Markdown。识别、校对，再整理成笔记与题目。"
+          title="资料导入"
+          actions={
+            <Button asChild variant="secondary">
+              <Link to="/workspace/content/question">我的题库</Link>
+            </Button>
+          }
         />
         <div
           className={cn("upload-zone", drag && "dragging")}
@@ -313,16 +459,18 @@ export default function ImportPage() {
             void uploadFiles(e.dataTransfer.files);
           }}
         >
-          <Upload size={35} strokeWidth={1.3} />
-          <h2>把文件拖到这里，或点击上传</h2>
-          <p>支持 PDF、PNG、JPG、WebP、Markdown 与 TXT</p>
+          <Upload size={27} strokeWidth={1.6} aria-hidden="true" />
+          <div>
+            <h2>拖入资料，或粘贴图片</h2>
+            <p>PDF、图片、Markdown、TXT、DOCX · 每份最多 50 MB</p>
+          </div>
           <input
             type="file"
             hidden
             ref={fileRef}
             aria-label="上传资料"
             multiple
-            accept=".pdf,.png,.jpg,.jpeg,.webp,.md,.txt"
+            accept=".pdf,.png,.jpg,.jpeg,.webp,.md,.txt,.docx"
             onChange={(e) => {
               if (e.target.files) void uploadFiles(e.target.files);
               e.target.value = "";
@@ -332,7 +480,7 @@ export default function ImportPage() {
             <Plus size={16} />
             上传文件
           </Button>
-          <small>单文件最多 50 MB · 支持粘贴图片 · 导入内容默认私有</small>
+
           {uploading && (
             <div className="upload-progress">
               <p>
@@ -394,7 +542,7 @@ export default function ImportPage() {
                       onClick={async () => {
                         try {
                           await post(`/import/${j.id}/cancel`);
-                          await refresh();
+                          await refresh("import", "imports", "dossier-imports");
                         } catch (e) {
                           errorToast(e);
                         }
@@ -409,7 +557,7 @@ export default function ImportPage() {
                       onClick={async () => {
                         try {
                           await post(`/import/${j.id}/retry`, {});
-                          await refresh();
+                          await refresh("import", "imports", "dossier-imports");
                         } catch (e) {
                           errorToast(e);
                         }
@@ -449,7 +597,7 @@ export default function ImportPage() {
             </div>
           )}
         </section>
-      </>
+      </div>
     );
   if (job.isLoading) return <Loading />;
   if (job.isError) return <ErrorState error={job.error} />;
@@ -457,10 +605,103 @@ export default function ImportPage() {
     page = j.pages?.[pageIndex],
     pageNumber = page?.number || 1,
     editable = ["ready", "failed", "cancelled"].includes(j.status);
-  return (
+  if (citationVersion) {
+    if (ir.isError) return <ErrorState error={ir.error} />;
+    if (!ir.data) return <Loading />;
+    const anchor = citation.get("block");
+    const fromQuestion = Number(citation.get("question"));
+    const selected = ir.data.blocks.find((b) => b.id === anchor);
+    if (anchor && !selected) return <Empty title="此版本中没有对应文字块" />;
+    const sourcePage =
+      ir.data.pages.find((p) => p.page === selected?.page) || ir.data.pages[0];
+    return (
+      <>
+        <PageHead
+          title={j.filename}
+          description={`原文引用 · 第 ${sourcePage.page} 页`}
+          actions={
+            <Button asChild variant="secondary">
+              {Number.isSafeInteger(fromQuestion) && fromQuestion > 0 ? (
+                <Link to={`/workspace/content/question?item=${fromQuestion}`}>
+                  返回题目
+                </Link>
+              ) : (
+                <Link to={`/workspace/import/${id}`}>返回导入记录</Link>
+              )}
+            </Button>
+          }
+        />
+        <section className="panel">
+          <DocumentPage
+            page={sourcePage}
+            blocks={ir.data.blocks}
+            selectedIds={anchor ? [anchor] : []}
+            onSelect={(block) =>
+              setCitation(
+                {
+                  ...Object.fromEntries(citation),
+                  version: citationVersion,
+                  block,
+                },
+                { replace: true },
+              )
+            }
+          />
+        </section>
+      </>
+    );
+  }
+  const results: {
+    id: number;
+    kind: string;
+    title: string;
+    status?: string;
+  }[] = j.result_items || [];
+  const questions = results.filter(
+    (item) => item.kind === "question" && item.status !== "archived",
+  );
+  const practiceIds = questions.slice(0, 200).map((item) => item.id);
+  const resultLinks = (
     <>
+      {practiceIds.length > 0 && (
+        <div className="sr-result-practice">
+          <Button
+            busy={busy}
+            onClick={() =>
+              void saveOnly(async () => {
+                const session = await post<{ id: number }>("/practice", {
+                  mode: "recall",
+                  question_ids: practiceIds,
+                  limit: practiceIds.length,
+                });
+                await qc.invalidateQueries({ queryKey: ["practice"] });
+                nav("/workspace/practice?session=" + session.id);
+              }, "练习已创建")
+            }
+          >
+            练习本次导入的
+            {questions.length > 200 ? "前 " : " "}
+            {practiceIds.length} 道题
+          </Button>
+        </div>
+      )}
+      <div className="session-list">
+        {results.map((item) => (
+          <Link
+            key={item.id}
+            className="session-row"
+            to={`/workspace/content/${item.kind}?item=${item.id}`}
+          >
+            <FileText size={17} aria-hidden="true" />
+            <span>{item.title}</span>
+          </Link>
+        ))}
+      </div>
+    </>
+  );
+  return (
+    <div className="import-detail">
       <PageHead
-        eyebrow="REVIEW BEFORE IMPORT"
         title={j.filename}
         description={`当前状态：${statusLabels[j.status]} · ${j.pages?.length || 0} 页资料`}
         actions={
@@ -492,6 +733,43 @@ export default function ImportPage() {
         }
       />
       {j.error && <div className="inline-error">{j.error}</div>}
+      {oldEdits && (
+        <details className="panel">
+          <summary>有其他识别版本的本机校对记录</summary>
+          <p>原文版本已经改变，请对照旧文字后再应用到当前资料。</p>
+          <pre style={{ whiteSpace: "pre-wrap" }}>
+            {[
+              ...Object.values(oldEdits.texts || {}),
+              ...(oldEdits.drafts || []).map((d) =>
+                [d.title, d.body, d.answer].join("\n"),
+              ),
+              oldEdits.manual,
+            ]
+              .filter(Boolean)
+              .join("\n\n")}
+          </pre>
+          <Button
+            variant="secondary"
+            onClick={() => {
+              clearDraft(cacheKey + ":previous");
+              setOldEdits(null);
+            }}
+          >
+            清除旧副本
+          </Button>
+        </details>
+      )}
+      {unsaved && (
+        <p role="status" className="form-hint">
+          人工校对有未保存修改
+        </p>
+      )}
+      {j.status === "ready" && results.length > 0 && (
+        <details className="sr-alternative">
+          <summary>本次已入库 {results.length} 条</summary>
+          {resultLinks}
+        </details>
+      )}
       {j.status === "imported" ? (
         <section className="panel">
           <Empty
@@ -512,18 +790,7 @@ export default function ImportPage() {
               </Button>
             }
           />
-          <div className="session-list">
-            {j.result_ids.map((rid: number) => (
-              <Link
-                key={rid}
-                className="session-row"
-                to={`/workspace/editor/${rid}`}
-              >
-                <FileText size={17} />
-                <span>查看内容 #{rid}</span>
-              </Link>
-            ))}
-          </div>
+          {resultLinks}
         </section>
       ) : ["queued", "processing", "importing"].includes(j.status) ? (
         <section className="panel">
@@ -543,6 +810,14 @@ export default function ImportPage() {
       ) : (
         <>
           <div className="tabs">
+            {version && j.status === "ready" && (
+              <button
+                className={cn("tab", step === "smart" && "active")}
+                onClick={() => setStep("smart")}
+              >
+                智能拆题与复核
+              </button>
+            )}
             <button
               className={cn("tab", step === "correct" && "active")}
               onClick={() => setStep("correct")}
@@ -556,7 +831,20 @@ export default function ImportPage() {
               导入预览 <span>{drafts.length}</span>
             </button>
           </div>
-          {step === "correct" ? (
+          {step === "smart" ? (
+            ir.isError ? (
+              <ErrorState error={ir.error} />
+            ) : ir.data ? (
+              <ImportReview
+                jid={Number(id)}
+                filename={j.filename}
+                ir={ir.data}
+                categories={cats.data?.items || []}
+              />
+            ) : (
+              <Loading />
+            )
+          ) : step === "correct" ? (
             <>
               <div className="import-workspace">
                 <section className="import-original">
@@ -587,25 +875,58 @@ export default function ImportPage() {
                       <ZoomIn size={17} />
                     </IconButton>
                   </div>
-                  <div className="import-image-scroll">
-                    {page?.preview_url ? (
-                      <img
-                        src={page.preview_url}
-                        style={{ width: zoom + "%" }}
-                        alt={`原始资料第 ${page.number} 页`}
-                      />
-                    ) : page && j.filename.match(/\.(png|jpe?g|webp|pdf)$/i) ? (
-                      <img
-                        src={`/api/import/${id}/pages/${page.number}`}
-                        style={{ width: zoom + "%" }}
-                        alt={`原始资料第 ${page.number} 页`}
-                      />
-                    ) : (
-                      <pre className="ocr-original-text">
-                        {page?.text || j.raw_text || "此资料没有图片预览。"}
-                      </pre>
-                    )}
-                  </div>
+                  {ir.data?.pages[pageIndex] ? (
+                    <DocumentPage
+                      key={`${version}:${pageIndex}`}
+                      page={ir.data.pages[pageIndex]}
+                      blocks={ir.data.blocks}
+                      zoom={zoom}
+                      onSelect={setActiveBlock}
+                    />
+                  ) : (
+                    <div className="import-image-scroll">
+                      {page?.preview_url ? (
+                        <img
+                          src={page.preview_url}
+                          style={{ width: zoom + "%" }}
+                          alt={`原始资料第 ${page.number} 页`}
+                        />
+                      ) : page &&
+                        j.filename.match(/\.(png|jpe?g|webp|pdf)$/i) ? (
+                        <img
+                          src={`/api/import/${id}/pages/${page.number}`}
+                          style={{ width: zoom + "%" }}
+                          alt={`原始资料第 ${page.number} 页`}
+                        />
+                      ) : (
+                        <pre className="ocr-original-text">
+                          {page?.text || j.raw_text || "此资料没有图片预览。"}
+                        </pre>
+                      )}
+                    </div>
+                  )}
+                  {ir.data?.pages[pageIndex]?.preview_url && (
+                    <PageImageReview
+                      key={version + ":" + pageNumber}
+                      jid={Number(id)}
+                      version={version}
+                      page={pageNumber}
+                      blocks={ir.data.blocks}
+                      activeBlock={activeBlock}
+                      draft={{
+                        key: String(pageNumber),
+                        label: "附到本页校对草稿",
+                        permits: () => true,
+                        append: (md) =>
+                          setTexts((prior) => ({
+                            ...prior,
+                            [pageNumber]: [prior[pageNumber], md]
+                              .filter(Boolean)
+                              .join("\n\n"),
+                          })),
+                      }}
+                    />
+                  )}
                   <div className="ocr-page-details">
                     {page?.confidence !== undefined && page?.confidence !== null
                       ? `平均置信度 ${Math.round(page.confidence * 100)}%`
@@ -623,7 +944,11 @@ export default function ImportPage() {
                               <br />
                               <small>{JSON.stringify(b.box)}</small>
                             </span>
-                            <strong>{Math.round(b.confidence * 100)}%</strong>
+                            <strong>
+                              {b.confidence == null
+                                ? "原生文字"
+                                : Math.round(b.confidence * 100) + "%"}
+                            </strong>
                           </div>
                         ))}
                       </div>
@@ -679,9 +1004,7 @@ export default function ImportPage() {
                     <Button
                       size="sm"
                       onClick={() =>
-                        void saveCorrection()
-                          .then(() => toast("校对结果已保存"))
-                          .catch(errorToast)
+                        void saveOnly(saveCorrection, "校对结果已保存")
                       }
                     >
                       <Save size={14} />
@@ -870,11 +1193,7 @@ export default function ImportPage() {
                   <Button
                     variant="ghost"
                     size="sm"
-                    onClick={() =>
-                      void saveDrafts()
-                        .then(() => toast("预览草稿已保存"))
-                        .catch(errorToast)
-                    }
+                    onClick={() => void saveOnly(saveDrafts, "预览草稿已保存")}
                   >
                     保存预览草稿
                   </Button>
@@ -1053,7 +1372,9 @@ export default function ImportPage() {
                             <option value="new">新建内容</option>
                             <option value="skip">跳过</option>
                             {d.duplicate_id && (
-                              <option value="update">更新重复内容</option>
+                              <option value="update">
+                                更新重复内容（公开版请另建草稿）
+                              </option>
                             )}
                           </select>
                         </Field>
@@ -1134,6 +1455,6 @@ export default function ImportPage() {
           </Button>
         </div>
       </Modal>
-    </>
+    </div>
   );
 }

@@ -7,13 +7,13 @@ from .db_types import as_utc
 from .models import AuditLog, SiteSetting
 
 DEFAULT_SETTINGS = {
-    "site_name": "Margin · 知识与成长",
-    "description": "把学过的知识，变成自己的能力。",
+    "site_name": "Margin · 页间",
+    "description": "个人题库、技术笔记与 AI 研究工作台。",
     "nickname": "我的知识空间",
     "bio": "学习、记录与持续构建。",
     "about": "",
-    "hero_title": "让知识沉淀，\n让成长可见。",
-    "hero_subtitle": "这里记录我的学习笔记、项目实践与思考。",
+    "hero_title": "个人题库与\n知识工作台",
+    "hero_subtitle": "把资料整理成题目，从原文核对答案，再用笔记和研究记录理解的过程。",
     "avatar": "",
     "logo": "",
     "favicon": "",
@@ -42,7 +42,7 @@ DEFAULT_SETTINGS = {
         "analytics": False,
         "pages": True,
     },
-    "home_modules": ["intro", "projects", "articles", "notes"],
+    "home_modules": ["intro", "notes", "articles", "projects"],
     "nav_order": [
         "home",
         "about",

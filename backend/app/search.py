@@ -1,11 +1,14 @@
 """Literal substring search: trigram FTS5 for >=3 chars, escaped short fallback."""
 
 import re
+from typing import Literal
 
 from fastapi import APIRouter, Depends, Query
+from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from .answers import public_answer
 from .auth import require_admin
 from .content import content_statement
 from .db import get_db
@@ -14,8 +17,27 @@ from .models import Category, Content, Tag, Task
 router = APIRouter(prefix="/api", tags=["search"])
 
 
-def excerpt_for(c, q, public):
+class SearchHit(BaseModel):
+    id: int
+    kind: Literal[
+        "article", "note", "project", "question", "algorithm", "interview", "page", "category", "tag", "task"
+    ]
+    title: str
+    excerpt: str
+    match_ranges: list[tuple[int, int]]
+    url: str
+
+
+class SearchResult(BaseModel):
+    items: list[SearchHit]
+    total: int
+    query: str
+
+
+def excerpt_for(c, q, public, db):
     fields = [c.title, c.body, c.answer, c.oral_answer, c.explanation, c.followups, c.code, " ".join(c.tags)]
+    if public and c.kind == "question":
+        fields = [c.title, c.body, *public_answer(db, c.id).values(), c.code, " ".join(c.tags)]
     if not public:
         fields.extend([c.personal_notes, c.pitfalls, c.source])
     text = next((s for s in fields if q.casefold() in (s or "").casefold()), c.body or c.title)
@@ -42,7 +64,7 @@ def search_data(db, q, kind=None, limit=30, public=False):
     ).all()
     items = []
     for c in rows:
-        excerpt, ranges = excerpt_for(c, q, public)
+        excerpt, ranges = excerpt_for(c, q, public, db)
         items.append(
             {
                 "id": c.id,
@@ -57,9 +79,9 @@ def search_data(db, q, kind=None, limit=30, public=False):
         )
     if not public and not kind:
         for model, kind_name, url in [
-            (Category, "category", "/workspace/categories"),
-            (Tag, "tag", "/workspace/categories"),
-            (Task, "task", "/workspace/tasks"),
+            (Category, "category", "/workspace/categories?selected="),
+            (Tag, "tag", "/workspace/tags?selected="),
+            (Task, "task", "/workspace/tasks?task="),
         ]:
             field = model.title if model is Task else model.name
             matches = db.scalars(select(model).where(field.icontains(q, autoescape=True)).limit(8)).all()
@@ -72,13 +94,13 @@ def search_data(db, q, kind=None, limit=30, public=False):
                         "title": label,
                         "excerpt": "",
                         "match_ranges": [],
-                        "url": url,
+                        "url": url + str(item.id),
                     }
                 )
     return {"items": items[:limit], "total": len(items), "query": q}
 
 
-@router.get("/search", dependencies=[Depends(require_admin)])
+@router.get("/search", dependencies=[Depends(require_admin)], response_model=SearchResult)
 def private_search(
     q: str = Query("", max_length=200),
     kind: str | None = None,
@@ -88,7 +110,7 @@ def private_search(
     return search_data(db, q, kind, limit)
 
 
-@router.get("/public/search")
+@router.get("/public/search", response_model=SearchResult)
 def public_search(
     q: str = Query("", max_length=200),
     kind: str | None = None,

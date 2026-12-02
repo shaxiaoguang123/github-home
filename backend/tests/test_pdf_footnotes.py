@@ -1,0 +1,120 @@
+import io
+from contextlib import closing
+
+import pypdfium2 as pdfium
+from reportlab.pdfgen import canvas
+
+from app.document_ir import build_ir, pdf_lines
+from app.question_extraction import chunk_units, suggest_answer_gaps
+
+
+def test_only_raised_unique_markers_link_within_their_page():
+    content = io.BytesIO()
+    doc = canvas.Canvas(content, pagesize=(450, 600))
+
+    def ref(y, message, number, raised=True):
+        line = doc.beginText(40, y)
+        line.setFont("Helvetica", 12)
+        line.textOut(message)
+        if raised:
+            line.setFont("Helvetica", 8)
+            line.setRise(4)
+        line.textOut(number)
+        doc.drawText(line)
+
+    def label(y, number, text, raised=True):
+        line = doc.beginText(40, y)
+        line.setFont("Helvetica", 7 if raised else 10)
+        line.setRise(3 if raised else 0)
+        line.textOut(number)
+        line.setFont("Helvetica", 10)
+        line.setRise(0)
+        line.textOut(text)
+        doc.drawText(line)
+
+    ref(510, "Which unit is used?", "7")
+    ref(475, "Value is 3.", "14", False)
+    ref(445, "x", "2")  # exponent, no reference punctuation
+    ref(415, "Two references?", "8")
+    ref(395, "Other reference?", "8")
+    ref(365, "Plain footer label?", "9")
+    ref(335, "Different page?", "6")
+    label(105, "14", "A decimal is not a footnote.")
+    label(92, "2", "This is not an exponent target.")
+    label(79, "8", "Ambiguous repeated reference.")
+    label(66, "9", "Regular-size numbering.", False)
+    label(49, "7", "The unit is a minute.")
+    doc.setFont("Helvetica", 10)
+    doc.drawString(40, 38, "Sixty seconds.")
+    doc.showPage()
+    label(85, "6", "Only on the next page.")
+    doc.showPage()
+    doc.save()
+    pages = []
+    with closing(pdfium.PdfDocument(content.getvalue())) as pdf:
+        for n, page in enumerate(pdf, 1):
+            blocks = pdf_lines(page, (450, 600))
+            pages.append(
+                {
+                    "number": n,
+                    "width": 450,
+                    "height": 600,
+                    "method": "native",
+                    "preview_sha256": "a" * 64,
+                    "blocks": blocks,
+                    "text": "",
+                }
+            )
+    ir = build_ir(1, "fixture", "fixture", pages, 1)
+    assert [n["marker"] for n in ir["footnotes"]] == ["7"]
+    note = ir["footnotes"][0]
+    by = {b["id"]: b["raw_text"] for b in ir["blocks"]}
+    assert by[note["reference"]] == "Which unit is used?7"
+    assert [by[k] for k in note["nearby_note_blocks"]] == ["7The unit is a minute.", "Sixty seconds."]
+    assert chunk_units(ir, [], "standard", 1, 1)[0]["footnotes"] == [note]
+    assert all("footnotes" not in u for u in chunk_units(ir, [], "standard", 2, 2))
+    drafts = [{"id": "q", "question_block_ids": [note["reference"]], "answer_block_ids": []}]
+    suggest_answer_gaps(drafts, ir["blocks"], set(note["nearby_note_blocks"]), ir["footnotes"])
+    assert drafts[0]["gap_suggestions"][0]["reason"] == "source_footnote"
+    assert drafts[0]["answer_block_ids"] == []
+
+
+def test_wrong_answer_ownership_is_pending_and_a_footnote_bounds_the_final_question():
+    from app.question_extraction import disputed_footnote_answers
+
+    ids = [f"p001-b{i:03}" for i in range(1, 8)]
+    blocks = [
+        {"id": bid, "page": 1, "raw_text": text, "regions": []}
+        for bid, text in zip(
+            ids,
+            [
+                "1. Why?",
+                "See note.7",
+                "2. Explain B.",
+                "Part one",
+                "Final comparison",
+                "7 Both values",
+                "Second line",
+            ],
+            strict=True,
+        )
+    ]
+    notes = [{"marker": "7", "reference": ids[1], "label": ids[5], "nearby_note_blocks": ids[5:]}]
+    q1 = {"id": ids[0], "question_block_ids": ids[:2], "answer_block_ids": [], "flags": []}
+    q2 = {
+        "id": ids[2],
+        "question_block_ids": [ids[2]],
+        "answer_block_ids": [ids[3], ids[5], ids[6]],
+        "flags": [],
+    }
+    recovered = disputed_footnote_answers([q1, q2], notes)
+    assert recovered == set(ids[5:]) and q1["answer_block_ids"] == [] and q2["answer_block_ids"] == [ids[3]]
+    suggest_answer_gaps([q1, q2], blocks, recovered | {ids[4]}, notes)
+    assert q1["gap_suggestions"][0]["block_ids"] == ids[5:]
+    assert q2["gap_suggestions"][0] == {
+        "block_ids": [ids[4]],
+        "first_page": 1,
+        "last_page": 1,
+        "reason": "before_footnote",
+    }
+    assert q1["flags"] == q2["flags"] == ["answer_mismatch"]

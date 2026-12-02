@@ -197,6 +197,11 @@
 .tag-management-row:hover {
   background: var(--hover, #f7f6f2);
 }
+.taxonomy-row[aria-current="true"],
+.tag-management-row[aria-current="true"] {
+  background: var(--hover, #f7f6f2);
+  box-shadow: inset 3px 0 var(--accent);
+}
 .taxonomy-row > .row-actions {
   flex-shrink: 0;
 }
@@ -360,3 +365,7 @@
     flex-wrap: wrap;
   }
 }
+.dossier-forms { display:grid; gap:.8rem; min-width:0; }
+.dossier-forms > h3 { margin-top:1.2rem; }
+.dossier-forms details { overflow-wrap:anywhere; min-width:0; }
+.dossier-forms pre { max-height:18rem; overflow:auto; white-space:pre-wrap; }

@@ -131,7 +131,7 @@ def test_cancel_retry_failure_and_worker_process(admin_client, materials, db):
     assert admin_client.post(f"/api/import/{job['id']}/cancel").json()["status"] == "cancelled"
     from app.ocr_worker import _checkpoint
 
-    assert not _checkpoint(job["id"], [{"number": 1, "text": "Completed before cancellation"}], 100, done=True)
+    assert not _checkpoint(job["id"], [{"number": 1, "text": "Completed before cancellation"}], 100, attempt=0, done=True)
     process_job(job["id"])
     assert admin_client.get(f"/api/import/{job['id']}").json()["status"] == "cancelled"
     assert admin_client.post(f"/api/import/{job['id']}/retry", json={}).json()["status"] == "queued"
