@@ -1,4 +1,5 @@
 import "./AIStudio.css";
+import { reasoningErrors } from "../lib/modelErrors";
 
 import { useRef, useState } from "react";
 import { ArrowLeft, FileInput, Plus } from "lucide-react";
@@ -765,7 +766,7 @@ function JobsPanel() {
                 {j.kind} · {j.model_id} · v{j.prompt_version} ·{" "}
                 {statuses[j.status]} · {j.progress_done}/{j.progress_total}
               </p>
-              {j.error_code && <small>{j.error_code}</small>}
+              {j.error_code && <small>{reasoningErrors[j.error_code] ?? j.error_code}</small>}
             </div>
             <div className="ai-actions">
               <Button

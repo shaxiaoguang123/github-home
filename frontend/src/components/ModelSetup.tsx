@@ -1,4 +1,7 @@
 import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { ReasoningEffort } from "./ReasoningEffort";
+import { useDebounce } from "../lib/hooks";
 import {
   Aperture,
   ArrowLeft,
@@ -16,7 +19,7 @@ import {
   Sparkles,
   Terminal,
 } from "lucide-react";
-import { post, put } from "../lib/api";
+import { api, post, put } from "../lib/api";
 import { Button, Field } from "./ui";
 
 export interface Provider {
@@ -32,6 +35,7 @@ export interface Model {
   provider_id: string;
   model_id: string;
   capabilities: string[];
+  reasoning_effort?: string | null;
 }
 export interface Registry {
   providers: Provider[];
@@ -40,6 +44,7 @@ export interface Registry {
   configured: Record<string, boolean>;
   observations: Record<string, Record<string, any>>;
   active_profiles?: Record<string, string>;
+  reasoning_options: Record<string, string[]>;
 }
 export const protocols: Record<string, string> = {
   openai_compatible: "OpenAI Chat Completions",
@@ -153,6 +158,7 @@ export function ModelSetup({
   const [providerId] = useState(() => "provider-" + crypto.randomUUID());
   const [modelId] = useState(() => "model-" + crypto.randomUUID());
   const [model, setModel] = useState("");
+  const [effort, setEffort] = useState<string | null>(null);
   const [catalog, setCatalog] = useState<string[] | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState<"catalog" | "save" | "rotate" | null>(null);
@@ -182,6 +188,27 @@ export function ModelSetup({
         p.credential_ref === provider.credential_ref,
     ) ??
     provider;
+  const remoteModel = model.trim();
+  const debouncedModel = useDebounce(remoteModel);
+  const levels = useQuery({
+    queryKey: ["ai", "reasoning-options", provider.protocol, debouncedModel],
+    queryFn: ({ signal }) =>
+      api<{ levels: string[] }>("/ai/config/reasoning-options", {
+        method: "POST",
+        signal,
+        body: JSON.stringify({
+          protocol: provider.protocol,
+          model_id: debouncedModel,
+        }),
+      }),
+    enabled: !!debouncedModel && debouncedModel === remoteModel && !rotating,
+    staleTime: Infinity,
+  });
+  function chooseModel(id: string) {
+    if (id.trim() !== remoteModel) setEffort(null);
+    setModel(id);
+    setError("");
+  }
   const Icon = existing ? Server : presetIcons[connection as Preset];
   const directStored = existing?.credential_ref.startsWith("key:");
   const secretHint = existing
@@ -207,9 +234,11 @@ export function ModelSetup({
     setVisibleKey(false);
     setRotating(false);
     setModel("");
+    setEffort(null);
     resetResult();
   }
   function updateDraft(key: keyof typeof draft, value: string) {
+    if (key === "protocol") setEffort(null);
     setDraft({ ...draft, [key]: value });
     resetResult();
   }
@@ -251,7 +280,12 @@ export function ModelSetup({
         )
       )
         throw new Error("这项服务已添加该模型，可以在模型库中测试。");
-      const entry = { id: modelId, provider_id: target.id, model_id: remoteId };
+      const entry = {
+        id: modelId,
+        provider_id: target.id,
+        model_id: remoteId,
+        ...(effort ? { reasoning_effort: effort } : {}),
+      };
       let config: Registry;
       if (direct) {
         config = await post<Registry>("/ai/config/models", {
@@ -493,10 +527,7 @@ export function ModelSetup({
                     className="model-id"
                     value={model}
                     maxLength={160}
-                    onChange={(e) => {
-                      setModel(e.target.value);
-                      setError("");
-                    }}
+                    onChange={(e) => chooseModel(e.target.value)}
                     placeholder="选择目录中的模型，或输入完整模型 ID"
                     autoComplete="off"
                     spellCheck={false}
@@ -520,10 +551,7 @@ export function ModelSetup({
                   >
                     <select
                       value={catalog.includes(model) ? model : ""}
-                      onChange={(e) => {
-                        setModel(e.target.value);
-                        setError("");
-                      }}
+                      onChange={(e) => chooseModel(e.target.value)}
                     >
                       <option value="">选择一个模型</option>
                       {catalog.map((id) => (
@@ -537,6 +565,28 @@ export function ModelSetup({
                   <p role="status" className="model-hint">
                     目录为空，请手动填写模型 ID。
                   </p>
+                ))}
+              {remoteModel &&
+                (debouncedModel !== remoteModel || levels.isPending ? (
+                  <p className="model-hint" role="status">
+                    正在读取推理强度选项…
+                  </p>
+                ) : levels.isError ? (
+                  <div className="ai-actions" role="alert">
+                    <span>暂时无法读取推理强度。</span>
+                    <Button
+                      variant="secondary"
+                      onClick={() => void levels.refetch()}
+                    >
+                      重试
+                    </Button>
+                  </div>
+                ) : (
+                  <ReasoningEffort
+                    levels={levels.data.levels}
+                    value={effort}
+                    onChange={setEffort}
+                  />
                 ))}
               {!existing && (
                 <details className="connection-advanced">

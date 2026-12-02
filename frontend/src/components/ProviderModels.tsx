@@ -1,7 +1,10 @@
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Radio, Server } from "lucide-react";
-import { api, post } from "../lib/api";
+import { api, ApiError, post, put } from "../lib/api";
+import { effortLabel, ReasoningEffort } from "./ReasoningEffort";
+import { toast } from "../lib/store";
+import { reasoningErrors } from "../lib/modelErrors";
 import { Button } from "./ui";
 import {
   protocols,
@@ -61,6 +64,8 @@ export function ProviderModels({
               <ModelRow
                 key={profile ?? m.id}
                 model={m}
+                levels={data.reasoning_options?.[m.id] ?? []}
+                profile={profile}
                 assigned={assigned}
                 enabled={enabled && data.configured[id]}
                 observation={
@@ -80,15 +85,55 @@ export function ProviderModels({
 function ModelRow({
   model,
   assigned,
+  levels,
+  profile,
   enabled,
   observation,
 }: {
   model: Model;
   assigned: string[];
+  levels: string[];
+  profile?: string;
   enabled: boolean;
   observation?: string;
 }) {
   const client = useQueryClient();
+  const [editingEffort, setEditingEffort] = useState(false);
+  const [draftEffort, setDraftEffort] = useState(
+    model.reasoning_effort ?? null,
+  );
+  const [savingEffort, setSavingEffort] = useState(false);
+  const [effortError, setEffortError] = useState("");
+  const trigger = "reasoning-trigger-" + model.id;
+  function closeEffort() {
+    setEditingEffort(false);
+    requestAnimationFrame(() => document.getElementById(trigger)?.focus());
+  }
+  async function saveEffort() {
+    setSavingEffort(true);
+    setEffortError("");
+    try {
+      const updated = await put<Registry>(
+        "/ai/config/models/" + encodeURIComponent(model.id) + "/reasoning",
+        {
+          reasoning_effort: draftEffort,
+          expected_profile: profile,
+        },
+      );
+      client.setQueryData(["ai", "config"], updated);
+      toast("推理强度已保存");
+      closeEffort();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "无法保存推理强度。";
+      if (err instanceof ApiError && err.status === 409) {
+        toast(message);
+        await client.invalidateQueries({ queryKey: ["ai", "config"] });
+      }
+      setEffortError(message);
+    } finally {
+      setSavingEffort(false);
+    }
+  }
   const [job, setJob] = useState<number>();
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
@@ -156,8 +201,21 @@ function ModelRow({
           {passed && !pending && !error && <Check size={15} />} {label}
           {state === "failed" &&
             status.data?.error_code &&
-            ` · ${status.data.error_code}`}
+            ` · ${reasoningErrors[status.data.error_code] ?? status.data.error_code}`}
         </span>
+        <Button
+          id={trigger}
+          variant="secondary"
+          aria-expanded={editingEffort}
+          disabled={savingEffort}
+          onClick={() => {
+            setDraftEffort(model.reasoning_effort ?? null);
+            setEffortError("");
+            setEditingEffort(!editingEffort);
+          }}
+        >
+          推理强度 · {effortLabel(model.reasoning_effort)}
+        </Button>
         <Button
           variant="secondary"
           disabled={!enabled || pending}
@@ -168,6 +226,39 @@ function ModelRow({
           测试文本
         </Button>
       </div>
+      {editingEffort && (
+        <div className="model-effort-editor">
+          <ReasoningEffort
+            levels={levels}
+            value={draftEffort}
+            onChange={setDraftEffort}
+            disabled={savingEffort}
+          />
+          {effortError && (
+            <p className="model-error" role="alert">
+              {effortError}
+            </p>
+          )}
+          <div className="ai-actions">
+            <Button
+              busy={savingEffort}
+              disabled={
+                !profile || (model.reasoning_effort ?? null) === draftEffort
+              }
+              onClick={() => void saveEffort()}
+            >
+              保存强度
+            </Button>
+            <Button
+              variant="ghost"
+              disabled={savingEffort}
+              onClick={closeEffort}
+            >
+              关闭
+            </Button>
+          </div>
+        </div>
+      )}
     </li>
   );
 }

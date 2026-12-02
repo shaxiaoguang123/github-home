@@ -1,3 +1,4 @@
+import { reasoningErrors } from "../lib/modelErrors";
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
@@ -40,6 +41,7 @@ import {
 import "./Research.css";
 
 const failureText: Record<string, string> = {
+  ...reasoningErrors,
   budget_exceeded:
     "剩余预算不足以执行下一步。可整理已有发现，或继续追研并调整预算。",
   credential_unavailable: "模型凭据不可用，请在 AI 配置中检查凭据后重试。",
