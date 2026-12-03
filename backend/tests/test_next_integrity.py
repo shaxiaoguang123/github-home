@@ -1,3 +1,4 @@
+import pytest
 from fastapi.testclient import TestClient
 
 from app.ocr_worker import process_job
@@ -207,7 +208,8 @@ def test_streams_and_reads_drain_only_for_workspace_restore():
     asyncio.run(exercise())
 
 
-def test_v2_backup_migrates_using_its_original_schema(tmp_path):
+@pytest.mark.parametrize("revision", ["0002_answers", "0003_ai", "0004_projects"])
+def test_v2_backup_migrates_using_its_original_schema(tmp_path, revision):
     import hashlib
     import io
     import json
@@ -223,21 +225,21 @@ def test_v2_backup_migrates_using_its_original_schema(tmp_path):
     from app.models import SiteSetting
 
     original = tmp_path / "workspace.sqlite3"
-    migrate_copy(original, "0004_projects")
+    migrate_copy(original, revision)
     with closing(sqlite3.connect(original)) as conn:
         conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
     raw = original.read_bytes()
     manifest = {
         "format": "folio-workspace",
         "version": 2,
-        "schema_version": "0004_projects",
+        "schema_version": revision,
         "files": [{"path": "database.sqlite3", "size": len(raw), "sha256": hashlib.sha256(raw).hexdigest()}],
     }
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as z:
         z.writestr("database.sqlite3", raw)
         z.writestr("manifest.json", json.dumps(manifest))
-    assert validate_backup(buf.getvalue())["schema_version"] == "0004_projects"
+    assert validate_backup(buf.getvalue())["schema_version"] == revision
     assert restore_backup(buf.getvalue(), restart_workers=False)["ok"]
     with closing(sqlite3.connect(DB_PATH)) as con:
         assert con.execute("select version_num from alembic_version").fetchone() == (SCHEMA_VERSION,)

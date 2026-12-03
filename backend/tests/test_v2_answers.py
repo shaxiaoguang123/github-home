@@ -141,15 +141,45 @@ def test_reflection_suggestion_acceptance_is_a_user_revision(admin_client, db):
     )
     db.add(job)
     db.commit()
+    pending = base + "/suggestions"
+    other = create(c)
+    assert c.get(f"/api/answers/{other}/suggestions").json()["item"] is None
+    assert c.post(f"/api/answers/{other}/suggestions/{job.id}/accept").status_code == 404
+    assert c.post(f"/api/answers/{other}/suggestions/{job.id}/reject").status_code == 404
+    second = AIJob(
+        kind=job.kind,
+        role=job.role,
+        status="completed",
+        prompt_version_id=job.prompt_version_id,
+        prompt_snapshot={},
+        model_snapshot={},
+        payload=job.payload,
+        units=[{}],
+        results=[{"body_md": "another suggestion"}],
+        progress_done=1,
+        progress_total=1,
+        max_calls=1,
+        token_budget=100,
+    )
+    db.add(second)
+    db.commit()
+    current = c.get(pending).json()
+    assert current["has_more"] and current["item"]["id"] == second.id
+    assert c.get(pending, params={"offset": 1}).json()["item"]["body_md"] == "suggested response"
+    assert c.post(f"{pending}/{second.id}/reject").is_success
+    assert c.post(f"{pending}/{second.id}/accept").status_code == 409
+    assert c.get(pending).json()["item"]["id"] == job.id
     route = base + f"/suggestions/{job.id}/accept"
     result = c.post(route)
     assert result.status_code == 200, result.text
     assert result.json()["created_by"] == "user"
     assert result.json() == c.post(route).json()
+    assert c.post(f"{pending}/{job.id}/reject").status_code == 409
+    assert c.get(pending).json() == {"item": None, "has_more": False}
     assert db.get(QuestionReflection, rid).incorporated_into_revision_id == result.json()["id"]
     assert db.scalar(select(AnswerRevision.body_md).where(AnswerRevision.id == personal["id"])) == "before"
 
 
-@pytest.mark.parametrize("suffix", ["", "/entries/1/history", "/reflections", "/export"])
+@pytest.mark.parametrize("suffix", ["", "/entries/1/history", "/reflections", "/suggestions", "/export"])
 def test_library_is_private(client, suffix):
     assert client.get("/api/answers/1" + suffix).status_code == 401

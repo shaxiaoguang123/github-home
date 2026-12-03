@@ -1,7 +1,8 @@
 import { useEffect, useState, useId } from "react";
 import { Link } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, download, patch, post } from "../lib/api";
+import { dateLabel } from "../lib/hooks";
 import { errorToast, toast } from "../lib/store";
 import { Button, ErrorState, Loading, Tabs, tabPanel } from "./ui";
 import { Markdown, MarkdownEditor } from "./markdown/Deferred";
@@ -63,9 +64,17 @@ interface Library {
 }
 interface Job {
   id: number;
+  kind: string;
   status: string;
   error_code?: string;
-  results?: { body_md?: string }[];
+}
+interface Suggestion {
+  id: number;
+  status: string;
+  created_at: string;
+  entry_id: number | null;
+  expected_revision: number | null;
+  body_md: string | null;
 }
 const statusText: Record<string, string> = {
   queued: "等待中",
@@ -93,6 +102,28 @@ export function AnswerLibrary({
     queryKey: ["answer-library", questionId],
     queryFn: () => api<Library>(base),
   });
+  const client = useQueryClient();
+  const [suggestionOffset, setSuggestionOffset] = useState(0);
+  const suggestions = useQuery({
+    queryKey: ["personal-suggestions", questionId, suggestionOffset],
+    queryFn: () =>
+      api<{ item: Suggestion | null; has_more: boolean }>(
+        base + "/suggestions?offset=" + suggestionOffset,
+      ),
+    refetchOnMount: "always",
+    refetchOnWindowFocus: "always",
+    refetchInterval: (q) =>
+      ["queued", "running"].includes(q.state.data?.item?.status || "")
+        ? 1500
+        : false,
+  });
+  const suggestion = suggestions.data?.item;
+  async function refreshSuggestions() {
+    setSuggestionOffset(0);
+    await client.invalidateQueries({
+      queryKey: ["personal-suggestions", questionId],
+    });
+  }
   const entries = library.data?.entries || [];
   const [type, setType] = useState<Kind | null>(null),
     [selected, setSelected] = useState<number | null>(null),
@@ -107,7 +138,6 @@ export function AnswerLibrary({
     [reflection, setReflection] = useState(""),
     [picked, setPicked] = useState<number[]>([]),
     [jobId, setJobId] = useState<number | null>(null),
-    [generation, setGeneration] = useState(""),
     [modelId, setModelId] = useState(""),
     [promptId, setPromptId] = useState(0),
     [depth, setDepth] = useState("standard"),
@@ -166,7 +196,7 @@ export function AnswerLibrary({
   const job = useQuery({
     queryKey: ["answer-job", jobId],
     queryFn: () => api<Job>("/ai/jobs/" + jobId),
-    enabled: !!jobId,
+    enabled: !!jobId && jobId !== suggestion?.id,
     refetchInterval: (q) =>
       !q.state.data || ["queued", "running"].includes(q.state.data.status)
         ? 1500
@@ -239,8 +269,23 @@ export function AnswerLibrary({
           : {}),
       });
       setJobId(result.job_ids[0]);
-      setGeneration(kind);
+      if (kind === "personal_suggestion") await refreshSuggestions();
       toast("任务已加入队列");
+    });
+  }
+  function decideSuggestion(id: number, decision: "accept" | "reject") {
+    return act(async () => {
+      const result = await post<{ answer_entry_id?: number }>(
+        base + "/suggestions/" + id + "/" + decision,
+      );
+      if (decision === "accept") {
+        setPicked([]);
+        setType("personal");
+        setSelected(result.answer_entry_id ?? null);
+        toast("已保存个人答案新版本");
+      }
+      if (jobId === id) setJobId(null);
+      await refreshSuggestions();
     });
   }
   if (library.isLoading) return <Loading />;
@@ -646,46 +691,86 @@ export function AnswerLibrary({
           </Button>
         )}
       </details>
-      {jobId && (
-        <div role="status">
-          任务 #{jobId} ·{" "}
-          {statusText[job.data?.status || "queued"] || job.data?.status}{" "}
-          {job.data?.error_code}
-          {job.isError && <ErrorState error={job.error} />}
-          {job.data?.status === "completed" &&
-            generation === "personal_suggestion" && (
-              <>
-                <h4>整理建议</h4>
-                <Markdown content={job.data.results?.[0]?.body_md} />
-                <Button
-                  size="sm"
-                  disabled={busy}
-                  onClick={() =>
-                    act(async () => {
-                      await post(base + "/suggestions/" + jobId + "/accept");
-                      setPicked([]);
-                      setJobId(null);
-                    })
-                  }
-                >
-                  采纳为新版本
-                </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  disabled={busy}
-                  onClick={() =>
-                    act(async () => {
-                      await post(base + "/suggestions/" + jobId + "/reject");
-                      setJobId(null);
-                    })
-                  }
-                >
-                  拒绝建议
-                </Button>
-              </>
-            )}
-        </div>
+      {jobId &&
+        jobId !== suggestion?.id &&
+        (job.data?.kind !== "personal_suggestion" ||
+          job.data?.status !== "completed") && (
+          <div role="status">
+            任务 #{jobId} ·{" "}
+            {statusText[job.data?.status || "queued"] || job.data?.status}{" "}
+            {job.data?.error_code}
+            {job.isError && <ErrorState error={job.error} />}
+          </div>
+        )}
+      {suggestions.isError && (
+        <ErrorState
+          error={suggestions.error}
+          retry={() => void suggestions.refetch()}
+        />
+      )}
+      {(suggestion || suggestionOffset > 0) && (
+        <section className="answer-suggestion" aria-label="个人答案整理建议">
+          <h4>整理建议</h4>
+          {suggestion && (
+            <>
+              <p role="status">
+                任务 #{suggestion.id} · {dateLabel(suggestion.created_at, true)}{" "}
+                ·{" "}
+                {suggestion.status === "completed"
+                  ? "待确认"
+                  : statusText[suggestion.status]}
+              </p>
+              {suggestion.status === "completed" && (
+                <>
+                  <p>
+                    {suggestion.entry_id
+                      ? `采纳后将更新个人答案 #${suggestion.entry_id}${suggestion.expected_revision ? "（基于 v" + suggestion.expected_revision + "）" : ""}`
+                      : "采纳后将新建个人答案"}
+                  </p>
+                  <Markdown content={suggestion.body_md ?? ""} />
+                  <div className="answer-actions">
+                    <Button
+                      size="sm"
+                      disabled={busy || !!edit}
+                      onClick={() => decideSuggestion(suggestion.id, "accept")}
+                    >
+                      采纳为新版本
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={busy}
+                      onClick={() => decideSuggestion(suggestion.id, "reject")}
+                    >
+                      拒绝建议
+                    </Button>
+                  </div>
+                  {edit && <p>请先保存或取消正在编辑的答案。</p>}
+                </>
+              )}
+            </>
+          )}
+          {(suggestionOffset > 0 || suggestions.data?.has_more) && (
+            <div className="answer-actions">
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={busy || !suggestionOffset}
+                onClick={() => setSuggestionOffset(suggestionOffset - 1)}
+              >
+                较新建议
+              </Button>
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={busy || !suggestions.data?.has_more}
+                onClick={() => setSuggestionOffset(suggestionOffset + 1)}
+              >
+                较早建议
+              </Button>
+            </div>
+          )}
+        </section>
       )}
       <details>
         <summary>导出答案</summary>

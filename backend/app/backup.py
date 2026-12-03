@@ -236,7 +236,7 @@ def table_signature(connection, table):
     return columns, keys, sorted(indexes, key=repr), checks
 
 
-@lru_cache(maxsize=5)
+@lru_cache(maxsize=7)
 def trusted_schema(revision):
     # Compare each supported backup to the original migration, before opening it for migration.
     with tempfile.TemporaryDirectory(prefix="margin-schema-") as tmp:
@@ -295,16 +295,18 @@ def validate_source_snapshots(conn, archive, manifest):
         version = json.loads(options or "{}").get("document_version")
         if version:
             required[(jid, version)] = set()
-    for jid, version, drafts, unassigned, ignored in conn.execute(
-        "SELECT import_id,document_version,drafts,unassigned,ignored FROM import_reviews"
-    ):
-        owned = list(json.loads(unassigned)) + [b["id"] for b in json.loads(ignored)]
-        for draft in json.loads(drafts):
-            owned.extend(draft["question_block_ids"])
-            owned.extend(draft["answer_block_ids"])
-        if len(owned) != len(set(owned)):
-            raise ValueError("复核快照中的原文块重复归属")
-        required.setdefault((jid, version), set()).update(owned)
+    # The first two V2 schemas predate import reviews. Their schema has already been verified.
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='import_reviews'").fetchone():
+        for jid, version, drafts, unassigned, ignored in conn.execute(
+            "SELECT import_id,document_version,drafts,unassigned,ignored FROM import_reviews"
+        ):
+            owned = list(json.loads(unassigned)) + [b["id"] for b in json.loads(ignored)]
+            for draft in json.loads(drafts):
+                owned.extend(draft["question_block_ids"])
+                owned.extend(draft["answer_block_ids"])
+            if len(owned) != len(set(owned)):
+                raise ValueError("复核快照中的原文块重复归属")
+            required.setdefault((jid, version), set()).update(owned)
     for (value,) in conn.execute(
         "SELECT provenance FROM answer_revisions r JOIN answer_entries a ON a.id=r.answer_entry_id "
         "WHERE a.origin_kind='document' AND a.answer_type='source'"
@@ -428,6 +430,8 @@ def validate_backup(raw):
             manifest.get("schema_version"),
         ) not in (
             (1, "0001_initial"),
+            (2, "0002_answers"),
+            (2, "0003_ai"),
             (2, "0004_projects"),
             (2, "0005_integrity"),
             (2, "0006_research"),

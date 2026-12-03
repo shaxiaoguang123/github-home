@@ -7,15 +7,16 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
 from pydantic import Field
-from sqlalchemy import and_, func, select, update
+from sqlalchemy import String, and_, cast, func, select, update
 from sqlalchemy.orm import Session
 
+from .ai_models import AIJob
 from .answer_models import AnswerEntry, AnswerRevision, QuestionReflection
 from .auth import require_admin
-from .common import serialize
+from .common import audit, serialize
 from .db import get_db
 from .file_usage import inline_ids, record_files
-from .models import Attachment, Content, ImportJob, PracticeSession, ReviewLog
+from .models import Attachment, AuditLog, Content, ImportJob, PracticeSession, ReviewLog
 from .schemas import StrictModel
 from .v2_models import QuestionDocumentSource
 
@@ -443,21 +444,60 @@ def export(
     return {"question_id": question_id, "entries": rows, "reflections": reflections}
 
 
-@router.post("/{question_id}/suggestions/{job_id}/accept")
-def accept_suggestion(question_id: int, job_id: int, db: Session = Depends(get_db)):
-    from .ai_models import AIJob
+def rejection(job_id):
+    return select(AuditLog.id).where(
+        AuditLog.action == "suggestion.reject", AuditLog.entity_id == cast(job_id, String)
+    )
 
+
+def accepted_revision(job_id):
+    return AnswerRevision.provenance["suggestion_job_id"].as_integer() == job_id
+
+
+@router.get("/{question_id}/suggestions")
+def pending_suggestions(question_id: int, offset: int = Query(0, ge=0), db: Session = Depends(get_db)):
+    require_content(db, question_id, "question")
+    # Historical jobs use the same revision provenance and rejection audit as new ones.
+    accepted = select(AnswerRevision.id).where(accepted_revision(AIJob.id))
+    rows = (
+        db.execute(
+            select(
+                AIJob.id,
+                AIJob.status,
+                AIJob.created_at,
+                AIJob.payload["entry_id"].as_integer().label("entry_id"),
+                AIJob.payload["expected_revision"].as_integer().label("expected_revision"),
+                AIJob.results[0]["body_md"].as_string().label("body_md"),
+            )
+            .where(
+                AIJob.kind == "personal_suggestion",
+                AIJob.payload["question_id"].as_integer() == question_id,
+                AIJob.status.in_(("queued", "running", "paused", "interrupted", "completed")),
+                ~accepted.exists(),
+                ~rejection(AIJob.id).exists(),
+            )
+            .order_by(AIJob.id.desc())
+            .offset(offset)
+            .limit(2)
+        )
+        .mappings()
+        .all()
+    )
+    return {"item": dict(rows[0]) if rows else None, "has_more": len(rows) > 1}
+
+
+def suggestion_job(db, question_id, job_id):
     require_content(db, question_id, "question")
     job = db.get(AIJob, job_id)
     if not job or job.kind != "personal_suggestion" or job.payload.get("question_id") != question_id:
         raise HTTPException(404, "整理建议不存在")
-    from .models import AuditLog
+    return job
 
-    if db.scalar(
-        select(AuditLog.id)
-        .where(AuditLog.action == "suggestion.reject", AuditLog.entity_id == str(job_id))
-        .limit(1)
-    ):
+
+@router.post("/{question_id}/suggestions/{job_id}/accept")
+def accept_suggestion(question_id: int, job_id: int, db: Session = Depends(get_db)):
+    job = suggestion_job(db, question_id, job_id)
+    if db.scalar(rejection(job_id).limit(1)):
         raise HTTPException(409, "建议已拒绝")
     prior = db.scalar(
         select(AnswerRevision)
@@ -465,7 +505,7 @@ def accept_suggestion(question_id: int, job_id: int, db: Session = Depends(get_d
         .where(
             AnswerEntry.question_id == question_id,
             AnswerEntry.answer_type == "personal",
-            AnswerRevision.provenance["suggestion_job_id"].as_integer() == job_id,
+            accepted_revision(job_id),
             AnswerRevision.provenance["restored_revision_id"].as_integer().is_(None),
         )
         .order_by(AnswerRevision.id)
@@ -513,25 +553,10 @@ def accept_suggestion(question_id: int, job_id: int, db: Session = Depends(get_d
 
 @router.post("/{question_id}/suggestions/{job_id}/reject")
 def reject_suggestion(question_id: int, job_id: int, db: Session = Depends(get_db)):
-    from .ai_models import AIJob
-    from .common import audit
-    from .models import AuditLog
-
-    require_content(db, question_id, "question")
-    job = db.get(AIJob, job_id)
-    if not job or job.kind != "personal_suggestion" or job.payload.get("question_id") != question_id:
-        raise HTTPException(404, "建议不存在")
-    if db.scalar(
-        select(AnswerRevision.id)
-        .where(AnswerRevision.provenance["suggestion_job_id"].as_integer() == job_id)
-        .limit(1)
-    ):
+    suggestion_job(db, question_id, job_id)
+    if db.scalar(select(AnswerRevision.id).where(accepted_revision(job_id)).limit(1)):
         raise HTTPException(409, "建议已采纳")
-    if not db.scalar(
-        select(AuditLog.id)
-        .where(AuditLog.action == "suggestion.reject", AuditLog.entity_id == str(job_id))
-        .limit(1)
-    ):
+    if not db.scalar(rejection(job_id).limit(1)):
         audit(db, "suggestion.reject", "ai_job", job_id)
         db.commit()
     return {"status": "rejected"}
