@@ -1,5 +1,14 @@
 # API contract (implementation contract, 2026-11-28)
 
+## Post-merge private workflows
+
+Paths below omit `/api`. Existing session and mutation CSRF requirements apply.
+
+* `POST /import/{job_id}/retry` can return a new job ID after confirmation. Follow the returned ID. Repeating the same scope reuses the child. A changed scope or stale duplicate selection can return 409. Reload and review before confirming.
+* `GET /answers/{question_id}/suggestions?offset=0` recovers pending personal suggestions. Accept and reject remain explicit actions.
+* `POST /ai/jobs/{id}/repeat-probe` returns the linked one-call check using current settings or the existing follow-up for that attempt.
+* `GET /ai/evaluation/sources` lists confirmed document versions. `GET /ai/evaluation/sample` takes import_id, document_version, offset and limit (1–20). Preview is local. Only submitting an evaluation queues model requests. Expected ownership stays local. Scores count a misplaced block as both missing and extra.
+
 All routes below are prefixed `/api`. JSON times are ISO-8601 UTC; dates are `YYYY-MM-DD` in the configured timezone. Private reads require a cookie session. All authenticated mutations require `X-CSRF-Token` from `/auth/me`. Lists return `{items,total}`. Errors have `{detail}` and appropriate HTTP status. Public endpoints use an explicit field whitelist.
 
 ## Authentication
