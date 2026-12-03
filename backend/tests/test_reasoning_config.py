@@ -307,3 +307,44 @@ def test_capability_probe_is_independent_of_published_business_instructions(db, 
         "New diagnostic version",
         business["instructions"],
     ]
+
+
+@pytest.mark.parametrize("model", ["o3", "o4-mini-2025-04-16"])
+def test_chat_default_preserves_reasoning_model_output_limit(db, gateway, model):
+    ai_config.put_private(db, "ai_registry", registry(gateway.server_port, "openai_compatible", model))
+    profile = ai.profile_for(db, "text")
+    ai_provider.generate(profile, {"system_prompt": "Test", "examples": []}, {})
+    [request] = gateway.requests
+    assert request["max_completion_tokens"] == profile["max_output_tokens"]
+    assert "max_tokens" not in request and "reasoning_effort" not in request
+
+
+def test_repeat_exhausted_probe_uses_new_budget_and_keeps_history(admin_client, db, monkeypatch):
+    ai_config.put_private(db, "ai_registry", registry(12345))
+    db.commit()
+    attempts = []
+
+    def generate(profile, prompt, unit, **kwargs):
+        attempts.append(kwargs["probe"])
+        if len(attempts) == 1:
+            raise ai_provider.ProviderError("timeout")
+        return {"ok": True}, {"tokens": 8}
+
+    monkeypatch.setattr(ai_provider, "generate", generate)
+    c = admin_client
+    jid = c.post("/api/ai/probe", json={"models": ["saved"], "tests": ["text"]}).json()["job_ids"][0]
+    base = f"/api/ai/jobs/{jid}"
+    assert ai.run_next()
+    original = c.get(base).json()
+    assert original["status"] == "failed" and original["calls"] == original["max_calls"] == 1
+    assert c.post(base + "/resume").status_code == 409
+    path = base + "/repeat-probe"
+    assert c.post(path, headers={"X-CSRF-Token": ""}).status_code == 403
+    fresh = c.post(path).json()
+    assert fresh["id"] != jid and fresh["status"] == "queued" and fresh["max_calls"] == 1
+    assert ai.run_next()
+    assert c.get(f"/api/ai/jobs/{fresh['id']}").json()["status"] == "completed"
+    assert c.post(path).json()["id"] == fresh["id"]
+    assert not ai.run_next()
+    assert c.get(base).json()["runs"] == original["runs"]
+    assert attempts == ["text", "text"]

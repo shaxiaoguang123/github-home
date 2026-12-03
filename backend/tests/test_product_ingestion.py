@@ -410,3 +410,102 @@ def test_repair_respects_page_position_question_boundaries_and_unanswered_items(
     blocks[2]["raw_text"] = "Is this a separate exercise?"
     suggest_answer_gaps(rows, blocks, {ids[2]})
     assert rows[0]["gap_suggestions"][0]["reason"] == "possible_question"
+
+
+def test_evaluation_samples_only_use_confirmed_source_text(admin_client, db, material, monkeypatch):
+    from app import ai, ai_provider
+    from app.models import utcnow
+
+    c = admin_client
+    jid, ir = material
+    ids = [b["id"] for b in ir["blocks"]]
+    review = produce(
+        db,
+        jid,
+        ir,
+        1,
+        2,
+        [
+            {
+                "questions": [
+                    {"question": ids[0], "stem": [{"start": ids[1], "end": ids[2]}]},
+                    {"question": ids[3]},
+                ]
+            },
+            {"questions": [{"question": ids[0], "answers": [{"start": ids[5], "end": ids[5]}]}]},
+        ],
+    )
+    base = "/api/ai/evaluation"
+    assert c.get(base + "/sources").json()["total"] == 0
+    receipt = c.post(
+        f"/api/import/{jid}/confirm",
+        json={
+            "expected_draft_revision": review["version"],
+            "idempotency_key": "sample",
+            "items": [{"draft_id": d["id"], "action": "create_question"} for d in review["drafts"]],
+        },
+    ).json()
+    first, second = receipt["created_question_ids"]
+    db.get(Content, first).personal_notes = "PRIVATE_NOTE"
+    db.commit()
+    [source] = c.get(base + "/sources").json()["items"]
+    assert source["import_id"] == jid and source["questions"] == 2
+    params = {"import_id": jid, "document_version": ir["document_version"]}
+    sample = c.get(base + "/sample", params=params).json()["sample"]
+    assert [b[0] for b in sample["inputs"]["blocks"]] == [*ids[:4], ids[5]]
+    assert "PRIVATE_NOTE" not in str(sample)
+    assert sample["expected"]["questions"] == [
+        {"question": ids[0], "answers": [ids[5]]},
+        {"question": ids[3], "answers": []},
+    ]
+    page = c.get(base + "/sample", params={**params, "offset": 1, "limit": 1}).json()
+    assert page["total"] == 2 and [b[0] for b in page["sample"]["inputs"]["blocks"]] == [ids[3]]
+    assert c.get(base + "/sample", params={**params, "document_version": "0" * 32}).status_code == 404
+
+    ai_config.put_private(
+        db,
+        "ai_registry",
+        {
+            "providers": [
+                {
+                    "id": "fixture",
+                    "name": "fixture",
+                    "protocol": "openai_responses",
+                    "base_url": "http://127.0.0.1:9",
+                    "credential_ref": "none",
+                }
+            ],
+            "models": [{"id": "fixture", "provider_id": "fixture", "model_id": "fixture"}],
+        },
+    )
+    db.commit()
+
+    def generate(profile, prompt, unit, **kwargs):
+        assert unit == sample["inputs"] and "expected" not in unit
+        return {"questions": [{"question": ids[3], "answers": [ids[5]]}]}, {"tokens": 12}
+
+    monkeypatch.setattr(ai_provider, "generate", generate)
+    version = c.get("/api/ai/prompts/qa_extraction").json()["active_id"]
+    [job] = c.post(base, json={"versions": [version], "models": ["fixture"], "samples": [sample]}).json()[
+        "job_ids"
+    ]
+    assert ai.run_next()
+    detail = c.get(f"/api/ai/jobs/{job}").json()
+    assert detail["evaluation_samples"] == [sample]
+    assert not detail["runs"][0]["passed"]
+    assert detail["runs"][0]["ownership_metrics"] == {
+        "matched_questions": 1,
+        "expected_questions": 2,
+        "extra_questions": 0,
+        "missing_answers": 1,
+        "extra_answers": 1,
+        "misassigned_blocks": 1,
+        "cross_complete": 0,
+        "cross_total": 1,
+    }
+    db.get(Content, second).deleted_at = utcnow()
+    db.commit()
+    assert c.get(base + "/sample", params=params).json()["count"] == 1
+    c.cookies.clear()
+    assert c.get(base + "/sources").status_code == 401
+    assert c.get(base + "/sample", params=params).status_code == 401

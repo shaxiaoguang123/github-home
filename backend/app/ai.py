@@ -18,7 +18,7 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from . import ai_config as cfg
-from . import ai_keys, ai_provider
+from . import ai_keys, ai_provider, evaluation
 from . import ai_prompts as prompts
 from .ai_config import ID, Strict
 from .ai_models import AIJob, PromptVersion
@@ -28,6 +28,7 @@ from .db import SessionLocal, get_db
 from .reasoning import effort_levels
 
 router = APIRouter(prefix="/api/ai", dependencies=[Depends(require_admin)], tags=["AI"])
+router.include_router(evaluation.router)
 _process = None
 
 
@@ -389,6 +390,12 @@ def job_out(job, detail=False):
         "created_at": job.created_at,
         "updated_at": job.updated_at,
     }
+    if detail and job.kind == "evaluation":
+        expected = job.payload.get("expected") or []
+        data["evaluation_samples"] = [
+            {"inputs": unit, "expected": expected[i] if i < len(expected) else None}
+            for i, unit in enumerate(job.units)
+        ]
     if detail:
         data.update(
             results=job.results,
@@ -427,9 +434,49 @@ def job_detail(id: int, db: Session = Depends(get_db)):
     return job_out(require_job(db, id), True)
 
 
+def queue_probe(db, model, mode, *, repeat_of=None):
+    payload = {"probe": mode}
+    if repeat_of is not None:
+        payload["repeat_of"] = repeat_of
+    return enqueue(
+        db,
+        kind="probe",
+        role="text",
+        prompt_group="capability_probe",
+        model_id=model,
+        payload=payload,
+        max_calls=1,
+    )
+
+
+@router.post("/jobs/{id}/repeat-probe")
+def repeat_probe(id: int, db: Session = Depends(get_db)):
+    old = require_job(db, id)
+    if old.kind != "probe" or old.status not in {"failed", "budget_exceeded", "paused", "interrupted"}:
+        raise HTTPException(409, "仅可重新发起已停止的能力检测")
+    # Each attempt has its own budget. Replaying the same button must not bill twice.
+    previous = db.scalar(
+        select(AIJob).where(AIJob.kind == "probe", AIJob.payload["repeat_of"].as_integer() == id)
+    )
+    if previous is not None:
+        return job_out(previous)
+    model = old.model_snapshot["id"]
+    mode = old.payload["probe"]
+    if (
+        mode == "stream_close"
+        and profile_for(db, "text", model)["provider"]["protocol"] != "openai_responses"
+    ):
+        raise HTTPException(422, "当前模型协议不支持流式首段检测")
+    job = queue_probe(db, model, mode, repeat_of=id)
+    db.commit()
+    return job_out(job)
+
+
 @router.post("/jobs/{id}/{action}")
 def control(id: int, action: Literal["pause", "cancel", "resume", "retry"], db: Session = Depends(get_db)):
     j = require_job(db, id)
+    if j.kind == "probe" and action in ("retry", "resume") and len(j.runs) >= j.max_calls:
+        raise HTTPException(409, "本次检测已用完调用次数，请重新检测")
     if j.kind == "research" and action in ("retry", "resume"):
         from .research_models import ResearchRun
 
@@ -469,15 +516,7 @@ def probe(req: Probe, db: Session = Depends(get_db)):
             if mode == "stream_close" and model in ineligible:
                 skipped.append({"model_id": model, "test": mode, "status": "not_applicable"})
                 continue
-            j = enqueue(
-                db,
-                kind="probe",
-                role="text",
-                model_id=model,
-                prompt_group="capability_probe",
-                payload={"probe": mode},
-                max_calls=1,
-            )
+            j = queue_probe(db, model, mode)
             ids.append(j.id)
     db.commit()
     return {"job_ids": ids, "skipped": skipped}
@@ -547,7 +586,10 @@ class EvalIn(Strict):
 
 @router.post("/evaluation")
 def evaluate(req: EvalIn, db: Session = Depends(get_db)):
-    if len(req.models) * len(req.versions) * len(req.samples) > 60 or len(req.model_dump_json()) > 150000:
+    if (
+        len(req.models) * len(req.versions) * len(req.samples) > 60
+        or len(req.model_dump_json()) > evaluation.MAX_EVALUATION_CHARS
+    ):
         raise HTTPException(422, "评估最多允许 60 次请求，请减少组合")
     ids = []
     for vid in dict.fromkeys(req.versions):
@@ -702,6 +744,10 @@ def run_next():
                 return True
             if kind == "evaluation":
                 expected = j.payload["expected"][idx]
+                if j.prompt_snapshot["group"] == "qa_extraction":
+                    metrics = evaluation.ownership_metrics(expected, result)
+                    if metrics is not None:
+                        record["ownership_metrics"] = metrics
                 record["passed"] = all(
                     k in result and json.dumps(result[k], sort_keys=True) == json.dumps(v, sort_keys=True)
                     for k, v in expected.items()

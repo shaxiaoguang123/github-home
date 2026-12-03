@@ -14,7 +14,7 @@ import httpx
 
 from .ai_config import credentials
 from .ai_keys import in_metadata
-from .reasoning import wire_options
+from .reasoning import effort_levels, wire_options
 
 PROBE_INSTRUCTION = (
     "Perform the fixed capability test in the user message. Return only the requested JSON object."
@@ -231,7 +231,9 @@ def generate(profile, prompt, unit, *, probe=None, schema_mode=False, timeout=TI
                         if structured
                         else {}
                     )
-                    limits = {"max_completion_tokens": limit} if generation_options else {"max_tokens": limit}
+                    # Chat reasoning models require the completion limit even at provider-default effort.
+                    modern_limit = effort_levels(proto, model) or model.split("-", 1)[0] in {"o1", "o3", "o4"}
+                    limits = {"max_completion_tokens" if modern_limit else "max_tokens": limit}
                     response = client.chat.completions.create(
                         model=model,
                         messages=[
