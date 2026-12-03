@@ -1,5 +1,6 @@
 """Build bounded model inputs and verify question, stem and answer ownership in a fixed IR."""
 
+import re
 from itertools import groupby
 from typing import Annotated, Literal
 
@@ -350,6 +351,38 @@ def disputed_footnote_answers(rows, notes):
         for draft in rows:
             draft["answer_block_ids"] = [bid for bid in draft["answer_block_ids"] if bid not in disputed]
     return disputed
+
+
+def detached_prose(draft, note, blocks, next_start):
+    """Only set aside an isolated follow-up when the full linked note is already claimed."""
+    ids = note["nearby_note_blocks"]
+    answers = draft["answer_block_ids"]
+    if not ids or len(answers) <= len(ids) or answers[-len(ids) :] != ids:
+        return []
+    extra = answers[: -len(ids)]
+    ref = blocks[note["reference"]]
+    lines = [blocks[bid] for bid in extra]
+    start = lines[0]["order"]
+    if (
+        start <= ref["order"] + 1
+        or start + len(lines) > next_start
+        or start + len(lines) >= blocks[note["label"]]["order"]
+        or any(
+            b["page"] != ref["page"] or b["kind"] != "paragraph" or b["order"] != start + i
+            for i, b in enumerate(lines)
+        )
+    ):
+        return []
+    # A glossary or citation may accompany an actual inline answer.
+    note_text = " ".join(blocks[bid]["raw_text"] for bid in ids).lstrip(" 0123456789")
+    if re.search(r"\b(?:see|refer to|definition|glossary)\b|参见|详见|术语|定义", note_text, re.I):
+        return []
+    # An explicit solution can contain rhetorical questions. Keep it with the source answer.
+    text = " ".join(b["raw_text"] for b in lines)
+    if re.search(r"\b(?:answer|solution|proof|explanation)\b|答案|解答|解析|证明|解[:：]", text, re.I):
+        return []
+    followup = r"\b(?:wonder|(?:next|another|further) question)\b|追问|另一个问题|接下来要问"
+    return extra if re.search(followup, text, re.I) and re.search(r"[?？]", text) else []
 
 
 def suggest_answer_gaps(rows, blocks, pending, footnotes=()):

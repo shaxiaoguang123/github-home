@@ -149,3 +149,41 @@ def test_keep_linked_footnotes_with_the_question_without_crossing_limits():
     ir["blocks"] += [block(3, i) for i in range(1, 102)]
     ir["footnotes"] = [{"reference": "p003-b001", "label": "p003-b100"}]
     assert all(len(u["blocks"]) <= 100 for u in chunk_units(ir, [], "fast", 3, 3))
+
+
+def test_only_isolated_followup_prose_with_a_complete_linked_note_is_set_aside():
+    from app.question_extraction import detached_prose
+
+    blocks = {
+        bid: {"page": 1, "order": order, "raw_text": text, "kind": "paragraph"}
+        for order, (bid, text) in enumerate(
+            [
+                ("q", "Which result follows?1"),
+                ("figure", "Chart"),
+                ("body", "Another question arises. Can we generalize?"),
+                ("chapter", "Further reading"),
+                ("n", "1 The sample"),
+                ("end", "is insufficient."),
+            ],
+            1,
+        )
+    }
+    note = {"reference": "q", "label": "n", "nearby_note_blocks": ["n", "end"]}
+
+    def check(ids=("body", "n", "end"), next_start=7):
+        return detached_prose({"answer_block_ids": list(ids)}, note, blocks, next_start)
+
+    assert check() == ["body"]
+    assert not check(next_start=2)
+    assert not check(["body", "n"])
+    assert not check(["figure", "body", "n", "end"])
+    assert not check(["body", "chapter", "n", "end"])
+    blocks["body"]["kind"] = "code"
+    assert not check()
+    blocks["body"].update(kind="paragraph", raw_text="Solution. Another question arises. Can we generalize?")
+    assert not check()
+    blocks["body"]["raw_text"] = "The estimate is noisy. Why? Because observations overlap."
+    assert not check()
+    blocks["body"]["raw_text"] = "Another question arises. Can we generalize?"
+    blocks["n"]["raw_text"] = "1See the chart."
+    assert not check()

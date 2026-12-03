@@ -27,6 +27,7 @@ from .question_extraction import (
     Short,
     assigned,
     chunk_units,
+    detached_prose,
     disputed_footnote_answers,
     earlier_questions,
     open_question,
@@ -172,8 +173,19 @@ def finish_extraction(db, job, results):
                 rows[rid]["flags"] = list(dict.fromkeys(rows[rid]["flags"] + row["flags"]))
             else:
                 rows[rid] = row
-    unassigned.extend(disputed_footnote_answers(rows.values(), ir.get("footnotes", [])))
-    for row in rows.values():
+    notes = ir.get("footnotes", [])
+    unassigned.extend(disputed_footnote_answers(rows.values(), notes))
+    by_ref = {n["reference"]: n for n in notes}
+    detached = {}
+    next_start = len(blocks) + 1
+    for row in reversed(rows.values()):
+        ref = row["question_block_ids"][-1]
+        if ref in by_ref and len(blocks[ref].get("note_refs", [])) == 1:
+            extra = detached_prose(row, by_ref[ref], blocks, next_start)
+            if extra:
+                row["answer_block_ids"] = row["answer_block_ids"][len(extra) :]
+                detached[row["id"]] = extra
+        next_start = blocks[row["question_block_ids"][0]]["order"]
         row["title"] = " ".join(blocks[b]["raw_text"].strip() for b in row.pop("title_block_ids"))[:500]
         row["answer"] = "\n".join(blocks[b]["raw_text"] for b in row["answer_block_ids"])
         row["source_answer_status"] = "present" if row["answer_block_ids"] else "missing"
@@ -189,8 +201,14 @@ def finish_extraction(db, job, results):
         list(rows.values()),
         [b for b in ir["blocks"] if b["id"] in covered],
         set(unassigned),
-        ir.get("footnotes", []),
+        notes,
     )
+    for rid, ids in detached.items():
+        unassigned.extend(ids)
+        page = blocks[ids[0]]["page"]
+        rows[rid].setdefault("gap_suggestions", []).append(
+            {"block_ids": ids, "first_page": page, "last_page": page, "reason": "detached_prose"}
+        )
     if review is None:
         review = ImportReview(import_id=jid, document_version=ir["document_version"])
         db.add(review)

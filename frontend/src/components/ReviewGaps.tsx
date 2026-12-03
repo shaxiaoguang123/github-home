@@ -39,6 +39,7 @@ export function ReviewGaps({
       "inside_answer",
       "before_next_question",
       "before_footnote",
+      "detached_prose",
       "source_footnote",
     ].includes(gap.reason);
     const edited = draft.answer !== text(draft.answer_block_ids);
@@ -49,6 +50,7 @@ export function ReviewGaps({
             {
               source_footnote: `题干引用的脚注 ${gap.marker || ""} · 核对其是否为答案`,
               before_footnote: "脚注前的答案尾段",
+              detached_prose: "脚注之外的正文，核对是否也属于答案",
               possible_question: "可能是另一道题",
               check_layout: "核对页图位置",
               inside_answer: "待核对的答案片段",

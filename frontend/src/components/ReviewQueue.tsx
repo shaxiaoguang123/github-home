@@ -22,6 +22,7 @@ export interface ReviewDraft {
     reason:
       | "source_footnote"
       | "before_footnote"
+      | "detached_prose"
       | "inside_answer"
       | "before_next_question"
       | "possible_question"

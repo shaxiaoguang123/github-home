@@ -132,3 +132,36 @@ it("only replaces an unedited draft answer when the reviewer explicitly chooses 
     screen.queryByRole("button", { name: "仅用脚注作来源答案" }),
   ).toBeNull();
 });
+
+it("keeps detached prose optional and preserves the edited answer when restoring it", () => {
+  const change = vi.fn();
+  render(
+    <ReviewGaps
+      draft={{
+        ...draft,
+        answer: "人工整理",
+        gap_suggestions: [
+          {
+            reason: "detached_prose",
+            block_ids: ["2"],
+            first_page: 2,
+            last_page: 2,
+          },
+        ],
+      }}
+      blocks={blocks}
+      available={new Set(["2"])}
+      change={change}
+      locate={vi.fn()}
+    />,
+  );
+  fireEvent.click(screen.getByText(/脚注之外的正文/));
+  expect(change).not.toHaveBeenCalled();
+  fireEvent.click(
+    screen.getByRole("button", { name: "保留整理稿并在末尾附上原文" }),
+  );
+  expect(change).toHaveBeenCalledWith({
+    answer_block_ids: ["1", "2", "3"],
+    answer: "人工整理\n\n" + texts[2],
+  });
+});

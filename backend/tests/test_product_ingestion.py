@@ -509,3 +509,48 @@ def test_evaluation_samples_only_use_confirmed_source_text(admin_client, db, mat
     c.cookies.clear()
     assert c.get(base + "/sources").status_code == 401
     assert c.get(base + "/sample", params=params).status_code == 401
+
+
+def test_detached_followup_is_recoverable_and_manual_assignment_survives_reload(admin_client, db, material):
+    jid, _ = material
+    job = db.get(ImportJob, jid)
+    attachment = db.get(Attachment, job.attachment_id)
+    lines = [
+        {"text": "从图中能读出什么？9", "note_refs": ["9"], "box": [[0, 10], [80, 10], [80, 15], [0, 15]]},
+        {"text": "数据图"},
+        {"text": "我们可以进一步追问，换一个样本会怎样？"},
+        {"text": "下一节将讨论这个问题。"},
+        {"text": "新章节"},
+        {"text": "9 两组的均值不同。", "note_label": "9", "box": [[0, 90], [80, 90], [80, 95], [0, 95]]},
+    ]
+    page = dict(number=1, width=100, height=100, method="native", preview_sha256="a" * 64, blocks=lines)
+    version = save_ir(jid, attachment.sha256, [page], attachment.id)
+    job.options = {**job.options, "document_version": version}
+    db.commit()
+    ir = read_ir(db, jid)
+    ids = [b["id"] for b in ir["blocks"]]
+    answers = [{"start": ids[2], "end": ids[3]}, {"start": ids[5], "end": ids[5]}]
+    state = produce(db, jid, ir, 1, 1, [{"questions": [{"question": ids[0], "answers": answers}]}])
+    draft = state["drafts"][0]
+    assert draft["answer_block_ids"] == ids[5:] and draft["answer"] == lines[5]["text"]
+    assert state["unassigned"] == ids[1:5]
+    gap = {"block_ids": ids[2:4], "reason": "detached_prose", "first_page": 1, "last_page": 1}
+    assert draft["gap_suggestions"] == [gap]
+
+    path = f"/api/v2/import/{jid}/review"
+    edit = {k: draft[k] for k in ("id", "title", "question_block_ids", "answer_block_ids", "answer")}
+
+    def save(revision):
+        response = admin_client.patch(path, json={"expected_draft_revision": revision, "drafts": [edit]})
+        assert response.status_code == 200, response.text
+        return admin_client.get(path).json()
+
+    edit["title"] = "校对后的题名"
+    saved = save(state["version"])
+    assert saved["drafts"][0]["gap_suggestions"] == [gap]
+    edit.update(answer_block_ids=ids[2:4] + ids[5:], answer="保留我的整理稿和补充说明")
+    restored = save(saved["version"])
+    assert restored["drafts"][0]["answer"] == edit["answer"]
+    assert restored["drafts"][0]["answer_block_ids"] == edit["answer_block_ids"]
+    assert not restored["drafts"][0].get("gap_suggestions")
+    assert restored["unassigned"] == [ids[1], ids[4]]
