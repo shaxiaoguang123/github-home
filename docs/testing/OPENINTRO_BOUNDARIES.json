@@ -1,0 +1,12 @@
+{
+  "source_sha256": "681f9d7e173f0e63734741351c35a2e3adf903605b2aff3869d6d8e79f295175",
+  "pages_pdf_1based": [5,13],
+  "pages_print": [288,296],
+  "scope": "All numbered tasks visible on these pages. Strict ordered block equality, aligned by exact first question block. Missing and duplicated anchors fail. Report extra drafts separately. A multi-part exercise stays one task including tables. Exclude page headings, further reading, transitions, and bibliographic notes from question and answer. No grading of layout or semantic equivalence. Do not count bibliographic notes as answer footnotes.",
+  "cases": [
+    {"number":"7.44","page":1,"stem":[2,8],"answer":[9,22],"basis":"Blue example rule encloses two solution paragraphs. The later reading suggestion and note 31 are outside it."},
+    {"number":"7.39","page":2,"stem":[2,22],"answer":[],"basis":"Includes data tables and parts a to d. Note 36 cites the study. No solution on page."},
+    {"number":"7.40","page":2,"stem":[23,39],"answer":[],"basis":"Includes both tables and final instructions. No solution on page."}
+  ],
+  "reference_only":["p001-b029","p002-b040","p002-b041"]
+}

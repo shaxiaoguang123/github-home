@@ -1,5 +1,9 @@
 # API contract (implementation contract, 2026-11-28)
 
+## Review suggestions
+
+A draft may include a `detached_prose` gap with `block_ids`, `first_page` and `last_page`. These blocks remain unassigned until explicitly added. Existing review revision and confirmation checks apply. No database migration is required.
+
 ## Post-merge private workflows
 
 Paths below omit `/api`. Existing session and mutation CSRF requirements apply.
