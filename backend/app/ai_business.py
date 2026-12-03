@@ -205,10 +205,14 @@ def recommend(pid: int, data: Recommend, db: Session = Depends(get_db)):
     return {"job_id": j.id}
 
 
-def use_starts(job, index):
-    return job.units[index].get("boundary_contract") == "starts_v1" and any(
+def rejected_assignment(job, index):
+    return any(
         r["index"] == index and r.get("error_code") in ("invalid_result", "invalid_output") for r in job.runs
     )
+
+
+def use_starts(job, index):
+    return job.units[index].get("boundary_contract") == "starts_v1" and rejected_assignment(job, index)
 
 
 def prepare_unit(db, job, index):
@@ -225,6 +229,12 @@ def prepare_unit(db, job, index):
         if use_starts(job, index):
             return starts_request(unit, line)
         request = {**unit, "previous_open_question": {"id": previous, "title": line} if previous else None}
+        if unit.get("boundary_contract") == "linked_footnotes_v1" and rejected_assignment(job, index):
+            request["_contract"] += (
+                "上次输出未通过校验。重新核对题首和脚注归属，只输出一个 JSON 对象。"
+                "每题只填 question、stem 和 answers。连续块合并为一个含 start、end 的区间。"
+                "每块只能使用一次，题首不要重复放入 stem。无法确认的块留空。"
+            )
         if unit.get("reference_contract") == "indexed_stems_v1":
             request["earlier_questions"] = earlier_questions(job.units[:index], job.results)
         return request
@@ -250,10 +260,7 @@ def apply_unit(db, job, index, result):
             assigned(job.units[index], result, previous, earlier_questions(job.units[:index], job.results))
         except ValueError:
             # After a rejected response and one fresh attempt, keep this whole chunk for human review.
-            if not any(
-                r["index"] == index and r.get("error_code") in ("invalid_result", "invalid_output")
-                for r in job.runs
-            ):
+            if not rejected_assignment(job, index):
                 raise
             result.clear()
             result.update(questions=[], ignored=[], validation="unassigned_invalid_output")

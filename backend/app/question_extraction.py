@@ -1,5 +1,6 @@
 """Build bounded model inputs and verify question, stem and answer ownership in a fixed IR."""
 
+from itertools import groupby
 from typing import Annotated, Literal
 
 from fastapi import HTTPException
@@ -76,11 +77,15 @@ def chunk_units(ir, categories, mode, first_page=None, last_page=None, context_l
             n for n in ir.get("footnotes", []) if n["reference"] in authorized or n["label"] in authorized
         ]
         if notes:
+            # The compact retry format can only attach an answer to the most recent question.
+            chunks[-1]["boundary_contract"] = "linked_footnotes_v1"
             chunks[-1]["footnotes"] = notes
             chunks[-1]["_contract"] += (
                 "footnotes 是同页上标与脚注的排版证据。reference 是引用标记，label 是对应脚注起点；"
                 "nearby_note_blocks 是起点附近需核对的原文，可含折行或分式。依据语义判断脚注是否为答案。"
-                "不要把下一题前夹杂的正文自动当成来源答案，逐项检查讲解中最后一段是否遗漏。每次仍只认领本分块允许的块。"
+                "逐个检查 reference 所属的完整题干。若对应脚注独立解答了该题，只把该脚注从 label 到解答末行的原文归给这道题，"
+                "即使中间隔了其他题或整段教材正文。脚注若只解释术语、指向其他资料或归属不明，留待校对。"
+                "正文中自带解答的例题保留完整解法到最后一项，遇到其他题的脚注时停止。每次仍只认领本分块允许的块。"
             )
         if mode == "precise":
             # Compact source layout preserves a line number's real position even when PDF text order differs.
@@ -107,16 +112,26 @@ def chunk_units(ir, categories, mode, first_page=None, last_page=None, context_l
                 "作答用的选项和代码属于 stem；解释中的分点小标题属于 answers。位置或归属有歧义请留待人工处理。"
             )
 
-    for b in blocks:
-        n = len(b["raw_text"]) + (65 if mode == "precise" else 20)
-        if n > size * 2:
-            raise HTTPException(422, "单个段落超过模型输入预算，请拆分长段落")
-        if current and (chars + n > size or len(current) >= 100):
-            finish()
-            current = []
-            chars = 0
-        current.append(b)
-        chars += n
+    # A small linked page can use the same headroom as one long paragraph. Keep its
+    # separated answer key in view while respecting the context and block caps.
+    references = {n["reference"] for n in ir.get("footnotes", [])}
+    overhead = 65 if mode == "precise" else 20
+    page_limit = min(size * 2, context_limit // 3)
+    for _, group in groupby(blocks, key=lambda block: block["page"]):
+        page = list(group)
+        weight = sum(len(b["raw_text"]) + overhead for b in page)
+        linked = len(page) <= 100 and weight <= page_limit and any(b["id"] in references for b in page)
+        parts = [page] if linked else ([b] for b in page)
+        for part in parts:
+            n = weight if linked else len(part[0]["raw_text"]) + overhead
+            if n > size * 2:
+                raise HTTPException(422, "单个段落超过模型输入预算，请拆分长段落")
+            if current and (chars + n > size or len(current) + len(part) > 100):
+                finish()
+                current = []
+                chars = 0
+            current.extend(part)
+            chars += n
     if current:
         finish()
     if not chunks or len(chunks) > 240:

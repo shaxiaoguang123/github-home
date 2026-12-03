@@ -118,3 +118,34 @@ def test_wrong_answer_ownership_is_pending_and_a_footnote_bounds_the_final_quest
         "reason": "before_footnote",
     }
     assert q1["flags"] == q2["flags"] == ["answer_mismatch"]
+
+
+def test_keep_linked_footnotes_with_the_question_without_crossing_limits():
+    from types import SimpleNamespace
+
+    from app.ai_business import prepare_unit, use_starts
+
+    def block(page, i):
+        return {"id": f"p{page:03}-b{i:03}", "page": page, "raw_text": "x" * 60, "chapter_path": []}
+
+    page = [block(2, i) for i in range(62)]
+    note = {"reference": page[2]["id"], "label": page[-1]["id"], "nearby_note_blocks": [page[-1]["id"]]}
+    ir = {"document_version": "v", "blocks": [block(1, 0), *page, block(3, 0)], "footnotes": [note]}
+    units = chunk_units(ir, [], "standard")
+    linked = [u for u in units if u.get("footnotes")]
+    assert len(linked) == 1
+    assert linked[0]["primary_block_ids"] == [b["id"] for b in page]
+    assert [bid for u in units for bid in u["primary_block_ids"]] == [b["id"] for b in ir["blocks"]]
+    failed = SimpleNamespace(
+        kind="extract", results=[], units=linked, runs=[{"index": 0, "error_code": "invalid_output"}]
+    )
+    assert not use_starts(failed, 0)
+    repair = prepare_unit(None, failed, 0)
+    assert repair["footnotes"] == [note] and repair["output_schema"] == linked[0]["output_schema"]
+    assert repair["_contract"] != linked[0]["_contract"]
+    small = chunk_units(ir, [], "standard", 2, 2, context_limit=6000)
+    assert len(small) > 1
+    assert [bid for u in small for bid in u["primary_block_ids"]] == [b["id"] for b in page]
+    ir["blocks"] += [block(3, i) for i in range(1, 102)]
+    ir["footnotes"] = [{"reference": "p003-b001", "label": "p003-b100"}]
+    assert all(len(u["blocks"]) <= 100 for u in chunk_units(ir, [], "fast", 3, 3))
