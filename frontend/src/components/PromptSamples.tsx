@@ -29,7 +29,80 @@ export interface Ownership {
   cross_total: number;
 }
 
-export function OwnershipSummary({ metrics: m }: { metrics: Ownership }) {
+export function OwnershipSummary({
+  metrics: m,
+  sample,
+  result,
+}: {
+  metrics: Ownership;
+  sample: { inputs: unknown; expected: unknown };
+  result: unknown;
+}) {
+  // The worker emits ownership metrics only for validated question/answer lists.
+  type Answers = Preview["sample"]["expected"];
+  const gold = (sample.expected as Answers).questions;
+  const predicted = (result as Answers).questions;
+  const blocks = (sample.inputs as { blocks?: unknown } | null)?.blocks;
+  const text = new Map<string, string>();
+  if (Array.isArray(blocks))
+    for (const pair of blocks) {
+      if (
+        Array.isArray(pair) &&
+        typeof pair[0] === "string" &&
+        typeof pair[1] === "string"
+      )
+        text.set(pair[0], pair[1]);
+    }
+  const actual = new Map(predicted.map((q) => [q.question, q.answers]));
+  const owners = new Map<string, string>();
+  for (const q of gold) for (const id of q.answers) owners.set(id, q.question);
+  const label = (id: string) => {
+    const raw = text.get(id);
+    return raw
+      ? id + " · " + raw.slice(0, 160) + (raw.length > 160 ? "…" : "")
+      : id;
+  };
+  const differences = [];
+  let complete = 0,
+    unanswered = 0,
+    keptEmpty = 0;
+  for (const { question, answers } of gold) {
+    const got = actual.get(question);
+    if (!answers.length) unanswered++;
+    if (
+      got &&
+      got.length === answers.length &&
+      answers.every((id, i) => id === got[i])
+    ) {
+      if (answers.length) complete++;
+      else keptEmpty++;
+      continue;
+    }
+    const remaining = new Set(answers);
+    const issues: string[] = [];
+    if (!got) issues.push("漏识别整题");
+    else {
+      for (const id of got) {
+        if (remaining.delete(id)) continue;
+        const owner = owners.get(id);
+        issues.push(
+          owner === question
+            ? "重复收录 " + label(id)
+            : owner
+              ? "应归入 " + owner + " 的答案块 " + label(id)
+              : "多收 " + label(id),
+        );
+      }
+      for (const id of remaining) issues.push("漏收 " + label(id));
+      if (!issues.length)
+        issues.push("答案顺序有误，应为 " + answers.join(" → "));
+    }
+    differences.push({ question, issues });
+  }
+  const expectedIds = new Set(gold.map((q) => q.question));
+  for (const { question } of predicted)
+    if (!expectedIds.has(question))
+      differences.push({ question, issues: ["多识别了一道题"] });
   return (
     <div className="sample-score">
       <dl>
@@ -64,7 +137,30 @@ export function OwnershipSummary({ metrics: m }: { metrics: Ownership }) {
           <dd>{m.misassigned_blocks}</dd>
         </div>
       </dl>
-      <p>跨页完整要求所有答案块顺序一致。归错题的块同时计入漏配和多配。</p>
+      <p>
+        {[
+          gold.length > unanswered &&
+            `答案完整 ${complete} / ${gold.length - unanswered}`,
+          unanswered > 0 && `无答案保持为空 ${keptEmpty} / ${unanswered}`,
+        ]
+          .filter(Boolean)
+          .join(" · ")}
+      </p>
+      {differences.length > 0 && (
+        <ol className="ownership-diff" tabIndex={0} aria-label="逐题差异">
+          {differences.map(({ question, issues }) => (
+            <li key={question}>
+              <strong>{label(question)}</strong>
+              {issues.map((issue, i) => (
+                <div key={i}>{issue}</div>
+              ))}
+            </li>
+          ))}
+        </ol>
+      )}
+      {m.misassigned_blocks > 0 && (
+        <small>归错题的块同时计入漏配和多配。</small>
+      )}
     </div>
   );
 }

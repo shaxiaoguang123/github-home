@@ -558,7 +558,11 @@ function EvaluationResult({ job }: { job: JobDetail }) {
               样本 {i + 1} · {!run ? "未评分" : run.passed ? "匹配" : "有差异"}
             </summary>
             {run?.ownership_metrics && (
-              <OwnershipSummary metrics={run.ownership_metrics} />
+              <OwnershipSummary
+                metrics={run.ownership_metrics}
+                sample={sample}
+                result={job.results[i]}
+              />
             )}
             <div className="prompt-pair">
               <div>

@@ -261,3 +261,19 @@
 .send-destinations {
   overflow-wrap: anywhere;
 }
+
+.ownership-diff {
+  list-style: none;
+  padding: 0;
+  max-height: 22rem;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.ownership-diff li {
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+}
+.ownership-diff li div {
+  margin-top: 4px;
+  white-space: pre-wrap;
+}

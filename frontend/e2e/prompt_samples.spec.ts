@@ -174,6 +174,11 @@ test("confirmed PDF questions can be sampled privately before comparing cross-pa
     const score = comparison.locator(".sample-score");
     await expect(score).toContainText("2 / 2");
     await expect(score).toContainText("0 / 1");
+    const diff = score.getByRole("list", { name: "逐题差异" });
+    await expect(diff).toContainText("漏收 " + a.id);
+    await expect(diff).toContainText("应归入 " + q.id);
+    await expect(diff).toContainText(a.raw_text);
+    await expect(score).toContainText("无答案保持为空 0 / 1");
     await expect(score.locator("dd")).toHaveText([
       "2 / 2",
       "0 / 1",
