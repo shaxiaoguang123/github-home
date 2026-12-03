@@ -35,3 +35,7 @@
 本轮针对导入、个人建议、提示词和样本评测查看 Chromium 截图，覆盖 1920×1080、1440×900、1366×768、768×1024、390×844 的明暗主题。修复样本长文本无法键盘滚动后复查。全站历史人工检查范围见[产品发布](PRODUCT_RELEASE.md)。
 
 在应用提交 `f90a8ea` 上运行 `bash scripts/test.sh --ocr`，Ruff、TypeScript、ESLint 和生产构建通过。后端常规 244 项、独立 CPU OCR 11 项、前端 Vitest 63 项全部通过。`uv run --locked python scripts/content_contract.py --check` 与 `git diff b40186e --check` 通过。早期 Vitest 有一项重试夹具缺少返回任务 ID，补齐响应并保留原断言后通过。提示词相关四个 Chromium 文件单独运行 7 项通过。持续集成状态以[主分支运行记录](https://github.com/shaxiaoguang123/github-home/actions/workflows/ci.yml?query=branch%3Amain)为准。
+
+最终在 `f693008` 上用独立 SQLite 运行 `E2E_SUITE=flows E2E_EVIDENCE_DIR="$PWD/tmp/main-review/flows" pnpm --dir frontend exec playwright test`。Chromium 92 项通过，3 项按配置跳过，分别为真实模型 Markdown 选区、教材转写和单页视觉复核。另行选择导入恢复、个人建议、提示词、样本、答案库和研究六个文件，13 项通过，包含原先失败的 390 深色场景。这 13 项与完整流程重叠。
+
+[GitHub Actions 本次运行](https://github.com/shaxiaoguang123/github-home/actions/runs/47028414694) 的 Ubuntu 功能组和视觉组均成功。运行器提示部分 Action 仍声明 Node 20，当前已由平台改用 Node 24。后续仅补记验收结果。体验版在 28181 使用独立数据目录，核对了生产入口、静态资源、数据库健康状态及新增接口。原个人目录未迁移。
