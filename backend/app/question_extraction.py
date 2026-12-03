@@ -42,6 +42,9 @@ class Extraction(StrictModel):
     ignored: list[Ignored] = Field(default_factory=list, max_length=200)
 
 
+NUMBERED_EXAMPLE = re.compile(r"(?:worked example|example|例题|例)\s*\d+(?:[.．-]\d+)*[.:：、]?", re.I)
+
+
 def chunk_units(ir, categories, mode, first_page=None, last_page=None, context_limit=32000):
     # This bound reserves room for both JSON instructions and structured output.
     size = min({"fast": 6500, "standard": 4400, "precise": 2800}[mode], max(500, context_limit // 3))
@@ -77,6 +80,28 @@ def chunk_units(ir, categories, mode, first_page=None, last_page=None, context_l
         notes = [
             n for n in ir.get("footnotes", []) if n["reference"] in authorized or n["label"] in authorized
         ]
+        # The compact retry format loses multi-line stems and treats subquestions as answers.
+        multipart = any(
+            re.match(r"^\s*(?:(?:example|worked example|例题|例)\s*\d|[（(][a-h][)）]\s*)", line, re.I)
+            for _, line in units
+        )
+        examples = [bid for bid, line in units if NUMBERED_EXAMPLE.fullmatch(line.strip())]
+        if examples:
+            chunks[-1]["numbered_examples"] = examples
+            chunks[-1]["_contract"] += (
+                "numbered_examples 列出独立编号块。逐个检查其后是否有题目。若有，必须以该编号块 ID 作为 question，"
+                "把编号之后到最后一个提问的全部条件与问题放进 stem，提问之后的完整解法放进 answers。"
+                "编号不作页眉，非空文本不得标记 blank。"
+            )
+        if multipart:
+            chunks[-1]["boundary_contract"] = "multipart_v1"
+            chunks[-1]["_contract"] += (
+                "编号例题从例题编号所在块开始，保留提问前的条件和假设。题名之后的材料全部用 stem 区间表示。"
+                "逐题检查表格后的指令、所有子问及其数据，直到最后一行作答要求都属于同一题干。"
+                "题目要求计算、判断、证明或解释的文字不是解答。没有给出解答时 answers 留空。"
+                "例题的解答保留用于说明结论的后续论证或举例，到延伸阅读、参考文献或新主题前停止。"
+                "输出前检查每道题能否仅凭题首和 stem 完成作答。"
+            )
         if notes:
             # The compact retry format can only attach an answer to the most recent question.
             chunks[-1]["boundary_contract"] = "linked_footnotes_v1"
@@ -302,6 +327,10 @@ def open_question(results, units=None):
 def verified_margin(block, reason):
     """Code and isolated numbers need page-number evidence before silently leaving the queue."""
     text = block["raw_text"].strip()
+    if reason == "blank":
+        return not text
+    if NUMBERED_EXAMPLE.fullmatch(text):
+        return False
     fragment = text.rstrip(".、)）").isdecimal() or text in ("•", "◦", "▪", "●", "○", "·", "‣", "⁃")
     if reason not in ("header", "footer") or (block.get("kind") != "code" and not fragment):
         return True

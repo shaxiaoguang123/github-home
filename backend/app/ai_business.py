@@ -229,9 +229,11 @@ def prepare_unit(db, job, index):
         if use_starts(job, index):
             return starts_request(unit, line)
         request = {**unit, "previous_open_question": {"id": previous, "title": line} if previous else None}
-        if unit.get("boundary_contract") == "linked_footnotes_v1" and rejected_assignment(job, index):
+        if unit.get("boundary_contract") in {"linked_footnotes_v1", "multipart_v1"} and rejected_assignment(
+            job, index
+        ):
             request["_contract"] += (
-                "上次输出未通过校验。重新核对题首和脚注归属，只输出一个 JSON 对象。"
+                "上次输出未通过校验。重新核对题首、子问和脚注归属，只输出一个 JSON 对象。"
                 "每题只填 question、stem 和 answers。连续块合并为一个含 start、end 的区间。"
                 "每块只能使用一次，题首不要重复放入 stem。无法确认的块留空。"
             )
@@ -257,7 +259,14 @@ def apply_unit(db, job, index, result):
                 expanded = expand_starts(job.units[index], result, previous)
                 result.clear()
                 result.update(expanded)
-            assigned(job.units[index], result, previous, earlier_questions(job.units[:index], job.results))
+            unit = job.units[index]
+            rows, _, _ = assigned(unit, result, previous, earlier_questions(job.units[:index], job.results))
+            # Recheck omitted example headings once. Retain usable work on the final attempt.
+            missed = set(unit.get("numbered_examples", [])) - {row["id"] for row in rows}
+            # A transport retry also consumes the second attempt.
+            prior = any(r["index"] == index and r.get("error_code") for r in job.runs)
+            if missed and not prior:
+                raise ValueError("missed_example")
         except ValueError:
             # After a rejected response and one fresh attempt, keep this whole chunk for human review.
             if not rejected_assignment(job, index):

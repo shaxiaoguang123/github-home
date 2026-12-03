@@ -340,3 +340,58 @@ def test_saved_match_survives_edit_and_partial_confirmation_for_legacy_clients(a
     db.expire_all()
     assert db.get(ImportReview, jid).drafts[0]["duplicate_id"] == first
     assert create(ids[3], c.get(path).json()["version"]) != first
+
+
+def test_numbered_examples_and_subquestions_keep_stem_ranges_on_retry():
+    from types import SimpleNamespace
+
+    from app.ai_business import prepare_unit, use_starts
+    from app.question_extraction import chunk_units
+
+    for heading in ("EXAMPLE 2", "例题 3", "(b) Explain", "（a）说明原因"):
+        blocks = [
+            {"id": f"p001-b{i:03}", "page": 1, "raw_text": text, "chapter_path": []}
+            for i, text in enumerate([heading, "条件", "表格", "求结论"], 1)
+        ]
+        [unit] = chunk_units({"document_version": "v", "blocks": blocks}, [], "standard")
+        failed = SimpleNamespace(
+            kind="extract", results=[], units=[unit], runs=[{"index": 0, "error_code": "invalid_output"}]
+        )
+        assert not use_starts(failed, 0)
+        request = prepare_unit(None, failed, 0)
+        assert request["blocks"] == unit["blocks"]
+        assert "stem" in request["output_schema"]["$defs"]["Assignment"]["properties"]
+
+
+def test_ignored_numbered_example_gets_one_retry_and_nonblank_evidence_stays_visible():
+    from types import SimpleNamespace
+
+    from app.ai_business import apply_unit, prepare_unit
+    from app.question_extraction import chunk_units, verified_margin
+
+    blocks = [
+        {"id": f"p001-b{i:03}", "page": 1, "raw_text": text, "chapter_path": []}
+        for i, text in enumerate(["例题 2.1", "给定条件", "如何计算？", "解答"], 1)
+    ]
+    [unit] = chunk_units({"document_version": "v", "blocks": blocks}, [], "standard")
+    first, condition, question, _ = unit["primary_block_ids"]
+    result = {
+        "questions": [{"question": question}],
+        "ignored": [
+            {"start": first, "end": first, "reason": "header"},
+            {"start": condition, "end": condition, "reason": "blank"},
+        ],
+    }
+    job = SimpleNamespace(kind="extract", results=[], units=[unit, unit], runs=[])
+    with pytest.raises(ValueError, match="missed_example"):
+        apply_unit(None, job, 0, result)
+    job.runs.append({"index": 0, "error_code": "invalid_result"})
+    assert prepare_unit(None, job, 0)["numbered_examples"] == [first]
+    apply_unit(None, job, 0, result)
+    assert result["questions"][0]["question"] == question
+    job.runs[0]["error_code"] = "timeout"
+    apply_unit(None, job, 0, result)
+    assert result["questions"][0]["question"] == question
+    assert not verified_margin(blocks[0], "header")
+    assert not verified_margin(blocks[1], "blank")
+    assert verified_margin({"raw_text": "  "}, "blank")
