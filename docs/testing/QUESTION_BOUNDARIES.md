@@ -54,3 +54,5 @@ uv run --locked python scripts/run_v2_extraction_eval.py \
 - 逐块移出前后 20 张和评测差异 10 张截图均已打开检查，覆盖 1920×1080、1440×900、1366×768、768×1024、390×844 明暗主题。未观察到页面横向溢出，相关区域 axe 检查未报违规。未在实体手机测试。
 
 本机常规后端 248 项、独立 CPU OCR 11 项、前端 Vitest 65 项通过，Ruff、TypeScript、ESLint、生产构建和内容契约检查通过。
+
+应用提交 `bec2e2b` 在隔离库执行 `E2E_SUITE=flows E2E_EVIDENCE_DIR="$PWD/tmp/polish/flows" pnpm --dir frontend exec playwright test`，92 项通过，3 项需单独启用的真实模型用例跳过，分别为 Markdown 选区、教材转写与单页视觉复核。[GitHub Actions 功能组与视觉组](https://github.com/shaxiaoguang123/github-home/actions/runs/47032865952)均通过。后续只补记本段验收结果。
