@@ -106,6 +106,8 @@ describe("OCR correction state", () => {
       }),
     );
     const job = sample();
+    // Retrying an unconfirmed import returns its own ID; a different ID opens a new task.
+    mocks.post.mockResolvedValueOnce({ ...job, status: "queued" });
     const client = mount(job);
     const retry = await screen.findByRole("button", {
       name: "重新识别",

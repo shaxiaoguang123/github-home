@@ -199,7 +199,17 @@ def process_job(job_id: int, attempt: int | None = None) -> None:
             file_hash, attachment_id = attachment.sha256, attachment.id
             mime = attachment.mime_type
             options = dict(job.options or {})
-            previous = {int(page["number"]): page for page in job.pages or []}
+            previous_job = job
+            if (
+                options.get("force_pages")
+                and options.get("retry_source_id")
+                and not options.get("document_version")
+            ):
+                previous_job = db.get(ImportJob, options["retry_source_id"])
+                if not previous_job or previous_job.attachment_id != attachment.id:
+                    raise ValueError("原识别任务不可用")
+            previous_id = previous_job.id
+            previous = {int(page["number"]): page for page in previous_job.pages or []}
         output_dir = UPLOAD_DIR / f"import-{job_id}"
         output_dir.mkdir(exist_ok=True)
         force_pages = set(options.get("force_pages", []))
@@ -262,15 +272,21 @@ def process_job(job_id: int, attempt: int | None = None) -> None:
                     return
                 # Selected-page retry leaves the other page results untouched.
                 if force_pages and number not in force_pages and number in previous:
-                    pages.append(previous[number])
-                    prior_preview = preview_path(job_id, previous[number])
+                    saved = dict(previous[number])
+                    prior_preview = preview_path(previous_id, saved)
                     if prior_preview.exists():
                         preview_bytes += prior_preview.stat().st_size
-                        if not previous[number].get("preview_sha256"):
-                            pages[-1] = {
-                                **previous[number],
-                                "preview_sha256": save_preview(output_dir, prior_preview.read_bytes()),
-                            }
+                        if preview_bytes > MAX_PREVIEW_BYTES:
+                            raise ValueError("文档预览超过 128 MB，请拆分文档后导入")
+                        if previous_id != job_id or not saved.get("preview_sha256"):
+                            copied = save_preview(output_dir, prior_preview.read_bytes())
+                            if saved.get("preview_sha256") and saved["preview_sha256"] != copied:
+                                raise ValueError("原页面预览已变化，请完整重新识别")
+                            saved["preview_sha256"] = copied
+                            saved["preview_url"] = f"/api/import/{job_id}/pages/{number}"
+                    elif saved.get("preview_sha256"):
+                        raise ValueError("原页面预览缺失，请完整重新识别")
+                    pages.append(saved)
                     if not _checkpoint(job_id, pages, int(number / total * 99), attempt=attempt):
                         return
                     continue

@@ -188,3 +188,155 @@ def test_extraction_retry_uses_pinned_strategy_without_mutating_old_jobs():
     assert result["validation"] == "unassigned_invalid_output"
     unit.pop("boundary_contract")
     assert "previous_open_question" in prepare_unit(None, j, 0)
+
+
+@pytest.mark.parametrize("already_reparsed", [False, True])
+def test_retry_partially_confirmed_import_keeps_source_and_opens_fresh_review(
+    admin_client, db, document, already_reparsed
+):
+    from app.document_ir import save_ir
+    from app.models import ImportJob
+
+    c = admin_client
+    jid, ir, ids = document
+    review = c.get(f"/api/v2/import/{jid}/review").json()
+    payload = {
+        "idempotency_key": "first",
+        "expected_draft_revision": review["version"],
+        "items": [{"draft_id": ids[0], "action": "create_question"}],
+    }
+    receipt = c.post(f"/api/import/{jid}/confirm", json=payload).json()
+    if already_reparsed:
+        db.expire_all()
+        job = db.get(ImportJob, jid)
+        other = save_ir(jid, ir["file_sha256"], job.pages, job.attachment_id)
+        job.options = {**job.options, "document_version": other}
+        db.commit()
+    before = c.get(f"/api/v2/import/{jid}/review").json()
+    new = c.post(f"/api/import/{jid}/retry", json={}).json()
+    child = new["id"]
+    assert child != jid
+    assert c.post(f"/api/import/{jid}/retry", json={}).json()["id"] == child
+    process_job(child)
+    fresh = c.get(f"/api/import/{child}").json()
+    assert fresh["status"] == "ready" and fresh["options"]["retry_source_id"] == jid
+    assert (
+        c.post(
+            f"/api/v2/import/{child}/review", json={"document_version": fresh["options"]["document_version"]}
+        ).json()["unassigned"]
+        == ids
+    )
+    assert c.get(f"/api/v2/import/{jid}/review").json() == before
+    assert c.post(f"/api/import/{jid}/confirm", json=payload).json() == receipt
+    qid = receipt["created_question_ids"][0]
+    source = c.get(f"/api/answers/{qid}/document-sources").json()["items"][0]
+    assert source["document_id"] == jid and source["document_version"] == ir["document_version"]
+
+
+def test_renaming_a_single_block_preserves_its_full_stem(admin_client, document):
+    c = admin_client
+    jid, ir, ids = document
+    path = f"/api/v2/import/{jid}/review"
+    initial = c.get(path).json()
+    updated = c.patch(
+        path,
+        json={
+            "expected_draft_revision": initial["version"],
+            "drafts": [
+                {"id": ids[0], "title": "RAII", "question_block_ids": [ids[0]], "answer_block_ids": []}
+            ],
+        },
+    ).json()
+    result = c.post(
+        f"/api/import/{jid}/confirm",
+        json={
+            "idempotency_key": "short",
+            "expected_draft_revision": updated["version"],
+            "items": [{"draft_id": ids[0], "action": "create_question"}],
+        },
+    ).json()
+    question = c.get("/api/content/" + str(result["created_question_ids"][0])).json()
+    assert question["body"] == ir["blocks"][0]["raw_text"]
+
+
+def test_new_duplicate_requires_fresh_choice_before_batch_is_written(admin_client, db, document):
+    c = admin_client
+    jid, _, ids = document
+    path = f"/api/v2/import/{jid}/review"
+    before = c.get(path).json()
+    other = c.post("/api/content", json={"kind": "question", "title": before["drafts"][1]["title"]}).json()[
+        "id"
+    ]
+    payload = {
+        "idempotency_key": "check-again",
+        "expected_draft_revision": before["version"],
+        "items": [
+            {"draft_id": bid, "action": "create_question", "expected_duplicate_id": None}
+            for bid in (ids[0], ids[3])
+        ],
+    }
+    stale = c.post(f"/api/import/{jid}/confirm", json=payload)
+    assert stale.status_code == 409
+    assert db.scalar(select(func.count(Content.id))) == 1
+    fresh = c.get(path).json()
+    assert fresh["drafts"][1]["duplicate_id"] == other
+    payload["items"][1]["expected_duplicate_id"] = other
+    result = c.post(f"/api/import/{jid}/confirm", json=payload)
+    assert result.status_code == 200, result.text
+    assert len(result.json()["created_question_ids"]) == 2
+    assert c.post(f"/api/import/{jid}/confirm", json=payload).json() == result.json()
+
+
+def test_legacy_client_can_refresh_stale_match_then_explicitly_create(admin_client, db, document):
+    c = admin_client
+    jid, _, ids = document
+    path = f"/api/v2/import/{jid}/review"
+    before = c.get(path).json()
+    existing = c.post(
+        "/api/content", json={"kind": "question", "title": before["drafts"][0]["title"]}
+    ).json()["id"]
+    assert c.get(path).json()["drafts"][0]["duplicate_id"] == existing
+    payload = {
+        "idempotency_key": "legacy",
+        "expected_draft_revision": before["version"],
+        "items": [{"draft_id": ids[0], "action": "create_question"}],
+    }
+    assert c.post(f"/api/import/{jid}/confirm", json=payload).status_code == 409
+    assert c.post(f"/api/import/{jid}/confirm", json=payload).status_code == 409
+    assert db.scalar(select(func.count(Content.id))) == 1
+    refreshed = c.get(path).json()
+    assert refreshed["version"] > before["version"]
+    payload["expected_draft_revision"] = refreshed["version"]
+    assert c.post(f"/api/import/{jid}/confirm", json=payload).status_code == 200
+
+
+def test_saved_match_survives_edit_and_partial_confirmation_for_legacy_clients(admin_client, db, document):
+    c = admin_client
+    jid, _, ids = document
+    assert [d["duplicate_id"] for d in db.get(ImportReview, jid).drafts] == [None, None]
+    path = f"/api/v2/import/{jid}/review"
+    before = c.get(path).json()
+    drafts = [
+        {"id": bid, "title": "Same title", "question_block_ids": [bid], "answer_block_ids": []}
+        for bid in (ids[0], ids[3])
+    ]
+    saved = c.patch(path, json={"expected_draft_revision": before["version"], "drafts": drafts}).json()
+    db.expire_all()
+    assert [d["duplicate_id"] for d in db.get(ImportReview, jid).drafts] == [None, None]
+
+    def create(bid, version):
+        result = c.post(
+            f"/api/import/{jid}/confirm",
+            json={
+                "expected_draft_revision": version,
+                "idempotency_key": bid,
+                "items": [{"action": "create_question", "draft_id": bid}],
+            },
+        )
+        assert result.status_code == 200, result.text
+        return result.json()["created_question_ids"][0]
+
+    first = create(ids[0], saved["version"])
+    db.expire_all()
+    assert db.get(ImportReview, jid).drafts[0]["duplicate_id"] == first
+    assert create(ids[3], c.get(path).json()["version"]) != first

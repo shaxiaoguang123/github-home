@@ -14,9 +14,12 @@ from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from .auth import require_admin
+from .common import audit
 from .config import MAX_PDF_PAGES
 from .db import get_db
 from .document_ir import preview_path
+from .ingestion import Confirm as ReviewConfirm
+from .ingestion import confirm, has_confirmed_review
 from .models import Attachment, AttachmentReference, Category, Content, ImportJob
 
 router = APIRouter(prefix="/api/import", tags=["import"], dependencies=[Depends(require_admin)])
@@ -84,15 +87,14 @@ def _normalized(text: str) -> str:
 
 
 def _duplicates(db: Session, *, questions_only=False) -> dict[str, int]:
-    return {
-        _normalized(title): cid
-        for cid, title in db.execute(
-            select(Content.id, Content.title).where(
-                Content.kind.in_(["question"] if questions_only else ["question", "note"]),
-                Content.deleted_at.is_(None),
-            )
-        )
-    }
+    stmt = select(Content.id, Content.title).where(
+        Content.kind.in_(["question"] if questions_only else ["question", "note"]),
+        Content.deleted_at.is_(None),
+    )
+    if questions_only:
+        # Match mark_duplicates, which uses the oldest exact title when several exist.
+        stmt = stmt.order_by(Content.id.desc())
+    return {_normalized(title): cid for cid, title in db.execute(stmt)}
 
 
 def job_out(job: ImportJob, db: Session, *, detail: bool = True) -> dict:
@@ -111,6 +113,7 @@ def job_out(job: ImportJob, db: Session, *, detail: bool = True) -> dict:
         "options": job.options,
     }
     if detail:
+        result["retry_as_new"] = job.status == "imported" or has_confirmed_review(db, job.id)
         ids = job.result_ids or []
         items = (
             {
@@ -141,6 +144,18 @@ def list_imports(
     return {"items": [job_out(j, db, detail=False) for j in jobs], "total": total}
 
 
+def _new_import(db, attachment_id, **options):
+    job = ImportJob(
+        attachment_id=attachment_id,
+        status="queued",
+        options={"engine": "RapidOCR/ONNX Runtime CPU", **options},
+    )
+    db.add(job)
+    db.flush()
+    audit(db, "import.enqueue", "import", job.id, {"attachment_id": attachment_id})
+    return job
+
+
 @router.post("")
 @router.post("/")
 async def enqueue_import(file: UploadFile = File(...), db: Session = Depends(get_db)):
@@ -156,14 +171,7 @@ async def enqueue_import(file: UploadFile = File(...), db: Session = Depends(get
     if previous:
         db.commit()
         return {**job_out(previous, db), "duplicate": True}
-    job = ImportJob(
-        attachment_id=attachment.id, status="queued", options={"engine": "RapidOCR/ONNX Runtime CPU"}
-    )
-    db.add(job)
-    db.flush()
-    from .common import audit
-
-    audit(db, "import.enqueue", "import", job.id, {"attachment_id": attachment.id})
+    job = _new_import(db, attachment.id)
     db.commit()
     return {**job_out(job, db), "duplicate": False}
 
@@ -336,19 +344,13 @@ def edit_drafts(job_id: int, data: DraftsIn, db: Session = Depends(get_db)):
     return job_out(job, db)
 
 
-from .ingestion import Confirm as ReviewConfirm  # noqa: E402
-
-
 @router.post("/{job_id}/confirm")
 def confirm_import(job_id: int, data: ReviewConfirm | ConfirmIn, db: Session = Depends(get_db)):
-    from .common import audit
     from .content import create_content, update_content
     from .schemas import ContentIn, ContentPatch
 
     job = _job(db, job_id)
     if isinstance(data, ReviewConfirm):
-        from .ingestion import confirm
-
         return confirm(db, job_id, data)
     from .v2_models import ImportReview
 
@@ -472,15 +474,25 @@ def cancel_import(job_id: int, db: Session = Depends(get_db)):
 @router.post("/{job_id}/retry")
 def retry_import(job_id: int, data: RetryIn | None = None, db: Session = Depends(get_db)):
     job = _job(db, job_id)
-    _editable(job)
-    pages = data.pages if data else []
+    if job.status != "imported":
+        _editable(job)
+    pages = sorted(set(data.pages)) if data else []
     if any(page < 1 or page > MAX_PDF_PAGES for page in pages):
         raise HTTPException(422, "页码超出允许范围")
     if pages and job.pages and any(page > len(job.pages) for page in pages):
         raise HTTPException(422, "该页不存在")
+    if job.options.get("retry_job_id"):
+        if job.options.get("retry_pages", []) != pages:
+            raise HTTPException(409, "已创建其他范围的识别任务，请在新任务中选择页面")
+        return job_out(_job(db, job.options["retry_job_id"]), db)
+    if job.status == "imported" or has_confirmed_review(db, job_id):
+        child = _new_import(db, job.attachment_id, retry_source_id=job_id, force_pages=pages)
+        job.options = {**job.options, "retry_job_id": child.id, "retry_pages": pages}
+        db.commit()
+        return job_out(child, db)
     job.options = {
         **job.options,
-        "force_pages": sorted(set(pages)),
+        "force_pages": pages,
         "retry_count": int(job.options.get("retry_count", 0)) + 1,
     }
     job.status = "queued"

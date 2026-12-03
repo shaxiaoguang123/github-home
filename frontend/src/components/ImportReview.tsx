@@ -3,7 +3,7 @@ import { readDraft, clearDraft, writeDraft } from "../lib/privateDrafts";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ExtractionControls, ImportAsContent } from "./ImportOptions";
-import { api, patch, post } from "../lib/api";
+import { api, ApiError, patch, post } from "../lib/api";
 import { useDebounce } from "../lib/hooks";
 import { errorToast, toast } from "../lib/store";
 import type { Category } from "../lib/types";
@@ -63,6 +63,7 @@ type Decision = {
     | "skip"
     | "defer";
   target_question_id: number | null;
+  expected_duplicate_id?: number | null;
 };
 type Props = {
   jid: number;
@@ -84,6 +85,7 @@ const emptyDecision = (d: Draft): Decision => ({
       : "link_existing"
     : "create_question",
   target_question_id: d.duplicate_id || null,
+  expected_duplicate_id: d.duplicate_id ?? null,
 });
 function editable(d: Draft) {
   return {
@@ -505,24 +507,42 @@ function Workbench({
     });
     track({ id: r.job_id, purpose, draft: row.id, revision: rev });
   }
+  function checkMatches(
+    fresh: Review | undefined,
+    items: (Decision & { draft_id: string })[],
+  ) {
+    if (!fresh) return;
+    const decisions = new Map(items.map((item) => [item.draft_id, item]));
+    const changed = fresh.drafts.filter((d) => {
+      const item = decisions.get(d.id);
+      return (
+        item &&
+        !["skip", "defer"].includes(item.action) &&
+        item.expected_duplicate_id !== (d.duplicate_id ?? null)
+      );
+    });
+    if (!changed.length) return;
+    setActions((previous) => {
+      const next = { ...previous };
+      for (const d of changed) delete next[d.id];
+      return next;
+    });
+    setDialog(false);
+    show(changed[0]);
+    throw new Error(
+      `${changed.length} 道题的题库匹配已更新，请核对入库方式再确认`,
+    );
+  }
   async function confirm() {
     const version = await save();
-    const fresh = qc.getQueryData<Review>(["import-review", jid]);
-    if (
-      dirty &&
-      fresh?.drafts.some(
-        (d) =>
-          checked.includes(d.id) &&
-          !actions[d.id] &&
-          (d.duplicate_id ?? null) !== (byId.get(d.id)?.duplicate_id ?? null),
-      )
-    ) {
-      setDialog(false);
-      throw new Error("保存后题库匹配已更新，请核对入库方式再确认");
-    }
     const items = rows
       .filter((d) => checked.includes(d.id))
-      .map((d) => ({ draft_id: d.id, ...(actions[d.id] || emptyDecision(d)) }));
+      .map((d) => ({
+        draft_id: d.id,
+        expected_duplicate_id: null,
+        ...(actions[d.id] || emptyDecision(d)),
+      }));
+    checkMatches(qc.getQueryData<Review>(["import-review", jid]), items);
     if (!items.length) throw new Error("请选择草稿");
     if (
       items.some(
@@ -543,6 +563,12 @@ function Workbench({
     const r = await post(`/import/${jid}/confirm`, {
       ...payload,
       idempotency_key: receipt.current.key,
+    }).catch(async (error) => {
+      if (error instanceof ApiError && error.status === 409) {
+        await qc.invalidateQueries({ queryKey: ["import-review", jid] });
+        checkMatches(qc.getQueryData<Review>(["import-review", jid]), items);
+      }
+      throw error;
     });
     setDialog(false);
     setChecked([]);
@@ -561,7 +587,11 @@ function Workbench({
   const marked =
     part === "question" ? row?.question_block_ids : row?.answer_block_ids;
   const choice = (d: Decision) => {
-    if (row) setActions({ ...actions, [row.id]: d });
+    if (row)
+      setActions({
+        ...actions,
+        [row.id]: { ...d, expected_duplicate_id: row.duplicate_id ?? null },
+      });
   };
   const selections = rows.filter((d) => checked.includes(d.id));
   const assignedIds = new Set(rows.flatMap(shape));
@@ -945,6 +975,12 @@ function Workbench({
                         </label>
                       ))}
                     </fieldset>
+                  )}
+                  {row.duplicate_id && (
+                    <p role="status">
+                      题库已有同名题 #{row.duplicate_id}
+                      ，可关联已有题目或单独新建。
+                    </p>
                   )}
                   <Field label="入库方式">
                     <select

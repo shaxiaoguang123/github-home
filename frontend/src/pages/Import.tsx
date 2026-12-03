@@ -281,8 +281,13 @@ export default function ImportPage() {
       ) {
         throw new Error("无法保存人工校对副本，请先保存修改");
       }
-      await post(`/import/${id}/${name}`, body);
+      const result = await post<{ id: number }>(`/import/${id}/${name}`, body);
       await refresh("import", "imports", "dossier-imports");
+      if (name === "retry" && result.id !== Number(id)) {
+        nav(`/workspace/import/${result.id}`);
+        toast("已打开新识别任务，原任务的校对记录仍可查看");
+        return;
+      }
       toast(name === "cancel" ? "任务已取消" : "任务已重新排队");
     } catch (e) {
       errorToast(e);
@@ -556,8 +561,13 @@ export default function ImportPage() {
                       label="重试导入"
                       onClick={async () => {
                         try {
-                          await post(`/import/${j.id}/retry`, {});
+                          const result = await post<{ id: number }>(
+                            `/import/${j.id}/retry`,
+                            {},
+                          );
                           await refresh("import", "imports", "dossier-imports");
+                          if (result.id !== j.id)
+                            nav(`/workspace/import/${result.id}`);
                         } catch (e) {
                           errorToast(e);
                         }
@@ -717,21 +727,33 @@ export default function ImportPage() {
               >
                 取消任务
               </Button>
+            ) : j.options?.retry_job_id ? (
+              <Button asChild variant="secondary">
+                <Link to={`/workspace/import/${j.options.retry_job_id}`}>
+                  打开新识别任务
+                </Link>
+              </Button>
             ) : (
-              j.status !== "imported" && (
-                <Button
-                  variant="secondary"
-                  disabled={busy}
-                  onClick={() => void action("retry", {})}
-                >
-                  <RotateCcw size={15} />
-                  重新识别
-                </Button>
-              )
+              <Button
+                variant="secondary"
+                disabled={busy}
+                onClick={() => void action("retry", {})}
+              >
+                <RotateCcw size={15} />
+                {j.retry_as_new ? "新建识别任务" : "重新识别"}
+              </Button>
             )}
           </>
         }
       />
+      {j.options?.retry_source_id && (
+        <Link
+          className="text-link"
+          to={`/workspace/import/${j.options.retry_source_id}`}
+        >
+          查看原任务 #{j.options.retry_source_id} 的校对与入库记录
+        </Link>
+      )}
       {j.error && <div className="inline-error">{j.error}</div>}
       {oldEdits && (
         <details className="panel">
@@ -1010,7 +1032,7 @@ export default function ImportPage() {
                       <Save size={14} />
                       保存校对
                     </Button>
-                    {page && (
+                    {page && !j.options?.retry_job_id && (
                       <Button
                         variant="ghost"
                         size="sm"
@@ -1019,7 +1041,9 @@ export default function ImportPage() {
                           void action("retry", { pages: [pageNumber] })
                         }
                       >
-                        重新识别本页
+                        {j.retry_as_new
+                          ? "在新任务中重新识别本页"
+                          : "重新识别本页"}
                       </Button>
                     )}
                   </div>

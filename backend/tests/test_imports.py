@@ -269,3 +269,27 @@ def test_reocr_selected_page_preserves_native_page(admin_client, materials):
     assert admin_client.post(f"/api/import/{job['id']}/split", json={
         "mode": "manual", "text": "Selected original question", "source_page": 3,
     }).status_code == 422
+
+
+@pytest.mark.ocr
+def test_retry_confirmed_pdf_page_forks_and_carries_other_preview(admin_client, materials):
+    c = admin_client
+    original = upload(c, materials, "multi-page.pdf")["id"]
+    process_job(original)
+    base = f"/api/import/{original}"
+    before = c.get(base).json()
+    first_page = before["pages"][0]
+    assert first_page["method"] == "native-pdf"
+    c.post(base + "/split", json={"mode": "manual", "text": "Keep this document"}).raise_for_status()
+    c.post(base + "/confirm", json={}).raise_for_status()
+    child = c.post(base + "/retry", json={"pages": [2]}).json()["id"]
+    assert child != original
+    assert c.post(base + "/retry", json={"pages": [1]}).status_code == 409
+    process_job(child)
+    after = c.get(f"/api/import/{child}").json()
+    assert after["status"] == "ready"
+    copied, replaced = after["pages"]
+    assert replaced["method"] == "rapidocr-cpu"
+    assert copied == {**first_page, "preview_url": f"/api/import/{child}/pages/1"}
+    assert c.get(copied["preview_url"]).content == c.get(first_page["preview_url"]).content
+    assert c.get(base).json()["pages"] == before["pages"]

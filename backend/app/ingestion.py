@@ -41,6 +41,28 @@ router = APIRouter(prefix="/api/v2/import", dependencies=[Depends(require_admin)
 router.include_router(vision_router)
 
 
+def has_confirmed_review(db, jid):
+    return (
+        db.scalar(
+            select(ImportReceipt.key)
+            .where(ImportReceipt.import_id == jid, ~ImportReceipt.key.startswith("content-"))
+            .limit(1)
+        )
+        is not None
+    )
+
+
+def snapshot_matches(db, drafts, matches=None):
+    """Keep the exact match reviewed by clients that only send the draft revision."""
+    from .imports import _duplicates, _normalized
+
+    if not drafts:
+        return []
+    if matches is None:
+        matches = _duplicates(db, questions_only=True)
+    return [{**d, "duplicate_id": matches.get(_normalized(d["title"]))} for d in drafts]
+
+
 def mark_duplicates(db, drafts):
     """Surface lexical neighbours for review. Only exact normalized titles have a default target."""
     from .imports import _normalized
@@ -128,11 +150,7 @@ def finish_extraction(db, job, results):
                 ]
                 previous_drafts.append({**draft, "gap_suggestions": suggestions})
     ignored = [b for b in review.ignored if b["id"] not in covered] if same_version else []
-    first_review = not review or not db.scalar(
-        select(ImportReceipt.key)
-        .where(ImportReceipt.import_id == jid, ~ImportReceipt.key.startswith("content-"))
-        .limit(1)
-    )
+    first_review = not review or not has_confirmed_review(db, jid)
     unavailable = {b["id"] for b in ignored} | {bid for d in previous_drafts for bid in draft_blocks(d)}
     remaining = blocks if first_review else review.unassigned
     unassigned = [bid for bid in remaining if bid not in covered and bid not in unavailable]
@@ -176,10 +194,10 @@ def finish_extraction(db, job, results):
     if review is None:
         review = ImportReview(import_id=jid, document_version=ir["document_version"])
         db.add(review)
-    review.drafts = mark_duplicates(
-        db,
-        sorted([*previous_drafts, *rows.values()], key=lambda d: blocks[d["question_block_ids"][0]]["order"]),
+    ordered = sorted(
+        [*previous_drafts, *rows.values()], key=lambda d: blocks[d["question_block_ids"][0]]["order"]
     )
+    review.drafts = snapshot_matches(db, ordered)
     review.document_version = ir["document_version"]
     review.ignored = ignored
     review.unassigned = sorted(unassigned, key=lambda bid: blocks[bid]["order"])
@@ -238,13 +256,9 @@ def analyze(jid: int, data: Analyze, db: Session = Depends(get_db)):
         if db.get(AIJob, active).payload.get("request") == request:
             return {"job_id": active}
         raise HTTPException(409, "已有提取任务，请先完成或取消后再更改分析范围")
-    confirmed = db.scalar(
-        select(ImportReceipt.key)
-        .where(ImportReceipt.import_id == jid, ~ImportReceipt.key.startswith("content-"))
-        .limit(1)
-    )
+    confirmed = has_confirmed_review(db, jid)
     if confirmed and (not review or review.document_version != ir["document_version"]):
-        raise HTTPException(409, "已确认的草稿关联旧文档版本，请新建导入")
+        raise HTTPException(409, "已确认的草稿关联旧文档版本，请在页面顶部打开新任务或新建识别任务")
     if review and review.document_version != ir["document_version"]:
         if data.first_page not in (None, 1) or data.last_page not in (None, len(ir["pages"])):
             raise HTTPException(409, "文档已经重新解析，请完整分析新版本")
@@ -313,7 +327,8 @@ def get_review(jid: int, db: Session = Depends(get_db)):
     return {
         "version": row.version,
         **jobs,
-        "drafts": row.drafts,
+        # A different document can add matching questions after this review was saved.
+        "drafts": mark_duplicates(db, [dict(d) for d in row.drafts]),
         "unassigned": row.unassigned,
         "ignored": row.ignored,
         "document_version": row.document_version,
@@ -443,17 +458,9 @@ def revise(jid: int, data: ReviewEdits, db: Session = Depends(get_db)):
                     or (d["answer_block_ids"] and blocks[g["block_ids"][-1]]["order"] < limit)
                 )
             ]
-    row.drafts = mark_duplicates(db, rows)
+    row.drafts = snapshot_matches(db, rows)
     row.unassigned = sorted(pending, key=lambda b: blocks[b]["order"])
-    if (
-        not row.drafts
-        and not row.unassigned
-        and db.scalar(
-            select(ImportReceipt.key)
-            .where(ImportReceipt.import_id == jid, ~ImportReceipt.key.startswith("content-"))
-            .limit(1)
-        )
-    ):
+    if not row.drafts and not row.unassigned and has_confirmed_review(db, jid):
         job.status = "imported"
     db.commit()
     return get_review(jid, db)
@@ -463,6 +470,7 @@ class Decision(StrictModel):
     draft_id: Short
     action: Literal["create_question", "append_source_answer", "link_existing", "skip", "defer"]
     target_question_id: int | None = None
+    expected_duplicate_id: int | None = Field(default=None, gt=0)
 
 
 class Confirm(StrictModel):
@@ -475,7 +483,8 @@ class Confirm(StrictModel):
 def confirm(db, jid, data):
     # The second simultaneous confirmation must observe the first committed receipt.
     db.execute(update(ImportJob).where(ImportJob.id == jid).values(updated_at=ImportJob.updated_at))
-    fingerprint = digest(data.model_dump())
+    # The observed match is a precondition. Keep replay keys compatible with earlier receipts.
+    fingerprint = digest(data.model_dump(exclude={"items": {"__all__": {"expected_duplicate_id"}}}))
     old = db.get(ImportReceipt, (jid, data.idempotency_key))
     if old:
         if old.fingerprint != fingerprint:
@@ -493,6 +502,26 @@ def confirm(db, jid, data):
     decisions = {i.draft_id: i for i in data.items}
     if len(decisions) != len(data.items) or not decisions.keys() <= drafts.keys():
         raise HTTPException(409, "草稿不存在或已处理")
+    from .imports import _duplicates, _normalized
+
+    matches = _duplicates(db, questions_only=True)
+    for key, decision in decisions.items():
+        if decision.action in ("skip", "defer"):
+            continue
+        match = matches.get(_normalized(drafts[key]["title"]))
+        expected = decision.expected_duplicate_id
+        legacy = "expected_duplicate_id" not in decision.model_fields_set
+        if legacy:
+            # Older clients explicitly link by ID, or decide from the saved draft's match.
+            if decision.action != "create_question":
+                continue
+            expected = drafts[key].get("duplicate_id")
+        if match != expected:
+            if legacy:
+                # Advance only the review revision so refresh can acknowledge the new match.
+                row.drafts = snapshot_matches(db, row.drafts, matches)
+                db.commit()
+            raise HTTPException(409, "题库匹配已改变，请刷新并核对入库方式再确认")
     created = []
     answers = []
     linked = []
@@ -514,7 +543,7 @@ def confirm(db, jid, data):
                 ContentIn(
                     kind="question",
                     title=d["title"],
-                    body=raw_stem if len(d["question_block_ids"]) > 1 or len(raw_stem) > 500 else "",
+                    body=raw_stem,
                     tags=d["tags"],
                     category_id=d["category_id"],
                     attachment_ids=[ir["attachment_id"]],
@@ -523,6 +552,7 @@ def confirm(db, jid, data):
                 reason="import-v2",
             )
             created.append(q.id)
+            matches.setdefault(_normalized(q.title), q.id)
         else:
             q = checked_content(db, i.target_question_id, "question")
         if i.action != "create_question":
@@ -572,8 +602,8 @@ def confirm(db, jid, data):
                 status="approved",
             )
             answers.append(rev.answer_entry_id)
-    pending = [dict(d) for d in row.drafts if d["id"] not in processed]
-    row.drafts = mark_duplicates(db, pending) if created else pending
+    pending = [d for d in row.drafts if d["id"] not in processed]
+    row.drafts = snapshot_matches(db, pending, matches)
     original.result_ids = list(dict.fromkeys([*(original.result_ids or []), *linked]))
     if not row.drafts and not row.unassigned:
         original.status = "imported"
