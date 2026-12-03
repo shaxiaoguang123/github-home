@@ -126,6 +126,12 @@ test("import two model profiles and compare saved prompt outputs", async ({
       page.getByText("模型配置已保存", { exact: true }),
     ).toBeVisible();
     await page.getByRole("tab", { name: "Prompt Studio" }).click();
+    const examples = JSON.parse(
+      await page.getByLabel("测试样本（JSON 数组）").inputValue(),
+    );
+    expect(examples[0].inputs.blocks).toHaveLength(4);
+    expect(examples[0].inputs).not.toHaveProperty("expected");
+    expect(examples[0].expected.questions[1].answers).toEqual([]);
     const version = page
       .getByRole("group", { name: "测试版本" })
       .getByRole("checkbox")
@@ -134,6 +140,18 @@ test("import two model profiles and compare saved prompt outputs", async ({
     const modelGroup = page.getByRole("group", { name: "比较模型" });
     for (const id of ["sample-a", "sample-b"])
       await modelGroup.getByRole("checkbox", { name: new RegExp(id) }).check();
+    await page.getByLabel("测试样本（JSON 数组）").fill(
+      JSON.stringify([
+        {
+          inputs: {
+            question: "1+1",
+            output_contract:
+              "Return the result as a number in the answer field.",
+          },
+          expected: { answer: 2 },
+        },
+      ]),
+    );
     const sent = page.waitForResponse(
       (r) =>
         r.url().endsWith("/api/ai/evaluation") &&
@@ -153,6 +171,13 @@ test("import two model profiles and compare saved prompt outputs", async ({
       expect(job.status).toBe("completed");
       expect(job.runs[0].passed).toBe(true);
     }
+    await page.reload();
+    const results = page.locator(".evaluation-comparison .evaluation-result");
+    await expect(results).toHaveCount(2);
+    await expect(results.first()).toContainText("1/1 匹配");
+    await results.first().getByText("样本 1 · 匹配").click();
+    await expect(results.first().getByText("预期字段")).toBeVisible();
+    await expect(results.first().getByText("实际输出")).toBeVisible();
   } finally {
     await new Promise<void>((resolve, reject) =>
       server.close((err) => (err ? reject(err) : resolve())),

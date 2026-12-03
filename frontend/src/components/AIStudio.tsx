@@ -4,7 +4,7 @@ import { reasoningErrors } from "../lib/modelErrors";
 import { useRef, useState } from "react";
 import { ArrowLeft, FileInput, Plus } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
-import { ModelSetup, protocols, type Model, type Registry } from "./ModelSetup";
+import { ModelSetup, protocols, type Registry } from "./ModelSetup";
 import { ProviderModels } from "./ProviderModels";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, post, put, download } from "../lib/api";
@@ -19,7 +19,8 @@ import {
   Tabs,
   tabPanel,
 } from "./ui";
-import { MarkdownEditor } from "./markdown/Editor";
+import { PromptPanel, promptName } from "./PromptStudio";
+import { OwnershipSummary, type Ownership } from "./PromptSamples";
 
 interface Preview {
   preview_hash: string;
@@ -27,13 +28,6 @@ interface Preview {
   configured: Record<string, boolean>;
   changes: Record<string, { id: string; action: string }[]>;
   ignored_fields: string[];
-}
-interface Version {
-  id: number;
-  version: number;
-  group: string;
-  system_prompt: string;
-  examples: unknown[];
 }
 interface Job {
   id: number;
@@ -46,6 +40,8 @@ interface Job {
   progress_total: number;
   error_code: string;
   calls: number;
+  max_calls: number;
+  model: string;
   tokens: number | null;
   latency_ms: number;
 }
@@ -63,14 +59,6 @@ const probes: Record<string, string> = {
   json_schema: "JSON Schema",
   vision: "图片",
   stream_close: "Responses 流式首段与关流",
-};
-const groups: Record<string, string> = {
-  document_analysis: "文档结构",
-  qa_extraction: "题目提取",
-  content_normalization: "Markdown 整理",
-  knowledge_enrichment: "知识与作答",
-  project_grounding: "项目证据",
-  review_and_reflection: "复核与感悟",
 };
 const statuses: Record<string, string> = {
   queued: "排队中",
@@ -527,205 +515,99 @@ function ConfigPanel({ data, onJobs }: { data: Registry; onJobs: () => void }) {
   );
 }
 
-function PromptPanel({
-  models,
-  onJobs,
-}: {
-  models: Model[];
-  onJobs: () => void;
-}) {
-  const [group, setGroup] = useState("qa_extraction");
-  const q = useQuery({
-    queryKey: ["ai", "prompt", group],
-    queryFn: () =>
-      api<{ active_id: number; versions: Version[] }>("/ai/prompts/" + group),
-  });
+interface JobDetail extends Job {
+  runs: { index: number; passed?: boolean; ownership_metrics?: Ownership }[];
+  results: unknown[];
+  evaluation_samples?: { inputs: unknown; expected: unknown }[];
+  model_snapshot: { provider: { name: string } };
+}
+function jobQuery(id: number | null) {
+  return {
+    queryKey: ["ai", "job", id],
+    queryFn: () => api<JobDetail>("/ai/jobs/" + id),
+    enabled: id !== null,
+    refetchInterval: (q: { state: { data?: JobDetail } }) =>
+      ["queued", "running"].includes(q.state.data?.status || "")
+        ? 2000
+        : (false as const),
+  };
+}
+
+function EvaluationResult({ job }: { job: JobDetail }) {
+  const samples = job.evaluation_samples ?? [];
+  const scored = new Map(
+    job.runs
+      .filter((r) => typeof r.passed === "boolean")
+      .map((r) => [r.index, r]),
+  );
+  const count = [...scored.values()].filter((r) => r.passed).length;
   return (
-    <div className="ai-stack">
-      <Field label="模板">
-        <select value={group} onChange={(e) => setGroup(e.target.value)}>
-          {Object.entries(groups).map(([k, label]) => (
-            <option key={k} value={k}>
-              {label}
-            </option>
-          ))}
-        </select>
-      </Field>
-      {q.isError ? (
-        <ErrorState error={q.error} />
-      ) : q.data ? (
-        <VersionEditor
-          key={group}
-          group={group}
-          data={q.data}
-          models={models}
-          onJobs={onJobs}
-        />
-      ) : (
-        <Loading />
-      )}
-    </div>
+    <article className="evaluation-result">
+      <h4>
+        {job.model_snapshot.provider.name} · {job.model} · v{job.prompt_version}
+      </h4>
+      <p>
+        {statuses[job.status]} · {count}/{samples.length} 匹配 ·{" "}
+        {job.tokens ?? "未知"} tokens · {(job.latency_ms / 1000).toFixed(1)} 秒
+      </p>
+      {samples.map((sample, i) => {
+        const run = scored.get(i);
+        return (
+          <details key={i}>
+            <summary>
+              样本 {i + 1} · {!run ? "未评分" : run.passed ? "匹配" : "有差异"}
+            </summary>
+            {run?.ownership_metrics && (
+              <OwnershipSummary metrics={run.ownership_metrics} />
+            )}
+            <div className="prompt-pair">
+              <div>
+                <strong>预期字段</strong>
+                <pre tabIndex={0}>{pretty(sample.expected)}</pre>
+              </div>
+              <div>
+                <strong>实际输出</strong>
+                <pre tabIndex={0}>{pretty(job.results[i]) ?? "暂无输出"}</pre>
+              </div>
+            </div>
+            <details>
+              <summary>查看输入</summary>
+              <pre tabIndex={0}>{pretty(sample.inputs)}</pre>
+            </details>
+          </details>
+        );
+      })}
+    </article>
   );
 }
-function VersionEditor({
-  group,
-  data,
-  models,
-  onJobs,
-}: {
-  group: string;
-  data: { active_id: number; versions: Version[] };
-  models: Model[];
-  onJobs: () => void;
-}) {
-  const { act, busy } = useAction(),
-    initial = data.versions.find((v) => v.id === data.active_id)!;
-  const [chosen, setChosen] = useState(initial.id),
-    [body, setBody] = useState(initial.system_prompt),
-    [examples, setExamples] = useState(pretty(initial.examples)),
-    [samples, setSamples] = useState(
-      '[{"inputs":{"question":"1+1","output_contract":"Return {answer: 2}"},"expected":{"answer":2}}]',
-    );
-  const [selectedModels, setModels] = useState<string[]>([]),
-    [selectedVersions, setVersions] = useState([String(initial.id)]);
-  const choose = (v: Version) => {
-    setChosen(v.id);
-    setBody(v.system_prompt);
-    setExamples(pretty(v.examples));
-  };
-  const active = data.versions.find((v) => v.id === data.active_id)!;
+
+function ComparisonRow({ id }: { id: number }) {
+  const q = useQuery(jobQuery(id));
+  if (q.isError) return <ErrorState error={q.error} />;
+  if (!q.data) return <Loading />;
+  return q.data.kind === "evaluation" ? (
+    <EvaluationResult job={q.data} />
+  ) : null;
+}
+
+function repeatable(j: Job) {
   return (
-    <div className="ai-stack">
-      <Field label="已保存版本">
-        <select
-          value={chosen}
-          onChange={(e) =>
-            choose(data.versions.find((v) => v.id === Number(e.target.value))!)
-          }
-        >
-          {data.versions.map((v) => (
-            <option value={v.id} key={v.id}>
-              v{v.version}
-              {v.id === data.active_id ? " · 当前发布" : ""}
-            </option>
-          ))}
-        </select>
-      </Field>
-      <MarkdownEditor
-        label="系统提示词"
-        value={body}
-        onChange={setBody}
-        compact
-        minHeight="150px"
-      />
-      <Field label="Few-shot 示例（JSON 数组）">
-        <textarea
-          value={examples}
-          rows={4}
-          onChange={(e) => setExamples(e.target.value)}
-        />
-      </Field>
-      <details>
-        <summary>与当前发布版本比较</summary>
-        <div className="ai-grid">
-          <div>
-            <h4>当前发布</h4>
-            <pre>{active.system_prompt}</pre>
-            <pre>{pretty(active.examples)}</pre>
-          </div>
-          <div>
-            <h4>编辑内容</h4>
-            <pre>{body}</pre>
-            <pre>{examples}</pre>
-          </div>
-        </div>
-      </details>
-      <div className="ai-actions">
-        <Button
-          busy={busy}
-          onClick={() =>
-            void act(async () => {
-              const v = await post<Version>("/ai/prompts/" + group, {
-                system_prompt: body,
-                examples: JSON.parse(examples),
-              });
-              choose(v);
-              toast("已保存新版本");
-            })
-          }
-        >
-          保存新版本
-        </Button>
-        <Button
-          variant="secondary"
-          disabled={
-            chosen === data.active_id ||
-            body !==
-              data.versions.find((v) => v.id === chosen)?.system_prompt ||
-            examples !==
-              pretty(data.versions.find((v) => v.id === chosen)?.examples)
-          }
-          busy={busy}
-          onClick={() =>
-            void act(async () => {
-              await post(`/ai/prompts/${group}/publish/${chosen}`);
-              toast("已切换发布版本");
-            })
-          }
-        >
-          发布所选版本
-        </Button>
-      </div>
-      <h3>样本评估</h3>
-      <Checklist
-        label="测试版本"
-        choices={Object.fromEntries(
-          data.versions.map((v) => [v.id, "v" + v.version]),
-        )}
-        value={selectedVersions}
-        onChange={setVersions}
-      />
-      <Checklist
-        label="比较模型"
-        choices={Object.fromEntries(
-          models.map((m) => [m.id, m.id + " · " + m.model_id]),
-        )}
-        value={selectedModels}
-        onChange={setModels}
-      />
-      <Field
-        label="测试样本（JSON 数组）"
-        hint="inputs 发给所选模型；expected 留在本地，逐字段比较返回值。"
-      >
-        <textarea
-          rows={5}
-          value={samples}
-          onChange={(e) => setSamples(e.target.value)}
-        />
-      </Field>
-      <div>
-        <Button
-          disabled={!selectedVersions.length || !selectedModels.length}
-          busy={busy}
-          onClick={() =>
-            void act(async () => {
-              await post("/ai/evaluation", {
-                versions: selectedVersions.map(Number),
-                models: selectedModels,
-                samples: JSON.parse(samples),
-              });
-              onJobs();
-            })
-          }
-        >
-          开始评估
-        </Button>
-      </div>
-    </div>
+    j.kind === "probe" &&
+    ["failed", "budget_exceeded", "interrupted", "paused"].includes(j.status) &&
+    (j.calls >= j.max_calls || j.status === "budget_exceeded")
   );
 }
 
 function JobsPanel() {
+  const [params, setParams] = useSearchParams();
+  const comparison = [
+    ...new Set(
+      (params.get("compare") || "")
+        .split(",")
+        .map(Number)
+        .filter((n) => Number.isSafeInteger(n) && n > 0),
+    ),
+  ].slice(0, 16);
   const { act, busy } = useAction(),
     [selected, setSelected] = useState<number | null>(null),
     [offset, setOffset] = useState(0);
@@ -739,31 +621,34 @@ function JobsPanel() {
         ? 2000
         : false,
   });
-  const detail = useQuery({
-    queryKey: ["ai", "job", selected],
-    queryFn: () =>
-      api<Job & { runs: unknown[]; results: unknown[]; input_hash: string }>(
-        `/ai/jobs/${selected}`,
-      ),
-    enabled: selected !== null,
-    refetchInterval: (query) =>
-      ["queued", "running"].includes(query.state.data?.status || "")
-        ? 2000
-        : false,
-  });
+  const detail = useQuery(jobQuery(selected));
   if (q.isError) return <ErrorState error={q.error} />;
   if (!q.data) return <Loading />;
   return (
     <div className="ai-stack">
+      {comparison.length > 0 && (
+        <section className="evaluation-comparison">
+          <header>
+            <h3>评估对比</h3>
+            <Button
+              variant="ghost"
+              onClick={() => setParams({ studio: "jobs" }, { replace: true })}
+            >
+              收起对比
+            </Button>
+          </header>
+          {comparison.map((id) => (
+            <ComparisonRow key={id} id={id} />
+          ))}
+        </section>
+      )}
       {q.data.items.length ? (
         q.data.items.map((j) => (
           <div className="ai-row" key={j.id}>
             <div>
               <strong>
                 #{j.id}{" "}
-                {j.kind === "probe"
-                  ? "能力检测"
-                  : groups[j.prompt_group] || j.kind}
+                {j.kind === "probe" ? "能力检测" : promptName(j.prompt_group)}
               </strong>
               <p>
                 {j.kind} · {j.model_id} · v{j.prompt_version} ·{" "}
@@ -781,10 +666,29 @@ function JobsPanel() {
               >
                 查看结果
               </Button>
+              {repeatable(j) && (
+                <Button
+                  size="sm"
+                  busy={busy}
+                  onClick={() =>
+                    void act(async () => {
+                      const next = await post<Job>(
+                        `/ai/jobs/${j.id}/repeat-probe`,
+                      );
+                      setSelected(next.id);
+                      setOffset(0);
+                    })
+                  }
+                >
+                  重新检测
+                </Button>
+              )}
               {(["queued", "running"].includes(j.status)
                 ? ["pause", "cancel"]
                 : ["paused", "failed", "interrupted"].includes(j.status)
-                  ? ["resume", "cancel"]
+                  ? repeatable(j)
+                    ? ["cancel"]
+                    : ["resume", "cancel"]
                   : []
               ).map((action) => (
                 <Button
@@ -843,10 +747,17 @@ function JobsPanel() {
               {detail.data.tokens ?? "未知"} tokens ·{" "}
               {(detail.data.latency_ms / 1000).toFixed(1)} 秒
             </p>
+            {detail.data.kind === "evaluation" && (
+              <EvaluationResult job={detail.data} />
+            )}
             <h4>验证记录</h4>
             <pre>{pretty(detail.data.runs)}</pre>
-            <h4>结果</h4>
-            <pre>{pretty(detail.data.results)}</pre>
+            {detail.data.kind !== "evaluation" && (
+              <>
+                <h4>结果</h4>
+                <pre>{pretty(detail.data.results)}</pre>
+              </>
+            )}
           </div>
         ) : (
           <Loading />
@@ -857,7 +768,12 @@ function JobsPanel() {
 }
 
 export function AIStudio() {
-  const [tab, setTab] = useState("config");
+  const [params, setParams] = useSearchParams();
+  const tab = params.get("studio") || "config";
+  function setTab(next: string) {
+    if (next === tab) return;
+    setParams(next === "config" ? {} : { studio: next });
+  }
   const q = useQuery({
     queryKey: ["ai", "config"],
     queryFn: () => api<Registry>("/ai/config"),
@@ -890,7 +806,12 @@ export function AIStudio() {
         ) : tab === "config" ? (
           <ConfigPanel data={q.data} onJobs={() => setTab("jobs")} />
         ) : (
-          <PromptPanel models={q.data.models} onJobs={() => setTab("jobs")} />
+          <PromptPanel
+            registry={q.data}
+            onJobs={(ids) =>
+              setParams({ studio: "jobs", compare: ids.join(",") })
+            }
+          />
         )}
       </div>
     </section>
