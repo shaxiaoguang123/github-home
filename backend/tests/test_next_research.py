@@ -543,3 +543,35 @@ def test_process_restart_preserves_checkpoint_budget_and_event_cursor(admin_clie
     assert [entry["index"] for entry in runs] == [0, 1, 1]
     assert runs[1]["reserve"] > 0 and runs[1].get("tokens") is None
     assert not db.scalar(select(func.count()).select_from(LearningEvent))
+
+
+def test_detail_is_consistent_when_worker_finishes_during_read(admin_client, db, monkeypatch):
+    from sqlalchemy import event
+
+    fixture_model(db)
+    rid = brief(admin_client)["id"]
+    src = source(admin_client, rid)
+    queue(admin_client, rid, [src["id"]])
+
+    def generate(_profile, _prompt, unit, **kwargs):
+        return (extract(src) if unit["stage"] == "extract" else synthesized()), {"tokens": 15}
+
+    monkeypatch.setattr(ai_provider, "generate", generate)
+    assert ai.run_next()
+    finished = False
+
+    def finish_before_sources(conn, cursor, statement, parameters, context, many):
+        nonlocal finished
+        if not finished and "FROM research_sources" in statement:
+            finished = True
+            assert ai.run_next()
+
+    event.listen(db.bind, "before_cursor_execute", finish_before_sources)
+    try:
+        during = admin_client.get(f"/api/research/{rid}").json()
+    finally:
+        event.remove(db.bind, "before_cursor_execute", finish_before_sources)
+    assert finished
+    assert (during["status"] == "completed") == bool(during["report"])
+    after = admin_client.get(f"/api/research/{rid}").json()
+    assert after["status"] == "completed" and after["report"]["markdown"]

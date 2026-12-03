@@ -13,7 +13,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import Field, StringConstraints
 from sqlalchemy import case, delete, func, select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 
 from . import ai, ai_config
 from .ai_config import Strict
@@ -116,8 +116,21 @@ def job_event(db, job, kind, **details):
         log_event(db, job.payload["run_id"], kind, attempt=job.attempt, **details)
 
 
-def summary(db, r):
-    job = db.get(AIJob, r.job_id) if r.job_id else None
+def run_state(db, rid):
+    # A worker can commit the report and final job status between two separate SELECTs.
+    pair = db.execute(
+        select(ResearchRun, AIJob)
+        .outerjoin(AIJob, ResearchRun.job_id == AIJob.id)
+        .where(ResearchRun.id == rid)
+        .options(defer(AIJob.units), defer(AIJob.payload), defer(AIJob.results))
+        .execution_options(populate_existing=True)
+    ).one_or_none()
+    if pair is None:
+        raise HTTPException(404, "研究记录不存在")
+    return pair
+
+
+def summary(r, job):
     status = job.status if job else "draft"
     if r.report.get("mode") == "notebook":
         status = "notebook"
@@ -171,7 +184,7 @@ def create_brief(data: NewBrief, db: Session = Depends(get_db)):
     if r:
         if r.request_hash != stamp:
             raise HTTPException(409, "此创建请求已用于不同的研究计划")
-        return summary(db, r)
+        return summary(*run_state(db, r.id))
     parent = required_run(db, data.parent_id) if data.parent_id else None
     r = ResearchRun(
         request_key=str(data.request_key),
@@ -219,7 +232,7 @@ def create_brief(data: NewBrief, db: Session = Depends(get_db)):
                      body=f"题目：{question.title}\n复习时间：{review.created_at.isoformat()}\n本次人工自评：{labels[review.rating]}")
     log_event(db, r.id, "plan.created", questions=len(r.plan))
     db.commit()
-    return summary(db, r)
+    return summary(*run_state(db, r.id))
 
 
 @router.get("/library")
@@ -298,12 +311,12 @@ def unlink(cid: int, target_id: int, db: Session = Depends(get_db)):
 
 @router.get("/{rid}")
 def read_run(rid: int, db: Session = Depends(get_db)):
-    r = required_run(db, rid)
+    r, job = run_state(db, rid)
     sources = db.scalars(
         select(ResearchSource).where(ResearchSource.run_id == rid).order_by(ResearchSource.id)
     )
     return {
-        **summary(db, r),
+        **summary(r, job),
         "sources": [serialize(s) for s in sources],
         "selected": r.selected,
         "report": r.report,
@@ -321,7 +334,7 @@ def edit_brief(rid: int, data: EditBrief, db: Session = Depends(get_db)):
     r.question, r.plan = data.question, data.plan
     log_event(db, rid, "plan.updated", questions=len(r.plan))
     db.commit()
-    return summary(db, r)
+    return summary(*run_state(db, r.id))
 
 
 def store_source(db, r, *, kind, title, body, locator, version_label, offset=0, content_id=None):
@@ -495,7 +508,7 @@ def start(rid: int, data: Start, db: Session = Depends(get_db)):
             or db.get(AIJob, r.job_id).payload.get("request_hash") != signature
         ):
             raise HTTPException(409, "任务已按另一份范围启动")
-        return summary(db, r)
+        return summary(*run_state(db, r.id))
     require_draft(db, r.id)
     scope = permission_preview(db, r, data)
     if scope["approved_hash"] != data.approved_hash:
@@ -518,7 +531,7 @@ def start(rid: int, data: Start, db: Session = Depends(get_db)):
     r.job_id, r.approved_hash, r.selected = j.id, data.approved_hash, sorted(data.source_ids)
     log_event(db, r.id, "run.queued", job_id=j.id, units=len(units), max_calls=data.max_calls)
     db.commit()
-    return summary(db, r)
+    return summary(*run_state(db, r.id))
 
 
 @router.post("/{rid}/control/{action}")
@@ -529,7 +542,7 @@ def change_status(
     if not r.job_id:
         raise HTTPException(409, "尚未启动")
     ai.control(r.job_id, action, db)
-    return summary(db, r)
+    return summary(*run_state(db, r.id))
 
 
 @router.post("/{rid}/save")
