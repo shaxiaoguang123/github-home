@@ -11,6 +11,7 @@ import { Button, ErrorState, Field, Loading, Modal } from "./ui";
 import { invalidateContent } from "../lib/contentApi";
 import { ReviewQueue, type ReviewDraft as Draft } from "./ReviewQueue";
 import { PageImageReview } from "./PageImageReview";
+import { AnswerBlocks } from "./AnswerBlocks";
 import { ReviewGaps } from "./ReviewGaps";
 import { DelimitedInput } from "./DelimitedInput";
 import { MarkdownEditor } from "./markdown/Editor";
@@ -180,7 +181,7 @@ function Workbench({
               ?.question_block_ids[0],
         )?.page || 1,
     ),
-    [part, setPart] = useState<"question" | "answer">("question"),
+    [part, setPart] = useState<"question" | "answer" | "block">("question"),
     [zoom, setZoom] = useState(100);
   const [trackedTask, setTask] = useState<Task | null>(() =>
     readDraft<Task>(storageKey),
@@ -290,6 +291,9 @@ function Workbench({
     );
   }, [rows, allowed, ignored, review.ignored]);
   const remainingIds = useMemo(() => new Set(remaining), [remaining]);
+  const [removed, setRemoved] = useState<
+    Record<string, { draft: string; edited: boolean }>
+  >({});
   const job = useQuery<Job>({
     queryKey: ["import-task", task?.id],
     queryFn: () => api(`/ai/jobs/${task?.id}`),
@@ -339,13 +343,29 @@ function Workbench({
       setBlock(id);
     }
   }
-  function show(d: Draft, p: "question" | "answer" = "question") {
+  function show(d: Draft) {
     setSelected(d.id);
-    setPart(p);
-    jump(
-      (p === "question" ? d.question_block_ids : d.answer_block_ids)[0] ||
-        d.question_block_ids[0],
-    );
+    setPart("question");
+    jump(d.question_block_ids[0]);
+  }
+  function locate(id: string, scope: typeof part = "block") {
+    if (row) setSelected(row.id);
+    setPart(scope);
+    jump(id);
+    requestAnimationFrame(() => {
+      const panel = document.getElementById("review-source");
+      const target = panel?.querySelector(
+        `[data-source-block="${CSS.escape(id)}"]`,
+      );
+      panel
+        ?.querySelector<HTMLSelectElement>(".document-block-choice select")
+        ?.focus({ preventScroll: true });
+      (
+        target ??
+        panel?.querySelector(".document-selection") ??
+        panel
+      )?.scrollIntoView({ block: "center", inline: "nearest" });
+    });
   }
   function pick(id: string) {
     jump(id);
@@ -363,49 +383,67 @@ function Workbench({
   function moveBlock(
     to: string,
     role: "new" | "question" | "answer" | "unassigned",
+    blockId = block,
   ) {
-    if (!allowed.has(block)) return;
+    if (!allowed.has(blockId)) return;
     const dest = byId.get(to),
-      owner = rows.find((d) => shape(d).includes(block));
+      owner = rows.find((d) => shape(d).includes(blockId));
     if ((role === "question" || role === "answer") && !dest) return;
     if (
       owner?.id === to &&
       (role === "answer"
         ? owner.answer_block_ids
         : owner.question_block_ids
-      ).includes(block)
+      ).includes(blockId)
     )
       return;
     if (
       owner?.question_block_ids.length === 1 &&
-      owner.question_block_ids[0] === block
+      owner.question_block_ids[0] === blockId
     ) {
       toast("题目至少需要一个题干块。合并整题可使用合并按钮。", true);
       return;
     }
+    const losingAnswer = owner?.answer_block_ids.includes(blockId);
+    const edited =
+      !!owner?.answer.trim() && owner.answer !== source(owner.answer_block_ids);
+    if (losingAnswer && owner?.answer_block_ids.length === 1 && edited) {
+      toast("请先复制并清空整理稿，或关联其他原文，再移出最后一块。", true);
+      return;
+    }
+    const restoringEdit =
+      removed[blockId]?.draft === to && removed[blockId].edited;
+    setRemoved((previous) => {
+      const next = { ...previous };
+      if (owner && losingAnswer && role === "unassigned")
+        next[blockId] = { draft: owner.id, edited };
+      else delete next[blockId];
+      return next;
+    });
     const next = rows.map((d) => {
       if (d.id !== owner?.id && d.id !== to) return d;
-      const q = d.question_block_ids.filter((b) => b !== block),
-        a = d.answer_block_ids.filter((b) => b !== block);
-      if (d.id === to && role === "answer") a.push(block);
-      if (d.id === to && role === "question") q.push(block);
+      const q = d.question_block_ids.filter((b) => b !== blockId),
+        a = d.answer_block_ids.filter((b) => b !== blockId);
+      if (d.id === to && role === "answer") a.push(blockId);
+      if (d.id === to && role === "question") q.push(blockId);
       return {
         ...d,
         question_block_ids: ordered(q),
         answer_block_ids: ordered(a),
         answer:
+          !(d.id === to && restoringEdit) &&
           d.answer === source(d.answer_block_ids)
             ? source(ordered(a))
             : d.answer,
       };
     });
-    setIgnored((ids) => ids.filter((id) => id !== block));
+    setIgnored((ids) => ids.filter((id) => id !== blockId));
     if (role === "new") {
       const newRow: Draft = {
         id: crypto.randomUUID(),
-        title: source([block]).slice(0, 500),
+        title: source([blockId]).slice(0, 500),
         answer: "",
-        question_block_ids: [block],
+        question_block_ids: [blockId],
         answer_block_ids: [],
         category_id: row?.category_id || null,
         tags: [],
@@ -585,7 +623,12 @@ function Workbench({
   const tones: Record<string, "question" | "answer" | "code"> = {};
   for (const id of row?.question_block_ids || []) tones[id] = "question";
   const marked =
-    part === "question" ? row?.question_block_ids : row?.answer_block_ids;
+    part === "question"
+      ? row?.question_block_ids
+      : part === "answer"
+        ? row?.answer_block_ids
+        : [];
+  const markedPages = [...new Set(marked?.map((id) => blocks.get(id)!.page))];
   const choice = (d: Decision) => {
     if (row)
       setActions({
@@ -728,6 +771,9 @@ function Workbench({
                 selectedIds={[...new Set([block, ...(marked || [])])]}
                 onSelect={pick}
               />
+              <a className="sr-back-editor" href="#review-editor">
+                返回草稿
+              </a>
               {currentPage.preview_url && (
                 <PageImageReview
                   key={ir.document_version + ":" + currentPage.page}
@@ -852,26 +898,51 @@ function Workbench({
                     />
                   </Field>
                   <div className="sr-controls">
-                    <Button variant="ghost" onClick={() => show(row)}>
+                    <Button
+                      variant="ghost"
+                      onClick={() =>
+                        locate(row.question_block_ids[0], "question")
+                      }
+                    >
                       定位题干
                     </Button>
                     <Button
                       variant="ghost"
                       disabled={!row.answer_block_ids.length}
-                      onClick={() => show(row, "answer")}
+                      onClick={() => locate(row.answer_block_ids[0], "answer")}
                     >
                       定位答案
                     </Button>
-                    {[
-                      ...new Set(
-                        (marked || []).map((id) => blocks.get(id)?.page),
-                      ),
-                    ].map((v) => (
-                      <button key={v} onClick={() => v && setPage(v)}>
-                        第 {v} 页
-                      </button>
-                    ))}
+                    {markedPages.length > 1 &&
+                      markedPages.map((v) => (
+                        <button key={v} onClick={() => v && setPage(v)}>
+                          第 {v} 页
+                        </button>
+                      ))}
                   </div>
+                  <AnswerBlocks
+                    ids={row.answer_block_ids}
+                    removed={Object.keys(removed).filter(
+                      (id) =>
+                        removed[id].draft === row.id &&
+                        allowed.has(id) &&
+                        !assignedIds.has(id) &&
+                        !ignored.includes(id),
+                    )}
+                    blocks={blocks}
+                    edited={
+                      !!row.answer.trim() &&
+                      row.answer !== source(row.answer_block_ids)
+                    }
+                    locate={locate}
+                    toggle={(id, restore) =>
+                      moveBlock(
+                        restore ? row.id : "",
+                        restore ? "answer" : "unassigned",
+                        id,
+                      )
+                    }
+                  />
                   {row.answer_block_ids.length ? (
                     <MarkdownEditor
                       key={row.id}
@@ -891,12 +962,7 @@ function Workbench({
                     blocks={blocks}
                     available={remainingIds}
                     change={change}
-                    locate={(id) => {
-                      jump(id);
-                      document
-                        .getElementById("review-source")
-                        ?.scrollIntoView({ block: "start" });
-                    }}
+                    locate={locate}
                   />
                   <Field label="知识分类">
                     <select
@@ -1154,6 +1220,7 @@ function Workbench({
                   clearDraft(reviewKey);
                   setEdits(null);
                   setIgnored([]);
+                  setRemoved({});
                 }}
               >
                 撤销未保存修改

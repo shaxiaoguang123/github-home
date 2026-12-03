@@ -40,12 +40,57 @@ test("校对跨页题干、恢复选择、核对批次并只练本次入库题�
   await expect(page.getByLabel("阅读页码")).toHaveValue("2");
   await unassigned.selectOption({ index: 1 });
   await page.getByRole("button", { name: "接到本题答案" }).click();
+  // Simulate the extractor also assigning the next question as part of this answer.
+  await unassigned.selectOption({ index: 1 });
+  await page.getByRole("button", { name: "接到本题答案" }).click();
+  await page.getByText("答案原文 · 2 块", { exact: true }).click();
+  const extra = page
+    .locator(".sr-answer-blocks li")
+    .filter({ hasText: "Which key opens search?" });
+  const editor = page.locator("#review-editor .cm-content");
+  await page.getByLabel("阅读页码").selectOption("1");
+  await extra.getByRole("button", { name: /定位第 2 页/ }).click();
+  await expect(page.getByLabel("阅读页码")).toHaveValue("2");
+  await expect(page.locator(".document-selection")).toHaveText(
+    "Which key opens search?",
+  );
+  await expect(
+    page.locator('[data-source-block="p002-b003"]').first(),
+  ).toBeInViewport();
+  await expect(page.locator(".document-sheet polygon.selected")).toHaveCount(1);
+  const remove = extra.getByRole("button", { name: /移出答案/ });
+  const undo = extra.getByRole("button", { name: /撤销移出/ });
+  await remove.click();
+  await expect(editor).not.toContainText("Which key opens search?");
+  const original = page.locator(".sr-answer-blocks li").first();
+  await original.getByRole("button", { name: /移出答案/ }).click();
+  await expect(editor).toHaveCount(0);
+  await original.getByRole("button", { name: /撤销移出/ }).click();
+  await expect(editor).toBeVisible();
+  await undo.click();
+  await expect(editor).toContainText("Which key opens search?");
+  await editor.fill("人工整理的 **恢复步骤**");
+  await remove.click();
+  await expect(page.getByRole("button", { name: /移出答案/ })).toBeDisabled();
+  await editor.fill("保留撤下之后的新编辑");
+  await undo.click();
+  await expect(editor).toHaveText("保留撤下之后的新编辑");
+  await remove.click();
+  await expect(editor).toHaveText("保留撤下之后的新编辑");
   await unassigned.selectOption({ index: 1 });
   await page.getByRole("button", { name: "以此块拆出新题" }).click();
   await expect(
     page.getByText("无原始答案，可直接入库或从原文分配答案块。"),
   ).toBeVisible();
   await page.getByRole("button", { name: "保存复核修改" }).click();
+  await expect(page.getByText("已同步", { exact: true })).toBeVisible();
+  const saved = await (
+    await page.request.get(`/api/v2/import/${id}/review`)
+  ).json();
+  expect(saved.drafts[0]).toMatchObject({
+    answer_block_ids: ["p002-b002"],
+    answer: "保留撤下之后的新编辑",
+  });
   await page.getByLabel("入库方式").selectOption("create_question");
   await page.getByLabel("全选当前结果", { exact: false }).check();
   await page.getByRole("button", { name: "上一道草稿" }).click();
@@ -61,6 +106,8 @@ test("校对跨页题干、恢复选择、核对批次并只练本次入库题�
     page.getByRole("button", { name: "确认入库（2）" }),
   ).toBeEnabled();
   await page.getByRole("button", { name: "保存复核修改" }).click();
+  // A renamed title can match an existing question only after the server rechecks it.
+  await expect(page.getByText("已同步", { exact: true })).toBeVisible();
   await page.getByLabel("入库方式").selectOption("create_question");
   const folder = evidencePath("screenshots", "product-review");
   await mkdir(folder, { recursive: true });
