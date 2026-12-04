@@ -622,7 +622,8 @@ export function PracticePage() {
               </select>
             </Field>
           )}
-          <Field label="知识范围">
+          <fieldset className="field" aria-describedby="practice-category-hint">
+            <legend className="field-label">知识范围</legend>
             <div className="category-checks">
               {cats.data?.items
                 .filter((c) => !c.parent_id)
@@ -643,8 +644,8 @@ export function PracticePage() {
                   </label>
                 ))}
             </div>
-            <small>未选择分类时，使用全部题库。</small>
-          </Field>
+            <small id="practice-category-hint">未选择分类时，使用全部题库。</small>
+          </fieldset>
           <div className="form-row">
             <Field label="练习题量">
               <input

@@ -120,7 +120,12 @@ test("E UI · category/random session, autosaved answer, rating, pause/resume, w
   ).json();
   await page.goto("/workspace/practice");
   await page.getByRole("button", { name: /^随机刷题/ }).click();
-  await page.getByLabel(category.name, { exact: true }).check();
+  const scope = page.getByRole("group", { name: "知识范围", exact: true });
+  await expect(scope).toHaveAccessibleDescription("未选择分类时，使用全部题库。");
+  await expect(
+    scope.getByRole("checkbox", { name: "C++ 开发", exact: true }),
+  ).toBeVisible();
+  await scope.getByRole("checkbox", { name: category.name, exact: true }).check();
   await page.getByLabel("练习题量", { exact: true }).fill("2");
   const started = page.waitForResponse(
     (r) => r.url().endsWith("/api/practice") && r.request().method() === "POST",

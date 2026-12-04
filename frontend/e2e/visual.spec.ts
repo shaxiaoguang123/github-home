@@ -183,7 +183,7 @@ for (const size of sizes) {
         {
           key: "import-preview",
           url: `/workspace/import/${job.id}`,
-          action: (p) => p.getByRole("button", { name: /导入预览/ }).click(),
+          action: (p) => p.getByRole("button", { name: /文字拆分预览/ }).click(),
         },
         { key: "algorithms", url: "/workspace/content/algorithm" },
         { key: "interviews", url: "/workspace/content/interview" },

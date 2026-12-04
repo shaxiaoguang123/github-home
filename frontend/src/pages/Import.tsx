@@ -709,6 +709,7 @@ export default function ImportPage() {
       </div>
     </>
   );
+  const canReview = !!version && j.status === "ready";
   return (
     <div className="import-detail">
       <PageHead
@@ -832,7 +833,7 @@ export default function ImportPage() {
       ) : (
         <>
           <div className="tabs">
-            {version && j.status === "ready" && (
+            {canReview && (
               <button
                 className={cn("tab", step === "smart" && "active")}
                 onClick={() => setStep("smart")}
@@ -850,7 +851,7 @@ export default function ImportPage() {
               className={cn("tab", step === "preview" && "active")}
               onClick={() => setStep("preview")}
             >
-              导入预览 <span>{drafts.length}</span>
+              文字拆分预览 {drafts.length > 0 && <span>{drafts.length}</span>}
             </button>
           </div>
           {step === "smart" ? (
@@ -1436,8 +1437,22 @@ export default function ImportPage() {
                   ))
                 ) : (
                   <Empty
-                    title="还没有待导入内容"
-                    description="请返回校对页面进行拆分，或手动添加题目。"
+                    title="还没有文字拆分草稿"
+                    description={
+                      canReview
+                        ? "从文字校对拆分的草稿会显示在这里。智能拆题和原文分配的草稿在复核队列。"
+                        : "可从文字校对拆分题目，或在此手动添加题目。"
+                    }
+                    action={
+                      canReview && (
+                        <Button
+                          variant="secondary"
+                          onClick={() => setStep("smart")}
+                        >
+                          前往复核队列
+                        </Button>
+                      )
+                    }
                   />
                 )}
               </div>

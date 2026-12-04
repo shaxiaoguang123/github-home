@@ -1593,12 +1593,14 @@ export function FilesPage() {
     [busy, setBusy] = useState(false);
   const debounced = useDebounce(q);
   const input = useRef<HTMLInputElement>(null);
+  const search = useRef<HTMLInputElement>(null);
   const query = useQuery<PageResult<Attachment>>({
     queryKey: ["files", debounced, orphaned, page],
     queryFn: () =>
       api(`/files?${params({ q: debounced, orphaned, page, page_size: 30 })}`),
   });
   const list = query.data?.items || [];
+  const filtered = !!debounced || orphaned;
   async function add(files: FileList | null) {
     if (!files?.length) return;
     setProgress(0);
@@ -1683,6 +1685,7 @@ export function FilesPage() {
         <div className="search-field">
           <Search size={17} />
           <input
+            ref={search}
             aria-label="搜索文件"
             value={q}
             placeholder="搜索文件名…"
@@ -1718,10 +1721,28 @@ export function FilesPage() {
       ) : !list.length ? (
         <Empty
           icon={<FileText size={28} />}
-          title="资料会在这里安放"
-          description="支持 PDF、图片、Markdown 与文本文件。"
+          title={filtered ? "没有匹配的文件" : "资料会在这里安放"}
+          description={
+            filtered
+              ? "试试其他文件名，或清除筛选查看全部文件。"
+              : "支持 PDF、图片、Markdown 与文本文件。"
+          }
           action={
-            <Button onClick={() => input.current?.click()}>上传文件</Button>
+            filtered ? (
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  setQ("");
+                  setOrphaned(false);
+                  setPage(1);
+                  search.current?.focus();
+                }}
+              >
+                清除筛选
+              </Button>
+            ) : (
+              <Button onClick={() => input.current?.click()}>上传文件</Button>
+            )
           }
         />
       ) : (

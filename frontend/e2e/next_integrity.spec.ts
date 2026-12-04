@@ -27,6 +27,16 @@ for (const [width, height, theme] of [
     await mutate(page, "/settings", "PATCH", { logo: asset.url });
     await page.goto("/workspace/files");
     const row = page.getByRole("row").filter({ hasText: name });
+    const search = page.getByRole("textbox", { name: "搜索文件" });
+    const orphaned = page.getByRole("checkbox", { name: "仅显示未引用文件" });
+    await orphaned.check();
+    await search.fill(name + ".missing");
+    await expect(page.getByRole("heading", { name: "没有匹配的文件" })).toBeVisible();
+    await page.getByRole("button", { name: "清除筛选" }).click();
+    await expect(search).toHaveValue("");
+    await expect(search).toBeFocused();
+    await expect(orphaned).not.toBeChecked();
+    await expect(row).toBeVisible();
     await row
       .getByRole("button", { name: name + " text/plain", exact: true })
       .click();
@@ -43,7 +53,7 @@ for (const [width, height, theme] of [
       path: `../tmp/integrity-evidence/screens/${width}-${theme}.png`,
     });
     await page.keyboard.press("Escape");
-    await page.getByLabel("仅显示未引用文件").check();
+    await orphaned.check();
     await expect(row).toHaveCount(0);
     await mutate(page, "/settings", "PATCH", { logo: "" });
   });

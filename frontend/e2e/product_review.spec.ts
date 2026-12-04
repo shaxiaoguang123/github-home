@@ -91,6 +91,14 @@ test("校对跨页题干、恢复选择、核对批次并只练本次入库题�
     answer_block_ids: ["p002-b002"],
     answer: "保留撤下之后的新编辑",
   });
+  await page.getByRole("button", { name: "文字拆分预览", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "还没有文字拆分草稿" }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "前往复核队列" }).click();
+  await expect(
+    page.getByRole("heading", { name: "复核队列 2", exact: true }),
+  ).toBeVisible();
   await page.getByLabel("入库方式").selectOption("create_question");
   await page.getByLabel("全选当前结果", { exact: false }).check();
   await page.getByRole("button", { name: "上一道草稿" }).click();
