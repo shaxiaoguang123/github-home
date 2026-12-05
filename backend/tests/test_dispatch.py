@@ -536,3 +536,107 @@ def test_cancel_fences_even_individually_paused_request(admin_client, db, monkey
     j = db.get(ai.AIJob, job)
     assert j.error_code == "result_unknown" and not j.results
     assert db.scalar(select(Dispatch)).state == "unknown"
+
+
+def test_raise_one_to_eight_then_drain_to_three_and_reuse_one_category(admin_client, db, monkeypatch):
+    from uuid import uuid4
+
+    from app.models import Category, Content, Tag
+    from app.ocr_worker import process_job
+
+    c = admin_client
+    install(db)
+    from app.common import taxonomy_key
+
+    for category in db.scalars(select(Category)):
+        if taxonomy_key(category.name) == "c++":
+            db.delete(category)
+    db.commit()
+    profile = c.get("/api/ai/config").json()["active_profiles"]["local-api2"]
+    names = [
+        "智能指针",
+        "虚函数表",
+        "移动构造",
+        "模板推导",
+        "内存对齐",
+        "右值引用",
+        "析构顺序",
+        "命名空间",
+        "重载解析",
+    ]
+    for name in names:
+        jid = c.post(
+            "/api/v3/imports",
+            params=dict(batch=str(uuid4()), model="local-api2", profile=profile),
+            files={"file": (name + ".md", ("解释" + name + "？").encode(), "text/markdown")},
+        ).json()["id"]
+        process_job(jid)
+    reached = threading.Condition()
+    release = threading.Event()
+    calls = []
+
+    def respond(profile, prompt, unit, **kwargs):
+        with reached:
+            calls.append(unit["blocks"][0][1])
+            alias = ["CPP", "cpp", "C++"][len(calls) % 3]
+            reached.notify_all()
+        assert release.wait(30)
+        return {
+            "questions": [
+                dict(
+                    question=unit["primary_block_ids"][0],
+                    new_category=alias,
+                    tags=["语言机制"],
+                    certainty="high",
+                    rationale="C++",
+                )
+            ]
+        }, {}
+
+    monkeypatch.setattr(ai.ai_provider, "generate", respond)
+
+    def limit(n, revision):
+        response = c.put(url, json=dict(limit=n, expected_revision=revision))
+        response.raise_for_status()
+        return response.json()
+
+    limit(1, 0)
+    with ThreadPoolExecutor(8) as pool:
+        jobs = [pool.submit(ai.run_next)]
+        try:
+            with reached:
+                assert reached.wait_for(lambda: len(calls) == 1, 10)
+            assert not ai.run_next()
+            assert limit(8, 1)["inflight"] == 1
+            jobs.extend(pool.submit(ai.run_next) for _ in range(7))
+            with reached:
+                assert reached.wait_for(lambda: len(calls) == 8, 15)
+            assert limit(3, 2)["inflight"] == 8
+            assert not ai.run_next()
+        finally:
+            release.set()
+        assert all(f.result() for f in jobs)
+    assert ai.run_next() and not ai.run_next()
+    db.expire_all()
+    ids = list(db.scalars(select(Content.category_id).where(Content.kind == "question")))
+    assert len(ids) == 9 and len(set(ids)) == 1
+    assert db.get(Category, ids[0]).name == "C++"
+    assert len(list(db.scalars(select(Tag).where(Tag.name == "语言机制")))) == 1
+
+
+def test_shared_provider_group_and_minute_quota(admin_client, db):
+    install(db)
+    for endpoint in [url, url.replace("api2", "api")]:
+        admin_client.put(
+            endpoint, json=dict(expected_revision=0, limit=4, group="account", group_limit=1, rpm=1)
+        ).raise_for_status()
+    cap = scheduling.Capacity(db)
+    p = cap.providers["local-api2"]
+    other = cap.providers["local-api"]
+    d = scheduling.reserve(db, p, cap.view(p))
+    assert scheduling.Capacity(db).view(other)["reason"] == "共享额度组已满"
+    d.state = "applied"
+    db.flush()
+    cap = scheduling.Capacity(db)
+    assert not cap.view(other)["reason"]
+    assert cap.view(p)["reason"] == "等待下一分钟的请求额度"
