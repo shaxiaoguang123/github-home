@@ -1242,9 +1242,7 @@ kbd {
   min-height: 100vh;
   display: flex;
   flex-direction: column;
-  transition:
-    margin-left 0.24s,
-    width 0.24s;
+  /* Apply the new viewport width immediately when navigation becomes a drawer. */
 }
 .workspace-topbar {
   height: 65px;

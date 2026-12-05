@@ -23,6 +23,20 @@ test("workspace width matrix including landscape phones", async ({
     await page.goto("/workspace/" + path);
     await expect(page.locator("#workspace-main").first()).toBeVisible();
     await page.waitForLoadState("networkidle");
+    if (path === "notebooks") {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.emulateMedia({ reducedMotion: "no-preference" });
+      await page.setViewportSize({ width: 360, height: 800 });
+      const widths = await page.evaluate(async () => {
+        const samples = [];
+        for (let i = 0; i < 18; i++) {
+          await new Promise(requestAnimationFrame);
+          samples.push(document.documentElement.scrollWidth);
+        }
+        return samples;
+      });
+      expect(Math.max(...widths)).toBeLessThanOrEqual(360);
+    }
     for (const [width, height] of [
       [360, 800],
       [375, 667],
