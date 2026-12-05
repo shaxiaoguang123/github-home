@@ -220,3 +220,26 @@ def apply_categories(db, job, index, result):
     review.drafts = [{**d, **by_id[d["id"]].model_dump()} if d["id"] in by_id else d for d in review.drafts]
     db.flush()
     finalize_automatic(db, job, review, read_ir(db, jid, review.document_version))
+
+
+class Suggestion(StrictModel):
+    category_id: int | None
+    new_category: str = Field(max_length=80)
+    tags: list[str] = Field(max_length=12)
+    certainty: Literal["high", "review"]
+    rationale: str = Field(min_length=1, max_length=500)
+
+
+def validate_suggestion(job, result):
+    from .auto_import import clean
+
+    s = Suggestion.model_validate(result)
+    if s.category_id is not None and (
+        s.new_category.strip() or s.category_id not in {c[0] for c in job.units[0]["categories"]}
+    ):
+        raise ValueError("invalid_category")
+    if s.certainty == "high" and not (s.category_id or clean(s.new_category)):
+        raise ValueError("missing_category")
+    if any(not clean(t) or len(t) > 80 for t in s.tags):
+        raise ValueError("invalid_tag")
+    return s

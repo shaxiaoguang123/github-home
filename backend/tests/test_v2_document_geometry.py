@@ -53,7 +53,8 @@ def test_native_ink_is_inside_reported_region(rotation, size, crop):
             assert all(0 <= v <= 1 for p in poly for v in p)
 
 
-def test_immutable_snapshots_and_cross_page_locations(admin_client, db):
+@pytest.mark.parametrize("edited", [False, True])
+def test_immutable_snapshots_and_cross_page_locations(admin_client, db, edited):
     raw = fixture_pdf(90, (520, 410), True)
     j = admin_client.post("/api/import", files={"file": ("original.pdf", raw, "application/pdf")}).json()[
         "id"
@@ -67,11 +68,17 @@ def test_immutable_snapshots_and_cross_page_locations(admin_client, db):
     paths = [version_page(j, old["document_version"], n, db).path for n in (1, 2)]
     previews = [p.read_bytes() for p in paths]
     assert all(Image.open(io.BytesIO(blob)).format == "PNG" for blob in previews)
-    admin_client.patch(f"/api/import/{j}", json={"corrected_text": "edited"}).raise_for_status()
-    admin_client.post(f"/api/import/{j}/retry", json={}).raise_for_status()
-    process_job(j)
+    if edited:
+        admin_client.patch(f"/api/import/{j}", json={"corrected_text": "edited"}).raise_for_status()
+    retry = admin_client.post(f"/api/import/{j}/retry", json={})
+    retry.raise_for_status()
+    target = retry.json()["id"]
+    assert (target != j) == edited
+    process_job(target)
     db.expire_all()
-    new = read_ir(db, j)
+    new = read_ir(db, target)
+    if edited:
+        assert admin_client.get(f"/api/import/{j}").json()["corrected_text"] == "edited"
     assert new["document_version"] != old["document_version"]
     assert read_ir(db, j, old["document_version"]) == old
     assert [p.read_bytes() for p in paths] == previews
@@ -134,3 +141,34 @@ def test_rotated_ocr_boxes_share_corrected_pixel_space(admin_client, db):
         assert image.crop(rect).point(lambda v: 255 if v < 100 else 0).getbbox() is not None
         centers.append(sum(y) / len(y))
     assert centers == sorted(centers)
+
+
+def test_reanalysis_copy_reuses_verified_page_pixels_and_survives_backup(admin_client, db):
+    from app.backup import BACKUP_DIR, create_backup, validate_backup
+    from app.document_ir import fork_source
+    from app.models import ImportJob
+
+    raw = fixture_pdf(90, (520, 410), True)
+    jid = admin_client.post("/api/import", files={"file": ("copy.pdf", raw, "application/pdf")}).json()["id"]
+    process_job(jid)
+    original = read_ir(db, jid)
+    child = fork_source(db, db.get(ImportJob, jid), key="copy")
+    db.commit()
+    copy = read_ir(db, child.id)
+    assert copy["document_version"] != original["document_version"]
+    for old, new in zip(original["pages"], copy["pages"], strict=True):
+        assert new["preview_id"] != old["preview_id"]
+        assert new["preview_sha256"] == old["preview_sha256"]
+        response = admin_client.get(new["preview_url"])
+        assert hashlib.sha256(response.content).hexdigest() == old["preview_sha256"]
+    assert all(
+        r["preview_id"] == copy["pages"][r["page"] - 1]["preview_id"]
+        for b in copy["blocks"]
+        for r in b["regions"]
+    )
+    assert (
+        admin_client.post("/api/import", files={"file": ("again.pdf", raw, "application/pdf")}).json()["id"]
+        == jid
+    )
+    archive = BACKUP_DIR / create_backup()["filename"]
+    assert validate_backup(archive.read_bytes())

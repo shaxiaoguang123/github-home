@@ -123,11 +123,16 @@ def main():
     p.add_argument("--python-only", action="store_true")
     p.add_argument("--audit", action="store_true")
     p.add_argument(
+        "--replay-scan", action="store_true", help="Separate controlled alias and page replay check"
+    )
+    p.add_argument(
         "--case",
         choices=["basic", "scan", "spread", "columns", "code", "holdout", "markdown", "repair"],
         default="basic",
     )
     args = p.parse_args()
+    if args.replay_scan and (args.case != "scan" or not args.python_only):
+        p.error("--replay-scan requires --case scan --python-only")
     with tempfile.TemporaryDirectory() as temp:
         os.environ.update(
             WORKSPACE_DATA_DIR=temp,
@@ -172,6 +177,9 @@ def main():
                     db.execute(delete(Category))
                     db.commit()
             post("categories", name="Python")
+            if args.replay_scan:
+                c.put("/api/ai/config/roles", json={"roles": {"text": model["id"]}}).raise_for_status()
+                canonical = post("categories", name="计算机网络", aliases=["网络"])["id"]
             filename, raw, gold = material(args.case)
             start = time.monotonic()
             from uuid import uuid4
@@ -209,6 +217,79 @@ def main():
                         raise RuntimeError("Unexpected provider")
                 if not ai.run_next():
                     break
+            if args.replay_scan:
+
+                def get(path):
+                    r = c.get("/api/" + path)
+                    r.raise_for_status()
+                    return r.json()
+
+                def drain():
+                    while True:
+                        with SessionLocal() as db:
+                            assert all(
+                                j.model_snapshot["provider"]["id"] == "local-api2"
+                                for j in db.scalars(select(AIJob))
+                            )
+                        if not ai.run_next():
+                            break
+
+                original = get(f"v2/import/{jid}/review")
+                before = get(f"import/{jid}")["result_ids"]
+                clone = post(
+                    f"v3/imports/{jid}/reanalyze",
+                    document_version=original["document_version"],
+                    expected_revision=original["version"],
+                    first_page=1,
+                    last_page=1,
+                    model_id=model["id"],
+                    profile=profile,
+                    mode="standard",
+                    operation=str(uuid4()),
+                )["import_id"]
+                drain()
+                review = get(f"v2/import/{clone}/review")
+                target = next(d for d in review["drafts"] if "TCP" in d["title"])
+                task = post(
+                    f"v3/imports/{clone}/classify",
+                    candidate=target["id"],
+                    revision=review["version"],
+                    profile=profile,
+                    operation=str(uuid4()),
+                )["job_id"]
+                drain()
+                assert get(f"v2/import/{clone}/review")["drafts"] == review["drafts"]
+                result = post(f"v3/imports/{clone}/classify/{task}/adopt")
+                assert result["category_id"] == canonical
+                assert (
+                    get(f"import/{clone}")["result_ids"] == []
+                    and get(f"import/{jid}")["result_ids"] == before
+                )
+                after = next(d for d in get(f"v2/import/{clone}/review")["drafts"] if d["id"] == target["id"])
+                assert all(
+                    after[k] == target[k]
+                    for k in ("title", "answer", "format_id", "question_block_ids", "answer_block_ids")
+                )
+                with SessionLocal() as db:
+                    calls = [r for j in db.scalars(select(AIJob)) for r in j.runs]
+                print(
+                    json.dumps(
+                        dict(
+                            case="controlled_alias_replay",
+                            provider="local-api2",
+                            model=model["model_id"],
+                            original_stored=len(before),
+                            copy_candidates=len(review["drafts"]),
+                            copy_stored=0,
+                            canonical_reused=True,
+                            source_preserved=True,
+                            calls=len(calls),
+                            tokens=sum(r.get("tokens") or 0 for r in calls),
+                            seconds=round(time.monotonic() - start, 2),
+                        )
+                    )
+                )
+                return
             with SessionLocal() as db:
                 job = db.get(AIJob, job_id)
                 results = []

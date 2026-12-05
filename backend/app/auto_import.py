@@ -15,18 +15,7 @@ def clean(name):
     return "C++" if key(name) == "c++" else " ".join(name.split())
 
 
-def apply_safe(db, job, review, *, only=None, receipt_suffix=""):
-    from .ai_business import Generate, queue_answers
-    from .document_ir import read_ir
-    from .ingestion import Confirm, Decision, confirm, draft_blocks, mark_duplicates
-
-    jid = review.import_id
-    request = job.payload["request"]
-    if only is None:
-        from .formatting import queue_needed
-
-        queue_needed(db, job, review)
-    rows = mark_duplicates(db, [dict(d) for d in review.drafts])
+def taxonomy(db):
     names = defaultdict(list)
     valid = set()
     for cid, name in db.execute(select(Category.id, Category.name)):
@@ -39,6 +28,43 @@ def apply_safe(db, job, review, *, only=None, receipt_suffix=""):
     for tag in db.scalars(select(Tag)):
         for alias in [tag.name, *tag.aliases]:
             tags[key(alias)].add(tag.name)
+    return names, valid, tags
+
+
+def resolve_taxonomy(db, d, names, tags):
+    cid = d.get("category_id")
+    proposed = clean(d.get("new_category", ""))
+    choices = names[key(proposed)]
+    if not cid:
+        if not choices:
+            category = Category(name=proposed)
+            db.add(category)
+            db.flush()
+            choices.append(category.id)
+        cid = choices[0]
+    d["category_id"] = cid
+    resolved = []
+    for tag in d["tags"]:
+        options = tags[key(tag)]
+        if not options:
+            options.add(clean(tag))
+        resolved.append(next(iter(options)))
+    d["tags"] = list(dict.fromkeys(resolved))
+
+
+def apply_safe(db, job, review, *, only=None, receipt_suffix=""):
+    from .ai_business import Generate, queue_answers
+    from .document_ir import read_ir
+    from .ingestion import Confirm, Decision, confirm, draft_blocks, mark_duplicates
+
+    jid = review.import_id
+    request = job.payload["request"]
+    if only is None:
+        from .formatting import queue_needed
+
+        queue_needed(db, job, review)
+    rows = mark_duplicates(db, [dict(d) for d in review.drafts])
+    names, valid, tags = taxonomy(db)
     titles = [_normalized(d["title"]) for d in rows]
     counts = Counter(titles)
     blocks = {b["id"]: b for b in read_ir(db, jid, review.document_version)["blocks"]}
@@ -74,21 +100,8 @@ def apply_safe(db, job, review, *, only=None, receipt_suffix=""):
             )
         ):
             continue
-        if not cid:
-            if not choices:
-                category = Category(name=proposed)
-                db.add(category)
-                db.flush()
-                choices.append(category.id)
-            cid = choices[0]
-        d["category_id"] = cid
-        resolved = []
-        for tag in d["tags"]:
-            options = tags[key(tag)]
-            if not options:
-                options.add(clean(tag))
-            resolved.append(next(iter(options)))
-        d["tags"] = list(dict.fromkeys(resolved))
+        resolve_taxonomy(db, d, names, tags)
+        cid = d["category_id"]
         decisions.append(Decision(draft_id=d["id"], action="create_question", expected_duplicate_id=None))
         reasons[d["id"]] = dict(category_id=cid, tags=d["tags"], reason=why)
         missing.append(not d["answer_block_ids"])

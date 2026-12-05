@@ -39,6 +39,15 @@ test("one authorization imports a file, audits it, generates only missing answer
           rationale: "考查事务",
         })),
       };
+    } else if (input.aliases && input.categories) {
+      calls.push("classify");
+      output = {
+        category_id: null,
+        new_category: "数据库",
+        tags: ["事务隔离"],
+        certainty: "high",
+        rationale: "核对事务边界",
+      };
     } else if (input.candidates) {
       calls.push("audit");
       output = {
@@ -218,6 +227,79 @@ test("one authorization imports a file, audits it, generates only missing answer
         ),
       )
       .toEqual([second]);
+    page.once("dialog", (d) => d.accept());
+    const replay = page.waitForResponse((r) => r.url().endsWith("/replay"));
+    await page.getByRole("button", { name: "另建副本重拆此段" }).click();
+    const copy = (await (await replay).json()).import_id;
+    expect(copy).not.toBe(upload.id);
+    await expect(page).toHaveURL(new RegExp("/workspace/import/" + copy + "$"));
+    await expect(page.getByText(/这是独立校对副本/)).toBeVisible();
+    await expect
+      .poll(
+        async () =>
+          (
+            await (
+              await page.request.get("/api/v2/import/" + copy + "/review")
+            ).json()
+          ).drafts.length,
+      )
+      .toBe(2);
+    expect(
+      (await (await page.request.get("/api/import/" + copy)).json()).result_ids,
+    ).toEqual([]);
+    await page.getByRole("button", { name: "智能拆题与复核" }).click();
+    page.once("dialog", (d) => d.accept());
+    await page.getByRole("button", { name: "仅复查分类和标签" }).click();
+    await expect(
+      page.getByRole("region", { name: "单题分类建议" }),
+    ).toContainText("核对事务边界");
+    await page
+      .getByRole("region", { name: "单题分类建议" })
+      .scrollIntoViewIfNeeded();
+    await page.screenshot({ path: info.outputPath("classification.png") });
+    page.once("dialog", (d) => d.accept());
+    const adopted = page.waitForResponse((r) => r.url().endsWith("/adopt"));
+    await page.getByRole("button", { name: "采用分类和标签" }).click();
+    expect((await adopted).ok()).toBeTruthy();
+    await expect(
+      page.getByRole("button", { name: "采用分类和标签" }),
+    ).toBeDisabled();
+    await page.getByRole("button", { name: /提取设置/ }).click();
+    await page.getByRole("button", { name: "提交智能拆题" }).click();
+    const confirmCopy = page.getByRole("dialog", { name: "重新拆题" });
+    await expect(confirmCopy.getByRole("checkbox")).toBeChecked();
+    await page.screenshot({ path: info.outputPath("page-replay.png") });
+    const sentCopy = page.waitForResponse((r) =>
+      r.url().endsWith("/reanalyze"),
+    );
+    await confirmCopy.getByRole("button", { name: "重新提交拆题" }).click();
+    const copied = await sentCopy;
+    expect(copied.ok()).toBeTruthy();
+    const next = (await copied.json()).import_id;
+    expect(next).not.toBe(copy);
+    await expect(page).toHaveURL(new RegExp("/workspace/import/" + next + "$"));
+    await expect
+      .poll(
+        async () =>
+          (
+            await (
+              await page.request.get("/api/v2/import/" + next + "/review")
+            ).json()
+          ).drafts.length,
+      )
+      .toBe(2);
+    await page.getByRole("link", { name: /查看原任务/ }).click();
+    await expect(page).toHaveURL(new RegExp("/workspace/import/" + copy + "$"));
+    await page.getByRole("link", { name: /查看原任务/ }).click();
+    await expect(page.getByText("打开校对副本 #" + copy)).toBeAttached();
+    expect(calls).toEqual([
+      "extract",
+      "audit",
+      "answer",
+      "extract",
+      "classify",
+      "extract",
+    ]);
   } finally {
     release();
     await mutate(page, "/ai/config/roles", "PUT", { roles: original.roles });

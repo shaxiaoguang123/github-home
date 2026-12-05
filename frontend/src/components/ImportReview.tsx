@@ -4,6 +4,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ExtractionControls, ImportAsContent } from "./ImportOptions";
 import { api, ApiError, patch, post } from "../lib/api";
+import { operationId } from "../lib/intake";
+import { resumeModel } from "../lib/modelDispatch";
 import { useDebounce } from "../lib/hooks";
 import { errorToast, toast } from "../lib/store";
 import type { Category } from "../lib/types";
@@ -54,7 +56,15 @@ type Job = {
     latency_ms?: number;
   }[];
   error_code: string;
-  results: { body_md?: string }[];
+  attempt: number;
+  results: {
+    body_md?: string;
+    category_id?: number | null;
+    new_category?: string;
+    tags?: string[];
+    certainty?: string;
+    rationale?: string;
+  }[];
 };
 type Decision = {
   action:
@@ -544,6 +554,42 @@ function Workbench({
     setIgnored([]);
     return saved.version;
   }
+  const proposal =
+    task?.purpose === "classify" &&
+    task.draft === row?.id &&
+    job.data?.status === "completed"
+      ? job.data.results[0]
+      : undefined;
+  async function classify() {
+    if (!row || dirty) return;
+    const cfg = await api<{
+      roles: { text?: string };
+      models: { id: string; model_id: string; provider_id: string }[];
+      providers: { id: string; base_url: string }[];
+      active_profiles: Record<string, string>;
+    }>("/ai/config");
+    const model = cfg.models.find((m) => m.id === cfg.roles.text);
+    const provider = cfg.providers.find((p) => p.id === model?.provider_id);
+    if (!model || !provider) throw Error("请先绑定默认文本模型");
+    if (
+      !window.confirm(
+        `仅将这道题已保存的题干、来源答案、分类和标签词表发送至 ${provider.base_url} / ${model.model_id}。可能计费，建议需手动采用。继续？`,
+      )
+    )
+      return;
+    const result = await post("/v3/imports/" + jid + "/classify", {
+      candidate: row.id,
+      revision: review.version,
+      profile: cfg.active_profiles[model.id],
+      operation: operationId(),
+    });
+    track({
+      id: result.job_id,
+      purpose: "classify",
+      draft: row.id,
+      revision: review.version,
+    });
+  }
   async function inspect(purpose: string) {
     if (!row) return;
     const rev = await save();
@@ -704,7 +750,13 @@ function Workbench({
                 disabled={pending}
                 onClick={() =>
                   void run(async () => {
-                    await post(`/ai/jobs/${task.id}/${a}`);
+                    if (a === "resume")
+                      await resumeModel(
+                        task.id,
+                        job.data!.attempt,
+                        job.data!.error_code,
+                      );
+                    else await post(`/ai/jobs/${task.id}/${a}`);
                     await job.refetch();
                   })
                 }
@@ -873,7 +925,10 @@ function Workbench({
                   <div className="sr-scroll">
                     {ignoredRows.map((v) => (
                       <button key={v.id} onClick={() => jump(v.id)}>
-                        {v.id} · {v.reason}
+                        {v.id} ·{" "}
+                        {v.reason === "outside_replay"
+                          ? "本次重拆范围之外"
+                          : v.reason}
                       </button>
                     ))}
                   </div>
@@ -977,6 +1032,65 @@ function Workbench({
                     change={change}
                     locate={locate}
                   />
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={pending || running || dirty}
+                    onClick={() => void run(classify)}
+                  >
+                    仅复查分类和标签
+                  </Button>
+                  {proposal && task && (
+                    <section aria-label="单题分类建议">
+                      <p>
+                        建议分类 ·{" "}
+                        {categories.find((c) => c.id === proposal.category_id)
+                          ?.name ||
+                          proposal.new_category ||
+                          "待判断"}{" "}
+                        ·{" "}
+                        {proposal.certainty === "high"
+                          ? "依据充分"
+                          : "建议核对"}
+                      </p>
+                      <p>建议标签 · {proposal.tags?.join("、") || "无"}</p>
+                      <p>{proposal.rationale}</p>
+                      <Button
+                        disabled={
+                          dirty ||
+                          pending ||
+                          review.version !== task.revision ||
+                          !(proposal.category_id || proposal.new_category)
+                        }
+                        onClick={() =>
+                          void run(async () => {
+                            if (
+                              !window.confirm(
+                                "将建议分类和标签保存到这道候选题？缺少的分类会新建。原题干、答案和已入库题目保持不变。",
+                              )
+                            )
+                              return;
+                            await post(
+                              "/v3/imports/" +
+                                jid +
+                                "/classify/" +
+                                task.id +
+                                "/adopt",
+                            );
+                            await Promise.all(
+                              ["categories", "import-review", "monitor"].map(
+                                (key) =>
+                                  qc.invalidateQueries({ queryKey: [key] }),
+                              ),
+                            );
+                            toast("已保存分类和标签");
+                          })
+                        }
+                      >
+                        采用分类和标签
+                      </Button>
+                    </section>
+                  )}
                   <Field label="知识分类">
                     <select
                       value={row.category_id ?? ""}

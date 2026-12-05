@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link } from "react-router-dom";
+import { operationId } from "../lib/intake";
+import { Link, useNavigate } from "react-router-dom";
 import { api, post } from "../lib/api";
 import { Button, Field, Modal } from "./ui";
 
@@ -26,6 +27,9 @@ export function ExtractionControls({
   dirty: boolean;
   onTrack: (jobId: number) => void;
 }) {
+  const navigate = useNavigate();
+  const [operation] = useState(operationId);
+  const [separate, setSeparate] = useState(true);
   const path = `/v2/import/${jid}`;
   const qc = useQueryClient();
   const [automatic, setAutomatic] = useState(true),
@@ -40,13 +44,35 @@ export function ExtractionControls({
   const config = useQuery<{
     models: { id: string; model_id: string; provider_id: string }[];
     roles: Record<string, string>;
+    active_profiles: Record<string, string>;
+    providers: { id: string; base_url: string }[];
   }>({ queryKey: ["ai-config-import"], queryFn: () => api("/ai/config") });
+  const selected = config.data?.models.find(
+    (m) => m.id === (model || config.data?.roles.text),
+  );
   const auto = automatic && !revision && start === 1 && end === pageCount;
   const analyze = () =>
     run(async () => {
       setAnalyzeAgain(false);
       if (start < 1 || end < start || end > pageCount)
         throw new Error("请选择有效的页码范围");
+      if (revision && separate) {
+        if (!selected || !config.data?.active_profiles[selected.id])
+          throw Error("请选择可用模型");
+        const result = await post("/v3/imports/" + jid + "/reanalyze", {
+          document_version: documentVersion,
+          expected_revision: revision,
+          first_page: start,
+          last_page: end,
+          mode,
+          model_id: selected.id,
+          profile: config.data.active_profiles[selected.id],
+          operation,
+        });
+        await qc.invalidateQueries({ queryKey: ["imports"] });
+        navigate("/workspace/import/" + result.import_id);
+        return;
+      }
       const r = await post(path + "/analyze", {
         mode,
         model_id: model || null,
@@ -199,9 +225,29 @@ export function ExtractionControls({
         title="重新拆题"
       >
         <p>
-          将重新分析第 {start} 至 {end} 页，此范围的待复核草稿将重新生成。
+          复用已保存的原文，将第 {start} 至 {end}{" "}
+          页、必要的相邻上下文及分类发送到{" "}
+          {
+            config.data?.providers.find((p) => p.id === selected?.provider_id)
+              ?.base_url
+          }{" "}
+          / {selected?.model_id}。可能产生费用。新结果需要校对后入库。
         </p>
-        <Button onClick={() => void analyze()}>重新提交拆题</Button>
+        <label>
+          <input
+            type="checkbox"
+            checked={separate}
+            onChange={(e) => setSeparate(e.target.checked)}
+          />
+          另建校对副本，保留原任务的全部修改
+        </label>
+        {!separate && <p>仅可在当前任务补拆没有关联候选或已入库题目的范围。</p>}
+        <Button
+          disabled={!selected || disabled || dirty}
+          onClick={() => void analyze()}
+        >
+          重新提交拆题
+        </Button>
       </Modal>
     </>
   );

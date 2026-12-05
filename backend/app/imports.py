@@ -123,6 +123,18 @@ def _duplicates(db: Session, *, questions_only=False) -> dict[str, int]:
     return {_normalized(title): cid for cid, title in db.execute(stmt)}
 
 
+def needs_copy(db, job):
+    from .v2_models import ImportReview
+
+    return bool(
+        job.status == "imported"
+        or job.drafts
+        or job.options.get("correction_history")
+        or db.get(ImportReview, job.id)
+        or has_confirmed_review(db, job.id)
+    )
+
+
 def job_out(job: ImportJob, db: Session, *, detail: bool = True) -> dict:
     from .import_monitor import scopes
 
@@ -265,7 +277,17 @@ def job_out(job: ImportJob, db: Session, *, detail: bool = True) -> dict:
                 for key, d in decisions.items()
             }
     if detail:
-        result["retry_as_new"] = job.status == "imported" or has_confirmed_review(db, job.id)
+        result["analysis_copies"] = list(
+            db.scalars(
+                select(ImportJob.id)
+                .where(
+                    ImportJob.options["retry_source_id"].as_integer() == job.id,
+                    ImportJob.options["analysis_copy"].as_string().is_not(None),
+                )
+                .order_by(ImportJob.id.desc())
+            )
+        )
+        result["retry_as_new"] = needs_copy(db, job)
         ids = job.result_ids or []
         items = (
             {
@@ -385,7 +407,9 @@ async def store_import(db, file, options, fid=None):
     attachment = await store_upload(db, file)
     previous = db.scalar(
         select(ImportJob)
-        .where(ImportJob.attachment_id == attachment.id)
+        .where(
+            ImportJob.attachment_id == attachment.id, ImportJob.options["analysis_copy"].as_string().is_(None)
+        )
         .order_by(ImportJob.id.desc())
         .limit(1)
     )
@@ -696,6 +720,9 @@ def cancel_import(job_id: int, db: Session = Depends(get_db)):
 
 @router.post("/{job_id}/retry")
 def retry_import(job_id: int, data: RetryIn | None = None, db: Session = Depends(get_db)):
+    from .scheduling import lock
+
+    lock(db)
     job = _job(db, job_id)
     if job.status != "imported":
         _editable(job)
@@ -708,7 +735,7 @@ def retry_import(job_id: int, data: RetryIn | None = None, db: Session = Depends
         if job.options.get("retry_pages", []) != pages:
             raise HTTPException(409, "已创建其他范围的识别任务，请在新任务中选择页面")
         return job_out(_job(db, job.options["retry_job_id"]), db)
-    if job.status == "imported" or has_confirmed_review(db, job_id):
+    if needs_copy(db, job):
         child = _new_import(db, job.attachment_id, retry_source_id=job_id, force_pages=pages)
         job.options = {**job.options, "retry_job_id": child.id, "retry_pages": pages}
         db.commit()
@@ -784,3 +811,58 @@ def withdraw_batch(batch: str, db: Session = Depends(get_db), preview: bool = Fa
         for j in sorted(summary["files"], key=lambda f: f["id"])
     ]
     return finish_withdraw(db, results, preview, expected, batch=True)
+
+
+class Reanalyze(BaseModel):
+    document_version: str = Field(pattern=r"^[a-f0-9]{32}$")
+    expected_revision: int = Field(ge=1)
+    first_page: int = Field(ge=1, le=MAX_PDF_PAGES)
+    last_page: int = Field(ge=1, le=MAX_PDF_PAGES)
+    model_id: str = Field(min_length=1, max_length=80)
+    profile: str = Field(pattern=r"^[a-f0-9]{64}$")
+    mode: Literal["fast", "standard", "precise"]
+    operation: str = Field(min_length=8, max_length=80)
+
+
+@v3.post("/{jid}/reanalyze")
+def reanalyze(jid: int, data: Reanalyze, db: Session = Depends(get_db)):
+    from .ai import profile_for
+    from .ai_config import digest
+    from .document_ir import fork_source
+    from .ingestion import Analyze, queue_extraction
+    from .scheduling import lock
+    from .v2_models import ImportReview
+
+    lock(db)
+    original = _job(db, jid)
+    review = db.get(ImportReview, jid)
+    key = digest([jid, data.model_dump()])
+    existing = db.scalar(select(ImportJob.id).where(ImportJob.options["analysis_copy"].as_string() == key))
+    if existing:
+        return {"import_id": existing}
+    if (
+        not review
+        or review.version != data.expected_revision
+        or original.status not in ("ready", "imported")
+        or original.options.get("document_version") != data.document_version
+    ):
+        raise HTTPException(409, "文档或校对内容已变化，请刷新")
+    if not data.first_page <= data.last_page <= len(original.pages):
+        raise HTTPException(422, "请选择有效页码")
+    if digest(profile_for(db, "text", data.model_id)) != data.profile:
+        raise HTTPException(409, "模型配置已变化，请重新确认")
+    child = fork_source(db, original, key=key)
+    queue_extraction(
+        db,
+        child.id,
+        Analyze(first_page=data.first_page, last_page=data.last_page, model_id=data.model_id, mode=data.mode),
+    )
+    audit(
+        db,
+        "import.reanalyze",
+        "import",
+        jid,
+        {"copy": child.id, "first": data.first_page, "last": data.last_page},
+    )
+    db.commit()
+    return {"import_id": child.id}

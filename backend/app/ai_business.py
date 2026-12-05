@@ -262,6 +262,11 @@ def prepare_unit(db, job, index):
 
 
 def apply_unit(db, job, index, result):
+    if job.kind == "classify":
+        from .import_audit import validate_suggestion
+
+        validate_suggestion(job, result)
+        return
     if job.kind == "format":
         from .formatting import apply
 

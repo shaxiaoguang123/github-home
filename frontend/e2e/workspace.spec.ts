@@ -297,7 +297,7 @@ test("D2 @ocr · real image/scan cancellation, retry, page results and failed-fi
       .setInputFiles(path.resolve("../tests/fixtures/generated", filename));
     const response = await uploaded;
     expect(response.ok()).toBeTruthy();
-    const job = await response.json();
+    let job = await response.json();
     // The visual tests may already have recognized this identical image. Start
     // a genuine retry from its ready screen, then cancel using the actual UI.
     await expect.poll(async () =>
@@ -307,8 +307,15 @@ test("D2 @ocr · real image/scan cancellation, retry, page results and failed-fi
     await page.goto(`/workspace/import/${job.id}`);
     const jobHeader = page.locator(".page-head");
     const requeued = page.waitForResponse(r => r.url().endsWith(`/api/import/${job.id}/retry`) && r.request().method() === "POST");
-    await jobHeader.getByRole("button", { name: "重新识别", exact: true }).click();
-    expect((await requeued).ok()).toBeTruthy();
+    const before = await (await page.request.get(`/api/import/${job.id}`)).json();
+    await jobHeader.getByRole("button", { name: before.retry_as_new ? "新建识别任务" : "重新识别", exact: true }).click();
+    const responseRetry = await requeued;
+    expect(responseRetry.ok()).toBeTruthy();
+    job = await responseRetry.json();
+    if (before.retry_as_new) {
+      expect(job.id).not.toBe(before.id);
+      expect((await (await page.request.get(`/api/import/${before.id}`)).json()).drafts).toEqual(before.drafts);
+    }
     await expect(page.locator(".import-detail .intake-status").filter({ hasText: /等待识别|正在识别/ })).toBeVisible();
     const cancelled = page.waitForResponse(r => r.url().endsWith(`/api/import/${job.id}/cancel`) && r.request().method() === "POST");
     await jobHeader.getByRole("button", { name: "取消任务", exact: true }).click();

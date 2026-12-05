@@ -1172,6 +1172,21 @@ export default function ImportPage() {
       )}
       <ImportMonitor key={j.id} jid={j.id} />
       <FormatReview key={"format-" + j.id} jid={j.id} />
+      {j.options?.analysis_copy && (
+        <p>
+          这是独立校对副本。原任务的修改和入库记录已保留，确认前请核对重复题目。
+        </p>
+      )}
+      {!!j.analysis_copies?.length && (
+        <details className="panel">
+          <summary>重新拆题的校对副本 · {j.analysis_copies.length}</summary>
+          {j.analysis_copies.map((copy: number) => (
+            <p key={copy}>
+              <Link to={"/workspace/import/" + copy}>打开校对副本 #{copy}</Link>
+            </p>
+          ))}
+        </details>
+      )}
       {j.options?.retry_source_id && (
         <Link
           className="text-link"
@@ -1419,6 +1434,7 @@ export default function ImportPage() {
               <ErrorState error={ir.error} />
             ) : ir.data ? (
               <ImportReview
+                key={id}
                 jid={Number(id)}
                 filename={j.filename}
                 ir={ir.data}

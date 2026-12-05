@@ -134,6 +134,7 @@ class Capacity:
         kind = kind.removesuffix("_part")
         stage = {
             "extract": s.extract_limit,
+            "classify": s.review_limit,
             "import_audit": s.review_limit,
             "format": s.format_limit,
             "ai": s.answer_limit,

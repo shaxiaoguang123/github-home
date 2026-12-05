@@ -1,6 +1,6 @@
 import { operationId } from "../lib/intake";
 import { useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { api, post, refresh } from "../lib/api";
 import { resumeModel } from "../lib/modelDispatch";
@@ -58,6 +58,7 @@ type Unit = {
     }[];
   } | null;
   replay?: {
+    separate: boolean;
     expected: string;
     destination: string;
     model: string;
@@ -109,6 +110,7 @@ const kinds: Record<string, string> = {
   inspect: "原文检查",
   ai: "补充答案",
   format: "格式审查",
+  classify: "单题分类复查",
 };
 const verbs: Record<string, string> = {
   "format.passed": "排版核对通过",
@@ -260,6 +262,7 @@ function UnitPanel({
   job: Work;
   index: number;
 }) {
+  const navigate = useNavigate();
   const q = useQuery({
     queryKey: [
       "monitor",
@@ -364,15 +367,17 @@ function UnitPanel({
             const scope = u.replay!;
             if (
               !confirm(
-                `仅重新拆分这 ${scope.blocks} 个未归属块，发送原片段、相邻上下文和分类信息至 ${scope.destination} / ${scope.model}。本次可能计费，结果将进入校对区。继续？`,
+                `仅重新拆分这 ${scope.blocks} 个原文块，发送原片段、相邻上下文和分类信息至 ${scope.destination} / ${scope.model}。本次可能计费，${scope.separate ? "将另建校对副本，原任务和题库保持不变" : "结果将进入当前校对区"}。继续？`,
               )
             )
               return;
             try {
-              await post(
+              const result = await post<{ import_id: number }>(
                 base + "/" + jid + "/units/" + job.id + "/" + index + "/replay",
                 { expected: scope.expected },
               );
+              if (result.import_id !== jid)
+                navigate("/workspace/import/" + result.import_id);
               toast("已排队重新拆分此段");
               await sync();
             } catch (e) {
@@ -380,7 +385,7 @@ function UnitPanel({
             }
           }}
         >
-          仅重拆此段
+          {u.replay.separate ? "另建副本重拆此段" : "仅重拆此段"}
         </Button>
       )}
       {u.result != null && (

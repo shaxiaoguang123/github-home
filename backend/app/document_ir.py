@@ -324,3 +324,51 @@ def version_page(job_id: int, version: str, number: int, db: Session = Depends(g
     if not path.is_file():
         raise HTTPException(404, "页面预览不存在")
     return FileResponse(path, media_type="image/png", headers={"Cache-Control": "private, no-store"})
+
+
+def fork_source(db, original, *, key):
+    """Reuse verified immutable OCR evidence. Never inherit auto-write permission."""
+    from .imports import _new_import
+
+    ir = read_ir(db, original.id)
+    child = _new_import(
+        db,
+        original.attachment_id,
+        retry_source_id=original.id,
+        analysis_copy=key,
+        embedded_images=original.options.get("embedded_images", []),
+    )
+    folder = UPLOAD_DIR / f"import-{child.id}"
+    folder.mkdir(exist_ok=True)
+    version = uuid.uuid4().hex
+    pages = {p["number"]: dict(p) for p in original.pages}
+    for p in ir["pages"]:
+        number = p["page"]
+        page = pages[number]
+        digest = p.get("preview_sha256")
+        if not digest:
+            continue
+        path = preview_path(original.id, page)
+        if not path.is_file():
+            raise HTTPException(409, "原页图片缺失，请重新识别")
+        data = path.read_bytes()
+        if hashlib.sha256(data).hexdigest() != digest or save_preview(folder, data) != digest:
+            raise HTTPException(409, "原页图片校验失败")
+        p["preview_id"] = f"{version}-p{number:03}"
+        p["preview_url"] = f"/api/import/{child.id}/ir/{version}/pages/{number}"
+        page["preview_url"] = f"/api/import/{child.id}/pages/{number}"
+    for b in ir["blocks"]:
+        for region in b["regions"]:
+            region["preview_id"] = f"{version}-p{region['page']:03}"
+    ir.update(document_id=child.id, document_version=version)
+    tmp = folder / f"{version}.part"
+    tmp.write_text(json.dumps(ir, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(folder / f"{version}.json")
+    child.options = {**child.options, "document_version": version}
+    child.pages = list(pages.values())
+    child.raw_text = original.raw_text
+    child.corrected_text = original.corrected_text
+    child.status = "ready"
+    child.progress = 100
+    db.flush()
+    return child

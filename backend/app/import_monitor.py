@@ -498,12 +498,11 @@ def replay_scope(db, job, index):
     review = db.get(ImportReview, jid)
     if not ids or not review or review.document_version != job.payload.get("document_version"):
         return None
-    # Never replace a linked, confirmed or manually edited candidate in a replay.
-    if not ids <= set(review.unassigned):
-        return None
+    separate = not ids <= set(review.unassigned)
     p = job.model_snapshot
     return dict(
-        expected=digest([job.id, index, job.attempt, review.version, p, item]),
+        separate=separate,
+        expected=digest([job.id, index, job.attempt, review.version, p, item, separate]),
         destination=p["provider"]["base_url"],
         model=p["model_id"],
         blocks=len(ids),
@@ -531,10 +530,10 @@ def replay(jid: int, job_id: int, index: int, data: Replay, db: Session = Depend
     if (
         not scope
         or scope["expected"] != data.expected
-        or f.status != "ready"
+        or f.status not in ("ready", "imported")
         or version != old.payload.get("document_version")
     ):
-        raise HTTPException(409, "原文或归属已改变，只允许重跑尚未分配的完整片段")
+        raise HTTPException(409, "原文或归属已改变，请刷新后重新确认范围")
     model = old.model_snapshot["id"]
     if profile_for(db, "text", model) != old.model_snapshot:
         raise HTTPException(409, "原模型配置已变化，请重新选择页面分析")
@@ -546,8 +545,17 @@ def replay(jid: int, job_id: int, index: int, data: Replay, db: Session = Depend
     if active:
         task = db.get(AIJob, active)
         if task.payload.get("replay_key") == data.expected:
-            return {"job": active}
+            return {"job": active, "import_id": jid}
         raise HTTPException(409, "请先处理现有拆题任务")
+    target = f
+    if scope["separate"]:
+        from .document_ir import fork_source
+
+        previous = db.scalar(select(AIJob).where(AIJob.payload["replay_key"].as_string() == data.expected))
+        if previous:
+            return {"job": previous.id, "import_id": previous.payload["import_id"]}
+        target = fork_source(db, f, key=data.expected)
+        version = target.options["document_version"]
     job = enqueue(
         db,
         kind="extract",
@@ -557,9 +565,9 @@ def replay(jid: int, job_id: int, index: int, data: Replay, db: Session = Depend
         prompt_version_id=old.prompt_version_id,
         units=[old.units[index]],
         payload=dict(
-            import_id=jid,
+            import_id=target.id,
             document_version=version,
-            expected_revision=db.get(ImportReview, jid).version,
+            expected_revision=0 if scope["separate"] else db.get(ImportReview, jid).version,
             request={"automatic": False},
             replay_key=data.expected,
             replay_of=[job_id, index],
@@ -568,4 +576,124 @@ def replay(jid: int, job_id: int, index: int, data: Replay, db: Session = Depend
     job.prompt_snapshot = old.prompt_snapshot
     event(db, jid, "unit.replay", job=job.id, unit=index + 1, previous=job_id)
     db.commit()
-    return {"job": job.id}
+    return {"job": job.id, "import_id": target.id}
+
+
+class Classify(Strict):
+    candidate: str = Field(min_length=1, max_length=80)
+    revision: int
+    profile: str = Field(pattern=r"^[0-9a-f]{64}$")
+    operation: str = Field(min_length=8, max_length=80)
+
+
+def candidate_for(db, jid, revision, candidate):
+    from .v2_models import ImportReview
+
+    f = db.get(ImportJob, jid)
+    review = db.get(ImportReview, jid)
+    if (
+        not f
+        or not review
+        or f.status != "ready"
+        or review.version != revision
+        or review.document_version != f.options.get("document_version")
+    ):
+        raise HTTPException(409, "校对内容已变化，请刷新")
+    row = next((r for r in review.drafts if r["id"] == candidate), None)
+    if not row or row.get("format_state") == "waiting":
+        raise HTTPException(409, "候选已变化或格式整理还未结束")
+    return review, row
+
+
+@router.post("/{jid}/classify")
+def classify(jid: int, data: Classify, db: Session = Depends(get_db)):
+    from .ai import enqueue, profile_for
+    from .document_ir import read_ir
+    from .import_audit import Suggestion
+    from .markdown_checks import source_of
+    from .models import Category, CategoryAlias, Tag
+
+    lock(db)
+    key = digest([jid, data.model_dump()])
+    existing = db.scalar(
+        select(AIJob.id).where(AIJob.kind == "classify", AIJob.payload["operation"].as_string() == key)
+    )
+    if existing:
+        return {"job_id": existing}
+    review, row = candidate_for(db, jid, data.revision, data.candidate)
+    if digest(profile_for(db, "text")) != data.profile:
+        raise HTTPException(409, "发送配置已变化")
+    blocks = {b["id"]: b for b in read_ir(db, jid, review.document_version)["blocks"]}
+    unit = dict(
+        title=row["title"],
+        stem=row.get("formatted_stem", source_of(row, blocks)["stem"]),
+        answer=row["answer"],
+        categories=[
+            list(t) for t in db.execute(select(Category.id, Category.name, Category.parent_id).limit(500))
+        ],
+        aliases=[
+            list(t) for t in db.execute(select(CategoryAlias.name, CategoryAlias.category_id).limit(1000))
+        ],
+        tags=[[t.name, t.aliases[:5]] for t in db.scalars(select(Tag).limit(500))],
+        output_schema=Suggestion.model_json_schema(),
+    )
+    job = enqueue(
+        db,
+        kind="classify",
+        role="text",
+        prompt_group="single_taxonomy",
+        import_unlimited=True,
+        payload=dict(
+            import_id=jid,
+            document_version=review.document_version,
+            revision=review.version,
+            candidate=row["id"],
+            operation=key,
+        ),
+        units=[unit],
+    )
+    db.commit()
+    return {"job_id": job.id}
+
+
+@router.post("/{jid}/classify/{job_id}/adopt")
+def adopt_classification(jid: int, job_id: int, db: Session = Depends(get_db)):
+    from .auto_import import clean, key, resolve_taxonomy, taxonomy
+    from .import_audit import validate_suggestion
+
+    lock(db)
+    job = db.get(AIJob, job_id)
+    if not job or job.kind != "classify" or job.payload.get("import_id") != jid or job.status != "completed":
+        raise HTTPException(409, "没有可采用的分类建议")
+    p = job.payload
+    if p.get("adopted"):
+        return p["adopted"]
+    review, row = candidate_for(db, jid, p["revision"], p["candidate"])
+    if review.document_version != p["document_version"]:
+        raise HTTPException(409, "原文版本已变化")
+    s = validate_suggestion(job, job.results[0])
+    names, valid, tags = taxonomy(db)
+    if (
+        (not s.category_id and not clean(s.new_category))
+        or (s.category_id and s.category_id not in valid)
+        or len(names[key(s.new_category)]) > 1
+        or any(len(tags[key(t)]) > 1 for t in s.tags)
+    ):
+        raise HTTPException(409, "分类缺失或别名冲突，请手动选择")
+    updated = {**row, **s.model_dump(), "certainty": "review"}
+    resolve_taxonomy(db, updated, names, tags)
+    updated["new_category"] = ""
+    review.drafts = [updated if d["id"] == row["id"] else d for d in review.drafts]
+    result = dict(category_id=updated["category_id"], tags=updated["tags"])
+    job.payload = {**p, "adopted": result}
+    event(
+        db,
+        jid,
+        "classification.adopted",
+        job=job.id,
+        candidate=row["id"],
+        previous_category=row.get("category_id"),
+        previous_tags=row.get("tags", []),
+    )
+    db.commit()
+    return result

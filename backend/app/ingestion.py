@@ -151,6 +151,8 @@ def finish_extraction(db, job, results):
                 ]
                 previous_drafts.append({**draft, "gap_suggestions": suggestions})
     ignored = [b for b in review.ignored if b["id"] not in covered] if same_version else []
+    if original.options.get("analysis_copy") and not review:
+        ignored.extend({"id": bid, "reason": "outside_replay"} for bid in blocks if bid not in covered)
     first_review = not review or not has_confirmed_review(db, jid)
     unavailable = {b["id"] for b in ignored} | {bid for d in previous_drafts for bid in draft_blocks(d)}
     remaining = blocks if first_review else review.unassigned
@@ -389,7 +391,10 @@ def queue_extraction(db, jid, data):
             unit["category_parents"] = parents
 
     if review and review.document_version == ir["document_version"]:
-        check_scope(review, {bid for u in units for bid in u["primary_block_ids"]}, confirmed)
+        covered = {bid for u in units for bid in u["primary_block_ids"]}
+        check_scope(review, covered, confirmed)
+        if any(covered.intersection(draft_blocks(d)) for d in review.drafts):
+            raise HTTPException(409, "所选范围已有校对稿，请另建校对副本后重拆")
     job = enqueue(
         db,
         kind="extract",

@@ -315,3 +315,136 @@ def test_model_wrap_preserves_python_indentation_and_records_reason(admin_client
     rid = next(i["id"] for i in c.get(path).json()["items"] if i["actor"] == "model")
     detail = c.get(path + "/" + str(rid)).json()
     assert detail["source"]["stem"] == expected and detail["reason"] == verdict["reason"]
+
+
+def test_page_reanalysis_keeps_owner_edits_and_never_auto_commits(admin_client, db, monkeypatch):
+    c = admin_client
+    jid = start(c, db, monkeypatch)
+    path = f"/api/v3/imports/{jid}"
+    review = f"/api/v2/import/{jid}/review"
+    row = c.get(path + "/format?state=waiting").json()["items"][0]
+    url = path + "/format/" + str(row["id"])
+    detail = c.get(url).json()
+    c.post(
+        url + "/adopt",
+        json=dict(
+            expected_revision=detail["expected_revision"],
+            current=detail["current"],
+            stem="我的题干",
+            answer="我的校对答案",
+            acknowledge=True,
+        ),
+    ).raise_for_status()
+    before = c.get(review).json()
+    config = c.get("/api/ai/config").json()
+    data = dict(
+        document_version=before["document_version"],
+        expected_revision=before["version"],
+        first_page=1,
+        last_page=1,
+        model_id="m",
+        profile=config["active_profiles"]["m"],
+        mode="standard",
+        operation="test-reanalysis",
+    )
+    assert c.post(path + "/reanalyze", json={**data, "profile": "0" * 64}).status_code == 409
+    assert (
+        c.post(f"/api/v2/import/{jid}/analyze", json={"expected_revision": before["version"]}).status_code
+        == 409
+    )
+    result = c.post(path + "/reanalyze", json=data)
+    result.raise_for_status()
+    copy = result.json()["import_id"]
+    assert copy != jid and c.post(path + "/reanalyze", json=data).json() == result.json()
+
+    def respond(profile, prompt, unit, **kw):
+        if "primary_block_ids" in unit:
+            return {"questions": [{"question": unit["primary_block_ids"][0]}]}, {}
+        return {"decision": "pass", "reason": "ok", "edits": []}, {}
+
+    monkeypatch.setattr(ai.ai_provider, "generate", respond)
+    for _ in range(4):
+        if not ai.run_next():
+            break
+    after = c.get(review).json()
+    assert after["drafts"] == before["drafts"] and after["version"] == before["version"]
+    assert after["drafts"][0]["formatted_stem"] == "我的题干"
+    assert c.get(f"/api/v2/import/{copy}/review").json()["drafts"]
+    assert c.get(f"/api/import/{copy}").json()["result_ids"] == []
+    assert c.get(f"/api/import/{jid}").json()["analysis_copies"] == [copy]
+
+
+def test_ocr_retry_protects_manual_text_before_question_review(admin_client):
+    c = admin_client
+    jid = c.post("/api/import", files={"file": ("saved.txt", b"Original")}).json()["id"]
+    process_job(jid)
+    path = f"/api/import/{jid}"
+    assert c.patch(path, json={"corrected_text": "人工修订"}).json()["retry_as_new"]
+    child = c.post(path + "/retry", json={}).json()["id"]
+    assert child != jid and c.post(path + "/retry", json={}).json()["id"] == child
+    process_job(child)
+    assert c.get(path).json()["corrected_text"] == "人工修订"
+
+
+def test_reclassify_requires_consent_and_current_revision_reuses_aliases(admin_client, db, monkeypatch):
+    from app.common import taxonomy_key
+    from app.models import Category, CategoryAlias, Tag
+    from app.v2_models import ImportReview
+
+    c = admin_client
+    jid = start(c, db, monkeypatch)
+    monkeypatch.setattr(
+        ai.ai_provider,
+        "generate",
+        lambda *a, **k: ({"decision": "review", "edits": [], "reason": "review"}, {}),
+    )
+    assert ai.run_next()
+    db.expire_all()
+    review = db.get(ImportReview, jid)
+    original = review.drafts[0]
+    category = Category(name="计算机网络")
+    db.add(category)
+    db.flush()
+    db.add(CategoryAlias(key=taxonomy_key("网络"), name="网络", category_id=category.id))
+    db.add(Tag(name="传输控制", aliases=["TCP"]))
+    db.commit()
+    path = f"/api/v3/imports/{jid}/classify"
+    data = dict(
+        candidate=original["id"],
+        revision=review.version,
+        profile=c.get("/api/ai/config").json()["active_profiles"]["m"],
+        operation="request-1",
+    )
+    assert c.post(path, json={**data, "profile": "0" * 64}).status_code == 409
+    first = c.post(path, json=data).json()["job_id"]
+    assert c.post(path, json=data).json()["job_id"] == first
+    second = c.post(path, json={**data, "operation": "request-2"}).json()["job_id"]
+
+    def respond(profile, prompt, unit, **kw):
+        assert ["网络", category.id] in unit["aliases"]
+        assert "source" not in unit and "image_jpeg" not in unit
+        return dict(
+            category_id=None,
+            new_category="网络",
+            tags=["TCP", "传输控制"],
+            certainty="review",
+            rationale="test",
+        ), {}
+
+    monkeypatch.setattr(ai.ai_provider, "generate", respond)
+    assert ai.run_next() and ai.run_next()
+    db.refresh(review)
+    assert review.drafts[0] == original
+    endpoint = path + f"/{first}/adopt"
+    result = c.post(endpoint)
+    assert result.json() == dict(category_id=category.id, tags=["传输控制"])
+    assert c.post(endpoint).json() == result.json()
+    assert c.post(path + f"/{second}/adopt").status_code == 409
+    db.refresh(review)
+    after = review.drafts[0]
+    assert after["category_id"] == category.id and after["tags"] == ["传输控制"]
+    assert all(
+        after[k] == original[k]
+        for k in ("title", "answer", "format_id", "question_block_ids", "answer_block_ids")
+    )
+    assert not db.scalar(select(Category).where(Category.name == "网络"))
