@@ -8,9 +8,11 @@
 
 > 功能覆盖、实测结果及最终 Git 交付状态见 [交付报告](docs/testing/DELIVERY_REPORT.md)与[任务状态](TASKS.md)。最新完整 CI 与最终 main 状态须分别核验，不能用前一轮通过代替后一轮结果。
 
-## 私有研究工作台
+## V3 开发分支
 
-研究工作台位于「我的工作台 → 研究工作台」。可以直接从本地资料整理一篇私有笔记，也可以选定模型、原文和预算后生成带引文的报告。引文可打开到实际片段，保存的笔记与原资料双向关联。联网检索与模型发送分别确认。[工作台操作](docs/testing/NEXT_RESEARCH_UI.md) · [本轮改动和重大决策](docs/iterations/RESEARCH_NEXT.md) · [真实 api2 评测](docs/testing/NEXT_RESEARCH.md)
+[使用与迁移说明](docs/iterations/MARGIN_V3.md) · [验证记录与限制](docs/testing/MARGIN_V3.md)
+
+工作台以笔记、题库、刷题、项目和计划组织。研究工作台已转为历史归档。下方 V1、V2 记录对应各自版本。
 
 ## V2 验收
 
