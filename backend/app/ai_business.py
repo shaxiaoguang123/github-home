@@ -57,7 +57,7 @@ class AnswerOutput(Strict):
     questions_for_owner: list[str] = Field(default_factory=list, max_length=30)
 
 
-def queue_answers(db, data, *, from_import=False):
+def queue_answers(db, data, *, from_import=None):
     ids = []
     for qid in dict.fromkeys(data.question_ids):
         q = checked_content(db, qid, "question")
@@ -139,6 +139,8 @@ def queue_answers(db, data, *, from_import=False):
             first = db.execute(entries_stmt(qid).where(AnswerEntry.answer_type == "source")).first()
             if first:
                 unit["reference"] = first[1].body_md
+        if from_import:
+            payload["import_id"] = from_import
         j = enqueue(
             db,
             kind=data.kind,

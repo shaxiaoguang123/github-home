@@ -166,3 +166,59 @@ def test_pause_during_request_saves_result_without_redispatch(db, monkeypatch):
     assert ai.run_next()
     db.refresh(j)
     assert j.status == "completed" and len(j.runs) == 1
+
+
+def test_batch_and_file_pause_survive_resume(admin_client, db, monkeypatch):
+    from app.ocr_worker import process_job
+    from app.models import ImportJob
+    from uuid import uuid4
+
+    c = admin_client
+    install(db)
+    batch = str(uuid4())
+    params = dict(
+        batch=batch,
+        model="local-api2",
+        profile=c.get("/api/ai/config").json()["active_profiles"]["local-api2"],
+    )
+    jid = c.post(
+        "/api/v3/imports", params=params, files={"file": ("q.md", b"Explain compilers", "text/markdown")}
+    ).json()["id"]
+
+    def act(key, action):
+        pre = c.get("/api/v3/imports/control/preview", params=dict(key=key)).json()
+        body = dict(
+            key=key,
+            action=action,
+            expected_revision=pre["revision"],
+            idempotency_key=str(uuid4()),
+            preview_hash=pre["preview_hash"],
+        )
+        path = "/api/v3/imports/control"
+        result = c.post(path, json=body)
+        assert result.is_success, result.text
+        assert c.post(path, json=body).json() == result.json()
+
+    act("batch:" + batch, "pause")
+    act(f"file:{jid}", "pause")
+    act("batch:" + batch, "resume_safe")
+    process_job(jid)
+    assert db.get(ImportJob, jid).status == "queued"
+    act(f"file:{jid}", "resume_safe")
+    process_job(jid)
+    act("batch:" + batch, "pause")
+    assert not ai.run_next()
+    act("batch:" + batch, "resume_safe")
+
+    def generate(*args, **kwargs):
+        act("batch:" + batch, "pause")
+        return {"questions": []}, {"tokens": 1}
+
+    monkeypatch.setattr(ai.ai_provider, "generate", generate)
+    assert ai.run_next() and not ai.run_next()
+    assert db.scalar(select(Dispatch)).state == "saved"
+    act("batch:" + batch, "resume_safe")
+    assert ai.run_next()
+    events = c.get(f"/api/v3/imports/{jid}/events").json()["items"]
+    assert [e["action"] for e in events].count("model.sent") == 1
+    assert events[-1]["action"] == "model.applied"

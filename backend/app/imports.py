@@ -108,8 +108,11 @@ def _duplicates(db: Session, *, questions_only=False) -> dict[str, int]:
 
 
 def job_out(job: ImportJob, db: Session, *, detail: bool = True) -> dict:
+    from .import_monitor import scopes
+
     attachment = db.get(Attachment, job.attachment_id)
     result = {
+        "scopes": scopes(db, job),
         "id": job.id,
         "attachment_id": job.attachment_id,
         "filename": attachment.name if attachment else "源文件已删除",
@@ -251,6 +254,9 @@ def _new_import(db, attachment_id, **options):
     )
     db.add(job)
     db.flush()
+    from .import_monitor import event
+
+    event(db, job.id, "upload.received")
     audit(db, "import.enqueue", "import", job.id, {"attachment_id": attachment_id})
     return job
 
@@ -638,6 +644,7 @@ def retry_import(job_id: int, data: RetryIn | None = None, db: Session = Depends
         "force_pages": pages,
         "retry_count": int(job.options.get("retry_count", 0)) + 1,
     }
+    job.options = {**job.options, "saved_pages": 0}
     job.status = "queued"
     job.progress = 0
     job.error = ""

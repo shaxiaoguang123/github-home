@@ -23,6 +23,7 @@ from sqlalchemy.orm import Session
 from . import ai_config as cfg
 from . import ai_keys, ai_provider, evaluation
 from . import ai_prompts as prompts
+from . import import_monitor as monitor
 from . import scheduling as sched
 from .ai_config import ID, Strict
 from .ai_models import AIJob, Dispatch, PromptVersion
@@ -119,6 +120,7 @@ def enqueue(
     )
     db.add(job)
     db.flush()
+    monitor.event(db, payload.get("import_id"), "model.queued", job=job.id, kind=kind, total=len(units))
     return job
 
 
@@ -777,6 +779,8 @@ def next_ready(db):
 
     for j in sorted(db.scalars(stmt), key=priority):
         last = db.scalar(select(Dispatch).where(Dispatch.job_id == j.id, Dispatch.attempt == j.attempt))
+        if monitor.blocked(db, j.payload.get("import_id"), local=bool(last and last.state == "saved")):
+            continue
         if last and last.state == "sent":
             continue
         if last and last.state == "saved":
@@ -811,6 +815,10 @@ def apply_saved(dispatch_id):
             db.commit()
             return
         if j.status not in ("running", "queued"):
+            return
+        if monitor.blocked(db, j.payload.get("import_id"), local=True):
+            j.status = "queued"
+            db.commit()
             return
         result = deepcopy(d.response)
         idx = d.unit
@@ -852,6 +860,9 @@ def apply_saved(dispatch_id):
                     db, j, "step.completed", step=idx + 1, status=j.status, tokens=record.get("tokens")
                 )
 
+                monitor.event(
+                    db, j.payload.get("import_id"), "model.applied", job=j.id, unit=idx + 1, attempt=j.attempt
+                )
                 d.state = "applied"
                 d.response = None
                 db.flush()
@@ -964,6 +975,7 @@ def run_next():
         j.runs = [*j.runs, record]
         research_event(db, j, "model.started", step=idx + 1, model=profile["model_id"], reserve=estimate)
         d = sched.reserve(db, profile["provider"], view, jid, attempt, idx)
+        monitor.event(db, j.payload.get("import_id"), "model.sent", job=j.id, unit=idx + 1, attempt=attempt)
         dispatch_id = d.id
         db.commit()
     claimed = getattr(_dispatch_thread, "claimed", None)
@@ -1019,6 +1031,14 @@ def run_next():
                     if paused or (kind != "probe" and code in sched.CONFIG_ERRORS):
                         j.status = "paused"
                 research_event(db, j, "model.failed", step=idx + 1, code=code, status=j.status)
+                monitor.event(
+                    db,
+                    j.payload.get("import_id"),
+                    "model.failed",
+                    job=j.id,
+                    unit=idx + 1,
+                    reason=j.error_code,
+                )
                 if kind == "probe":
                     probe_record(
                         db,
@@ -1038,6 +1058,9 @@ def run_next():
         valid = j and j.attempt == attempt and j.status in ("running", "paused", "queued")
         d.state = "saved" if valid else "discarded"
         if valid:
+            monitor.event(
+                db, j.payload.get("import_id"), "model.saved", job=j.id, unit=idx + 1, attempt=attempt
+            )
             d.response = result
         if j and j.attempt == attempt:
             record.update(**info, status=d.state)

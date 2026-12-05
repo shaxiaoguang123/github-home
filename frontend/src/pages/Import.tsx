@@ -1,3 +1,4 @@
+import { ImportMonitor, ScopeControls } from "../components/ImportMonitor";
 import { ModelSchedule } from "../components/ModelSchedule";
 import { resumeModel } from "../lib/modelDispatch";
 import {
@@ -766,6 +767,9 @@ export default function ImportPage() {
                   自动创建 {batchInfo.data.created} 题 · 待处理{" "}
                   {batchInfo.data.pending} 项
                 </p>
+                {batchInfo.data.files[0]?.scopes?.[1] && (
+                  <ScopeControls scope={batchInfo.data.files[0].scopes[1]} />
+                )}
                 {batchInfo.data.files.map(
                   (
                     f: ImportJobProgress & {
@@ -1070,6 +1074,7 @@ export default function ImportPage() {
         }
       />
       <ImportProgress job={j} />
+      <ImportMonitor key={j.id} jid={j.id} />
       {j.options?.retry_source_id && (
         <Link
           className="text-link"

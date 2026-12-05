@@ -147,7 +147,16 @@ def _checkpoint(
             )
             db.commit()
             return False
+        from .import_monitor import event, held
+        from .scheduling import lock
+
+        lock(db)
+        job = db.get(ImportJob, job_id)
+        if not job or job.attempt != attempt or job.status != "processing":
+            return False
+        pause = held(db, job) and not done
         values = {
+            "options": {**job.options, "saved_pages": len(pages)},
             "pages": pages,
             "raw_text": "\n\n".join(page["text"] for page in pages),
             "corrected_text": "\n\n".join(page.get("corrected_text", page["text"]) for page in pages),
@@ -157,7 +166,7 @@ def _checkpoint(
             job = db.get(ImportJob, job_id)
             if job is None:
                 return False
-            values["options"] = {**job.options, "document_version": document_version, "force_pages": []}
+            values["options"].update(document_version=document_version, force_pages=[])
         if elapsed_seconds is not None:
             values["options"].update(elapsed_seconds=elapsed_seconds, engine="RapidOCR/ONNX Runtime CPU")
         if done:
@@ -165,6 +174,8 @@ def _checkpoint(
             values["error"] = (
                 "" if any(p["text"].strip() for p in pages) else "未识别到文字，可手动校对或选择页面重试。"
             )
+        if pause:
+            values["status"] = "queued"
         changed = db.execute(
             update(ImportJob)
             .where(ImportJob.id == job_id, ImportJob.attempt == attempt, ImportJob.status == "processing")
@@ -201,8 +212,10 @@ def _checkpoint(
                     )
             except (ValueError, HTTPException):
                 job.error = "自动拆题未启动，请核对模型配置和文档后手动提交。原文已保留。"
+        if changed.rowcount:
+            event(db, job_id, "ocr.done" if done else "ocr.page", pages=len(pages))
         db.commit()
-        return bool(changed.rowcount)
+        return bool(changed.rowcount) and not pause
 
 
 def _cancelled(job_id: int, attempt: int) -> bool:
@@ -231,6 +244,7 @@ def process_job(job_id: int, attempt: int | None = None) -> None:
             file_hash, attachment_id = attachment.sha256, attachment.id
             mime = attachment.mime_type
             options = dict(job.options or {})
+            saved_pages = job.pages[: options.get("saved_pages", 0)]
             previous_job = job
             if (
                 options.get("force_pages")
@@ -302,6 +316,17 @@ def process_job(job_id: int, attempt: int | None = None) -> None:
                 number = index + 1
                 if _cancelled(job_id, attempt):
                     return
+                if index < len(saved_pages):
+                    saved = dict(saved_pages[index])
+                    if saved.get("preview_sha256"):
+                        import hashlib
+
+                        raw = preview_path(job_id, saved).read_bytes()
+                        if hashlib.sha256(raw).hexdigest() != saved["preview_sha256"]:
+                            raise ValueError("已保存页图校验失败")
+                        preview_bytes += len(raw)
+                    pages.append(saved)
+                    continue
                 # Selected-page retry leaves the other page results untouched.
                 if force_pages and number not in force_pages and number in previous:
                     saved = dict(previous[number])
@@ -409,10 +434,23 @@ def process_job(job_id: int, attempt: int | None = None) -> None:
 
 def claim_next(job_id: int | None = None) -> tuple[int, int] | None:
     with SessionLocal() as db:
-        if job_id is None:
-            job_id = db.scalar(
-                select(ImportJob.id).where(ImportJob.status == "queued").order_by(ImportJob.id).limit(1)
-            )
+        from sqlalchemy.orm import load_only
+
+        from .import_monitor import held
+        from .scheduling import lock
+
+        query = (
+            select(ImportJob)
+            .where(ImportJob.status == "queued")
+            .options(load_only(ImportJob.options))
+            .order_by(ImportJob.id)
+        )
+        if job_id is not None:
+            query = query.where(ImportJob.id == job_id)
+        if not db.scalar(select(ImportJob.id).where(ImportJob.status == "queued").limit(1)):
+            return None
+        lock(db)
+        job_id = next((j.id for j in db.scalars(query) if not held(db, j)), None)
         if job_id is None:
             return None
         generation = db.scalar(

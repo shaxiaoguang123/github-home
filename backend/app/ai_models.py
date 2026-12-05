@@ -70,3 +70,11 @@ class Dispatch(Base):
     state: Mapped[str] = mapped_column(String(32), index=True)
     error: Mapped[str] = mapped_column(String(64), default="")
     response: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
+
+
+class ImportScope(Base):
+    __tablename__ = "import_scopes"
+    key: Mapped[str] = mapped_column(String(90), primary_key=True)
+    revision: Mapped[int] = mapped_column(default=0)
+    state: Mapped[str] = mapped_column(String(20), default="active")
+    limit: Mapped[int] = mapped_column(default=0)

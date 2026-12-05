@@ -2,6 +2,7 @@ import { Check, CircleAlert, Clock3, LoaderCircle } from "lucide-react";
 import "./ImportProgress.css";
 
 export type ImportJobProgress = {
+  scopes?: { state: string }[];
   status: string;
   progress: number;
   page_count: number;
@@ -106,6 +107,8 @@ export function ImportProgress({ job: j }: { job: ImportJobProgress }) {
           : "",
     );
   function summary() {
+    const hold = j.scopes?.find((s) => s.state !== "active");
+    if (hold) return hold.state === "paused" ? "暂停派发" : "已停止剩余处理";
     if (interrupted) return interrupted;
     if (parsing) return j.status === "queued" ? "等待识别" : "正在识别";
     if (x && labels[x.status]) return labels[x.status];

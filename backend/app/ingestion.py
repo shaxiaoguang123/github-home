@@ -729,7 +729,7 @@ def confirm(db, jid, data, *, commit=True):
     if data.generate_answers and linked:
         from .ai_business import Generate, queue_answers
 
-        jobs = queue_answers(db, Generate(question_ids=list(dict.fromkeys(linked))), from_import=True)
+        jobs = queue_answers(db, Generate(question_ids=list(dict.fromkeys(linked))), from_import=jid)
     result = {
         "created_question_ids": created,
         "created_answer_ids": answers,
