@@ -709,5 +709,546 @@
       }
     ],
     "inline_code_pairs": 3
+  },
+  {
+    "run": "live21",
+    "revision": "313058c",
+    "strict_gate": true,
+    "case": "controlled_alias_replay",
+    "provider": "local-api2",
+    "model": "gpt-6-luna",
+    "original_stored": 3,
+    "copy_candidates": 3,
+    "copy_stored": 0,
+    "canonical_reused": true,
+    "source_preserved": true,
+    "calls": 3,
+    "tokens": 7337,
+    "seconds": 15.6
+  },
+  {
+    "run": "boundary24",
+    "revision": "development",
+    "strict_gate": false,
+    "expected": 3,
+    "extracted": 1,
+    "stored": 0,
+    "cases": [
+      {
+        "number": "7.44",
+        "anchors": 1,
+        "stem": true,
+        "answer": true
+      },
+      {
+        "number": "7.39",
+        "anchors": 0,
+        "stem": false,
+        "answer": false
+      },
+      {
+        "number": "7.40",
+        "anchors": 0,
+        "stem": false,
+        "answer": false
+      }
+    ],
+    "exact": 1,
+    "reference_leaks": 0,
+    "case": "public_boundaries",
+    "provider": "local-api2",
+    "model": "gpt-6-luna",
+    "audit": false,
+    "seconds": 23.27,
+    "calls": 3,
+    "tokens": 19362,
+    "unassigned": 48,
+    "states": {
+      "completed": 1
+    }
+  },
+  {
+    "run": "diag25",
+    "revision": "development",
+    "strict_gate": true,
+    "expected": 3,
+    "extracted": 3,
+    "stored": 1,
+    "cases": [
+      {
+        "number": "7.44",
+        "anchors": 1,
+        "stem": true,
+        "answer": true
+      },
+      {
+        "number": "7.39",
+        "anchors": 1,
+        "stem": true,
+        "answer": true
+      },
+      {
+        "number": "7.40",
+        "anchors": 1,
+        "stem": true,
+        "answer": true
+      }
+    ],
+    "exact": 3,
+    "reference_leaks": 0,
+    "case": "public_boundaries",
+    "provider": "local-api2",
+    "model": "gpt-6-luna",
+    "audit": false,
+    "seconds": 37.3,
+    "calls": 5,
+    "tokens": 22889,
+    "unassigned": 7,
+    "states": {
+      "completed": 3
+    }
+  },
+  {
+    "run": "boundary25-1",
+    "revision": "development",
+    "strict_gate": false,
+    "expected": 3,
+    "extracted": 3,
+    "stored": 1,
+    "cases": [
+      {
+        "number": "7.44",
+        "anchors": 1,
+        "stem": true,
+        "answer": true
+      },
+      {
+        "number": "7.39",
+        "anchors": 1,
+        "stem": false,
+        "answer": true
+      },
+      {
+        "number": "7.40",
+        "anchors": 1,
+        "stem": true,
+        "answer": true
+      }
+    ],
+    "exact": 2,
+    "reference_leaks": 1,
+    "case": "public_boundaries",
+    "provider": "local-api2",
+    "model": "gpt-6-luna",
+    "audit": false,
+    "seconds": 28.72,
+    "calls": 4,
+    "tokens": 17200,
+    "unassigned": 7,
+    "states": {
+      "completed": 3
+    }
+  },
+  {
+    "run": "boundary25-2",
+    "revision": "development",
+    "strict_gate": false,
+    "expected": 3,
+    "extracted": 3,
+    "stored": 0,
+    "cases": [
+      {
+        "number": "7.44",
+        "anchors": 1,
+        "stem": true,
+        "answer": false
+      },
+      {
+        "number": "7.39",
+        "anchors": 1,
+        "stem": true,
+        "answer": true
+      },
+      {
+        "number": "7.40",
+        "anchors": 1,
+        "stem": true,
+        "answer": true
+      }
+    ],
+    "exact": 2,
+    "reference_leaks": 0,
+    "case": "public_boundaries",
+    "provider": "local-api2",
+    "model": "gpt-6-luna",
+    "audit": false,
+    "seconds": 27.08,
+    "calls": 4,
+    "tokens": 16979,
+    "unassigned": 3,
+    "states": {
+      "completed": 3
+    }
+  },
+  {
+    "run": "boundary25-3",
+    "revision": "development",
+    "strict_gate": true,
+    "expected": 3,
+    "extracted": 3,
+    "stored": 1,
+    "cases": [
+      {
+        "number": "7.44",
+        "anchors": 1,
+        "stem": true,
+        "answer": true
+      },
+      {
+        "number": "7.39",
+        "anchors": 1,
+        "stem": true,
+        "answer": true
+      },
+      {
+        "number": "7.40",
+        "anchors": 1,
+        "stem": true,
+        "answer": true
+      }
+    ],
+    "exact": 3,
+    "reference_leaks": 0,
+    "case": "public_boundaries",
+    "provider": "local-api2",
+    "model": "gpt-6-luna",
+    "audit": false,
+    "seconds": 21.1,
+    "calls": 4,
+    "tokens": 16915,
+    "unassigned": 7,
+    "states": {
+      "completed": 3
+    }
+  },
+  {
+    "run": "boundary27-1",
+    "revision": "development",
+    "strict_gate": true,
+    "expected": 3,
+    "extracted": 3,
+    "stored": 1,
+    "cases": [
+      {
+        "number": "7.44",
+        "anchors": 1,
+        "stem": true,
+        "answer": true
+      },
+      {
+        "number": "7.39",
+        "anchors": 1,
+        "stem": true,
+        "answer": true
+      },
+      {
+        "number": "7.40",
+        "anchors": 1,
+        "stem": true,
+        "answer": true
+      }
+    ],
+    "exact": 3,
+    "reference_leaks": 0,
+    "case": "public_boundaries",
+    "provider": "local-api2",
+    "model": "gpt-6-luna",
+    "audit": false,
+    "seconds": 31.0,
+    "calls": 4,
+    "tokens": 17290,
+    "unassigned": 7,
+    "states": {
+      "completed": 3
+    }
+  },
+  {
+    "run": "boundary27-2",
+    "revision": "development",
+    "strict_gate": false,
+    "expected": 3,
+    "extracted": 3,
+    "stored": 0,
+    "cases": [
+      {
+        "number": "7.44",
+        "anchors": 1,
+        "stem": false,
+        "answer": true
+      },
+      {
+        "number": "7.39",
+        "anchors": 1,
+        "stem": true,
+        "answer": true
+      },
+      {
+        "number": "7.40",
+        "anchors": 1,
+        "stem": true,
+        "answer": true
+      }
+    ],
+    "exact": 2,
+    "reference_leaks": 0,
+    "case": "public_boundaries",
+    "provider": "local-api2",
+    "model": "gpt-6-luna",
+    "audit": false,
+    "seconds": 33.07,
+    "calls": 4,
+    "tokens": 17497,
+    "unassigned": 10,
+    "states": {
+      "completed": 3
+    }
+  },
+  {
+    "run": "boundary27-3",
+    "revision": "development",
+    "strict_gate": false,
+    "expected": 3,
+    "extracted": 3,
+    "stored": 0,
+    "cases": [
+      {
+        "number": "7.44",
+        "anchors": 1,
+        "stem": false,
+        "answer": true
+      },
+      {
+        "number": "7.39",
+        "anchors": 1,
+        "stem": true,
+        "answer": true
+      },
+      {
+        "number": "7.40",
+        "anchors": 1,
+        "stem": true,
+        "answer": true
+      }
+    ],
+    "exact": 2,
+    "reference_leaks": 0,
+    "case": "public_boundaries",
+    "provider": "local-api2",
+    "model": "gpt-6-luna",
+    "audit": false,
+    "seconds": 57.53,
+    "calls": 5,
+    "tokens": 24062,
+    "unassigned": 10,
+    "states": {
+      "completed": 3
+    }
+  },
+  {
+    "run": "boundary28",
+    "revision": "development",
+    "strict_gate": true,
+    "expected": 3,
+    "extracted": 3,
+    "stored": 1,
+    "cases": [
+      {
+        "number": "7.44",
+        "anchors": 1,
+        "stem": true,
+        "answer": true
+      },
+      {
+        "number": "7.39",
+        "anchors": 1,
+        "stem": true,
+        "answer": true
+      },
+      {
+        "number": "7.40",
+        "anchors": 1,
+        "stem": true,
+        "answer": true
+      }
+    ],
+    "exact": 3,
+    "reference_leaks": 0,
+    "case": "public_boundaries",
+    "provider": "local-api2",
+    "model": "gpt-6-luna",
+    "audit": false,
+    "seconds": 26.07,
+    "calls": 4,
+    "tokens": 17052,
+    "unassigned": 7,
+    "states": {
+      "completed": 3
+    }
+  },
+  {
+    "run": "boundary29-1",
+    "revision": "893c8ce",
+    "strict_gate": true,
+    "expected": 3,
+    "extracted": 3,
+    "stored": 0,
+    "cases": [
+      {
+        "number": "7.44",
+        "anchors": 1,
+        "stem": true,
+        "answer": true
+      },
+      {
+        "number": "7.39",
+        "anchors": 1,
+        "stem": true,
+        "answer": true
+      },
+      {
+        "number": "7.40",
+        "anchors": 1,
+        "stem": true,
+        "answer": true
+      }
+    ],
+    "exact": 3,
+    "reference_leaks": 0,
+    "case": "public_boundaries",
+    "provider": "local-api2",
+    "model": "gpt-6-luna",
+    "audit": false,
+    "seconds": 35.07,
+    "calls": 4,
+    "tokens": 17561,
+    "unassigned": 9,
+    "states": {
+      "completed": 3
+    }
+  },
+  {
+    "run": "boundary29-2",
+    "revision": "893c8ce",
+    "strict_gate": true,
+    "expected": 3,
+    "extracted": 3,
+    "stored": 0,
+    "cases": [
+      {
+        "number": "7.44",
+        "anchors": 1,
+        "stem": true,
+        "answer": true
+      },
+      {
+        "number": "7.39",
+        "anchors": 1,
+        "stem": true,
+        "answer": true
+      },
+      {
+        "number": "7.40",
+        "anchors": 1,
+        "stem": true,
+        "answer": true
+      }
+    ],
+    "exact": 3,
+    "reference_leaks": 0,
+    "case": "public_boundaries",
+    "provider": "local-api2",
+    "model": "gpt-6-luna",
+    "audit": false,
+    "seconds": 47.4,
+    "calls": 4,
+    "tokens": 18177,
+    "unassigned": 9,
+    "states": {
+      "completed": 3
+    }
+  },
+  {
+    "run": "boundary29-3",
+    "revision": "893c8ce",
+    "strict_gate": true,
+    "expected": 3,
+    "extracted": 3,
+    "stored": 0,
+    "cases": [
+      {
+        "number": "7.44",
+        "anchors": 1,
+        "stem": true,
+        "answer": true
+      },
+      {
+        "number": "7.39",
+        "anchors": 1,
+        "stem": true,
+        "answer": true
+      },
+      {
+        "number": "7.40",
+        "anchors": 1,
+        "stem": true,
+        "answer": true
+      }
+    ],
+    "exact": 3,
+    "reference_leaks": 0,
+    "case": "public_boundaries",
+    "provider": "local-api2",
+    "model": "gpt-6-luna",
+    "audit": false,
+    "seconds": 28.81,
+    "calls": 4,
+    "tokens": 17383,
+    "unassigned": 7,
+    "states": {
+      "completed": 3
+    }
+  },
+  {
+    "run": "single8-latest",
+    "revision": "893c8ce",
+    "strict_gate": true,
+    "provider": "local-api2",
+    "model": "gpt-6-luna",
+    "case": "acceptance",
+    "sha256": "8e0e79763fd7df29a7531a55dfbf65e40c46bbcddfe800352edcfbeffc065673",
+    "round": 1,
+    "limit": 8,
+    "files": 1,
+    "peak": 8,
+    "seconds": 79.13,
+    "expected": 300,
+    "extracted": 300,
+    "matched": 300,
+    "with_answer": 270,
+    "paired": 270,
+    "empty_preserved": 30,
+    "category": 299,
+    "correct_automatic": 299,
+    "stored": 300,
+    "calls": 12,
+    "errors": {},
+    "states": {
+      "completed": 13
+    },
+    "tokens": 84218,
+    "p50": 37.92,
+    "p95": 47.6,
+    "unassigned": 0,
+    "files_failed": 0
   }
 ]
