@@ -236,3 +236,23 @@ def test_upgrade_backfills_only_surviving_source_references(tmp_path):
         assert json.loads(values[0][2]) == ["p001-b001"] and json.loads(values[0][3]) == ["p002-b002"]
         assert conn.execute("select count(*) from contents").fetchone() == (2,)
         assert not conn.execute("PRAGMA foreign_key_check").fetchall()
+
+
+def test_rehearse_on_copy_and_reject_corrupt_upload(tmp_path):
+    path = tmp_path / "workspace.sqlite3"
+    with zipfile.ZipFile(io.BytesIO(old_archive(path))) as archive:
+        original = archive.read("uploads/fixture.txt")
+    migrate(path, "0007_question_sources")
+    before = snapshot(path)
+    uploads = tmp_path / "uploads"
+    uploads.mkdir(exist_ok=True)
+    attachment = uploads / "fixture.txt"
+    attachment.write_bytes(original)
+    command = [sys.executable, "scripts/v3_rehearse.py", str(tmp_path)]
+    subprocess.run(command, cwd=ROOT, capture_output=True, check=True)
+    attachment.write_bytes(b"!" * len(original))
+    result = subprocess.run(command, cwd=ROOT, capture_output=True)
+    assert result.returncode and b"checksum mismatch" in result.stderr
+    assert snapshot(path) == before
+    with sqlite3.connect(path) as con:
+        assert con.execute("SELECT version_num FROM alembic_version").fetchone() == ("0007_question_sources",)
