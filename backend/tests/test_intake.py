@@ -22,6 +22,13 @@ def test_resume_exact_file_and_repeat_finish(admin_client, db):
     )
     row = c.post(base + "/batches", json=manifest).json()[0]
     assert c.post(base + "/batches", json=manifest).json() == [row]
+    # A batch may be held before its first file finishes uploading.
+    key = "batch:" + manifest["batch"]
+    assert c.get(base + "/control/preview", params={"key": key}).json()["files"] == 0
+    assert c.post(
+        base + "/control",
+        json=dict(key=key, action="pause", expected_revision=0, idempotency_key=str(uuid4())),
+    ).is_success
     path = base + "/uploads/" + str(row["id"])
 
     def part(offset, raw, checksum=None):
@@ -40,6 +47,7 @@ def test_resume_exact_file_and_repeat_finish(admin_client, db):
     assert part(CHUNK, b"end").is_success
     result = c.post(path + "/finish").json()
     assert result["status"] == "queued"
+    assert c.get(base + f"/{result['id']}/stages").json()["scopes"][-1]["state"] == "paused"
     assert c.post(path + "/finish").json()["id"] == result["id"]
     assert c.get(base + "/uploads").json() == []
     assert not db.scalar(select(IntakePart))

@@ -61,10 +61,37 @@ def revise(db, review, row, source, draft, issues, actor, state, job=None):
     return r
 
 
+def allowed_images(db, jid, draft=None):
+    import hashlib
+
+    from .file_usage import inline_ids
+    from .files import attachment_path
+    from .models import Attachment
+
+    f = db.get(ImportJob, jid)
+    ids = set(f.options.get("embedded_images", []))
+    if draft is not None:
+        ids.update(inline_ids(draft))
+    urls = []
+    for aid in ids:
+        a = db.get(Attachment, aid)
+        if not a or a.mime_type not in ("image/png", "image/jpeg", "image/webp"):
+            continue
+        path = attachment_path(a)
+        if path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() == a.sha256:
+            urls.append(f"/api/files/{aid}/download")
+    return urls
+
+
 def prepare(db, review, rows, blocks):
     sources = [md.source_of(row, blocks) for row in rows]
-    drafts = [{k: md.local(src[k]) for k in ("stem", "answer")} for src in sources]
-    for row, source, draft, issues in zip(rows, sources, drafts, md.check_many(drafts), strict=True):
+    drafts = [
+        {k: md.local(src[k]) for k in ("stem", "answer")}
+        for src in (md.source_of(row, blocks, display=True) for row in rows)
+    ]
+    for row, source, draft, issues in zip(
+        rows, sources, drafts, md.check_many(drafts, allowed_images(db, review.import_id)), strict=True
+    ):
         if "code_truncated" in row.get("flags", []) and not any(i["code"] == "open_fence" for i in issues):
             issues.append(dict(field="answer", code="source_truncated", line=1))
         revise(db, review, row, source, draft, issues, "local", "review" if issues else "passed")
@@ -202,7 +229,7 @@ def apply(db, job, result):
     if bool(verdict.edits) != (verdict.decision == "repair"):
         raise ValueError("unexpected_edits")
     draft, manual = edit_fields(prior.draft, verdict.edits)
-    issues = md.check_many([draft])[0]
+    issues = md.check_many([draft], allowed_images(db, review.import_id))[0]
     protected = {
         "indent_evidence",
         "source_truncated",
@@ -230,6 +257,7 @@ def apply(db, job, result):
 def encode(r, detail=False):
     data = dict(
         id=r.id,
+        generated=bool(r.source.get("generated")),
         candidate=r.candidate,
         parent=r.parent_id,
         actor=r.actor,
@@ -259,31 +287,51 @@ def listing(
     if not f:
         raise HTTPException(404, "文件不存在")
     review = db.get(ImportReview, jid)
-    active = (
-        {d.get("format_id"): d.get("format_job") for d in review.drafts if d.get("format_state") == "waiting"}
-        if review
-        else {}
-    )
+    rows = revision_states(db, f, review)
+    counts = {"review": 0, "passed": 0, "waiting": 0}
+    for status, _ in rows.values():
+        counts[status] += 1
+    ids = [rid for rid, (status, _) in rows.items() if state in ("all", status)]
+    items = [
+        {**encode(r), "state": rows[r.id][0], "pending_job": rows[r.id][1]}
+        for r in db.scalars(
+            select(Revision).where(Revision.id.in_(ids[offset : offset + 40])).order_by(Revision.id.desc())
+        )
+    ]
+    return dict(counts=counts, total=len(ids), items=items)
+
+
+def revision_states(db, f, review, *, include_generated=True):
+    # Poll only revision IDs and states. Removed drafts stay in history, outside the active queue.
+    current = {
+        d["format_id"]: d.get("format_job") if d.get("format_state") == "waiting" else None
+        for d in (review.drafts if review else [])
+        if d.get("format_id")
+    }
     waiting = set(
         db.scalars(
             select(AIJob.id).where(
-                AIJob.id.in_(list(active.values())), AIJob.status.in_(["queued", "running", "paused"])
+                AIJob.id.in_([v for v in current.values() if v]), AIJob.status.in_(["queued", "running"])
             )
         )
     )
-    latest = (
-        select(func.max(Revision.id))
-        .where(Revision.import_id == jid, Revision.document_version == f.options.get("document_version"))
-        .group_by(Revision.candidate)
+    latest = select(func.max(Revision.id)).where(
+        Revision.import_id == f.id,
+        Revision.document_version == f.options.get("document_version"),
+        Revision.question_id.is_not(None),
     )
-    counts = {"review": 0, "passed": 0, "waiting": 0}
-    items = []
-    for r in db.scalars(select(Revision).where(Revision.id.in_(latest)).order_by(Revision.id.desc())):
-        status = ("waiting" if active[r.id] in waiting else "review") if r.id in active else r.state
-        counts[status] += 1
-        if state in ("all", status):
-            items.append({**encode(r), "state": status, "pending_job": active.get(r.id)})
-    return dict(counts=counts, total=len(items), items=items[offset : offset + 40])
+    if not include_generated:
+        latest = latest.where(~Revision.candidate.startswith("generated:"))
+    latest = latest.group_by(Revision.candidate)
+    rows = {}
+    for rid, state in db.execute(
+        select(Revision.id, Revision.state)
+        .where(Revision.id.in_(latest) | Revision.id.in_(list(current)))
+        .order_by(Revision.id.desc())
+    ):
+        pending = current.get(rid)
+        rows[rid] = (("waiting" if pending in waiting else "review") if pending else state, pending)
+    return rows
 
 
 @router.get("/{jid}/format/{rid}")
@@ -308,6 +356,17 @@ def detail(jid: int, rid: int, db: Session = Depends(get_db)):
             .order_by(Revision.id.desc())
         )
     )
+    if r.source.get("generated"):
+        from .models import Content
+
+        job = db.get(AIJob, r.job_id)
+        q = db.get(Content, r.question_id)
+        return {
+            **encode(r, True),
+            "history": history,
+            "expected_revision": q.version if q else None,
+            "current": job.payload.get("format_revision") if job and job.payload.get("format_hold") else None,
+        }
     return {
         **encode(r, True),
         "history": history,
@@ -328,6 +387,8 @@ class Adopt(Strict):
 def adopt(jid: int, rid: int, data: Adopt, db: Session = Depends(get_db)):
     lock(db)
     r = db.get(Revision, rid)
+    if r and r.import_id == jid and r.source.get("generated"):
+        return adopt_generated(db, r, data)
     review = db.get(ImportReview, jid)
     f = db.get(ImportJob, jid)
     if (
@@ -352,7 +413,7 @@ def adopt(jid: int, rid: int, data: Adopt, db: Session = Depends(get_db)):
     if data.answer and not row["answer_block_ids"]:
         raise HTTPException(422, "没有来源答案，请在入库后另写参考答案")
     draft = dict(stem=data.stem, answer=data.answer)
-    issues = md.check_many([draft])[0]
+    issues = md.check_many([draft], allowed_images(db, jid, draft))[0]
     if any(i["code"] in md.HARD for i in issues):
         raise HTTPException(422, "请先修复不安全的引用或无法渲染的内容")
     if not data.acknowledge:
@@ -366,10 +427,148 @@ def adopt(jid: int, rid: int, data: Adopt, db: Session = Depends(get_db)):
 
 
 def prepare_manual(db, review, rows, blocks):
+    pending = []
     for row in rows:
         if row.get("format_id"):
             continue
         source = md.source_of(row, blocks)
-        draft = dict(stem=md.local(source["stem"]), answer=row["answer"])
-        issues = md.check_many([draft])[0]
+        display = md.source_of(row, blocks, display=True)
+        draft = dict(
+            stem=row.get("formatted_stem", md.local(display["stem"])),
+            answer=display["answer"] if row["answer"] == source["answer"] else row["answer"],
+        )
+        pending.append((row, source, draft))
+    if not pending:
+        return
+    checks = md.check_many([item[2] for item in pending], allowed_images(db, review.import_id))
+    for (row, source, draft), issues in zip(pending, checks, strict=True):
+        parent = row.pop("previous_format", None)
+        if parent:
+            row["format_id"] = parent
+            previous = db.get(Revision, parent)
+            if previous.state != "passed":
+                issues.append(dict(field="both", code="manual_difference", line=1))
         revise(db, review, row, source, draft, issues, "owner", "review" if issues else "passed")
+
+
+def generated(db, job, q, index, result):
+    """Keep an invalid generated reply out of the answer library until it passes review."""
+    from .ai_business import AnswerOutput
+
+    p = job.payload
+    jid = p["import_id"]
+    original = AnswerOutput.model_validate(
+        {k: v for k, v in job.results[0].items() if k != "validation"} if index else result
+    )
+    candidate = "generated:" + str(job.id)
+    parent = db.get(Revision, p["format_revision"]) if index else None
+    manual = False
+    if parent:
+        verdict = Verdict.model_validate(result)
+        draft, manual = edit_fields(parent.draft, verdict.edits)
+        manual = manual or verdict.decision == "review"
+    else:
+        draft = dict(stem="", answer=md.local(original.body_md))
+    issues = md.check_many([draft])[0]
+    if manual:
+        issues.append(dict(field="answer", code="manual_difference", line=1))
+    f = db.get(ImportJob, jid)
+    r = Revision(
+        import_id=jid,
+        document_version=f.options["document_version"],
+        candidate=candidate,
+        parent_id=parent.id if parent else None,
+        job_id=job.id,
+        question_id=q.id,
+        actor="model" if index else "local",
+        state="review" if issues else "passed",
+        source=dict(
+            title=q.title,
+            stem="",
+            answer=original.body_md,
+            generated=True,
+            pages=[],
+            question_blocks=[],
+            answer_blocks=[],
+        ),
+        draft=draft,
+        issues=issues,
+    )
+    db.add(r)
+    db.flush()
+    job.payload = {**p, "format_revision": r.id, "format_hold": bool(issues)}
+    event(db, jid, "format." + r.state, candidate=candidate, revision=r.id)
+    if issues:
+        result["validation"] = "generated_review"
+        if (
+            p.get("repair_generated")
+            and not manual
+            and index < 2
+            and (not parent or parent.draft != draft)
+            and not any(i["code"] in md.HARD for i in issues)
+        ):
+            job.units = [
+                *job.units,
+                dict(
+                    generated_repair=True,
+                    fields=draft,
+                    issues=issues,
+                    output_schema=Verdict.model_json_schema(),
+                ),
+            ]
+            job.progress_total = len(job.units)
+        return None
+    return original.model_copy(update={"body_md": draft["answer"]})
+
+
+def adopt_generated(db, r, data):
+    from .answers import save_answer
+    from .models import Content
+
+    job = db.get(AIJob, r.job_id)
+    q = db.get(Content, r.question_id)
+    if (
+        not job
+        or not q
+        or q.deleted_at
+        or job.status in ("running", "queued", "paused")
+        or not job.payload.get("format_hold")
+        or job.payload.get("format_revision") != data.current
+        or data.expected_revision != q.version
+    ):
+        raise HTTPException(409, "题目或生成任务已变化，请重新核对")
+    if not data.acknowledge or data.stem or not data.answer.strip():
+        raise HTTPException(422, "请确认生成稿")
+    draft = dict(stem="", answer=data.answer)
+    issues = md.check_many([draft], allowed_images(db, r.import_id, draft))[0]
+    if any(i["code"] in md.HARD for i in issues):
+        raise HTTPException(422, "请修复不安全的引用或无法渲染的内容")
+    new = Revision(
+        import_id=r.import_id,
+        document_version=r.document_version,
+        candidate=r.candidate,
+        parent_id=data.current,
+        job_id=job.id,
+        question_id=q.id,
+        actor="owner",
+        state="passed",
+        source=r.source,
+        draft=draft,
+        issues=issues,
+    )
+    db.add(new)
+    db.flush()
+    save_answer(
+        db,
+        q.id,
+        "ai",
+        data.answer,
+        created_by="ai",
+        origin_kind="model",
+        ai_run_id=job.id,
+        provenance={"format_revision": new.id, "reviewed_by_owner": True},
+    )
+    job.payload = {**job.payload, "format_hold": False, "format_revision": new.id}
+    event(db, r.import_id, "format.passed", candidate=r.candidate, revision=new.id)
+    db.commit()
+    return dict(id=new.id)

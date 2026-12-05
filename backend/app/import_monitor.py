@@ -13,7 +13,7 @@ from .auth import require_admin
 from .common import audit
 from .db import get_db
 from .models import AuditLog, ImportJob
-from .scheduling import POOL, lock
+from .scheduling import POOL, Capacity, lock
 
 router = APIRouter(prefix="/api/v3/imports", dependencies=[Depends(require_admin)])
 
@@ -83,7 +83,9 @@ def files(db, key):
             return [j]
     if kind == "batch":
         rows = db.scalars(select(ImportJob).where(ImportJob.options["batch"].as_string() == value)).all()
-        if rows:
+        from .v2_models import IntakeFile
+
+        if rows or db.scalar(select(IntakeFile.id).where(IntakeFile.batch == value).limit(1)):
             return rows
     raise HTTPException(404, "导入范围不存在")
 
@@ -209,14 +211,94 @@ def events(jid: int, after: int = Query(0, ge=0), db: Session = Depends(get_db))
 @router.get("/{jid}/stages")
 def stages(jid: int, db: Session = Depends(get_db)):
     f = files(db, f"file:{jid}")[0]
-    work = jobs(db, [jid])
+    work = db.scalars(
+        select(AIJob)
+        .where(AIJob.payload["import_id"].as_integer() == jid)
+        .order_by(AIJob.id)
+        .options(
+            load_only(
+                AIJob.id,
+                AIJob.kind,
+                AIJob.payload,
+                AIJob.status,
+                AIJob.error_code,
+                AIJob.attempt,
+                AIJob.model_snapshot,
+                AIJob.progress_done,
+                AIJob.progress_total,
+                AIJob.prompt_snapshot,
+                AIJob.updated_at,
+                AIJob.runs,
+            )
+        )
+    ).all()
+    controls = scopes(db, f)
+    cap = Capacity(db)
+    calls = {}
+    for call in db.execute(
+        select(
+            Dispatch.job_id,
+            Dispatch.started,
+            Dispatch.finished,
+            Dispatch.state,
+            Dispatch.retry_at,
+            Dispatch.attempt,
+        )
+        .join(AIJob, AIJob.id == Dispatch.job_id)
+        .where(AIJob.payload["import_id"].as_integer() == jid)
+        .order_by(Dispatch.id)
+    ):
+        calls.setdefault(call.job_id, []).append(call)
+    limited = any(r["limit"] for r in controls) and blocked(db, jid)
+    by_id = {j.id: j for j in work}
+
+    def activity(j):
+        attempts = calls.get(j.id, [])
+        last = attempts[-1] if attempts and attempts[-1].attempt == j.attempt else None
+        seconds = sum(
+            max(0, (a.finished or cap.now) - a.started) for a in attempts if a.finished or a.state == "sent"
+        )
+        reason = ""
+        if j.status == "queued":
+            parent = by_id.get(j.payload.get("parent"))
+            if any(r["state"] != "active" for r in controls):
+                reason = "文件或批次已停止派发"
+            elif parent and parent.status != "queued":
+                reason = "等待上级任务恢复"
+            elif j.payload.get("joining"):
+                reason = "等待分组完成后按原文顺序合并"
+            elif last and last.state == "saved":
+                reason = "响应已保存，等待本地处理"
+            elif last and last.state == "sent":
+                reason = "正在等待已发送请求返回"
+            elif last and last.retry_at and last.retry_at > cap.now:
+                reason = f"退避重试，约 {int(last.retry_at - cap.now) + 1} 秒后再尝试"
+            elif limited:
+                reason = "文件或批次已达并发上限"
+            else:
+                reason = cap.view(j.model_snapshot["provider"], j.kind)["reason"] or "等待执行槽"
+        return dict(
+            wait=reason, request_seconds=round(seconds, 1) if attempts else None, requests=len(attempts)
+        )
+
     return dict(
-        scopes=scopes(db, f),
-        pages=[dict(page=p["number"], method=p.get("method")) for p in f.pages],
+        scopes=controls,
+        pages=[
+            dict(
+                page=p["number"],
+                method=p.get("method"),
+                preview=bool(p.get("preview_sha256")),
+                text=p.get("text", "")[:240],
+            )
+            for p in f.pages
+        ],
         jobs=[
             dict(
                 id=j.id,
                 kind=j.kind,
+                **activity(j),
+                joining=bool(j.payload.get("joining")),
+                parent=j.payload.get("parent"),
                 status=j.status,
                 error=j.error_code,
                 attempt=j.attempt,
@@ -240,13 +322,124 @@ def stages(jid: int, db: Session = Depends(get_db)):
 
 
 @router.get("/{jid}/units/{job_id}/{index}")
-def unit(jid:int,job_id:int,index:int,db:Session=Depends(get_db)):
-    job=db.get(AIJob,job_id)
-    if not job or job.payload.get("import_id")!=jid or not 0<=index<len(job.units):
-        raise HTTPException(404,"分片不存在")
-    item=job.units[index]
-    blocks=item.get("blocks",[])
-    result=job.results[index] if index<len(job.results) else None
-    return dict(blocks=blocks,version=job.payload.get("document_version"),result=result,
-        context=item.get("context_block_ids",[]),question_id=job.payload.get("question_id"),
-        attempts=[dict(id=d.id,started=d.started,finished=d.finished,state=d.state,reason=d.error,retry_at=d.retry_at) for d in db.scalars(select(Dispatch).where(Dispatch.job_id==job_id,Dispatch.unit==index).order_by(Dispatch.id))])
+def unit(jid: int, job_id: int, index: int, db: Session = Depends(get_db)):
+    job = db.get(AIJob, job_id)
+    if not job or job.payload.get("import_id") != jid or not 0 <= index < len(job.units):
+        raise HTTPException(404, "分片不存在")
+    item = job.units[index]
+    blocks = item.get("blocks", [])
+    result = job.results[index] if index < len(job.results) else None
+    return dict(
+        blocks=blocks,
+        version=job.payload.get("document_version"),
+        result=result,
+        context=item.get("context_block_ids", []),
+        question_id=job.payload.get("question_id"),
+        attempts=[
+            dict(
+                id=d.id,
+                started=d.started,
+                finished=d.finished,
+                state=d.state,
+                reason=d.error,
+                retry_at=d.retry_at,
+            )
+            for d in db.scalars(
+                select(Dispatch)
+                .where(Dispatch.job_id == job_id, Dispatch.unit == index)
+                .order_by(Dispatch.id)
+            )
+        ],
+    )
+
+
+@router.get("/issues")
+def issues(db: Session = Depends(get_db)):
+    """Group actionable failures without exposing model payloads or source text."""
+    from .v2_models import ImportReview
+
+    groups = {}
+
+    def add(code, jid, **details):
+        group = groups.setdefault(code, dict(code=code, count=0, items=[]))
+        group["count"] += 1
+        if len(group["items"]) < 100:
+            group["items"].append(dict(file=jid, **details))
+
+    for f in db.scalars(select(ImportJob).where(ImportJob.status == "failed")):
+        add("parse_failed", f.id)
+    for j in db.scalars(
+        select(AIJob).where(AIJob.status.in_(["failed", "interrupted", "paused", "budget_exceeded"]))
+    ):
+        jid = j.payload.get("import_id")
+        if jid and j.error_code:
+            add(
+                j.error_code,
+                jid,
+                job=j.id,
+                attempt=j.attempt,
+                unit=j.progress_done + 1,
+                provider=j.model_snapshot["provider"]["id"],
+                updated=j.updated_at,
+            )
+    for review in db.scalars(
+        select(ImportReview)
+        .join(ImportJob, ImportJob.id == ImportReview.import_id)
+        .where(ImportJob.status == "ready")
+    ):
+        for d in review.drafts:
+            if d.get("format_state") == "waiting":
+                continue
+            code = next(iter(d.get("flags", [])), "candidate_review")
+            add(code, review.import_id, candidate=d["id"])
+        if review.unassigned:
+            add("unassigned", review.import_id, blocks=len(review.unassigned))
+    return list(groups.values())
+
+
+class Skip(Strict):
+    attempt: int = Field(ge=0)
+    index: int = Field(ge=0)
+    reason: str = Field(min_length=1, max_length=200)
+
+
+@router.post("/{jid}/units/{job_id}/defer")
+def defer(jid: int, job_id: int, data: Skip, db: Session = Depends(get_db)):
+    """Let other work finish while retaining the unverified source for manual review."""
+    from . import import_audit, ingestion, parallel_import
+
+    lock(db)
+    j = db.get(AIJob, job_id)
+    if not j or j.payload.get("import_id") != jid:
+        raise HTTPException(404, "任务不存在")
+    if (
+        j.attempt != data.attempt
+        or len(j.results) != data.index
+        or j.status not in ("interrupted", "failed", "paused", "cancelled")
+        or j.payload.get("joining")
+        or not parallel_import.parent_ready(db, j)
+        or blocked(db, jid, local=True)
+    ):
+        raise HTTPException(409, "任务状态已变化，或上级任务尚未恢复")
+    unit = j.units[data.index]
+    if j.kind in ("extract", "extract_part") and not unit.get("classification_retry"):
+        result = dict(questions=[], ignored=[], validation="unassigned_invalid_output")
+        if j.kind == "extract" and data.index + 1 == len(j.units):
+            ingestion.finish_extraction(db, j, [*j.results, result])
+    elif j.kind in ("import_audit", "import_audit_part"):
+        result = dict(
+            verdicts=[dict(id=c["id"], decision="review", reason=data.reason) for c in unit["candidates"]]
+        )
+        import_audit.apply(db, j, data.index, result)
+    else:
+        raise HTTPException(409, "该步骤请在题目或整理稿中人工处理")
+    j.results = [*j.results, result]
+    j.progress_done = len(j.results)
+    j.status = "completed" if j.progress_done == len(j.units) else "queued"
+    j.error_code = ""
+    j.attempt += 1
+    if j.payload.get("parent"):
+        parallel_import.collect(db, j)
+    event(db, jid, "unit.deferred", job=j.id, unit=data.index + 1, reason=data.reason)
+    db.commit()
+    return {"status": j.status}

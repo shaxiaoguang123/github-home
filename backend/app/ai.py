@@ -24,6 +24,7 @@ from . import ai_config as cfg
 from . import ai_keys, ai_provider, evaluation, parallel_import
 from . import ai_prompts as prompts
 from . import import_monitor as monitor
+from . import markdown_checks as md
 from . import scheduling as sched
 from .ai_config import ID, Strict
 from .ai_models import AIJob, Dispatch, PromptVersion
@@ -737,6 +738,8 @@ def recover_expired(db, *, startup=False):
             continue
         j.status = "interrupted"
         j.error_code = "process_interrupted" if startup else "lease_expired"
+        if not d and j.runs and j.runs[-1].get("status") == "sent" and j.kind not in ("research", "probe"):
+            j.error_code = "result_unknown"
         if d and d.state == "sent":
             d.state = "abandoned" if j.kind in ("research", "probe") else "unknown"
             if j.kind not in ("research", "probe"):
@@ -765,47 +768,99 @@ def recover_expired(db, *, startup=False):
 
 
 def next_ready(db):
-    from sqlalchemy.orm import load_only
+    from collections import Counter
+    from functools import lru_cache
 
     from .research import legacy_enabled
 
     cap = sched.Capacity(db)
+    file_id = AIJob.payload["import_id"].as_integer()
+    # Do not load document units, prompt bodies or stored responses while scanning a large queue.
     stmt = (
-        select(AIJob)
+        select(
+            AIJob.id,
+            AIJob.kind,
+            AIJob.updated_at,
+            AIJob.model_snapshot,
+            file_id.label("file"),
+            AIJob.payload["joining"].as_boolean().label("joining"),
+            AIJob.payload["parent"].as_integer().label("parent"),
+            Dispatch.id.label("dispatch"),
+            Dispatch.state,
+            Dispatch.retry_at,
+        )
+        .outerjoin(Dispatch, (Dispatch.job_id == AIJob.id) & (Dispatch.attempt == AIJob.attempt))
         .where(AIJob.status == "queued")
-        .options(load_only(AIJob.id, AIJob.kind, AIJob.updated_at, AIJob.attempt, AIJob.model_snapshot))
     )
     if not legacy_enabled():
         stmt = stmt.where(AIJob.kind != "research")
+    candidates = db.execute(stmt).all()
+    joining = {j.id for j in candidates if j.joining}
+    live = Counter(
+        db.scalars(
+            select(file_id)
+            .join_from(AIJob, Dispatch, Dispatch.job_id == AIJob.id)
+            .where(Dispatch.state == "sent")
+        )
+    )
 
-    # Waiting time eventually outweighs the small head start for interactive jobs.
     def priority(j):
-        boost = 20 if j.kind in ("probe", "interview_followup", "note_selection") else 0
-        return (j.updated_at.timestamp() - boost, j.id)
+        boost = (
+            20
+            if j.kind in ("probe", "interview_followup", "note_selection") or (j.kind == "ai" and not j.file)
+            else 0
+        )
+        age = j.updated_at.timestamp() - boost
+        return (age // 30, live[j.file] if j.file else 0, age, j.id)
 
-    for j in sorted(db.scalars(stmt), key=priority):
-        last = db.scalar(select(Dispatch).where(Dispatch.job_id == j.id, Dispatch.attempt == j.attempt))
-        if not parallel_import.parent_ready(db, j):
+    @lru_cache(maxsize=None)
+    def blocked(jid, local):
+        return monitor.blocked(db, jid, local=local)
+
+    for j in sorted(candidates, key=priority):
+        if j.joining or (j.parent and j.parent not in joining) or j.state == "sent":
             continue
-        if monitor.blocked(db, j.payload.get("import_id"), local=bool(last and last.state == "saved")):
+        if blocked(j.file, j.state == "saved"):
             continue
-        if last and last.state == "sent":
-            continue
-        if last and last.state == "saved":
-            return j, last, None
-        if last and last.retry_at and last.retry_at > cap.now:
+        if j.state == "saved":
+            return db.get(AIJob, j.id), db.get(Dispatch, j.dispatch), None
+        if j.retry_at and j.retry_at > cap.now:
             continue
         p = j.model_snapshot["provider"]
-        if cap.providers.get(p["id"]) != p or not p["enabled"]:
-            j.status, j.error_code = "paused", "profile_changed"
+        # Keep request tuning pinned at enqueue, but never redirect a queued document.
+        current = cap.models.get(j.model_snapshot["id"], {})
+        if (
+            cap.providers.get(p["id"]) != p
+            or not p["enabled"]
+            or any(
+                current.get(k) != j.model_snapshot.get(k) for k in ("provider_id", "model_id", "capabilities")
+            )
+        ):
+            changed = db.get(AIJob, j.id)
+            changed.status, changed.error_code = "paused", "profile_changed"
             continue
         view = cap.view(p, j.kind, j.kind == "probe")
         if not view["reason"]:
-            return j, None, view
+            return db.get(AIJob, j.id), None, view
     return None, None, None
 
 
 def apply_saved(dispatch_id):
+    # Roll back tentative writes before starting Node. Replay the saved response
+    # under fresh revision/lease checks, reusing diagnostics only for identical input.
+    cache = {}
+    token = md.render_cache.set(cache)
+    try:
+        while True:
+            try:
+                return _apply_saved(dispatch_id)
+            except md.RenderPending as pending:
+                cache[pending.key] = md.render_groups(pending.key)
+    finally:
+        md.render_cache.reset(token)
+
+
+def _apply_saved(dispatch_id):
     """Only this transaction consumes a saved response. A crash can replay it locally."""
     from copy import deepcopy
 
@@ -878,6 +933,8 @@ def apply_saved(dispatch_id):
                 d.state = "applied"
                 d.response = None
                 db.flush()
+        except md.RenderPending:
+            raise
         except SQLAlchemyError:
             j.status, j.error_code = "failed", "local_commit_failed"
         except Exception as exc:
@@ -902,6 +959,11 @@ def apply_saved(dispatch_id):
 def run_next():
     """Reserve capacity under the write lock, then release SQLite before network I/O."""
     with SessionLocal() as db:
+        # An idle worker should not compete with note autosave for SQLite's writer lock.
+        pending = db.scalar(select(AIJob.id).where(AIJob.status.in_(("queued", "running"))).limit(1))
+        if not pending and not db.scalar(select(Dispatch.id).where(Dispatch.state == "sent").limit(1)):
+            return False
+        db.rollback()
         sched.lock(db)
         recover_expired(db)
         j, saved, view = next_ready(db)
@@ -918,6 +980,8 @@ def run_next():
         j.status = "running"
         idx = len(j.results)
         jid, profile, prompt, kind = j.id, j.model_snapshot, j.prompt_snapshot, j.kind
+        if kind == "ai" and j.units[idx].get("generated_repair"):
+            prompt = prompt["generated_repair"]
         if kind in ("extract", "extract_part") and prompt.get("repair"):
             from .ai_business import rejected_assignment
 
@@ -966,6 +1030,8 @@ def run_next():
             "index": idx,
             "reserve": estimate,
             "input_hash": cfg.digest(unit),
+            "profile_hash": cfg.digest(profile),
+            "prompt_hash": cfg.digest(prompt),
             "status": "sent",
         }
         mode = j.payload["probe"] if kind == "probe" else None

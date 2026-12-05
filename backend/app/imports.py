@@ -29,10 +29,26 @@ v3 = APIRouter(prefix="/api/v3/imports", dependencies=[Depends(require_admin)])
 
 
 @v3.post("/{jid}/withdraw")
-def withdraw(jid: int, db: Session = Depends(get_db)):
+def withdraw(jid: int, db: Session = Depends(get_db), preview: bool = False, expected: str = ""):
     from .auto_import import withdraw as retire
 
-    return retire(db, jid)
+    result = retire(db, jid, commit=False, preview=preview)
+    return finish_withdraw(db, [result], preview, expected, batch=False)
+
+
+def finish_withdraw(db, results, preview, expected, *, batch):
+    from .ai_config import digest
+
+    token = digest(results)
+    counts = {key: sum(len(r[key]) for r in results) for key in ("removed", "protected")}
+    if preview:
+        db.rollback()
+        return dict(**counts, expected=token)
+    if expected and token != expected:
+        db.rollback()
+        raise HTTPException(409, "撤回范围已变化，请重新预览")
+    db.commit()
+    return counts if batch else results[0]
 
 
 class CorrectIn(BaseModel):
@@ -171,37 +187,37 @@ def job_out(job: ImportJob, db: Session, *, detail: bool = True) -> dict:
         failed = list(automatic.get("answer_queue_failed", []))
         waiting = completed = 0
         if answer_jobs:
-            for status, qid in db.execute(
-                select(AIJob.status, AIJob.payload["question_id"].as_integer()).where(
-                    AIJob.id.in_(answer_jobs)
-                )
+            for status, qid, held in db.execute(
+                select(
+                    AIJob.status,
+                    AIJob.payload["question_id"].as_integer(),
+                    AIJob.payload["format_hold"].as_boolean(),
+                ).where(AIJob.id.in_(answer_jobs))
             ):
-                if status == "completed":
+                if status == "completed" and not held:
                     completed += 1
                 elif status in ("queued", "running"):
                     waiting += 1
                 else:
                     failed.append(qid)
-        format_ids = (
-            [
-                d["format_job"]
-                for d in review.drafts
-                if d.get("format_state") == "waiting" and d.get("format_job")
-            ]
-            if review
-            else []
+        from collections import Counter
+
+        from .formatting import revision_states
+
+        formats = Counter(
+            state for state, _ in revision_states(db, job, review, include_generated=False).values()
         )
-        formatting = (
-            db.scalar(
-                select(func.count(AIJob.id)).where(
-                    AIJob.id.in_(format_ids), AIJob.status.in_(("running", "queued"))
-                )
-            )
-            if format_ids
-            else 0
+        formatting = formats["waiting"]
+        children = stage.payload.get("children", []) if stage.payload.get("joining") else []
+        child_states = (
+            list(db.scalars(select(AIJob.status).where(AIJob.id.in_(children)))) if children else []
         )
         result["extraction"] = dict(
+            parallel_running=child_states.count("running"),
+            parallel_blocked=sum(v in ("failed", "interrupted", "paused", "cancelled") for v in child_states),
             formatting=formatting,
+            format_passed=formats["passed"],
+            format_review=formats["review"],
             id=stage.id,
             attempt=stage.attempt,
             stage="独立复核" if stage != run else "拆题",
@@ -718,8 +734,13 @@ def batch_status(batch: str, db: Session = Depends(get_db)):
     )
     pending = sum(j.get("extraction", {}).get("pending", 0) for j in files)
     created = sum(j.get("extraction", {}).get("automatic", 0) for j in files)
+    holds = [s["state"] for f in files for s in f["scopes"] if s["state"] != "active"]
     state = (
-        "处理中"
+        "已停止剩余处理"
+        if "cancelled" in holds
+        else "暂停派发"
+        if holds
+        else "处理中"
         if active
         else "已完成"
         if all(j["status"] == "imported" and not j.get("extraction", {}).get("failed_answers") for j in files)
@@ -731,7 +752,7 @@ def batch_status(batch: str, db: Session = Depends(get_db)):
 
 
 @v3.post("/batches/{batch}/withdraw")
-def withdraw_batch(batch: str, db: Session = Depends(get_db)):
+def withdraw_batch(batch: str, db: Session = Depends(get_db), preview: bool = False, expected: str = ""):
     from .auto_import import withdraw
 
     db.execute(
@@ -742,6 +763,8 @@ def withdraw_batch(batch: str, db: Session = Depends(get_db)):
     summary = batch_status(batch, db)
     if summary["active"]:
         raise HTTPException(409, "请先完成或取消批次中的任务")
-    results = [withdraw(db, j["id"], commit=False) for j in summary["files"]]
-    db.commit()
-    return {key: sum(len(r[key]) for r in results) for key in ("removed", "protected")}
+    results = [
+        withdraw(db, j["id"], commit=False, preview=preview)
+        for j in sorted(summary["files"], key=lambda f: f["id"])
+    ]
+    return finish_withdraw(db, results, preview, expected, batch=True)

@@ -611,11 +611,24 @@ def _replace_staged(stage, staged_uploads, old_db, old_uploads, journal, AIJob):
         os.replace(stage / "database.sqlite3", DB_PATH)
         os.replace(staged_uploads, UPLOAD_DIR)
         with SessionLocal() as db:
+            from .ai_models import Dispatch
             from .models import AuthSession, ImportJob
 
             db.execute(delete(AuthSession))
             for job in db.query(AIJob).filter(AIJob.status.in_(("queued", "running"))):
                 job.status = "interrupted"
+                # An older snapshot cannot tell whether requests were sent after backup.
+                # Local replay is safe only for persisted responses or a join with no transport.
+                dispatch = db.query(Dispatch).filter_by(job_id=job.id, attempt=job.attempt).first()
+                if (
+                    job.kind not in ("probe", "research")
+                    and not job.payload.get("joining")
+                    and not (dispatch and dispatch.state == "saved")
+                ):
+                    job.error_code = "result_unknown"
+                    if dispatch and dispatch.state == "sent":
+                        dispatch.state = "unknown"
+                    job.attempt += 1
                 if job.kind == "research":
                     from .research import job_event
 

@@ -288,7 +288,14 @@ def test_authorized_upload_and_withdraw(admin_client, db, monkeypatch, audit, re
     db.get(PersonalState, ids[0]).favorite = True
     db.commit()
     path = f"/api/v3/imports/{jid}/withdraw"
-    assert c.post(path).json() == dict(removed=ids[1:], protected=ids[:1])
+    preview = c.post(path + "?preview=true").json()
+    assert (preview["removed"], preview["protected"]) == (1, 1)
+    assert c.post(path + "?expected=stale").status_code == 409
+    db.expire_all()
+    assert not db.get(Content, ids[1]).deleted_at
+    assert c.post(path + "?expected=" + preview["expected"]).json() == dict(
+        removed=ids[1:], protected=ids[:1]
+    )
     assert c.post(path).json()["removed"] == []
     db.expire_all()
     assert db.get(Content, ids[1]).deleted_at

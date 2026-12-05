@@ -43,6 +43,15 @@ def file_view(db, a):
     value["import_count"] = db.scalar(
         select(func.count()).select_from(ImportJob).where(ImportJob.attachment_id == a.id)
     )
+    value["import_count"] += sum(
+        a.id in ids
+        for ids in db.scalars(
+            select(ImportJob.options["embedded_images"]).where(
+                ImportJob.options["embedded_images"].is_not(None)
+            )
+        )
+        if isinstance(ids, list)
+    )
     value["public_reusable"] = db.get(PublicFileReuse, a.id) is not None
     value["profile_fields"] = [k for k, fid in profile_ids(get_settings(db)).items() if fid == a.id]
     value["revision_count"] = db.scalar(
@@ -78,7 +87,14 @@ async def store_upload(db, upload, *, created_paths=None):
         if size > MAX_UPLOAD_BYTES:
             raise HTTPException(413, "单个文件不能超过50MB")
         chunks.append(chunk)
-    raw = b"".join(chunks)
+    return store_bytes(db, name, b"".join(chunks), created_paths=created_paths)
+
+
+def store_bytes(db, name, raw, *, created_paths=None):
+    suffix = Path(name).suffix.lower()
+    size = len(raw)
+    if suffix not in ALLOWED_EXTENSIONS or size > MAX_UPLOAD_BYTES:
+        raise HTTPException(422, "附件格式或大小不支持")
     if not raw:
         raise HTTPException(422, "文件为空")
     digest = hashlib.sha256(raw).hexdigest()

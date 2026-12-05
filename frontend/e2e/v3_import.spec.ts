@@ -105,6 +105,11 @@ test("one authorization imports a file, audits it, generates only missing answer
       preview_hash: preview.preview_hash,
     });
     await page.goto("/workspace/import");
+    const runtime = page.locator(".dispatch-row").filter({ hasText: id });
+    await runtime.getByRole("button", { name: "调整并发" }).click();
+    await page.getByLabel("最大并发数").fill("3");
+    await page.getByRole("button", { name: "应用设置" }).click();
+    await expect(runtime).toContainText("设置 3");
     await page.getByRole("button", { name: /AI 自动整理/ }).click();
     await expect(page.getByLabel("拆题模型")).toContainText(id);
     await page.getByRole("checkbox", { name: /独立复核/ }).check();
@@ -129,7 +134,20 @@ test("one authorization imports a file, audits it, generates only missing answer
     });
     await running.scrollIntoViewIfNeeded();
     await page.screenshot({ path: info.outputPath("processing.png") });
+    await page.goto("/workspace/import/" + upload.id);
+    await page.getByRole("button", { name: "暂停文件", exact: true }).click();
+    await expect(
+      page.getByRole("button", { name: "继续文件安全部分" }),
+    ).toBeVisible();
     release();
+    await page.reload();
+    page.once("dialog", (d) => d.accept());
+    const resumed = page.waitForResponse(
+      (r) =>
+        r.url().endsWith("/imports/control") && r.request().method() === "POST",
+    );
+    await page.getByRole("button", { name: "继续文件安全部分" }).click();
+    expect((await resumed).ok()).toBeTruthy();
     await page.goto("/workspace");
     await expect
       .poll(() => calls.join(","), { timeout: 40000 })
@@ -151,6 +169,17 @@ test("one authorization imports a file, audits it, generates only missing answer
     await expect(
       page.getByText("答案草稿已生成 1 份，处理中 0 份。"),
     ).toBeVisible();
+    await page.getByRole("button", { name: /展开分片与执行记录/ }).click();
+    await expect(
+      page.getByRole("navigation", { name: "处理阶段" }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "逐题核对" }).click();
+    await page.locator(".format-item").filter({ hasText: "AI 生成 ·" }).click();
+    await expect(page.getByRole("dialog")).toContainText("模型原始回答");
+    await page.keyboard.press("Escape");
+    await page.locator(".format-item").filter({ hasText: title }).click();
+    await expect(page.getByRole("dialog")).toContainText("原始提取文本");
+    await page.keyboard.press("Escape");
     await page.screenshot({ path: info.outputPath("finished.png") });
     page.once("dialog", (d) => d.accept());
     await page.getByRole("button", { name: "撤回未使用的题目" }).click();
@@ -302,4 +331,190 @@ test("paste button handles clipboard denial and opens the original task on dupli
   await button.click();
   await page.getByRole("link", { name: /打开原任务/ }).click();
   await expect(page).toHaveURL(/workspace\/import\/\d+$/);
+});
+
+test("interrupted upload resumes at the verified byte offset", async ({
+  page,
+}) => {
+  await login(page);
+  const name = "resume-" + Date.now() + ".txt";
+  const file = {
+    name,
+    mimeType: "text/plain",
+    buffer: Buffer.from("x".repeat(1024 * 1024) + name),
+  };
+  await page.goto("/workspace/import");
+  const offsets: string[] = [];
+  await page.route("**/uploads/*/part?**", async (r) => {
+    const offset = new URL(r.request().url()).searchParams.get("offset")!;
+    offsets.push(offset);
+    if (offsets.length === 2) return r.abort("internetdisconnected");
+    return r.continue();
+  });
+  await page.getByLabel("上传资料", { exact: true }).setInputFiles(file);
+  const resume = page.getByLabel("续传 " + name);
+  await expect(resume).toBeVisible({ timeout: 25000 });
+  await page.reload();
+  await resume.setInputFiles(file);
+  await expect(
+    page.locator(".import-row").filter({ hasText: name }),
+  ).toBeVisible({ timeout: 25000 });
+  expect(offsets).toEqual(["0", "1048576", "1048576"]);
+});
+
+test("format review keeps intentionally broken C++ and exposes the rejected edit", async ({
+  page,
+  browserName,
+}, info) => {
+  const server = createServer(async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const input = JSON.parse(
+      JSON.parse(Buffer.concat(chunks).toString()).messages.at(-1).content[0]
+        .text,
+    );
+    const ids = input.primary_block_ids;
+    const output = ids
+      ? {
+          questions: [
+            {
+              question: ids[0],
+              stem: [{ start: ids[1], end: ids[3] }],
+              answers: [{ start: ids[4], end: ids[4] }],
+              certainty: "high",
+              category_id: null,
+              new_category: "cpp",
+              tags: ["生命周期"],
+              rationale: "指针生命周期",
+            },
+          ],
+        }
+      : {
+          decision: "repair",
+          reason: "模拟错误改写",
+          edits: [
+            {
+              field: "stem",
+              start: 4,
+              end: 4,
+              operation: "suggest",
+              replacement: "return 0;",
+            },
+          ],
+        };
+    res.setHeader("Content-Type", "application/json");
+    res.end(
+      JSON.stringify({
+        id: "format",
+        object: "chat.completion",
+        created: 1,
+        model: "sample",
+        choices: [
+          {
+            index: 0,
+            finish_reason: "stop",
+            message: { role: "assistant", content: JSON.stringify(output) },
+          },
+        ],
+      }),
+    );
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const address = server.address();
+  if (!address || typeof address === "string")
+    throw Error("provider unavailable");
+  await login(page);
+  const original = await (await page.request.get("/api/ai/config")).json();
+  const id = "format-" + Date.now();
+  try {
+    const request = {
+      source: "json",
+      conflict: "update",
+      text: JSON.stringify({
+        providers: [
+          {
+            id,
+            name: id,
+            protocol: "openai_compatible",
+            base_url: "http://127.0.0.1:" + address.port + "/v1",
+            credential_ref: "none",
+          },
+        ],
+        models: [{ id, provider_id: id, model_id: "sample" }],
+        roles: { text: id },
+      }),
+    };
+    const preview = await (
+      await mutate(page, "/ai/config/preview", "POST", request)
+    ).json();
+    await mutate(page, "/ai/config/confirm", "POST", {
+      ...request,
+      preview_hash: preview.preview_hash,
+    });
+    await page.goto("/workspace/import");
+    await page.getByRole("button", { name: /AI 自动整理/ }).click();
+    await expect(page.getByLabel("拆题模型")).toContainText(id);
+    page.once("dialog", (d) => d.accept());
+    const sent = page.waitForResponse((r) =>
+      r.url().includes("/api/v3/imports?"),
+    );
+    const title =
+      browserName === "webkit"
+        ? "释放指针之后访问会怎样？"
+        : "这段代码为什么有生命周期问题？";
+    await page.getByLabel("上传资料", { exact: true }).setInputFiles({
+      name: "pointer.md",
+      mimeType: "text/markdown",
+      buffer: Buffer.from(
+        title +
+          "\nint* p = new int(10);\ndelete p;\ncout << *p;\n访问已释放对象",
+      ),
+    });
+    const jid = (await (await sent).json()).id;
+    await expect
+      .poll(
+        async () =>
+          (
+            await (
+              await page.request.get("/api/v3/imports/" + jid + "/format")
+            ).json()
+          ).items[0]?.actor,
+        { timeout: 30000 },
+      )
+      .toBe("model");
+    await page.goto("/workspace/import/" + jid);
+    await page.getByRole("button", { name: "逐题核对" }).click();
+    await page.locator(".format-item").first().click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toContainText("需人工核对内容变化");
+    await dialog.getByRole("button", { name: "展开原页与定位" }).click();
+    await expect(dialog.locator(".document-reader")).toContainText("delete p;");
+    await dialog.getByRole("button", { name: "收起原页" }).click();
+    await dialog.getByRole("button", { name: "差异", exact: true }).click();
+    await expect(dialog).toContainText("return");
+    for (const width of [1440, 360]) {
+      await page.setViewportSize({ width, height: width === 360 ? 800 : 900 });
+      await page.emulateMedia({
+        colorScheme: width === 360 ? "dark" : "light",
+        reducedMotion: "reduce",
+      });
+      await page.screenshot({
+        path: info.outputPath("format-" + width + ".png"),
+      });
+    }
+    await dialog.getByRole("button", { name: "源码", exact: true }).click();
+    await dialog
+      .getByLabel("整理稿 Markdown")
+      .fill("```cpp\nint* p = new int(10);\ndelete p;\ncout << *p;\n```");
+    page.once("dialog", (d) => d.accept());
+    await dialog.getByRole("button", { name: "核对并采用此版本" }).click();
+    await expect(dialog.getByText(/人工 · markdown/)).toBeVisible();
+    expect(
+      (await (await page.request.get("/api/import/" + jid)).json()).result_ids,
+    ).toEqual([]);
+  } finally {
+    await mutate(page, "/ai/config/roles", "PUT", { roles: original.roles });
+    server.closeAllConnections();
+    server.close();
+  }
 });

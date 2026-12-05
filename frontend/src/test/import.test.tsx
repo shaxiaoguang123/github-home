@@ -90,9 +90,13 @@ beforeEach(() => {
   mocks.post.mockResolvedValue({ drafts: [] });
   mocks.refresh.mockResolvedValue(undefined);
   mocks.api.mockImplementation(async (path: string) =>
-    path === "/categories"
-      ? { items: [], total: 0 }
-      : sample(Number(path.split("/").pop())),
+    path.endsWith("/stages")
+      ? { jobs: [], scopes: [], pages: [] }
+      : path.includes("/format?")
+        ? { items: [], total: 0, counts: { passed: 0, waiting: 0, review: 0 } }
+        : path === "/categories"
+          ? { items: [], total: 0 }
+          : sample(Number(path.split("/").pop())),
   );
 });
 afterEach(cleanup);
@@ -131,7 +135,10 @@ describe("OCR correction state", () => {
     await waitFor(() => expect(cancel).toBeEnabled());
     fireEvent.click(cancel);
     await waitFor(() =>
-      expect(mocks.post).toHaveBeenLastCalledWith("/import/1/cancel", undefined),
+      expect(mocks.post).toHaveBeenLastCalledWith(
+        "/import/1/cancel",
+        undefined,
+      ),
     );
     expect(mocks.post).toHaveBeenCalledTimes(2);
   });

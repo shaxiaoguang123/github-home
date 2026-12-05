@@ -265,7 +265,25 @@ def process_job(job_id: int, attempt: int | None = None) -> None:
         preview_bytes = 0
         if mime in ("text/plain", "text/markdown", DOCX_MIME):
             if mime == DOCX_MIME:
-                blocks = read_docx(source)
+                from .files import store_bytes
+                from .scheduling import lock
+
+                with SessionLocal.begin() as db:
+                    lock(db)
+                    current = db.get(ImportJob, job_id)
+                    if not current or current.attempt != attempt or current.status != "processing":
+                        return
+                    embedded = set(current.options.get("embedded_images", []))
+
+                    def store_image(name, raw):
+                        a = store_bytes(db, name, raw)
+                        if not a.mime_type.startswith("image/"):
+                            return None
+                        embedded.add(a.id)
+                        return a.id
+
+                    blocks = read_docx(source, store_image)
+                    current.options = {**current.options, "embedded_images": sorted(embedded)}
                 text = "\n".join(b["text"] for b in blocks)
             else:
                 text = source.read_text(encoding="utf-8-sig")

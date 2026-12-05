@@ -1,13 +1,15 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { api, post, refresh } from "../lib/api";
+import { DocumentPage, type DocumentIR } from "./DocumentPage";
+import { api, post, refresh, upload } from "../lib/api";
 import { errorToast, toast } from "../lib/store";
 import { Button, ErrorState, Loading, Modal } from "./ui";
 import { Markdown } from "./markdown/Deferred";
 import { changedLines } from "./RevisionChanges";
 type Pair = { stem: string; answer: string };
 type Row = {
+  generated: boolean;
   id: number;
   title: string;
   state: string;
@@ -38,6 +40,8 @@ const labels: Record<string, string> = {
   owner: "人工",
   model: "模型",
   local: "本地",
+  unsupported_layout: "原文含复杂表格或无法还原的图片",
+  table_header: "表格缺少分隔行",
   open_fence: "代码围栏未闭合",
   source_truncated: "原始代码可能截断",
   unfenced_code: "疑似代码缺少围栏",
@@ -56,16 +60,92 @@ const labels: Record<string, string> = {
   too_large: "片段过长",
 };
 const visible = (v: string) => v.replaceAll(" ", "·").replaceAll("\t", "→   ");
+function Evidence({
+  jid,
+  version,
+  ids,
+}: {
+  jid: number;
+  version: string;
+  ids: string[];
+}) {
+  const [open, toggle] = useState(false),
+    [page, pick] = useState(0),
+    [selected, choose] = useState("");
+  const q = useQuery({
+    queryKey: ["format-source", jid, version],
+    queryFn: () =>
+      api<DocumentIR>(
+        "/import/" + jid + "/ir?version=" + encodeURIComponent(version),
+      ),
+    enabled: open,
+    staleTime: Infinity,
+  });
+  const wanted = new Set(ids),
+    blocks = q.data?.blocks.filter((b) => wanted.has(b.id)) || [],
+    numbers = new Set(blocks.map((b) => b.page)),
+    pages = q.data?.pages.filter((p) => numbers.has(p.page)) || [],
+    current = pages[page];
+  return (
+    <div>
+      <Button
+        variant="ghost"
+        aria-expanded={open}
+        onClick={() => toggle(!open)}
+      >
+        {open ? "收起原页" : "展开原页与定位"}
+      </Button>
+      {open &&
+        (q.isError ? (
+          <ErrorState error={q.error} />
+        ) : !q.data ? (
+          <Loading />
+        ) : current ? (
+          <>
+            {pages.length > 1 && (
+              <select
+                aria-label="来源页"
+                value={page}
+                onChange={(e) => {
+                  pick(+e.target.value);
+                  choose("");
+                }}
+              >
+                {pages.map((p, i) => (
+                  <option key={p.page} value={i}>
+                    第 {p.page} 页
+                  </option>
+                ))}
+              </select>
+            )}
+            <DocumentPage
+              page={current}
+              blocks={blocks}
+              selectedIds={selected ? [selected] : ids}
+              onSelect={choose}
+            />
+          </>
+        ) : (
+          <p>此版本没有可定位的原页。</p>
+        ))}
+    </div>
+  );
+}
 function Check({
   jid,
-  initial,
+  initial: snapshot,
+  dirty,
   select,
 }: {
   jid: number;
   initial: Detail;
+  dirty: (value: boolean) => void;
   select: (id: number) => void;
 }) {
-  const [field, setField] = useState<keyof Pair>("stem"),
+  const [initial] = useState(snapshot);
+  const [field, setField] = useState<keyof Pair>(
+      initial.generated ? "answer" : "stem",
+    ),
     [mode, setMode] = useState("预览"),
     [draft, setDraft] = useState(initial.draft),
     [busy, setBusy] = useState(false);
@@ -79,7 +159,13 @@ function Check({
       : initial.source.answer_blocks
   )[0];
   async function adopt() {
-    if (!confirm("已对照原文？将保存为新整理版本，仍需在校对区确认入库。"))
+    if (
+      !confirm(
+        initial.generated
+          ? "核对完成并另存为 AI 参考草稿？"
+          : "已对照原文？将保存为新整理版本，仍需在校对区确认入库。",
+      )
+    )
       return;
     setBusy(true);
     try {
@@ -146,13 +232,17 @@ function Check({
             variant={f === field ? "default" : "secondary"}
             onClick={() => setField(f)}
           >
-            {f === "stem" ? "题干正文" : "来源答案"}
+            {f === "stem"
+              ? "题干正文"
+              : initial.generated
+                ? "AI 生成答案"
+                : "来源答案"}
           </Button>
         ))}
       </div>
       <div className="trace-grid format-columns">
         <div>
-          <h4>原始提取文本</h4>
+          <h4>{initial.generated ? "模型原始回答" : "原始提取文本"}</h4>
           {block && (
             <a
               target="_blank"
@@ -161,6 +251,18 @@ function Check({
             >
               对照来源 · 第 {initial.pages.join("、")} 页 ↗
             </a>
+          )}
+          {block && (
+            <Evidence
+              key={field}
+              jid={jid}
+              version={initial.version}
+              ids={
+                field === "stem"
+                  ? initial.source.question_blocks
+                  : initial.source.answer_blocks
+              }
+            />
           )}
           <pre>{source || "空"}</pre>
         </div>
@@ -180,13 +282,50 @@ function Check({
           {mode === "预览" ? (
             <Markdown content={value || "空"} />
           ) : mode === "源码" ? (
-            <textarea
-              aria-label="整理稿 Markdown"
-              readOnly={!editable}
-              value={value}
-              rows={15}
-              onChange={(e) => setDraft({ ...draft, [field]: e.target.value })}
-            />
+            <>
+              {editable && (
+                <label>
+                  追加私有图片
+                  <input
+                    type="file"
+                    disabled={busy}
+                    accept="image/png,image/jpeg,image/webp"
+                    onChange={async (e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = "";
+                      if (!file) return;
+                      setBusy(true);
+                      try {
+                        const image = await upload(file);
+                        dirty(true);
+                        setDraft((old) => ({
+                          ...old,
+                          [field]:
+                            old[field] +
+                            "\n\n![图片](/api/files/" +
+                            image.id +
+                            "/download)\n",
+                        }));
+                      } catch (error) {
+                        errorToast(error);
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                  />
+                </label>
+              )}
+              <textarea
+                aria-label="整理稿 Markdown"
+                readOnly={!editable}
+                value={value}
+                rows={15}
+                onChange={(e) => {
+                  dirty(true);
+                  setDraft({ ...draft, [field]: e.target.value });
+                }}
+              />
+            </>
           ) : source === value ? (
             <p>与原文一致</p>
           ) : (
@@ -212,7 +351,12 @@ export function FormatReview({ jid }: { jid: number }) {
   const [open, toggle] = useState(false),
     [state, filter] = useState("all"),
     [offset, page] = useState(0),
-    [id, select] = useState(0);
+    [id, setId] = useState(0),
+    [dirty, setDirty] = useState(false);
+  function select(next: number) {
+    setDirty(false);
+    setId(next);
+  }
   const path = "/v3/imports/" + jid + "/format";
   const q = useQuery({
     queryKey: ["format", jid, state, offset],
@@ -267,9 +411,13 @@ export function FormatReview({ jid }: { jid: number }) {
               key={r.id}
               onClick={() => select(r.id)}
             >
-              <strong>{r.title}</strong>
+              <strong>
+                {r.generated ? "AI 生成 · " : ""}
+                {r.title}
+              </strong>
               <span>
-                {labels[r.state]} · 第 {r.pages.join("、")} 页
+                {labels[r.state]} ·{" "}
+                {r.generated ? "生成稿" : "第 " + r.pages.join("、") + " 页"}
               </span>
             </button>
           ))}
@@ -294,13 +442,20 @@ export function FormatReview({ jid }: { jid: number }) {
         open={!!id}
         title="原文与整理稿"
         onOpenChange={(v) => {
-          if (!v) select(0);
+          if (!v && (!dirty || confirm("放弃未保存的整理稿并关闭？")))
+            select(0);
         }}
       >
         {detail.isError ? (
           <ErrorState error={detail.error} />
         ) : detail.data ? (
-          <Check key={id} jid={jid} initial={detail.data} select={select} />
+          <Check
+            dirty={setDirty}
+            key={id}
+            jid={jid}
+            initial={detail.data}
+            select={select}
+          />
         ) : (
           <Loading />
         )}

@@ -88,7 +88,24 @@ def start(c, db, monkeypatch):
 
 def test_approved_format_and_partial_receipts(admin_client, db, monkeypatch):
     c = admin_client
+    from sqlalchemy import text
+
+    from app.db import SessionLocal
+
+    original = md.render
+    checked = []
+
+    def render(items):
+        with SessionLocal() as other:
+            other.execute(text("PRAGMA busy_timeout=200"))
+            other.execute(text("BEGIN IMMEDIATE"))
+            other.rollback()
+        checked.append(len(items))
+        return original(items)
+
+    monkeypatch.setattr(md, "render", render)
     jid = start(c, db, monkeypatch)
+    assert checked
     monkeypatch.setattr(
         ai.ai_provider, "generate", lambda *a, **k: (dict(decision="pass", edits=[], reason="matches"), {})
     )
@@ -132,3 +149,113 @@ def test_model_cannot_fix_deliberate_bug_or_overwrite_owner(admin_client, db, mo
     assert c.post(url + "/adopt", json={**payload, "stem": "<script>bad()</script>"}).status_code == 422
     assert c.post(url + "/adopt", json=payload).is_success
     assert c.post(url + "/adopt", json=payload).status_code == 409
+
+
+def test_generated_invalid_is_held_until_review(admin_client, db, monkeypatch):
+    from app.ai_business import Generate, queue_answers
+    from app.answer_models import AnswerEntry
+
+    c = admin_client
+    jid = start(c, db, monkeypatch)
+    monkeypatch.setattr(
+        ai.ai_provider, "generate", lambda *a, **k: (dict(decision="pass", edits=[], reason="ok"), {})
+    )
+    assert ai.run_next()
+    db.expire_all()
+    qid = db.get(ImportJob, jid).result_ids[0]
+    task = queue_answers(
+        db, Generate(question_ids=[qid], model_id="m"), from_import=jid, repair_generated=True
+    )[0]
+    db.commit()
+
+    def generate(profile, prompt, unit, **kw):
+        if unit.get("generated_repair"):
+            return dict(decision="review", edits=[], reason="truncated"), {}
+        return dict(body_md="```cpp\nint x;"), {}
+
+    monkeypatch.setattr(ai.ai_provider, "generate", generate)
+    assert ai.run_next() and ai.run_next()
+    db.expire_all()
+    j = db.get(AIJob, task)
+    assert j.payload["format_hold"]
+    assert j.status == "completed", (j.status, j.error_code, j.runs, j.results)
+    assert not db.scalar(select(AnswerEntry).where(AnswerEntry.question_id == qid))
+    path = f"/api/v3/imports/{jid}/format/" + str(j.payload["format_revision"])
+    item = c.get(path).json()
+    assert item["generated"]
+    data = dict(
+        expected_revision=item["expected_revision"],
+        current=item["current"],
+        stem="",
+        answer="```cpp\nint x;\n```",
+        acknowledge=True,
+    )
+    response = c.post(path + "/adopt", json=data)
+    assert response.is_success, response.text
+    assert c.post(path + "/adopt", json=data).status_code == 409
+    assert db.scalar(select(AnswerEntry).where(AnswerEntry.question_id == qid)).answer_type == "ai"
+
+
+def test_docx_internal_image_is_local_and_external_object_is_not_fetched(admin_client, db):
+    import io
+    import zipfile
+
+    from PIL import Image
+
+    from app.files import file_view
+    from app.formatting import allowed_images
+    from app.models import Attachment
+
+    buf = io.BytesIO()
+    png = io.BytesIO()
+    Image.new("RGB", (10, 10)).save(png, "PNG")
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr(
+            "word/document.xml",
+            '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:a="urn:drawing" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:body><w:p><w:drawing><a:blip r:embed="a"/></w:drawing></w:p><w:p><w:drawing><a:blip r:embed="b"/></w:drawing></w:p></w:body></w:document>',
+        )
+        z.writestr(
+            "word/_rels/document.xml.rels",
+            '<Relationships><Relationship Id="a" Target="media/test.png"/><Relationship Id="b" TargetMode="External" Target="https://invalid.test/image"/></Relationships>',
+        )
+        z.writestr("word/media/test.png", png.getvalue())
+    jid = admin_client.post("/api/import", files={"file": ("image.docx", buf.getvalue())}).json()["id"]
+    process_job(jid)
+    f = db.get(ImportJob, jid)
+    assert f.status == "ready"
+    aid = f.options["embedded_images"][0]
+    assert file_view(db, db.get(Attachment, aid))["import_count"] == 1
+    text = f.raw_text.splitlines()[0]
+    assert f"/api/files/{aid}/download" in text
+    assert "见原始 DOCX" in f.raw_text
+    assert not md.check_many([dict(stem=text, answer="")], allowed_images(db, jid))[0]
+    assert md.check_many([dict(stem=text, answer="")])[0][0]["code"] == "image_source"
+
+
+def test_edit_answer_preserves_adopted_stem_and_history(admin_client, db, monkeypatch):
+    c = admin_client
+    jid = start(c, db, monkeypatch)
+    path = f"/api/v3/imports/{jid}/format"
+    review = f"/api/v2/import/{jid}/review"
+    row = c.get(path + "?state=waiting").json()["items"][0]
+    url = path + "/" + str(row["id"])
+    d = c.get(url).json()
+    stem = "请阅读以下片段。\n\n" + d["draft"]["stem"]
+    parent = c.post(
+        url + "/adopt",
+        json=dict(
+            expected_revision=d["expected_revision"],
+            current=d["current"],
+            stem=stem,
+            answer=d["draft"]["answer"],
+            acknowledge=True,
+        ),
+    ).json()["id"]
+    data = c.get(review).json()
+    draft = {k: data["drafts"][0][k] for k in ("id", "title", "question_block_ids", "answer_block_ids")}
+    draft["answer"] = "人工核对后的答案"
+    c.patch(review, json=dict(expected_draft_revision=data["version"], drafts=[draft])).raise_for_status()
+    latest = c.get(url).json()["current"]
+    result = c.get(path + "/" + str(latest)).json()
+    assert result["parent"] == parent and result["draft"] == dict(stem=stem, answer=draft["answer"])
+    assert result["source"]["answer"] == "Invalid access"

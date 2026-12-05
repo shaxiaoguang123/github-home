@@ -561,6 +561,10 @@ def revise(jid: int, data: ReviewEdits, db: Session = Depends(get_db)):
             for k in ("source_title_ids", "format_id", "format_state", "formatted_stem", "format_job")
             if unchanged and k in prior
         }
+        if not unchanged and prior.get("format_id"):
+            retained["previous_format"] = prior["format_id"]
+            if prior["question_block_ids"] == d.question_block_ids and prior["title"] == d.title:
+                retained.update({k: prior[k] for k in ("source_title_ids", "formatted_stem") if k in prior})
         rows.append(
             {
                 **retained,
@@ -624,7 +628,7 @@ class Confirm(StrictModel):
     generate_answers: bool = False
 
 
-def confirm(db, jid, data, *, commit=True):
+def confirm(db, jid, data, *, commit=True, automatic=False):
     # The second simultaneous confirmation must observe the first committed receipt.
     db.execute(update(ImportJob).where(ImportJob.id == jid).values(updated_at=ImportJob.updated_at))
     # The observed match is a precondition. Keep replay keys compatible with earlier receipts.
@@ -634,7 +638,9 @@ def confirm(db, jid, data, *, commit=True):
         if old.fingerprint != fingerprint:
             raise HTTPException(409, "幂等键对应的请求不一致")
         return old.result
-    if data.idempotency_key.startswith("content-"):
+    if data.idempotency_key.startswith("content-") or (
+        not automatic and data.idempotency_key.startswith("auto-")
+    ):
         raise HTTPException(422, "确认请求使用了保留的键前缀")
     original = db.get(ImportJob, jid)
     row = db.get(ImportReview, jid)

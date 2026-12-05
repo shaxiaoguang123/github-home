@@ -105,6 +105,7 @@ def apply_safe(db, job, review, *, only=None, receipt_suffix=""):
             items=decisions,
         ),
         commit=False,
+        automatic=True,
     )
     for decision, qid in zip(decisions, receipt["created_question_ids"], strict=True):
         reasons[decision.draft_id]["question_id"] = qid
@@ -125,7 +126,10 @@ def apply_safe(db, job, review, *, only=None, receipt_suffix=""):
                     ):
                         raise ValueError("answer_profile_changed")
                     queued = queue_answers(
-                        db, Generate(question_ids=[qid], model_id=request["answer_model"]), from_import=jid
+                        db,
+                        Generate(question_ids=[qid], model_id=request["answer_model"]),
+                        from_import=jid,
+                        repair_generated=request.get("format_ai", False),
                     )
                 jobs.extend(queued)
             except (HTTPException, ValueError):
@@ -153,7 +157,7 @@ def apply_safe(db, job, review, *, only=None, receipt_suffix=""):
     }
 
 
-def withdraw(db, jid, *, commit=True):
+def withdraw(db, jid, *, commit=True, preview=False):
     """Only retire untouched automatic creations. Never erase sources, classifications or history."""
     from sqlalchemy import update
 
@@ -261,9 +265,12 @@ def withdraw(db, jid, *, commit=True):
         ):
             kept.append(cid)
             continue
-        c.deleted_at = utcnow()
-        index_content(db, c)
+        if not preview:
+            c.deleted_at = utcnow()
+            index_content(db, c)
         removed.append(cid)
+    if preview:
+        return dict(removed=removed, protected=kept)
     audit(db, "import.withdraw", "import", jid, {"removed": removed, "protected": kept})
     if commit:
         db.commit()

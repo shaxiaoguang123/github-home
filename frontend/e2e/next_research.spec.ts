@@ -265,11 +265,8 @@ for (const [width, height, theme] of [
       await expect(page.locator(".rs-log")).toContainText(
         testPartial ? "已保留部分结果" : "已核对报告引文",
       );
-      expect(stages).toEqual(
-        testPause
-          ? ["extract", "extract", "synthesis"]
-          : ["extract", "synthesis"],
-      );
+      // Pause drains the in-flight request. Resuming must never send it twice.
+      expect(stages).toEqual(["extract", "synthesis"]);
       await expect(page.locator("body")).not.toContainText(
         "页面遇到了一点问题",
       );

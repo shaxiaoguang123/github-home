@@ -57,7 +57,7 @@ class AnswerOutput(Strict):
     questions_for_owner: list[str] = Field(default_factory=list, max_length=30)
 
 
-def queue_answers(db, data, *, from_import=None):
+def queue_answers(db, data, *, from_import=None, repair_generated=False):
     ids = []
     for qid in dict.fromkeys(data.question_ids):
         q = checked_content(db, qid, "question")
@@ -141,6 +141,7 @@ def queue_answers(db, data, *, from_import=None):
                 unit["reference"] = first[1].body_md
         if from_import:
             payload["import_id"] = from_import
+            payload["repair_generated"] = repair_generated
         j = enqueue(
             db,
             kind=data.kind,
@@ -156,6 +157,14 @@ def queue_answers(db, data, *, from_import=None):
             from .ai_prompts import compose
 
             j.prompt_snapshot = compose(db, j.prompt_snapshot, ["answer_writing"])
+            if repair_generated:
+                from .ai_models import PromptVersion
+                from .ai_prompts import active_ids, snapshot
+
+                j.prompt_snapshot = {
+                    **j.prompt_snapshot,
+                    "generated_repair": snapshot(db.get(PromptVersion, active_ids(db)["markdown_repair"])),
+                }
         ids.append(j.id)
     return ids
 
@@ -323,10 +332,17 @@ def apply_unit(db, job, index, result):
         return
     if job.kind not in ("ai", "project", "personal_suggestion"):
         raise ValueError("unknown_task")
-    output = AnswerOutput.model_validate(result)
     q = checked_content(db, p["question_id"], "question")
     if q.version != p["content_version"]:
         raise ValueError("question_changed")
+    if job.kind == "ai" and p.get("import_id"):
+        from .formatting import generated
+
+        output = generated(db, job, q, index, result)
+        if output is None:
+            return
+    else:
+        output = AnswerOutput.model_validate(result)
     if job.kind == "personal_suggestion":
         return
     if job.kind == "project":

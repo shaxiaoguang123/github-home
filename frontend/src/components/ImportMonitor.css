@@ -142,3 +142,17 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+.intake-issues {
+  padding: 14px 18px;
+  margin-block: 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.intake-issues details {
+  padding: 10px 12px;
+  overflow-wrap: anywhere;
+}
+.intake-issues a {
+  text-decoration: underline;
+}

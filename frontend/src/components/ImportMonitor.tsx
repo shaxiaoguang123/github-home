@@ -17,6 +17,11 @@ export type Scope = {
 type Work = {
   id: number;
   kind: string;
+  joining: boolean;
+  wait: string;
+  request_seconds: number | null;
+  requests: number;
+  parent: number | null;
   status: string;
   error: string;
   attempt: number;
@@ -35,7 +40,7 @@ type Work = {
 };
 type Snapshot = {
   scopes: Scope[];
-  pages: { page: number; method: string }[];
+  pages: { page: number; method: string; preview: boolean; text: string }[];
   jobs: Work[];
 };
 type Unit = {
@@ -77,6 +82,8 @@ const states: Record<string, string> = {
   resend_authorized: "已授权重发",
 };
 const kinds: Record<string, string> = {
+  extract_part: "独立拆题",
+  import_audit_part: "分组复核",
   extract: "拆题与归属",
   import_audit: "独立复核",
   inspect: "原文检查",
@@ -84,6 +91,11 @@ const kinds: Record<string, string> = {
   format: "格式审查",
 };
 const verbs: Record<string, string> = {
+  "format.passed": "排版核对通过",
+  "format.review": "排版需核对",
+  "parts.created": "已划分独立分组",
+  "parts.joined": "已按原文顺序合并",
+  "unit.deferred": "保留原文转人工",
   "upload.received": "已接收文件",
   "ocr.page": "已保存页面",
   "ocr.done": "原文识别完成",
@@ -321,8 +333,9 @@ function Events({ jid }: { jid: number }) {
   );
 }
 export function ImportMonitor({ jid }: { jid: number }) {
-  const [open, toggle] = useState(false),
-    [selected, select] = useState<number | null>(null),
+  const task = Number(new URLSearchParams(location.search).get("task")) || null;
+  const [open, toggle] = useState(!!task),
+    [selected, select] = useState<number | null>(task),
     [part, pick] = useState<number | null>(null);
   const q = useQuery({
     queryKey: ["monitor", jid],
@@ -334,7 +347,7 @@ export function ImportMonitor({ jid }: { jid: number }) {
   const { jobs, scopes, pages } = q.data;
   const active =
     jobs.find((j) => j.status === "running") ||
-    jobs.find((j) => j.status === "queued") ||
+    jobs.find((j) => j.status === "queued" && !j.joining) ||
     jobs.at(-1);
   const job = selected === null ? active : jobs.find((j) => j.id === selected);
   const index = job ? Math.min(part ?? job.done, job.total - 1) : 0;
@@ -393,7 +406,8 @@ export function ImportMonitor({ jid }: { jid: number }) {
                 >
                   {kinds[j.kind] || j.kind} #{j.id}
                   <small>
-                    {states[j.status] || j.status} · {j.done}/{j.total}
+                    {j.joining ? "等待合并" : states[j.status] || j.status} ·{" "}
+                    {j.done}/{j.total}
                   </small>
                 </button>
               ))}
@@ -414,11 +428,18 @@ export function ImportMonitor({ jid }: { jid: number }) {
                         " 已报告 Token"
                       : "用量未返回"}
                   </p>
+                  {job.request_seconds != null && (
+                    <p>
+                      本任务直接调用 {job.requests} 次，累计请求耗时{" "}
+                      {job.request_seconds} 秒
+                    </p>
+                  )}
+                  {job.wait && <p role="status">{job.wait}</p>}
                   {job.error && (
                     <p role="status">
                       {job.error === "result_unknown"
                         ? "上次请求可能已计费，需确认后才能重发"
-                        : job.error}
+                        : problems[job.error] || job.error}
                     </p>
                   )}
                   {["failed", "interrupted", "paused"].includes(job.status) && (
@@ -434,57 +455,125 @@ export function ImportMonitor({ jid }: { jid: number }) {
                     >
                       {job.error === "result_unknown"
                         ? "核对后重发"
-                        : "继续此任务"}
+                        : job.error === "profile_changed"
+                          ? "核对发送范围"
+                          : "继续此任务"}
                     </Button>
                   )}
-                  <div className="trace-parts">
-                    {Array.from({ length: job.total }, (_, i) => (
-                      <button
-                        key={i}
-                        data-state={
-                          i < job.done
-                            ? "done"
-                            : i === job.done
-                              ? job.status
-                              : "waiting"
-                        }
-                        aria-pressed={i === index}
-                        aria-label={
-                          "第 " +
-                          (i + 1) +
-                          " 段，" +
-                          (i < job.done
-                            ? "已保存"
-                            : i === job.done
-                              ? states[job.status]
-                              : "等待")
-                        }
-                        onClick={() => {
-                          select(job.id);
-                          pick(i);
+                  {[
+                    "extract_part",
+                    "import_audit_part",
+                    "extract",
+                    "import_audit",
+                  ].includes(job.kind) &&
+                    !job.joining &&
+                    ["failed", "interrupted", "paused", "cancelled"].includes(
+                      job.status,
+                    ) && (
+                      <Button
+                        variant="secondary"
+                        onClick={async () => {
+                          const reason = prompt(
+                            "这一段将保留原文交给人工核对，其余分片继续。请填写原因",
+                          );
+                          if (!reason?.trim()) return;
+                          try {
+                            await post(
+                              base + "/" + jid + "/units/" + job.id + "/defer",
+                              { attempt: job.attempt, index: job.done, reason },
+                            );
+                            await sync();
+                          } catch (e) {
+                            errorToast(e);
+                          }
                         }}
                       >
-                        {i + 1}
-                      </button>
-                    ))}
-                  </div>
-                  {index >= 0 && (
-                    <UnitPanel jid={jid} job={job} index={index} />
+                        此段转人工
+                      </Button>
+                    )}
+                  {job.joining ? (
+                    <>
+                      <p>按原文顺序汇总。点击分组查看实际进度。</p>
+                      <div className="trace-parts">
+                        {jobs
+                          .filter((c) => c.parent === job.id)
+                          .map((c, i) => (
+                            <button
+                              key={c.id}
+                              data-state={
+                                c.status === "completed" ? "done" : c.status
+                              }
+                              onClick={() => {
+                                select(c.id);
+                                pick(null);
+                              }}
+                            >
+                              {i + 1} · {states[c.status]}
+                            </button>
+                          ))}
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div className="trace-parts">
+                        {Array.from({ length: job.total }, (_, i) => (
+                          <button
+                            key={i}
+                            data-state={
+                              i < job.done
+                                ? "done"
+                                : i === job.done
+                                  ? job.status
+                                  : "waiting"
+                            }
+                            aria-pressed={i === index}
+                            aria-label={
+                              "第 " +
+                              (i + 1) +
+                              " 段，" +
+                              (i < job.done
+                                ? "已保存"
+                                : i === job.done
+                                  ? states[job.status]
+                                  : "等待")
+                            }
+                            onClick={() => {
+                              select(job.id);
+                              pick(i);
+                            }}
+                          >
+                            {i + 1}
+                          </button>
+                        ))}
+                      </div>
+                      {index >= 0 && (
+                        <UnitPanel jid={jid} job={job} index={index} />
+                      )}
+                    </>
                   )}
                 </>
               ) : (
                 <div className="trace-parts">
-                  {pages.map((p) => (
-                    <a
-                      key={p.page}
-                      href={"/api/import/" + jid + "/pages/" + p.page}
-                      target="_blank"
-                      rel="noreferrer"
-                      title={p.method}
-                    >
-                      {p.page}
-                    </a>
-                  ))}
+                  {pages.map((p) =>
+                    p.preview ? (
+                      <a
+                        key={p.page}
+                        href={"/api/import/" + jid + "/pages/" + p.page}
+                        target="_blank"
+                        rel="noreferrer"
+                        title={p.method}
+                      >
+                        {p.page}
+                      </a>
+                    ) : (
+                      <details key={p.page} style={{ gridColumn: "1/-1" }}>
+                        <summary>
+                          第 {p.page} 页 · {p.method}
+                        </summary>
+                        {p.text}
+                      </details>
+                    ),
+                  )}
                 </div>
               )}
             </div>
@@ -494,5 +583,77 @@ export function ImportMonitor({ jid }: { jid: number }) {
         </>
       )}
     </section>
+  );
+}
+
+const problems: Record<string, string> = {
+  result_unknown: "请求可能已计费，请核对后决定是否重发",
+  rate_limited: "服务限流",
+  quota_exhausted: "供应商余额或额度不足",
+  http_401: "请检查密钥",
+  http_403: "服务拒绝访问",
+  context_limit: "单段超过模型上下文",
+  profile_changed: "发送配置已变化",
+  format_review: "Markdown 需要核对",
+  candidate_review: "候选题待确认",
+  duplicate_candidate: "疑似重复题目",
+  unassigned: "有未归属的原文",
+  parse_failed: "文档解析失败",
+  local_commit_failed: "本地保存失败，可复用响应",
+  invalid_result: "返回结果未通过校验",
+};
+export function ImportIssues() {
+  const q = useQuery({
+    queryKey: ["monitor", "issues"],
+    queryFn: () =>
+      api<
+        {
+          code: string;
+          count: number;
+          items: {
+            file: number;
+            job?: number;
+            unit?: number;
+            provider?: string;
+            candidate?: string;
+            blocks?: number;
+          }[];
+        }[]
+      >(base + "/issues"),
+    refetchInterval: 10000,
+  });
+  if (q.isError) return <ErrorState error={q.error} />;
+  if (!q.data?.length) return null;
+  return (
+    <details className="intake-issues">
+      <summary>
+        需要处理 · {q.data.reduce((n, g) => n + g.count, 0)} 项，按原因查看
+      </summary>
+      {q.data.map((g) => (
+        <details key={g.code}>
+          <summary>
+            {problems[g.code] || g.code} · {g.count}
+          </summary>
+          {g.items.map((r, i) => (
+            <p key={i}>
+              <Link
+                to={
+                  "/workspace/import/" +
+                  r.file +
+                  (r.job ? "?task=" + r.job : "")
+                }
+              >
+                文件 #{r.file} {r.provider}{" "}
+                {r.job && "任务 #" + r.job + " · 第 " + r.unit + " 段"}{" "}
+                {r.candidate} {r.blocks && r.blocks + " 个原文块"} →
+              </Link>
+            </p>
+          ))}
+          {g.count > g.items.length && (
+            <small>仅显示前 {g.items.length} 项，处理后会更新。</small>
+          )}
+        </details>
+      ))}
+    </details>
   );
 }

@@ -75,7 +75,9 @@ def schedule(db, pid):
 class Capacity:
     def __init__(self, db):
         self.now = time.time()
-        self.providers = {p.id: p.model_dump() for p in cfg.current(db).providers}
+        registry = cfg.current(db)
+        self.providers = {p.id: p.model_dump() for p in registry.providers}
+        self.models = {m.id: m.model_dump() for m in registry.models}
         self.rows = {r.provider_id: r for r in db.scalars(select(ProviderSchedule))}
         self.originals = {origin(p) for p in self.providers.values() if original(p)}
         self.options = {pid: self.settings(p) for pid, p in self.providers.items()}
@@ -306,3 +308,61 @@ def discover(db, p, call):
     finally:
         d.finished = time.time()
         db.commit()
+
+
+class Reauthorize(cfg.Strict):
+    expected: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+
+def changed_target(db, jid):
+    from .ai import profile_for
+
+    j = db.get(AIJob, jid)
+    if not j or j.status != "paused" or j.error_code != "profile_changed":
+        raise HTTPException(409, "任务已变化，请刷新")
+    old = j.model_snapshot
+    new = profile_for(db, "text", old["id"])
+    if old != new and (j.results or j.payload.get("parent") or j.kind in ("research", "probe")):
+        raise HTTPException(409, "此任务已有绑定原模型的结果或依赖，请恢复原配置后继续，或重新授权新任务")
+    if "vision" in old["capabilities"] and "vision" not in new["capabilities"]:
+        raise HTTPException(409, "新配置缺少图片识别能力")
+
+    def label(m):
+        return m["provider"]["base_url"] + " / " + m["model_id"]
+
+    view = dict(
+        old=label(old),
+        new=label(new),
+        remaining=len(j.units) - len(j.results),
+        kind=j.kind,
+        source=j.payload.get("import_id"),
+        vision="vision" in old["capabilities"],
+        expected=cfg.digest([j.id, j.attempt, old, new, len(j.results), j.updated_at.isoformat()]),
+    )
+    return j, new, view
+
+
+@router.get("/jobs/{jid}/destination")
+def destination(jid: int, db: Session = Depends(get_db)):
+    return changed_target(db, jid)[2]
+
+
+@router.post("/jobs/{jid}/reauthorize")
+def reauthorize(jid: int, data: Reauthorize, db: Session = Depends(get_db)):
+    from .common import audit
+
+    lock(db)
+    j, new, view = changed_target(db, jid)
+    if data.expected != view["expected"]:
+        raise HTTPException(409, "模型或任务已变化，请重新确认")
+    audit(
+        db,
+        "ai.reauthorize",
+        "ai_job",
+        jid,
+        dict(old=cfg.digest(j.model_snapshot), new=cfg.digest(new), attempt=j.attempt),
+    )
+    j.model_snapshot = new
+    j.status, j.error_code = "queued", ""
+    db.commit()
+    return {"id": jid, "status": "queued"}

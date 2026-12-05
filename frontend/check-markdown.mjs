@@ -11,6 +11,8 @@ import { readFileSync } from "node:fs";
 const docs = JSON.parse(readFileSync(0, "utf8"));
 const results = docs.map((text) => {
   const issues = [];
+  const allowed = new Set(text.allowed || []);
+  text = text.value ?? text;
   const inspect = () => (tree) => {
     function walk(n) {
       const line = n.position?.start?.line || 1;
@@ -27,7 +29,10 @@ const results = docs.map((text) => {
         }
       }
       if (n.type === "html") issues.push(["raw_html", line]);
-      if (n.type === "image" || n.type === "imageReference")
+      if (
+        (n.type === "image" && !allowed.has(n.url)) ||
+        n.type === "imageReference"
+      )
         issues.push(["image_source", line]);
       if (n.type === "link" && /^(?:javascript|data|vbscript):/i.test(n.url))
         issues.push(["unsafe_link", line]);
@@ -49,7 +54,7 @@ const results = docs.map((text) => {
         {
           remarkPlugins: [...remarkPlugins, inspect],
           rehypePlugins,
-          components: { img: () => null },
+          components: { img: () => "image" },
         },
         text,
       ),

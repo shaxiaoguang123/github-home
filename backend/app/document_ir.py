@@ -29,8 +29,9 @@ W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 SPACE = "preview_normalized_v1"
 
 
-def read_docx(source):
+def read_docx(source, store_image=None):
     """Read only the main document part. External links, objects and macros never execute."""
+    images = {}
     with zipfile.ZipFile(source) as archive:
         if len(archive.infolist()) > 5000 or archive.namelist().count("word/document.xml") != 1:
             raise ValueError("DOCX 目录无效")
@@ -38,6 +39,22 @@ def read_docx(source):
         if part.file_size > 8_000_000 or part.flag_bits & 1:
             raise ValueError("DOCX 正文过大或已加密")
         root = fromstring(archive.read(part), forbid_dtd=True)
+        rels = "word/_rels/document.xml.rels"
+        if store_image and rels in archive.namelist() and archive.getinfo(rels).file_size <= 1_000_000:
+            total = 0
+            for rel in fromstring(archive.read(rels), forbid_dtd=True):
+                target = rel.get("Target", "")
+                if rel.get("TargetMode") == "External" or not re.fullmatch(
+                    r"media/[A-Za-z0-9_.-]+\.(?:png|jpe?g|webp)", target, re.I
+                ):
+                    continue
+                path = "word/" + target
+                if path not in archive.namelist():
+                    continue
+                total += archive.getinfo(path).file_size
+                if total > 50 * 1024 * 1024 or len(images) >= 500:
+                    break
+                images[rel.get("Id")] = store_image(target.split("/")[-1], archive.read(path))
     if root.tag != W + "document":
         raise ValueError("DOCX 正文无效")
 
@@ -51,11 +68,22 @@ def read_docx(source):
             elif item.tag == W + "tab":
                 parts.append("\t")
             elif item.tag in (W + "drawing", W + "pict"):
-                parts.append("[内嵌图片，见原始 DOCX]")
+                ids = [
+                    images.get(
+                        n.get("{http://schemas.openxmlformats.org/officeDocument/2006/relationships}embed")
+                    )
+                    for n in item.iter()
+                    if n.tag.endswith("}blip")
+                ]
+                for aid in ids or [None]:
+                    parts.append(
+                        f"![文档图片](/api/files/{aid}/download)" if aid else "[内嵌图片，见原始 DOCX]"
+                    )
         return "".join(parts)
 
     blocks = []
     for index, node in enumerate(root.findall(f"{W}body/*"), 1):
+        display = None
         if node.tag == W + "p":
             style = node.find(f"{W}pPr/{W}pStyle")
             kind = (
@@ -66,13 +94,28 @@ def read_docx(source):
             raw = paragraph(node)
         elif node.tag == W + "tbl":
             kind = "table"
-            raw = "\n".join(
-                "\t".join(paragraph(cell) for cell in row.findall(W + "tc")) for row in node.findall(W + "tr")
-            )
+            cells = [[paragraph(cell) for cell in row.findall(W + "tc")] for row in node.findall(W + "tr")]
+            raw = "\n".join("\t".join(row) for row in cells)
+            if (
+                store_image
+                and cells
+                and cells[0]
+                and len({len(row) for row in cells}) == 1
+                and node.find(".//" + W + "vMerge") is None
+                and node.find(".//" + W + "gridSpan") is None
+                and all("\n" not in cell for row in cells for cell in row)
+            ):
+                lines = ["| " + " | ".join(cell.replace("|", "\\|") for cell in row) + " |" for row in cells]
+                lines.insert(1, "| " + " | ".join(["---"] * len(cells[0])) + " |")
+                display = "\n".join(lines)
+            elif store_image:
+                display = "[复杂表格，见原始 DOCX]\n" + raw
         else:
             continue
         if raw:
-            blocks.append({"text": raw, "kind": kind, "paragraph": index})
+            blocks.append(
+                {"text": raw, "kind": kind, "paragraph": index, **({"markdown": display} if display else {})}
+            )
     return blocks
 
 
@@ -211,7 +254,7 @@ def build_ir(job_id, version, file_hash, pages, attachment_id):
                     "order": len(blocks) + 1,
                     "page": n,
                     "kind": kind,
-                    **{k: item[k] for k in ("note_refs", "note_label") if k in item},
+                    **{k: item[k] for k in ("note_refs", "note_label", "markdown") if k in item},
                     **({"confidence": item["confidence"]} if "confidence" in item else {}),
                     "raw_text": raw,
                     "chapter_path": list(chapter),

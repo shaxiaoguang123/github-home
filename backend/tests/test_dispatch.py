@@ -218,6 +218,8 @@ def test_batch_and_file_pause_survive_resume(admin_client, db, monkeypatch):
     monkeypatch.setattr(ai.ai_provider, "generate", generate)
     assert ai.run_next() and not ai.run_next()
     assert db.scalar(select(Dispatch)).state == "saved"
+    stage = c.get(f"/api/v3/imports/{jid}/stages").json()["jobs"][0]
+    assert stage["requests"] == 1 and stage["request_seconds"] >= 0 and "停止派发" in stage["wait"]
     act("batch:" + batch, "resume_safe")
     assert ai.run_next()
     events = c.get(f"/api/v3/imports/{jid}/events").json()["items"]
@@ -321,3 +323,54 @@ def test_linked_answer_key_disables_fanout():
     assert len(ranges(units, ir)) == 2
     ir["blocks"].append(dict(id="c", raw_text="统一答案", kind="heading"))
     assert len(ranges(units, ir)) == 1
+
+
+def test_model_change_requires_current_destination_consent(admin_client, db):
+    install(db)
+    j = queue(db)
+
+    def change(name):
+        config = ai_config.current(db)
+        config.models[-1].model_id = name
+        ai_config.put_private(db, "ai_registry", config.model_dump())
+        db.commit()
+
+    change("replacement")
+    assert not ai.run_next()
+    path = f"/api/v3/ai/jobs/{j.id}"
+
+    def preview():
+        return admin_client.get(path + "/destination").json()
+
+    stale = preview()
+    assert "replacement" in stale["new"]
+    change("different")
+    assert admin_client.post(path + "/reauthorize", json={"expected": stale["expected"]}).status_code == 409
+    assert admin_client.post(path + "/reauthorize", json={"expected": preview()["expected"]}).is_success
+    db.refresh(j)
+    assert j.status == "queued" and j.model_snapshot["model_id"] == "different"
+
+
+def test_legacy_sent_without_dispatch_requires_confirmation(db):
+    install(db)
+    j = queue(db)
+    j.status = "running"
+    j.runs = [{"status": "sent"}]
+    db.commit()
+    ai.recover_expired(db, startup=True)
+    assert j.error_code == "result_unknown"
+
+
+def test_restore_cannot_silently_resend_queued_work(db):
+    from app.ai_models import AIJob
+    from app.backup import BACKUP_DIR, create_backup, restore_backup
+
+    install(db)
+    jid = queue(db).id
+    db.close()
+    archive = BACKUP_DIR / create_backup()["filename"]
+    restore_backup(archive.read_bytes(), restart_workers=False)
+    with SessionLocal() as restored:
+        j = restored.get(AIJob, jid)
+        assert (j.status, j.error_code) == ("interrupted", "result_unknown")
+        assert not ai.run_next()

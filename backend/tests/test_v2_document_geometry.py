@@ -100,6 +100,12 @@ def test_docx_paragraphs_table_and_unsafe_xml(admin_client, db):
     ir = read_ir(db, j)
     assert [b["raw_text"] for b in ir["blocks"]] == ["1、什么是 RAII？", "\t  answer <T>", "A\tB"]
     assert ir["blocks"][-1]["kind"] == "table"
+    from app.markdown_checks import source_of
+
+    blocks = {b["id"]: b for b in ir["blocks"]}
+    row = dict(title="RAII", question_block_ids=list(blocks)[:2], answer_block_ids=list(blocks)[2:])
+    assert source_of(row, blocks)["answer"] == "A\tB"
+    assert source_of(row, blocks, display=True)["answer"] == "| A | B |\n| --- | --- |"
     assert [b["paragraph"] for b in ir["blocks"]] == [1, 2, 3]
     assert all(not b["regions"] for b in ir["blocks"])
     bad = make_docx('<!DOCTYPE test [<!ENTITY x "unsafe">]>' + xml)

@@ -14,7 +14,11 @@ export type ImportJobProgress = {
     status: string;
     done: number;
     total: number;
+    parallel_running?: number;
+    parallel_blocked?: number;
     formatting?: number;
+    format_passed?: number;
+    format_review?: number;
     pending: number;
     audit_requested: boolean;
     generate_requested: boolean;
@@ -81,7 +85,21 @@ export function ImportProgress({ job: j }: { job: ImportJobProgress }) {
       audit ? state : j.error ? "attention" : "waiting",
       audit && x ? count(x.done, x.total) : "",
     );
-  if (x?.formatting) add("格式审查", "active", x.formatting + " 题");
+  const passed = x?.format_passed || 0,
+    review = x?.format_review || 0,
+    checking = x?.formatting || 0;
+  if (passed + review + checking)
+    add(
+      "格式审查",
+      checking ? "active" : review ? "attention" : "done",
+      [
+        passed + " 通过",
+        checking ? checking + " 处理中" : "",
+        review ? review + " 待核对" : "",
+      ]
+        .filter(Boolean)
+        .join(" · "),
+    );
   const saved = j.status === "imported",
     pending = x?.pending || 0;
   add(
@@ -114,6 +132,15 @@ export function ImportProgress({ job: j }: { job: ImportJobProgress }) {
     if (interrupted) return interrupted;
     if (parsing) return j.status === "queued" ? "等待识别" : "正在识别";
     if (x && labels[x.status]) return labels[x.status];
+    if (x?.parallel_running || x?.parallel_blocked)
+      return (
+        x.stage +
+        " · " +
+        x.parallel_running +
+        " 个分组执行中 · " +
+        x.parallel_blocked +
+        " 个分组需处理"
+      );
     if (x && state === "active")
       return (x.status === "queued" ? "等待" : "正在") + x.stage;
     if (x?.formatting) return "正在审查 Markdown";

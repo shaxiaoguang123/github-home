@@ -5,6 +5,7 @@ import os
 import re
 import shutil
 import subprocess
+from contextvars import ContextVar
 
 from .config import ROOT
 
@@ -25,7 +26,7 @@ HARD = {
 }
 
 
-def join_blocks(ids, blocks):
+def join_blocks(ids, blocks, display=False):
     parts = []
     prev = None
     for bid in ids:
@@ -40,12 +41,12 @@ def join_blocks(ids, blocks):
             ):
                 gap = max(1, b["line"] - prev["line"])
             parts.append("\n" * gap)
-        parts.append(b["raw_text"])
+        parts.append(b.get("markdown", b["raw_text"]) if display else b["raw_text"])
         prev = b
     return "".join(parts)
 
 
-def source_of(row, blocks):
+def source_of(row, blocks, display=False):
     ids = row["question_block_ids"]
     title_ids = row.get("source_title_ids") or (
         [ids[0]] if blocks[ids[0]]["raw_text"].strip() == row["title"].strip() else []
@@ -57,8 +58,8 @@ def source_of(row, blocks):
     answer = row["answer_block_ids"]
     return dict(
         title=row["title"],
-        stem=join_blocks(stem, blocks),
-        answer=join_blocks(answer, blocks),
+        stem=join_blocks(stem, blocks, display),
+        answer=join_blocks(answer, blocks, display),
         question_blocks=ids,
         answer_blocks=answer,
         pages=sorted({blocks[i]["page"] for i in ids + answer}),
@@ -110,6 +111,8 @@ def local(text):
 
 def inspect(text):
     errors = []
+    if "[内嵌图片，见原始 DOCX]" in text or "[复杂表格，见原始 DOCX]" in text:
+        errors.append(("unsupported_layout", 1))
     opened = None
     math = None
     text_lines = text.split("\n")
@@ -174,7 +177,25 @@ def render(texts):
         return [[("render_unavailable", 1)] for _ in texts]
 
 
-def check_many(drafts):
+class RenderPending(Exception):
+    def __init__(self, key):
+        super().__init__("local render required")
+        self.key = key
+
+
+# Scoped to applying one saved response. Never share private text across jobs.
+render_cache: ContextVar[dict | None] = ContextVar("render_cache", default=None)
+
+
+def render_groups(key):
+    texts, allowed = key
+    results = []
+    for start in range(0, len(texts), 32):
+        results.extend(render([dict(value=t, allowed=allowed) for t in texts[start : start + 32]]))
+    return results
+
+
+def check_many(drafts, allowed=()):
     issues = [[] for _ in drafts]
     targets = []
     for i, draft in enumerate(drafts):
@@ -186,8 +207,14 @@ def check_many(drafts):
             issues[i].extend(dict(field=field, code=c, line=n) for c, n in inspect(text))
             if COMPLEX.search(text):
                 targets.append((i, field, text))
-    for start in range(0, len(targets), 32):
-        group = targets[start : start + 32]
-        for (i, field, _), errs in zip(group, render([t[2] for t in group]), strict=True):
+    if targets:
+        key = (tuple(t[2] for t in targets), tuple(sorted(allowed)))
+        cache = render_cache.get()
+        if cache is not None and key not in cache:
+            if len(cache) >= 4:
+                raise RuntimeError("render inputs repeatedly changed")
+            raise RenderPending(key)
+        results = render_groups(key) if cache is None else cache[key]
+        for (i, field, _), errs in zip(targets, results, strict=True):
             issues[i].extend(dict(field=field, code=c, line=n) for c, n in errs)
     return issues

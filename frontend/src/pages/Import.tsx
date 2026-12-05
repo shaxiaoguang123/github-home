@@ -1,7 +1,11 @@
 import { manifest, transfer, operationId } from "../lib/intake";
 import { PendingUploads } from "../components/PendingUploads";
 import { FormatReview } from "../components/FormatReview";
-import { ImportMonitor, ScopeControls } from "../components/ImportMonitor";
+import {
+  ImportIssues,
+  ImportMonitor,
+  ScopeControls,
+} from "../components/ImportMonitor";
 import { ModelSchedule } from "../components/ModelSchedule";
 import { resumeModel } from "../lib/modelDispatch";
 import {
@@ -317,7 +321,7 @@ export default function ImportPage() {
             (generateMissing
               ? "缺失答案的题干另发至 " +
                 service(answerModel) +
-                "，按题额外计费。"
+                "，按题额外计费。启用格式修复时，异常生成稿可再次发给答案模型修复。"
               : "") +
             "通过检查的题目自动私有入库。",
         )
@@ -884,25 +888,11 @@ export default function ImportPage() {
                     busy || batchInfo.data.active || !batchInfo.data.created
                   }
                   onClick={async () => {
-                    if (
-                      !window.confirm(
-                        "撤回整批未使用的自动入库题目？已修改和被引用的题目将保留。",
-                      )
-                    )
-                      return;
                     setBusy(true);
                     try {
-                      const r = await post(
+                      await withdrawWithPreview(
                         "/v3/imports/batches/" + batch + "/withdraw",
                       );
-                      toast(
-                        "已移入回收站 " +
-                          r.removed +
-                          " 题，保护 " +
-                          r.protected +
-                          " 题",
-                      );
-                      await refresh();
                     } catch (e) {
                       errorToast(e);
                     } finally {
@@ -917,6 +907,7 @@ export default function ImportPage() {
           </section>
         )}
         <ModelSchedule />
+        <ImportIssues />
         <section className="panel import-history">
           <div className="panel-head">
             <h2>导入记录</h2>
@@ -1359,23 +1350,9 @@ export default function ImportPage() {
             variant="secondary"
             disabled={busy}
             onClick={async () => {
-              if (
-                !window.confirm(
-                  "将本次自动创建且未被修改或引用的题目移至回收站？原文、分类和标签会保留。",
-                )
-              )
-                return;
               setBusy(true);
               try {
-                const r = await post("/v3/imports/" + id + "/withdraw");
-                toast(
-                  "移至回收站 " +
-                    r.removed.length +
-                    " 题，保护 " +
-                    r.protected.length +
-                    " 题",
-                );
-                await refresh();
+                await withdrawWithPreview("/v3/imports/" + id + "/withdraw");
               } catch (e) {
                 errorToast(e);
               } finally {
@@ -2079,4 +2056,23 @@ export default function ImportPage() {
       </Modal>
     </div>
   );
+}
+
+async function withdrawWithPreview(path: string) {
+  const preview = await post<{
+    removed: number;
+    protected: number;
+    expected: string;
+  }>(path + "?preview=true");
+  if (
+    !window.confirm(
+      `将 ${preview.removed} 道题移至回收站，保留 ${preview.protected} 道受保护的题目。原文、分类和标签会保留。确认撤回？`,
+    )
+  )
+    return;
+  await post(path + "?expected=" + preview.expected);
+  toast(
+    "移至回收站 " + preview.removed + " 题，保护 " + preview.protected + " 题",
+  );
+  await refresh();
 }
