@@ -141,6 +141,14 @@ def test_old_ai_response_cannot_rewrite_next_attempt(admin_client, db, monkeypat
             with SessionLocal() as other:
                 ai.control(j.id, "pause", other)
                 ai.control(j.id, "resume", other)
+            # A normal pause/resume drains in-flight work. Force a lost lease to exercise fencing.
+            assert not ai.run_next()
+            with SessionLocal() as other:
+                stale = other.get(ai.AIJob, j.id)
+                stale.status = "running"
+                ai.recover_expired(other, startup=True)
+                other.commit()
+                ai.control(j.id, "resume", other)
             assert ai.run_next()
             raise ai_provider.ProviderError("timeout")
         return {"run": "second"}, {"tokens": 2}
@@ -150,7 +158,7 @@ def test_old_ai_response_cannot_rewrite_next_attempt(admin_client, db, monkeypat
     db.refresh(j)
     assert j.status == "completed" and j.results == [{"run": "second"}]
     assert [r["status"] for r in j.runs] == ["sent", "validated"]
-    assert [r["attempt"] for r in j.runs] == [1, 2]
+    assert [r["attempt"] for r in j.runs] == [1, 3]
 
 
 def test_streams_and_reads_drain_only_for_workspace_restore():

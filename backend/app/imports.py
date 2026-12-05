@@ -136,7 +136,12 @@ def job_out(job: ImportJob, db: Session, *, detail: bool = True) -> dict:
             latest,
             options=[
                 load_only(
-                    AIJob.status, AIJob.progress_done, AIJob.progress_total, AIJob.payload, AIJob.error_code
+                    AIJob.attempt,
+                    AIJob.status,
+                    AIJob.progress_done,
+                    AIJob.progress_total,
+                    AIJob.payload,
+                    AIJob.error_code,
                 )
             ],
         )
@@ -147,7 +152,13 @@ def job_out(job: ImportJob, db: Session, *, detail: bool = True) -> dict:
                 AIJob,
                 run.payload["audit_job"],
                 options=[
-                    load_only(AIJob.status, AIJob.progress_done, AIJob.progress_total, AIJob.error_code)
+                    load_only(
+                        AIJob.attempt,
+                        AIJob.status,
+                        AIJob.progress_done,
+                        AIJob.progress_total,
+                        AIJob.error_code,
+                    )
                 ],
             )
             if run.payload.get("audit_job")
@@ -170,6 +181,7 @@ def job_out(job: ImportJob, db: Session, *, detail: bool = True) -> dict:
                     failed.append(qid)
         result["extraction"] = dict(
             id=stage.id,
+            attempt=stage.attempt,
             stage="独立复核" if stage != run else "拆题",
             audit_requested=bool(run.payload.get("request", {}).get("audit_model")),
             generate_requested=bool(run.payload.get("request", {}).get("generate_missing")),

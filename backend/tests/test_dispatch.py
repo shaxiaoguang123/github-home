@@ -1,0 +1,168 @@
+import threading
+from concurrent.futures import ThreadPoolExecutor
+
+from sqlalchemy import select
+
+from app import ai, ai_config, scheduling
+from app.ai_models import Dispatch
+from app.db import SessionLocal
+
+
+def install(db):
+    ai_config.put_private(
+        db,
+        "ai_registry",
+        dict(
+            providers=[
+                dict(
+                    id=p,
+                    name=p,
+                    base_url=f"http://localhost:{port}",
+                    protocol="openai_responses",
+                    credential_ref="none",
+                )
+                for p, port in [("local-api", 8101), ("local-api2", 8102)]
+            ],
+            models=[dict(id=p, provider_id=p, model_id="sample") for p in ("local-api", "local-api2")],
+            roles={"text": "local-api2"},
+        ),
+    )
+    db.commit()
+
+
+def queue(db, p="local-api2"):
+    j = ai.enqueue(
+        db,
+        kind="inspect",
+        role="text",
+        model_id=p,
+        prompt_group="content_normalization",
+        payload={},
+        units=[{"sample": 1}],
+    )
+    db.commit()
+    return j
+
+
+url = "/api/v3/ai/providers/local-api2/scheduling"
+
+
+def test_runtime_private(client):
+    assert client.get("/api/v3/ai/runtime").status_code == 401
+    assert client.put(url, json={"expected_revision": 0}).status_code == 401
+
+
+def test_admission_and_live_decrease(admin_client, db, monkeypatch):
+    install(db)
+    c = admin_client
+    assert c.put(url.replace("api2", "api"), json=dict(expected_revision=0, limit=19)).status_code == 422
+    assert c.put(url, json=dict(expected_revision=0, limit=2)).is_success
+    assert c.put(url, json=dict(expected_revision=0, limit=3)).status_code == 409
+    jobs = [queue(db) for _ in range(3)]
+    ready = threading.Barrier(3)
+    release = threading.Event()
+
+    def respond(*a, **kw):
+        ready.wait(8)
+        assert release.wait(10)
+        return {"body_md": "saved"}, {"tokens": 3}
+
+    monkeypatch.setattr(ai.ai_provider, "generate", respond)
+    with ThreadPoolExecutor(2) as pool:
+        work = [pool.submit(ai.run_next) for _ in range(2)]
+        try:
+            ready.wait(8)
+            assert not ai.run_next()
+            view = c.put(url, json=dict(expected_revision=1, limit=1)).json()
+            assert view["inflight"] == 2 and view["effective"] == 1
+            assert not ai.run_next()
+        finally:
+            release.set()
+        assert all(f.result() for f in work)
+    db.expire_all()
+    assert [j.status for j in jobs] == ["completed", "completed", "queued"]
+
+
+def test_replay_saved_without_second_call(db, monkeypatch):
+    install(db)
+    j = queue(db)
+    calls = []
+
+    def generate(*a, **kw):
+        calls.append(1)
+        return {"body_md": "retained"}, {"tokens": 3}
+
+    monkeypatch.setattr(ai.ai_provider, "generate", generate)
+    with monkeypatch.context() as m:
+        m.setattr(ai, "apply_saved", lambda _: None)
+        assert ai.run_next()
+    with SessionLocal.begin() as other:
+        ai.recover_expired(other, startup=True)
+    assert ai.run_next()
+    db.refresh(j)
+    assert calls == [1] and j.status == "completed" and j.results[0]["body_md"] == "retained"
+
+
+def test_unknown_resend_is_scoped(admin_client, db, monkeypatch):
+    install(db)
+    j = queue(db)
+
+    def lose(*a, **kw):
+        raise ai.ai_provider.ProviderError("timeout")
+
+    monkeypatch.setattr(ai.ai_provider, "generate", lose)
+    assert ai.run_next() and not ai.run_next()
+    db.refresh(j)
+    assert j.error_code == "result_unknown"
+    path = f"/api/v3/ai/jobs/{j.id}/resend"
+    assert (
+        admin_client.post(path, json=dict(attempt=j.attempt + 1, confirm_possible_charge=True)).status_code
+        == 409
+    )
+    data = dict(attempt=j.attempt, confirm_possible_charge=True)
+    assert admin_client.post(path, json=data).is_success
+    assert admin_client.post(path, json=data).status_code == 409
+    monkeypatch.setattr(ai.ai_provider, "generate", lambda *a, **k: ({"body_md": "ok"}, {}))
+    assert ai.run_next()
+    db.refresh(j)
+    assert j.status == "completed" and len(j.runs) == 2
+
+
+def test_cooldown_isolated_and_shared_cap(admin_client, db, monkeypatch):
+    install(db)
+    c = admin_client
+    assert c.put(url, json=dict(expected_revision=0, limit=8, automatic=True)).is_success
+    first = queue(db)
+    second = queue(db, "local-api")
+
+    def run(profile, *a, **kw):
+        if profile["provider"]["id"] == "local-api2":
+            raise ai.ai_provider.ProviderError("rate_limited", 35)
+        return {"body_md": "ok"}, {}
+
+    monkeypatch.setattr(ai.ai_provider, "generate", run)
+    assert ai.run_next() and ai.run_next() and not ai.run_next()
+    db.expire_all()
+    assert first.status == "queued" and second.status == "completed"
+    assert db.get(scheduling.ProviderSchedule, "local-api2").adaptive_limit == 2
+    assert c.get("/api/v3/ai/runtime").json()["providers"][1]["cooldown_seconds"] >= 30
+    assert db.scalar(select(Dispatch).where(Dispatch.job_id == first.id)).retry_at
+
+
+def test_pause_during_request_saves_result_without_redispatch(db, monkeypatch):
+    install(db)
+    j = queue(db)
+
+    def generate(*a, **kw):
+        with SessionLocal() as other:
+            ai.control(j.id, "pause", other)
+        return {"body_md": "returned"}, {}
+
+    monkeypatch.setattr(ai.ai_provider, "generate", generate)
+    assert ai.run_next() and not ai.run_next()
+    db.refresh(j)
+    assert j.status == "paused" and not j.results
+    ai.control(j.id, "resume", db)
+    assert ai.run_next()
+    db.refresh(j)
+    assert j.status == "completed" and len(j.runs) == 1

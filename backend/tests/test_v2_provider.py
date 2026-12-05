@@ -325,7 +325,11 @@ def test_control_during_inflight_and_failed_unit_retry(db, monkeypatch):
     ai.run_next()
     ai.run_next()
     db.refresh(j)
-    assert (j.error_code, j.status, len(j.runs)) == ("timeout", "failed", 2)
+    # A read timeout may already be billable. Ordinary resume must not send twice.
+    assert (j.error_code, j.status, len(j.runs)) == ("result_unknown", "interrupted", 1)
+    assert j.runs[0]["error_code"] == "timeout"
+    with pytest.raises(HTTPException):
+        ai.control(j.id, "resume", db)
     assert all(r["reserve"] > 0 for r in j.runs)
 
 
@@ -378,7 +382,7 @@ def test_smoke_schema_can_pass_while_business_schema_requires_plain_json(db, mon
     db.commit()
     modes = []
 
-    def respond(profile, prompt, unit, *, probe, schema_mode):
+    def respond(profile, prompt, unit, *, probe, schema_mode, timeout):
         modes.append(schema_mode)
         if schema_mode:
             raise ai_provider.ProviderError("http_400")

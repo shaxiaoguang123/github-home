@@ -1,3 +1,4 @@
+import { ModelSchedule } from "./ModelSchedule";
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Radio, Server } from "lucide-react";
@@ -53,6 +54,7 @@ export function ProviderModels({
         {protocols[provider.protocol] || provider.protocol} ·{" "}
         <code>{provider.base_url}</code>
       </p>
+      <ModelSchedule provider={id} />
       {rows.length ? (
         <ul>
           {rows.map((m) => {

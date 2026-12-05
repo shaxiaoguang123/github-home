@@ -27,7 +27,8 @@ BOUNDARY = (
 
 
 class ProviderError(Exception):
-    def __init__(self, code):
+    def __init__(self, code, retry_after=0):
+        self.retry_after = retry_after
         super().__init__(code)
         self.code = code
 
@@ -366,7 +367,24 @@ def generate(profile, prompt, unit, *, probe=None, schema_mode=False, timeout=TI
             code = "invalid_output"
         else:
             code = "provider_error"
-        raise ProviderError(code) from None
+        delay = 0
+        response = getattr(exc, "response", None)
+        if status == 429 and response is not None:
+            from email.utils import parsedate_to_datetime
+
+            value = response.headers.get("retry-after", "")
+            try:
+                delay = (
+                    int(value) if value.isdigit() else parsedate_to_datetime(value).timestamp() - time.time()
+                )
+            except (TypeError, ValueError, OverflowError):
+                pass
+        cause = getattr(exc, "__cause__", None)
+        if isinstance(cause, (httpx.ConnectError, httpx.ConnectTimeout)) or isinstance(
+            exc, (httpx.ConnectError, httpx.ConnectTimeout)
+        ):
+            code = "connect_failed"
+        raise ProviderError(code, delay) from None
     return parsed, {
         "tokens": usage,
         "provider_request_id": request_id,

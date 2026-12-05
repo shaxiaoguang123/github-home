@@ -5882,3 +5882,8 @@ dialog.editor-fullscreen::backdrop { background: #12251d60; }
 .v3-import-options .panel,.import-detail>section.panel,.import-center>section.panel:not(.import-history){padding:20px}
 .v3-import-options .panel>label{display:block;margin:14px 0}
 @media(max-width:620px){.v3-methods{grid-template-columns:1fr;gap:8px}.v3-methods button{padding:14px}}
+.dispatch-settings{margin:14px 0;min-width:0}
+.dispatch-row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:14px 16px;border:1px solid var(--border);border-radius:10px;background:var(--surface);overflow-wrap:anywhere}
+.dispatch-row p{margin:4px 0;font-variant-numeric:tabular-nums}
+.dispatch-row small{color:var(--text-muted)}
+.dispatch-row+.dispatch-row{margin-top:8px}

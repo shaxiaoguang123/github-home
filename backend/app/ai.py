@@ -1,4 +1,4 @@
-"""Private configuration, prompt publication and a single checkpointed model worker."""
+"""Private configuration, prompt publication and bounded model dispatch."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ import time
 from contextlib import contextmanager
 from datetime import timedelta
 from pathlib import Path
-from threading import Event, Thread
+from threading import Event, Thread, local
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -23,8 +23,9 @@ from sqlalchemy.orm import Session
 from . import ai_config as cfg
 from . import ai_keys, ai_provider, evaluation
 from . import ai_prompts as prompts
+from . import scheduling as sched
 from .ai_config import ID, Strict
-from .ai_models import AIJob, PromptVersion
+from .ai_models import AIJob, Dispatch, PromptVersion
 from .auth import require_admin
 from .config import DATA_DIR
 from .db import SessionLocal, get_db
@@ -254,8 +255,12 @@ def discover_models(req: DiscoverRequest, db: Session = Depends(get_db)) -> dict
     if secret is not None:
         check_key_fields(secret, provider["id"], provider["name"], provider["base_url"])
     try:
-        catalog, _ = ai_provider.generate(
-            {"provider": provider}, {}, {}, probe="list", timeout=12, catalog_key=secret
+        catalog, _ = sched.discover(
+            db,
+            provider,
+            lambda: ai_provider.generate(
+                {"provider": provider}, {}, {}, probe="list", timeout=12, catalog_key=secret
+            ),
         )
     except ai_provider.ProviderError as exc:
         if exc.code == "credential_unavailable":
@@ -381,6 +386,7 @@ def job_out(job, detail=False):
     data = {
         "id": job.id,
         "kind": job.kind,
+        "attempt": job.attempt,
         "status": job.status,
         "role": job.role,
         "model_id": job.model_snapshot["id"],
@@ -489,7 +495,10 @@ def control(
     action: Literal["pause", "cancel", "resume", "retry", "resume_import"],
     db: Session = Depends(get_db),
 ):
+    sched.lock(db)
     j = require_job(db, id)
+    if j.error_code == "result_unknown" and action != "cancel":
+        raise HTTPException(409, "请求可能已计费，请单独确认重发")
     if j.kind == "probe" and action in ("retry", "resume") and len(j.runs) >= j.max_calls:
         raise HTTPException(409, "本次检测已用完调用次数，请重新检测")
     if j.kind == "research" and action in ("retry", "resume"):
@@ -688,7 +697,11 @@ def heartbeat(jid, attempt):
             with SessionLocal() as db:
                 alive = db.execute(
                     update(AIJob)
-                    .where(AIJob.id == jid, AIJob.attempt == attempt, AIJob.status == "running")
+                    .where(
+                        AIJob.id == jid,
+                        AIJob.attempt == attempt,
+                        AIJob.status.in_(("running", "paused", "queued")),
+                    )
                     .values(updated_at=utcnow())
                 ).rowcount
                 db.commit()
@@ -704,39 +717,182 @@ def heartbeat(jid, attempt):
         thread.join()
 
 
-def recover_expired(db):
-    # A request may already have been billed. Keep its reservation until explicit resume.
+def recover_expired(db, *, startup=False):
     stale = utcnow() - timedelta(minutes=3)
-    ids = list(db.scalars(select(AIJob.id).where(AIJob.status == "running", AIJob.updated_at < stale)))
-    if ids:
-        db.execute(
-            update(AIJob)
-            .where(AIJob.id.in_(ids), AIJob.status == "running", AIJob.updated_at < stale)
-            .values(status="interrupted", attempt=AIJob.attempt + 1, error_code="lease_expired")
-        )
+    stmt = select(AIJob).where(AIJob.status == "running")
+    if not startup:
+        stmt = stmt.where(AIJob.updated_at < stale)
+    for j in db.scalars(stmt):
+        d = db.scalar(select(Dispatch).where(Dispatch.job_id == j.id, Dispatch.attempt == j.attempt))
+        if d and d.state == "saved" and j.kind != "research":
+            j.status, j.error_code = "queued", ""
+            continue
+        j.status = "interrupted"
+        j.error_code = "process_interrupted" if startup else "lease_expired"
+        if d and d.state == "sent":
+            d.state = "abandoned" if j.kind in ("research", "probe") else "unknown"
+            if j.kind not in ("research", "probe"):
+                j.error_code = "result_unknown"
+        j.attempt += 1
+        research_event(db, j, "run.interrupted", reason=j.error_code)
+    # A paused, cancelled or restored job can still have an outstanding transport.
+    dangling = (
+        select(Dispatch, AIJob)
+        .join(AIJob, AIJob.id == Dispatch.job_id)
+        .where(Dispatch.state == "sent", AIJob.status != "running")
+    )
+    for d, j in db.execute(dangling):
+        if not startup and j.updated_at >= stale:
+            continue
+        d.state = "unknown"
+        if j.status != "cancelled" and j.attempt == d.attempt:
+            j.status, j.error_code = "interrupted", "result_unknown"
+            j.attempt += 1
+    db.execute(
+        update(Dispatch)
+        .where(Dispatch.job_id.is_(None), Dispatch.state == "sent", Dispatch.expires < time.time())
+        .values(state="unknown")
+    )
+    db.flush()
+
+
+def next_ready(db):
+    from sqlalchemy.orm import load_only
+
+    from .research import legacy_enabled
+
+    cap = sched.Capacity(db)
+    stmt = (
+        select(AIJob)
+        .where(AIJob.status == "queued")
+        .options(load_only(AIJob.id, AIJob.kind, AIJob.updated_at, AIJob.attempt, AIJob.model_snapshot))
+    )
+    if not legacy_enabled():
+        stmt = stmt.where(AIJob.kind != "research")
+
+    # Waiting time eventually outweighs the small head start for interactive jobs.
+    def priority(j):
+        boost = 20 if j.kind in ("probe", "interview_followup", "note_selection") else 0
+        return (j.updated_at.timestamp() - boost, j.id)
+
+    for j in sorted(db.scalars(stmt), key=priority):
+        last = db.scalar(select(Dispatch).where(Dispatch.job_id == j.id, Dispatch.attempt == j.attempt))
+        if last and last.state == "sent":
+            continue
+        if last and last.state == "saved":
+            return j, last, None
+        if last and last.retry_at and last.retry_at > cap.now:
+            continue
+        p = j.model_snapshot["provider"]
+        if cap.providers.get(p["id"]) != p or not p["enabled"]:
+            j.status, j.error_code = "paused", "profile_changed"
+            continue
+        view = cap.view(p, j.kind, j.kind == "probe")
+        if not view["reason"]:
+            return j, None, view
+    return None, None, None
+
+
+def apply_saved(dispatch_id):
+    """Only this transaction consumes a saved response. A crash can replay it locally."""
+    from copy import deepcopy
+
+    from sqlalchemy.exc import SQLAlchemyError
+
+    with SessionLocal() as db:
+        sched.lock(db)
+        d = db.get(Dispatch, dispatch_id)
+        if not d or d.state != "saved":
+            return
+        j = db.get(AIJob, d.job_id)
+        if not j or j.attempt != d.attempt or j.status == "cancelled" or len(j.results) != d.unit:
+            d.state = "discarded"
+            d.response = None
+            db.commit()
+            return
+        if j.status not in ("running", "queued"):
+            return
+        result = deepcopy(d.response)
+        idx = d.unit
+        record = dict(j.runs[-1])
+        try:
+            with db.begin_nested():
+                if j.kind == "evaluation":
+                    expected = j.payload["expected"][idx]
+                    if j.prompt_snapshot["group"] == "qa_extraction":
+                        metrics = evaluation.ownership_metrics(expected, result)
+                        if metrics is not None:
+                            record["ownership_metrics"] = metrics
+                    record["passed"] = all(
+                        k in result and json.dumps(result[k], sort_keys=True) == json.dumps(v, sort_keys=True)
+                        for k, v in expected.items()
+                    )
+                elif j.kind == "note_selection":
+                    from .note_suggestions import Suggestion
+
+                    if not Suggestion.model_validate(result).body_md.strip():
+                        raise ValueError("empty_suggestion")
+                elif j.kind == "probe":
+                    probe_record(db, j, "supported", result)
+                else:
+                    from .ai_business import apply_unit
+
+                    apply_unit(db, j, idx, result)
+                j.results = [*j.results, result]
+                j.progress_done = len(j.results)
+                record.update(
+                    status="needs_review"
+                    if result.get("validation") == "unassigned_invalid_output"
+                    else "validated",
+                )
+                j.runs = [*j.runs[:-1], record]
+                j.status = "completed" if len(j.results) == len(j.units) else "queued"
+                j.error_code = ""
+                research_event(
+                    db, j, "step.completed", step=idx + 1, status=j.status, tokens=record.get("tokens")
+                )
+
+                d.state = "applied"
+                d.response = None
+                db.flush()
+        except SQLAlchemyError:
+            j.status, j.error_code = "failed", "local_commit_failed"
+        except Exception as exc:
+            # Only explicit validation failures may trigger a fresh model repair.
+            if not isinstance(exc, (ValueError, KeyError, TypeError)):
+                j.status, j.error_code = "failed", "local_apply_failed"
+            else:
+                record.update(status="failed", error_code="invalid_result")
+                j.runs = [*j.runs[:-1], record]
+                d.state, d.error = "invalid", "invalid_result"
+                attempts = sum(r["index"] == idx for r in j.runs)
+                retry = (
+                    j.kind not in ("probe", "evaluation")
+                    and attempts < 2
+                    and (not j.max_calls or len(j.runs) < j.max_calls)
+                )
+                j.status, j.error_code = ("queued" if retry else "failed"), "invalid_result"
+                research_event(db, j, "model.failed", step=idx + 1, code=j.error_code, status=j.status)
         db.commit()
 
 
 def run_next():
-    """Claim one unit, reserve its budget, then release DB before the external call."""
+    """Reserve capacity under the write lock, then release SQLite before network I/O."""
     with SessionLocal() as db:
-        from .research import legacy_enabled
-
+        sched.lock(db)
         recover_expired(db)
-        pending = select(AIJob).where(AIJob.status == "queued")
-        if not legacy_enabled():
-            pending = pending.where(AIJob.kind != "research")
-        j = db.scalar(pending.order_by(AIJob.id).limit(1))
+        j, saved, view = next_ready(db)
         if not j:
+            db.commit()
             return False
-        attempt = db.scalar(
-            update(AIJob)
-            .where(AIJob.id == j.id, AIJob.status == "queued")
-            .values(status="running", attempt=AIJob.attempt + 1)
-            .returning(AIJob.attempt)
-        )
-        if attempt is None:
+        if saved:
+            j.status = "running"
+            db.commit()
+            apply_saved(saved.id)
             return True
+        j.attempt += 1
+        attempt = j.attempt
+        j.status = "running"
         idx = len(j.results)
         jid, profile, prompt, kind = j.id, j.model_snapshot, j.prompt_snapshot, j.kind
         if kind == "extract" and prompt.get("repair"):
@@ -807,112 +963,61 @@ def run_next():
                 record["strict_schema"] = schema_key
         j.runs = [*j.runs, record]
         research_event(db, j, "model.started", step=idx + 1, model=profile["model_id"], reserve=estimate)
+        d = sched.reserve(db, profile["provider"], view, jid, attempt, idx)
+        dispatch_id = d.id
         db.commit()
+    claimed = getattr(_dispatch_thread, "claimed", None)
+    if claimed:
+        claimed.set()
     start = time.monotonic()
-    info = {}
     try:
         with heartbeat(jid, attempt):
             result, info = ai_provider.generate(
-                profile, prompt, unit, probe=mode, schema_mode=validated_schema
+                profile,
+                prompt,
+                unit,
+                probe=mode,
+                schema_mode=validated_schema,
+                timeout=view["settings"]["timeout"],
             )
-        with SessionLocal() as db:
-            j = db.get(AIJob, jid)
-            if not j:
-                return True
-            # Taking the SQLite write lock before refreshing prevents ABA on pause/resume.
-            if not db.execute(
-                update(AIJob).where(AIJob.id == jid, AIJob.attempt == attempt).values(attempt=attempt)
-            ).rowcount:
-                return True
-            db.refresh(j)
-            if j.status != "running":
-                record.update(**info, status="discarded")
-                j.runs = [*j.runs[:-1], record]
-                db.commit()
-                return True
-            if kind == "evaluation":
-                expected = j.payload["expected"][idx]
-                if j.prompt_snapshot["group"] == "qa_extraction":
-                    metrics = evaluation.ownership_metrics(expected, result)
-                    if metrics is not None:
-                        record["ownership_metrics"] = metrics
-                record["passed"] = all(
-                    k in result and json.dumps(result[k], sort_keys=True) == json.dumps(v, sort_keys=True)
-                    for k, v in expected.items()
-                )
-            elif kind == "note_selection":
-                from .note_suggestions import Suggestion
-
-                if not Suggestion.model_validate(result).body_md.strip():
-                    raise ValueError("empty_suggestion")
-            elif kind == "probe":
-                probe_record(db, j, "supported", result)
-            else:
-                from .ai_business import apply_unit
-
-                apply_unit(db, j, idx, result)
-            j.results = [*j.results, result]
-            j.progress_done = len(j.results)
-            record.update(
-                **info,
-                status="needs_review"
-                if result.get("validation") == "unassigned_invalid_output"
-                else "validated",
-            )
-            j.runs = [*j.runs[:-1], record]
-            j.status = "completed" if len(j.results) == len(j.units) else "queued"
-            j.error_code = ""
-            research_event(db, j, "step.completed", step=idx + 1, status=j.status, tokens=info.get("tokens"))
-            db.commit()
     except Exception as e:
-        code = e.code if isinstance(e, ai_provider.ProviderError) else "invalid_result"
+        code = e.code if isinstance(e, ai_provider.ProviderError) else "provider_error"
         with SessionLocal() as db:
+            sched.lock(db)
+            d = db.get(Dispatch, dispatch_id)
             j = db.get(AIJob, jid)
-            if not j:
+            if not d or d.state != "sent":
                 return True
-            if not db.execute(
-                update(AIJob).where(AIJob.id == jid, AIJob.attempt == attempt).values(attempt=attempt)
-            ).rowcount:
-                return True
-            db.refresh(j)
-            record.update(
-                {
-                    "latency_ms": round((time.monotonic() - start) * 1000),
-                    **info,
-                    "status": "failed",
-                    "error_code": code,
-                }
-            )
-            j.runs = [*j.runs[:-1], record]
-            if j.status == "running":
-                attempts = sum(r["index"] == idx for r in j.runs)
-                retry = (
-                    kind not in ("probe", "evaluation")
-                    and (
-                        code
-                        in (
-                            "timeout",
-                            "rate_limited",
-                            "network_error",
-                            "http_502",
-                            "http_503",
-                            "invalid_result",
-                            "invalid_output",
-                        )
-                        or (record.get("strict_schema") and code in ("http_400", "http_422"))
-                    )
-                    and attempts < 2
-                    and (not j.max_calls or len(j.runs) < j.max_calls)
+            d.finished = time.time()
+            d.error = code
+            d.state = "failed"
+            sched.feedback(db, d, code, getattr(e, "retry_after", 0))
+            if j and j.attempt == attempt and j.status in ("running", "paused", "queued"):
+                paused = j.status == "paused"
+                record.update(
+                    latency_ms=round((time.monotonic() - start) * 1000), status="failed", error_code=code
                 )
-                j.status, j.error_code = ("queued" if retry else "failed"), code
-                if kind == "extract" and code in {
-                    "http_401",
-                    "http_403",
-                    "http_402",
-                    "quota_exhausted",
-                    "credential_unavailable",
-                }:
-                    j.status = "paused"
+                j.runs = [*j.runs[:-1], record]
+                attempts = sum(r["index"] == idx for r in j.runs)
+                retry = kind not in ("probe", "evaluation") and (not j.max_calls or len(j.runs) < j.max_calls)
+                if code in sched.UNCERTAIN and kind not in ("probe", "research"):
+                    d.state = "unknown"
+                    j.status, j.error_code = "interrupted", "result_unknown"
+                else:
+                    network = code in ("connect_failed", "rate_limited")
+                    fixable = code in ("invalid_result", "invalid_output") or (
+                        record.get("strict_schema") and code in ("http_400", "http_422")
+                    )
+                    retry = retry and (
+                        (network and attempts <= view["settings"]["retries"]) or (fixable and attempts < 2)
+                    )
+                    if retry and network:
+                        import random
+
+                        d.retry_at = time.time() + min(60, 2**attempts) + random.random()
+                    j.status, j.error_code = ("queued" if retry else "failed"), code
+                    if paused or (kind != "probe" and code in sched.CONFIG_ERRORS):
+                        j.status = "paused"
                 research_event(db, j, "model.failed", step=idx + 1, code=code, status=j.status)
                 if kind == "probe":
                     probe_record(
@@ -921,23 +1026,75 @@ def run_next():
                         "unsupported" if code in ("invalid_output", "http_400", "http_422") else "unknown",
                     )
             db.commit()
-        if code in {"rate_limited", "network_error", "timeout", "http_502", "http_503"}:
-            time.sleep(min(30, 2 ** min(attempt, 5)))
+        return True
+    with SessionLocal() as db:
+        sched.lock(db)
+        d = db.get(Dispatch, dispatch_id)
+        j = db.get(AIJob, jid)
+        if not d or d.state != "sent":
+            return True
+        d.finished = time.time()
+        sched.feedback(db, d)
+        valid = j and j.attempt == attempt and j.status in ("running", "paused", "queued")
+        d.state = "saved" if valid else "discarded"
+        if valid:
+            d.response = result
+        if j and j.attempt == attempt:
+            record.update(**info, status=d.state)
+            j.runs = [*j.runs[:-1], record]
+        db.commit()
+    if valid:
+        apply_saved(dispatch_id)
     return True
 
 
+_dispatch_thread = local()
+
+
+def _dispatch_one(claimed):
+    _dispatch_thread.claimed = claimed
+    try:
+        return run_next()
+    finally:
+        claimed.set()
+
+
 def worker():
+    import logging
+    from concurrent.futures import ThreadPoolExecutor
+
+    from .research import legacy_enabled
+
     try:
         with FileLock(str(DATA_DIR / ".ai-worker.lock"), timeout=0):
             with SessionLocal() as db:
-                interrupted = db.scalars(select(AIJob).where(AIJob.status == "running")).all()
-                for job in interrupted:
-                    job.status, job.error_code = "interrupted", "process_interrupted"
-                    research_event(db, job, "run.interrupted", reason="process_interrupted")
+                sched.lock(db)
+                recover_expired(db, startup=True)
                 db.commit()
-            while True:
-                if not run_next():
-                    time.sleep(0.7)
+            if legacy_enabled():
+                while True:
+                    if not run_next():
+                        time.sleep(0.35)
+            with ThreadPoolExecutor(max_workers=sched.POOL, thread_name_prefix="model") as pool:
+                running = set()
+                while True:
+                    idle = False
+                    for f in list(running):
+                        if f.done():
+                            running.remove(f)
+                            try:
+                                idle = not f.result() or idle
+                            except Exception as exc:
+                                logging.error(
+                                    "Dispatch stopped (%s), checkpoint retained", type(exc).__name__
+                                )
+                                idle = True
+                    if idle or len(running) >= sched.POOL:
+                        time.sleep(0.35)
+                    if len(running) < sched.POOL:
+                        claimed = Event()
+                        running.add(pool.submit(_dispatch_one, claimed))
+                        claimed.wait()
     except Timeout:
         return
 

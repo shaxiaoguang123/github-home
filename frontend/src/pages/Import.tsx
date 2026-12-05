@@ -1,3 +1,5 @@
+import { ModelSchedule } from "../components/ModelSchedule";
+import { resumeModel } from "../lib/modelDispatch";
 import {
   ImportProgress,
   type ImportJobProgress,
@@ -815,6 +817,7 @@ export default function ImportPage() {
             )}
           </section>
         )}
+        <ModelSchedule />
         <section className="panel import-history">
           <div className="panel-head">
             <h2>导入记录</h2>
@@ -1119,7 +1122,9 @@ export default function ImportPage() {
             <p className="form-error">
               {j.extraction.error === "context_limit"
                 ? "单段超出模型上下文，请缩小页码范围或改用长上下文模型"
-                : j.extraction.error}
+                : j.extraction.error === "result_unknown"
+                  ? "请求已发出，未能确认结果。请核对服务商记录后决定是否重发。"
+                  : j.extraction.error}
             </p>
           )}
           {j.extraction.status === "budget_exceeded" && (
@@ -1159,7 +1164,13 @@ export default function ImportPage() {
               onClick={async () => {
                 setBusy(true);
                 try {
-                  await post("/ai/jobs/" + j.extraction.id + "/" + action);
+                  if (action === "resume")
+                    await resumeModel(
+                      j.extraction.id,
+                      j.extraction.attempt,
+                      j.extraction.error,
+                    );
+                  else await post("/ai/jobs/" + j.extraction.id + "/" + action);
                   await refresh("import", "imports", "import-task");
                 } catch (e) {
                   errorToast(e);
@@ -1171,7 +1182,9 @@ export default function ImportPage() {
               {action === "pause"
                 ? "暂停"
                 : action === "resume"
-                  ? "继续处理"
+                  ? j.extraction.error === "result_unknown"
+                    ? "确认重发"
+                    : "继续处理"
                   : "取消剩余处理"}
             </Button>
           ))}

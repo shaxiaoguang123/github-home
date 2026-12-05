@@ -1,3 +1,4 @@
+import { resumeModel } from "../lib/modelDispatch";
 import "./AIStudio.css";
 import { reasoningErrors } from "../lib/modelErrors";
 
@@ -30,6 +31,7 @@ interface Preview {
   ignored_fields: string[];
 }
 interface Job {
+  attempt: number;
   id: number;
   kind: string;
   status: string;
@@ -750,14 +752,18 @@ function JobsPanel() {
                   busy={busy}
                   onClick={() =>
                     void act(async () => {
-                      await post(`/ai/jobs/${j.id}/${action}`);
+                      if (action === "resume")
+                        await resumeModel(j.id, j.attempt, j.error_code);
+                      else await post(`/ai/jobs/${j.id}/${action}`);
                     })
                   }
                 >
                   {action === "pause"
                     ? "暂停"
                     : action === "resume"
-                      ? "继续"
+                      ? j.error_code === "result_unknown"
+                        ? "确认重发"
+                        : "继续"
                       : "取消"}
                 </Button>
               ))}
