@@ -87,6 +87,9 @@ import { ContentRelations } from "../components/ContentRelations";
 import { RevisionChanges } from "../components/RevisionChanges";
 import { ContentReading } from "../components/ContentReading";
 import { DelimitedInput } from "../components/DelimitedInput";
+const DocumentEditor = lazy(
+  () => import("../components/markdown/DocumentEditor"),
+);
 const Dossier = lazy(() =>
   import("../components/ProjectDossier").then((m) => ({ default: m.Dossier })),
 );
@@ -183,6 +186,8 @@ export default function ContentList({
 }) {
   const { kind: routeKind } = useParams();
   const location = useLocation();
+  const questionState =
+    new URLSearchParams(location.search).get("question_state") || "";
   const kind = (forcedKind || routeKind || "note") as Kind;
   const qc = useQueryClient();
   const {
@@ -203,7 +208,6 @@ export default function ContentList({
   const [categorySearch, setCategorySearch] = useState(""),
     [selected, setSelected] = useState<number[]>([]),
     [detail, setDetail] = useState<Content | null>(null),
-    [answerTab, setAnswerTab] = useState("answer"),
     [tree, setTree] = useState(true),
     [generatingBatch, setGeneratingBatch] = useState(false),
     [batchOpen, setBatchOpen] = useState(false),
@@ -229,6 +233,11 @@ export default function ContentList({
       page_size: 30,
       favorite: filter === "favorite" || undefined,
       wrong: filter === "wrong" || undefined,
+      question_state:
+        kind === "question" &&
+        ["missing", "unpracticed"].includes(questionState)
+          ? questionState
+          : undefined,
       deleted: trash,
     }),
   );
@@ -610,6 +619,17 @@ export default function ContentList({
             </select>
           </div>
           <div className="filter-row">
+            {kind === "question" && (
+              <select
+                aria-label="题目状态"
+                value={questionState}
+                onChange={(e) => change("question_state", e.target.value)}
+              >
+                <option value="">全部题目</option>
+                <option value="unpracticed">未练习</option>
+                <option value="missing">缺少参考答案</option>
+              </select>
+            )}
             {["question", "algorithm"].includes(kind) && (
               <select
                 aria-label="熟练度筛选"
@@ -794,7 +814,6 @@ export default function ContentList({
                     className="question-open"
                     onClick={() => {
                       change("item", c.id);
-                      setAnswerTab("answer");
                     }}
                   >
                     <span className="question-title">{c.title}</span>
@@ -885,6 +904,17 @@ export default function ContentList({
             <div className="question-detail-top">
               <Badge>{difficultyLabels[detail.difficulty || "easy"]}</Badge>
               <div>
+                <Link
+                  to={"/workspace/questions/" + detail.id}
+                  state={{
+                    back: location.pathname + location.search,
+                    ids: list.map((c) => c.id),
+                    offset: (page - 1) * 30,
+                    total: query.data?.total,
+                  }}
+                >
+                  全屏查看
+                </Link>
                 <IconButton
                   label="编辑题目"
                   onClick={() => openEditor(detail.id)}
@@ -906,32 +936,23 @@ export default function ContentList({
               ))}
             </div>
             <Markdown content={detail.body} />
-            <Tabs
-              group="question-details"
-              value={answerTab}
-              onChange={setAnswerTab}
-              items={[
-                { value: "answer", label: "答案库" },
-                { value: "oral_answer", label: "口述版" },
-                { value: "followups", label: "追问" },
-                { value: "personal_notes", label: "我的笔记" },
-                { value: "explanation", label: "原理" },
-                { value: "code", label: "代码" },
-                { value: "pitfalls", label: "易错点" },
-              ]}
-            />
-            <div {...tabPanel("question-details", answerTab)}>
-              {answerTab === "answer" ? (
-                <AnswerLibrary key={detail.id} questionId={detail.id} />
-              ) : (
-                <Markdown
-                  content={
-                    (detail as any)[answerTab] ||
-                    "*这部分还没有记录，点击编辑逐步完善。*"
-                  }
-                />
-              )}
-            </div>
+            <AnswerLibrary key={"answers-" + detail.id} questionId={detail.id} />
+            {Object.entries({
+              personal_notes: "我的笔记",
+              oral_answer: "原口述版",
+              followups: "原追问",
+              explanation: "原理",
+              code: "代码",
+              pitfalls: "易错点",
+            }).map(([key, title]) => {
+              const value = detail[key as keyof Content];
+              return typeof value === "string" && value ? (
+                <details key={key}>
+                  <summary>{title}</summary>
+                  <Markdown content={value} />
+                </details>
+              ) : null;
+            })}
             <ContentRelations extra={detail.extra || {}} />
             <KnowledgeLinks key={detail.id} contentId={detail.id} />
             <div className="question-detail-foot">
@@ -1114,6 +1135,37 @@ export function ContentEditor() {
     queryFn: () => api(`/content/${id}/revisions`),
     enabled: !!id && history,
   });
+  const [outline, setOutline] = useState<HTMLDivElement | null>(null);
+  const snapshotPath = "/v3/notebooks/notes/" + id + "/article";
+  const snapshot = useQuery({
+    queryKey: ["blog-snapshot", id],
+    queryFn: () =>
+      api<{ id: number; version: number; live: boolean } | null>(snapshotPath),
+    enabled: !!id && ["note", "algorithm", "interview"].includes(kind),
+    refetchOnMount: "always",
+  });
+  const source = (
+    <MarkdownEditor
+      value={draft[kind === "question" ? tab : "body"] || ""}
+      onChange={(v) => change(kind === "question" ? tab : "body", v)}
+      label={
+        kind === "question"
+          ? questionFields.find((f) => f[0] === tab)?.[1]
+          : "Markdown 正文"
+      }
+      onSave={() => void save()}
+      noteScope={
+        id && kind === "note"
+          ? {
+              id: Number(id),
+              version: draft.version,
+              saved: !busy && !dirty && !conflict,
+            }
+          : undefined
+      }
+      minHeight="420px"
+    />
+  );
   async function attach(file: File) {
     try {
       const result = await upload(file);
@@ -1192,6 +1244,61 @@ export function ContentEditor() {
           )}
           {id && (
             <>
+              {["note", "algorithm", "interview"].includes(kind) && (
+                <Button
+                  variant="secondary"
+                  disabled={
+                    busy ||
+                    dirty ||
+                    !!conflict ||
+                    snapshot.isFetching ||
+                    snapshot.isError
+                  }
+                  onClick={async () => {
+                    try {
+                      if (
+                        snapshot.data &&
+                        !window.confirm(
+                          snapshot.data.live
+                            ? "将用当前笔记的标题和全文更新已发布文章，访客可能立即看到新内容。确认重新发布？"
+                            : "用当前笔记的标题和全文替换文章？原版本将保留。",
+                        )
+                      )
+                        return;
+                      const article = await post<{ id: number }>(
+                        "/v3/notebooks/notes/" + id + "/article",
+                        {
+                          version: draft.version,
+                          article_version: snapshot.data?.version,
+                          replace_published: snapshot.data?.live,
+                        },
+                      );
+                      await refresh(
+                        "blog-snapshot",
+                        "content-detail",
+                        "public-content",
+                        "article-index",
+                        "public-detail",
+                        "home-content",
+                      );
+                      toast(
+                        snapshot.data
+                          ? "文章已更新"
+                          : "已创建独立私有文章，请检查正文与图片后再发布",
+                      );
+                      nav("/workspace/editor/" + article.id);
+                    } catch (e) {
+                      errorToast(e);
+                    }
+                  }}
+                >
+                  {snapshot.data?.live
+                    ? "重新发布文章"
+                    : snapshot.data
+                      ? "更新博客草稿"
+                      : "另存博客草稿"}
+                </Button>
+              )}
               <IconButton label="历史版本" onClick={() => setHistory(true)}>
                 <History size={17} />
               </IconButton>
@@ -1305,27 +1412,21 @@ export function ContentEditor() {
                   />
                 </div>
               )
+            ) : ["note", "algorithm", "interview", "article"].includes(kind) ? (
+              <Suspense fallback={<Loading />}>
+                <DocumentEditor
+                  outline={outline}
+                  images={draft.extra.image_layout}
+                  setImages={(v) => extra("image_layout", v)}
+                  key={id || "new"}
+                  value={draft.body || ""}
+                  change={(v) => change("body", v)}
+                  save={() => void save()}
+                  source={source}
+                />
+              </Suspense>
             ) : (
-              <MarkdownEditor
-                value={draft[kind === "question" ? tab : "body"] || ""}
-                onChange={(v) => change(kind === "question" ? tab : "body", v)}
-                label={
-                  kind === "question"
-                    ? questionFields.find((f) => f[0] === tab)?.[1]
-                    : "Markdown 正文"
-                }
-                onSave={() => void save()}
-                noteScope={
-                  id && kind === "note"
-                    ? {
-                        id: Number(id),
-                        version: draft.version,
-                        saved: !busy && !dirty && !conflict,
-                      }
-                    : undefined
-                }
-                minHeight="420px"
-              />
+              source
             )}
           </div>
           {!preview && kind === "algorithm" && (
@@ -1538,6 +1639,7 @@ export function ContentEditor() {
           {id && <KnowledgeLinks key={id} contentId={Number(id)} />}
         </section>
         <aside className="editor-properties">
+          <div ref={setOutline} />
           <h3>内容设置</h3>
           <Field label="发布状态">
             <select
@@ -1628,6 +1730,41 @@ export function ContentEditor() {
                   onChange={(ids) => extra("related_ids", ids)}
                 />
               </Field>
+            </>
+          )}
+          {kind === "article" && (
+            <>
+              <Field label="文章摘要">
+                <textarea
+                  maxLength={600}
+                  value={draft.extra.summary || ""}
+                  onChange={(e) => extra("summary", e.target.value)}
+                />
+              </Field>
+              <Field
+                label="封面图片"
+                hint="公开展示前请在附件管理中核对图片权限"
+              >
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    if (file)
+                      try {
+                        const a = await upload(file);
+                        extra("cover", "/api/files/" + a.id + "/download");
+                      } catch (error) {
+                        errorToast(error);
+                      }
+                  }}
+                />
+              </Field>
+              {draft.extra.cover && (
+                <Button variant="ghost" onClick={() => extra("cover", "")}>
+                  移除封面
+                </Button>
+              )}
             </>
           )}
           <Field label="资料来源">

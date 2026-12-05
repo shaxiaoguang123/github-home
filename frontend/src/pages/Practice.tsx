@@ -48,6 +48,22 @@ const modes = [
 const ratings = ["完全忘记", "回答困难", "基本掌握", "熟练掌握"];
 export function PracticePage() {
   const [search, setSearch] = useSearchParams();
+  const [quotas, setQuotas] = useState<Record<number, number>>({}),
+    [byCategory, setByCategory] = useState(false),
+    [order, setOrder] = useState("default"),
+    [clock, setClock] = useState("none"),
+    [seconds, setSeconds] = useState(1800),
+    [response, setResponse] = useState("write"),
+    [all, setAll] = useState(false);
+  const presets = useQuery({
+    queryKey: ["practice-presets"],
+    enabled: !search.has("session"),
+    queryFn: () =>
+      api<{ id: number; name: string; options: Record<string, any> }[]>(
+        "/v3/practice/presets",
+      ),
+  });
+  const [savingPersonal, setSavingPersonal] = useState(false);
   const sessionId = search.get("session");
   const [projectId, setProjectId] = useState(
     Number(search.get("project")) || 0,
@@ -77,11 +93,20 @@ export function PracticePage() {
     lastSavedAnswer = useRef(""),
     baseDuration = useRef(0),
     saveQueue = useRef<Promise<unknown>>(Promise.resolve());
+  const savedAnswers = useRef(new Map<string, string>());
   const persistAnswer = useCallback(
     (session: string, payload: Record<string, unknown>) => {
       const request = saveQueue.current
         .catch(() => undefined)
-        .then(() => post(`/practice/${session}/answer`, payload));
+        .then(async () => {
+          const key = session + ":" + payload.content_id;
+          const result = await post("/practice/" + session + "/answer", {
+            ...payload,
+            expected_answer: savedAnswers.current.get(key) ?? "",
+          });
+          savedAnswers.current.set(key, result.answer.answer);
+          return result;
+        });
       saveQueue.current = request;
       return request;
     },
@@ -110,10 +135,11 @@ export function PracticePage() {
     if (question && loadedQuestion.current !== `${sessionId}:${question.id}`) {
       loadedQuestion.current = `${sessionId}:${question.id}`;
       lastSavedAnswer.current = existing?.answer || "";
+      savedAnswers.current.set(loadedQuestion.current, lastSavedAnswer.current);
       baseDuration.current = existing?.duration_seconds || 0;
       setOwnAnswer(existing?.answer || "");
       setAnswerStatus("已保存");
-      setRevealed(false);
+      setRevealed(s?.filters?.response === "read");
       setFeedback(
         existing?.rating
           ? { rating: existing.rating, due: question.review_due }
@@ -121,7 +147,7 @@ export function PracticePage() {
       );
       start.current = Date.now();
     }
-  }, [question, existing, sessionId]);
+  }, [question, existing, sessionId, s?.filters?.response]);
   const latestDraft = useRef({
     sessionId,
     questionId: question?.id,
@@ -231,27 +257,93 @@ export function PracticePage() {
     return () => setFocus(false);
   }, [setFocus]);
   useEffect(() => {
-    if (sessionId && s?.mode === "focus" && s?.status === "active")
-      setFocus(true);
+    if (sessionId && s?.status === "active") setFocus(true);
   }, [sessionId, s?.mode, s?.status, setFocus]);
+  function loadPreset(o: Record<string, any>) {
+    setMode(o.mode);
+    setLimit(o.limit);
+    setProjectId(o.project_id || 0);
+    setProjectAnswer(o.project_answer);
+    setSelectedCats(o.category_ids);
+    setDifficulty(o.difficulty || "");
+    setFrequency(String(o.frequency || ""));
+    setTags(o.tags.join(","));
+    setFilters({
+      favorite: o.favorite,
+      wrong: o.wrong,
+      new_only: o.new_only,
+      due_only: o.due_only,
+    });
+    setOrder(o.order);
+    setClock(o.clock);
+    setSeconds(o.seconds);
+    setResponse(o.response);
+    setAll(o.all_questions);
+    setQuotas(o.quotas);
+    setByCategory(!!Object.keys(o.quotas).length);
+  }
+  const presetId = Number(search.get("preset"));
+  const applied = useRef(0);
+  useEffect(() => {
+    const preset = presets.data?.find((p) => p.id === presetId);
+    if (preset && applied.current !== presetId) {
+      loadPreset(preset.options);
+      applied.current = presetId;
+    }
+  }, [presetId, presets.data]);
+  const resumed = useRef("");
+  useEffect(() => {
+    if (!sessionId || s?.status !== "paused" || resumed.current === sessionId)
+      return;
+    resumed.current = sessionId;
+    void patch("/practice/" + sessionId, { status: "active" })
+      .then(() => refresh("practice"))
+      .catch(errorToast);
+  }, [sessionId, s?.status]);
+  function options() {
+    return {
+      order,
+      clock,
+      seconds,
+      response,
+      all_questions: all,
+      quotas: byCategory
+        ? Object.fromEntries(selectedCats.map((id) => [id, quotas[id] ?? 1]))
+        : {},
+      mode,
+      limit,
+      project_id: projectId || null,
+      project_answer: projectAnswer,
+      question_ids: selectedQuestion ? [selectedQuestion] : [],
+      category_ids: selectedCats,
+      difficulty: difficulty || undefined,
+      frequency: frequency ? Number(frequency) : undefined,
+      tags: tags
+        .split(/[,，]/)
+        .map((v) => v.trim())
+        .filter(Boolean),
+      ...filters,
+    };
+  }
   async function create() {
     setBusy(true);
     try {
-      const data = await post("/practice", {
-        mode,
-        limit,
-        project_id: projectId || null,
-        project_answer: projectAnswer,
-        question_ids: selectedQuestion ? [selectedQuestion] : [],
-        category_ids: selectedCats,
-        difficulty: difficulty || undefined,
-        frequency: frequency ? Number(frequency) : undefined,
-        tags: tags
-          .split(/[,，]/)
-          .map((v) => v.trim())
-          .filter(Boolean),
-        ...filters,
-      });
+      let data;
+      try {
+        data = await post("/practice", options());
+      } catch (e) {
+        if (
+          !(e instanceof Error) ||
+          !e.message.includes("配额不足") ||
+          !confirm(e.message + "。按实际题量开始？")
+        )
+          throw e;
+        data = await post("/practice", {
+          ...options(),
+          accept_shortfall: true,
+        });
+      }
+
       setSearch({ session: String(data.id) });
       loadedQuestion.current = null;
       if (mode === "focus") setFocus(true);
@@ -358,7 +450,6 @@ export function PracticePage() {
       return (
         <div className="practice-session">
           <PageHead
-
             title="本轮练习复盘"
             description="这次练习已保存，你可以在学习统计中查看积累。"
           />
@@ -382,6 +473,34 @@ export function PracticePage() {
                 </div>
               ))}
             </div>
+            <p>
+              本轮记录用时{" "}
+              {Math.floor(
+                s.answers.reduce(
+                  (sum: number, a: { duration_seconds: number }) =>
+                    sum + a.duration_seconds,
+                  0,
+                ) / 60,
+              )}{" "}
+              分钟
+            </p>
+            <h2>需要再练的题目</h2>
+            {questions
+              .filter((q) =>
+                rated.some(
+                  (a: { content_id: number; rating: number }) =>
+                    a.content_id === q.id && a.rating <= 2,
+                ),
+              )
+              .map((q) => (
+                <p key={q.id}>
+                  <Link to={"/workspace/questions/" + q.id}>
+                    {q.category_name || "未分类"} · {q.title}
+                  </Link>{" "}
+                  {q.review_due && dateLabel(q.review_due, true)}
+                </p>
+              ))}
+            <Link to="/workspace/reviews">查看待复习题目</Link>
             <div className="row-actions">
               <Button
                 onClick={() => {
@@ -405,6 +524,21 @@ export function PracticePage() {
           <span>
             主动回忆 · 第 {position + 1} / {questions.length} 题
           </span>
+          {s.filters?.clock && s.filters.clock !== "none" && (
+            <PracticeClock
+              mode={s.filters.clock}
+              seconds={s.filters.seconds}
+              elapsed={() =>
+                (feedback ? existing?.duration_seconds || 0 : elapsed()) +
+                (s.filters.clock === "single"
+                  ? 0
+                  : s.answers
+                      .filter((a: any) => a.content_id !== question?.id)
+                      .reduce((n: number, a: any) => n + a.duration_seconds, 0))
+              }
+              finish={() => void move(questions.length)}
+            />
+          )}
           <Button
             variant="ghost"
             size="sm"
@@ -440,6 +574,24 @@ export function PracticePage() {
             transition={{ duration: 0.17 }}
           >
             <Badge>{difficultyLabels[question?.difficulty || "easy"]}</Badge>
+            {question && (
+              <Button
+                variant="ghost"
+                aria-pressed={!!question.favorite}
+                onClick={async () => {
+                  try {
+                    await patch("/content/" + question.id + "/personal", {
+                      favorite: !question.favorite,
+                    });
+                    await refresh("practice", "content");
+                  } catch (e) {
+                    errorToast(e);
+                  }
+                }}
+              >
+                {question.favorite ? "★ 已收藏" : "☆ 收藏"}
+              </Button>
+            )}
             <h1>{question?.title}</h1>
             <div className="tag-list">
               {question?.tags?.map((t) => (
@@ -462,7 +614,8 @@ export function PracticePage() {
                   评价已提交。重新作答时可以创建新的练习。
                 </p>
               </section>
-            ) : (
+            ) : s.filters?.response === "oral" ||
+              s.filters?.response === "read" ? null : (
               <Field label="我的回答">
                 <MarkdownEditor
                   compact
@@ -479,8 +632,38 @@ export function PracticePage() {
                 {answerStatus} · 回答在停止输入后自动保存
               </p>
             )}
-            {s.mode === "selftest" && sessionId && question && <InterviewCoach key={question.id}
-              session={sessionId} question={question.id} version={question.version} answer={ownAnswer} />}
+            {question && ownAnswer.trim() && (
+              <Button
+                busy={savingPersonal}
+                variant="secondary"
+                onClick={async () => {
+                  setSavingPersonal(true);
+                  try {
+                    await post("/answers/" + question.id + "/personal", {
+                      body_md: ownAnswer,
+                      label: "练习回答",
+                    });
+                    await refresh("answer-library");
+                    toast("已保存为独立个人答案");
+                  } catch (e) {
+                    errorToast(e);
+                  } finally {
+                    setSavingPersonal(false);
+                  }
+                }}
+              >
+                保存为我的答案
+              </Button>
+            )}
+            {s.mode === "selftest" && sessionId && question && (
+              <InterviewCoach
+                key={question.id}
+                session={sessionId}
+                question={question.id}
+                version={question.version}
+                answer={ownAnswer}
+              />
+            )}
             <div className="practice-answer-toggle">
               <Button
                 variant={revealed ? "secondary" : "default"}
@@ -572,13 +755,96 @@ export function PracticePage() {
   }
   return (
     <>
-      <PageHead
-
-        title="主动回忆"
-      />
+      <PageHead title="主动回忆" />
       <div className="practice-setup-grid">
         <section className="panel practice-setup">
           <h2>创建一次练习</h2>
+          <Field label="练习方案">
+            <select
+              value=""
+              onChange={(e) => {
+                const o = presets.data?.find(
+                  (p) => p.id === Number(e.target.value),
+                )?.options;
+                if (!o) return;
+                loadPreset(o);
+              }}
+            >
+              <option value="">载入已存方案</option>
+              {presets.data?.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Button
+            variant="secondary"
+            onClick={async () => {
+              const name = prompt("方案名称");
+              if (!name) return;
+              try {
+                await post("/v3/practice/presets", {
+                  name,
+                  options: { ...options(), question_ids: [] },
+                });
+                await presets.refetch();
+                toast("方案已保存");
+              } catch (e) {
+                errorToast(e);
+              }
+            }}
+          >
+            保存当前方案
+          </Button>
+          <div className="form-row">
+            <Field label="出题顺序">
+              <select value={order} onChange={(e) => setOrder(e.target.value)}>
+                {Object.entries({
+                  default: "按模式",
+                  random: "随机",
+                  sequential: "顺序",
+                  weak: "薄弱优先",
+                  due: "到期优先",
+                }).map(([k, v]) => (
+                  <option key={k} value={k}>
+                    {v}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label="回答方式">
+              <select
+                value={response}
+                onChange={(e) => setResponse(e.target.value)}
+              >
+                <option value="write">书面回答</option>
+                <option value="oral">口述回忆</option>
+                <option value="read">直接阅读</option>
+              </select>
+            </Field>
+          </div>
+          <div className="form-row">
+            <Field label="计时">
+              <select value={clock} onChange={(e) => setClock(e.target.value)}>
+                <option value="none">不限时</option>
+                <option value="up">正计时</option>
+                <option value="total">整轮倒计时</option>
+                <option value="single">单题倒计时</option>
+              </select>
+            </Field>
+            {["total", "single"].includes(clock) && (
+              <Field label="时限（秒）">
+                <input
+                  type="number"
+                  min="1"
+                  max="28800"
+                  value={seconds}
+                  onChange={(e) => setSeconds(+e.target.value)}
+                />
+              </Field>
+            )}
+          </div>
           {selectedQuestion && (
             <p className="recall-hint">
               本轮仅练习你选择的题目 #{selectedQuestion}。
@@ -624,27 +890,65 @@ export function PracticePage() {
           )}
           <fieldset className="field" aria-describedby="practice-category-hint">
             <legend className="field-label">知识范围</legend>
+            <label>
+              <input
+                type="checkbox"
+                checked={byCategory}
+                onChange={(e) => setByCategory(e.target.checked)}
+              />
+              按分类分配题量
+            </label>
+            {!byCategory && (
+              <label>
+                <input
+                  type="checkbox"
+                  checked={all}
+                  onChange={(e) => setAll(e.target.checked)}
+                />
+                全部符合条件的题目
+              </label>
+            )}
             <div className="category-checks">
-              {cats.data?.items
-                .filter((c) => !c.parent_id)
-                .map((c) => (
-                  <label key={c.id}>
-                    <input
-                      type="checkbox"
-                      checked={selectedCats.includes(c.id)}
-                      onChange={(e) =>
-                        setSelectedCats((v) =>
-                          e.target.checked
-                            ? [...v, c.id]
-                            : v.filter((i) => i !== c.id),
-                        )
-                      }
-                    />
-                    {c.name}
-                  </label>
-                ))}
+              {cats.data?.items.map((c) => (
+                <label key={c.id}>
+                  <input
+                    type="checkbox"
+                    checked={selectedCats.includes(c.id)}
+                    onChange={(e) =>
+                      setSelectedCats((v) =>
+                        e.target.checked
+                          ? [...v, c.id]
+                          : v.filter((i) => i !== c.id),
+                      )
+                    }
+                  />
+                  {c.name}
+                </label>
+              ))}
             </div>
-            <small id="practice-category-hint">未选择分类时，使用全部题库。</small>
+            {byCategory &&
+              selectedCats.map((id) => (
+                <Field
+                  key={id}
+                  label={
+                    (cats.data?.items.find((c) => c.id === id)?.name || id) +
+                    " 题量"
+                  }
+                >
+                  <input
+                    type="number"
+                    min="1"
+                    max="200"
+                    value={quotas[id] ?? 1}
+                    onChange={(e) =>
+                      setQuotas({ ...quotas, [id]: +e.target.value })
+                    }
+                  />
+                </Field>
+              ))}
+            <small id="practice-category-hint">
+              未选择分类时，使用全部题库。
+            </small>
           </fieldset>
           <div className="form-row">
             <Field label="练习题量">
@@ -652,6 +956,7 @@ export function PracticePage() {
                 type="number"
                 min="1"
                 max="200"
+                disabled={all || byCategory}
                 value={limit}
                 onChange={(e) => setLimit(Number(e.target.value))}
               />
@@ -820,13 +1125,33 @@ export function ReviewsPage() {
   return (
     <>
       <PageHead
-
         title="间隔复习"
         description="Py-FSRS 根据真实反馈安排复习，掌握程度与调度状态分别记录。"
         actions={
-          <Button asChild variant="secondary">
-            <Link to="/workspace/settings">复习设置</Link>
-          </Button>
+          <>
+            <Button
+              onClick={async () => {
+                try {
+                  const session = await post("/practice", {
+                    due_only: true,
+                    order: "due",
+                    response: "oral",
+                    limit: 50,
+                  });
+                  window.location.assign(
+                    "/workspace/practice?session=" + session.id,
+                  );
+                } catch (e) {
+                  errorToast(e);
+                }
+              }}
+            >
+              连续复习到期题目
+            </Button>
+            <Button asChild variant="secondary">
+              <Link to="/workspace/settings?tab=review">复习设置</Link>
+            </Button>
+          </>
         }
       />
       <Tabs
@@ -1078,5 +1403,36 @@ export function ReviewsPage() {
         </details>
       </Modal>
     </>
+  );
+}
+
+function PracticeClock({
+  mode,
+  seconds,
+  elapsed,
+  finish,
+}: {
+  mode: string;
+  seconds: number;
+  elapsed: () => number;
+  finish: () => void;
+}) {
+  const [, tick] = useState(0);
+  useEffect(() => {
+    const t = setInterval(() => tick((v) => v + 1), 1000);
+    return () => clearInterval(t);
+  }, []);
+  const n = mode === "up" ? elapsed() : seconds - elapsed(),
+    time = Math.abs(n);
+  return (
+    <span>
+      {n <= 0 && mode !== "up" && (
+        <>
+          时间到，仍可继续 <Button onClick={finish}>结束本轮</Button>
+        </>
+      )}
+      {n < 0 ? "超时 " : ""}
+      {Math.floor(time / 60)}:{String(time % 60).padStart(2, "0")}
+    </span>
   );
 }

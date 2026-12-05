@@ -1,6 +1,6 @@
 import { readDraft, clearDraft } from "../lib/privateDrafts";
 import { useRecoverableChanges } from "../components/DraftNavigation";
-import { ProjectDossier } from "../components/ProjectDossier";
+
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -76,13 +76,6 @@ const moduleLabels: Record<string, string> = {
   plans: "学习路线",
   analytics: "学习统计",
   pages: "自定义页面",
-};
-const dashboardLabels: Record<string, string> = {
-  today: "今日任务",
-  reviews: "待复习题目",
-  heatmap: "学习热力图",
-  goals: "长期目标",
-  recent: "最近活动",
 };
 function Section({
   title,
@@ -173,21 +166,24 @@ function OrderedChoices({
 }
 
 const settingsTabs = [
-    { value: "site", label: "网站信息" },
-    { value: "privacy", label: "公开权限" },
-    { value: "appearance", label: "外观与导航" },
-    { value: "review", label: "复习设置" },
-    { value: "ai", label: "AI 与提示词" },
-    { value: "dossiers", label: "项目档案" },
-    { value: "account", label: "账号与安全" },
-    { value: "backup", label: "备份恢复" },
-    { value: "audit", label: "操作记录" },
-  ];
+  { value: "site", label: "网站信息" },
+  { value: "privacy", label: "公开权限" },
+  { value: "appearance", label: "外观与导航" },
+  { value: "review", label: "复习设置" },
+  { value: "ai", label: "AI 与提示词" },
+
+  { value: "account", label: "账号与安全" },
+  { value: "backup", label: "备份恢复" },
+  { value: "audit", label: "操作记录" },
+];
 
 export function SettingsPage() {
   const [search, setSearch] = useSearchParams();
-  const tab = settingsTabs.find(item => item.value === search.get("tab"))?.value || "site";
-  const setTab = (next: string) => setSearch(next === "site" ? {} : { tab: next }, { replace: true });
+  const tab =
+    settingsTabs.find((item) => item.value === search.get("tab"))?.value ||
+    "site";
+  const setTab = (next: string) =>
+    setSearch(next === "site" ? {} : { tab: next }, { replace: true });
   const query = useQuery<Settings>({
     queryKey: ["settings"],
     queryFn: () => api("/settings"),
@@ -365,6 +361,8 @@ export function SettingsPage() {
       setRestoring(false);
     }
   }
+  if (search.get("tab") === "dossiers")
+    return <Navigate to="/workspace/dossiers" replace />;
   if (tab === "ai") return <Navigate to="/workspace/models" replace />;
   if (query.isLoading) return <Loading />;
   if (query.isError)
@@ -375,7 +373,6 @@ export function SettingsPage() {
   return (
     <>
       <PageHead
-
         title="设置与管理"
         actions={
           <>
@@ -394,9 +391,18 @@ export function SettingsPage() {
           </>
         }
       />
-      <Tabs group="settings" items={settingsTabs} value={tab} onChange={setTab} />
+      <p>
+        <Link to="/workspace/research">历史研究归档</Link> ·{" "}
+        <Link to="/workspace/files">文件与附件</Link> ·{" "}
+        <Link to="/workspace/content/page">自定义页面</Link>
+      </p>
+      <Tabs
+        group="settings"
+        items={settingsTabs}
+        value={tab}
+        onChange={setTab}
+      />
       <div {...tabPanel("settings", tab)} className="settings-content">
-        {tab === "dossiers" && <ProjectDossier />}
         {tab === "site" && (
           <>
             <Section
@@ -742,14 +748,6 @@ export function SettingsPage() {
                   notes: "技术笔记",
                 }}
                 onChange={(v) => change("home_modules", v)}
-              />
-            </Section>
-            <Section title="工作台内容区域">
-              <OrderedChoices
-                label="工作台模块排序"
-                value={draft.dashboard_modules || []}
-                choices={dashboardLabels}
-                onChange={(v) => change("dashboard_modules", v)}
               />
             </Section>
             <ConfigurationExtras value={draft} onChange={change} />
@@ -1287,7 +1285,6 @@ function TaxonomyManagement() {
   return (
     <>
       <PageHead
-
         title="分类与标签"
         description="知识的结构由你定义。移动、合并与重命名都保留内容关联。"
         actions={
@@ -1649,7 +1646,6 @@ export function FilesPage() {
   return (
     <>
       <PageHead
-
         title="文件与附件"
         description="管理原始资料、内容插图与引用关系。文件默认仅自己可见。"
         actions={

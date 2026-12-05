@@ -4,10 +4,6 @@ import { useQuery } from "@tanstack/react-query";
 
 import {
   BookOpen,
-  ArrowUpRight,
-  Upload,
-  NotebookPen,
-  Microscope,
   Code2,
   Feather,
   Search,
@@ -38,6 +34,26 @@ import { Reveal, TextReveal } from "../components/motion";
 import { ContentReading } from "../components/ContentReading";
 import { Markdown } from "../components/markdown/Deferred";
 import { markdownExcerpt } from "../lib/markdownExcerpt";
+function Cover({ item }: { item: Content }) {
+  const url = item.extra?.cover;
+  return typeof url === "string" &&
+    /^\/api\/files\/\d+\/download$/.test(url) ? (
+    <img
+      src={url}
+      alt=""
+      loading="lazy"
+      style={{
+        width: "100%",
+        maxHeight: 360,
+        objectFit: "cover",
+        borderRadius: 12,
+      }}
+      onError={(e) => {
+        e.currentTarget.hidden = true;
+      }}
+    />
+  ) : null;
+}
 export function HomePage() {
   const { data: s = {} } = useQuery<Settings>({
     queryKey: ["public-settings"],
@@ -77,34 +93,31 @@ export function HomePage() {
                   <br />
                   <span className="hero-italic">
                     <TextReveal text={heroLines.slice(1).join(" ")} />
-
                   </span>
                 </>
               )}
             </h1>
             <Reveal delay={0.2}>
               <p className="hero-description">
-                {s.hero_subtitle || "把资料整理成题目，从原文核对答案，再用笔记和研究记录理解的过程。"}
+                {s.hero_subtitle || "记录学习中的思考，分享文章与项目。"}
               </p>
             </Reveal>
             <Reveal delay={0.3}>
               <div className="hero-actions">
-                <Button asChild><Link to="/workspace"><BookOpen size={16} />进入学习工作台</Link></Button>
-                {s.modules?.notes !== false && <Link className="text-link" to="/notes">阅读公开笔记</Link>}
+                <Button asChild>
+                  <Link to="/workspace">
+                    <BookOpen size={16} />
+                    进入学习工作台
+                  </Link>
+                </Button>
+                {s.modules?.notes !== false && (
+                  <Link className="text-link" to="/notes">
+                    阅读公开笔记
+                  </Link>
+                )}
               </div>
             </Reveal>
           </div>
-          <nav className="home-workflows" aria-label="学习入口">
-            {[
-              {to: "/workspace/import", icon: Upload, title: "导入题目", detail: "上传图片或 PDF，对照原文校题"},
-              {to: "/workspace/content/note", icon: NotebookPen, title: "整理知识笔记", detail: "编辑 Markdown，查看关联与版本"},
-              {to: "/workspace/research", icon: Microscope, title: "研究资料", detail: "选择来源，核查引文与结论"},
-            ].map(item => <Link key={item.to} to={item.to}>
-              <item.icon size={22} aria-hidden="true" />
-              <span><strong>{item.title}</strong><small>{item.detail}</small></span>
-              <ArrowUpRight size={17} aria-hidden="true" />
-            </Link>)}
-          </nav>
         </section>
       )}
       {s.modules?.projects !== false && homeOrder.includes("projects") && (
@@ -257,7 +270,7 @@ export function HomePage() {
         </h2>
         <p>把答案变成理解，把计划变成行动。</p>
         <Button asChild variant="secondary">
-          <Link to="/workspace">进入学习工作台</Link>
+          <Link to="/blog">浏览文章</Link>
         </Button>
       </section>
     </div>
@@ -301,6 +314,13 @@ export function PublicList({ kind }: { kind: Kind }) {
           }[kind]
         }
       />
+      {kind === "article" && (
+        <nav className="v3-controls" aria-label="浏览文章">
+          <Link to="/categories">分类</Link>
+          <Link to="/tags">标签</Link>
+          <Link to="/archive">按月归档</Link>
+        </nav>
+      )}
       <div className="list-toolbar">
         <div className="search-field">
           <Search size={18} />
@@ -365,8 +385,13 @@ export function PublicList({ kind }: { kind: Kind }) {
                   <span>{dateLabel(item.created_at)}</span>
                   <span>{item.tags?.[0] || kindLabels[kind]}</span>
                 </div>
+                {kind === "article" && <Cover item={item} />}
                 <h2>{item.title}</h2>
-                <p>{markdownExcerpt(item.body, 160)}</p>
+                <p>
+                  {(typeof item.extra?.summary === "string" &&
+                    item.extra.summary) ||
+                    markdownExcerpt(item.body, 160)}
+                </p>
                 <div className="tag-list">
                   {item.tags?.map((t) => (
                     <Badge key={t}>{t}</Badge>
@@ -426,6 +451,7 @@ export function PublicDetail() {
       </Link>
       <div className="article-title">
         <h1>{c.title}</h1>
+        {c.kind === "article" && <Cover item={c} />}
         <div className="article-meta">
           <span>{dateLabel(c.updated_at)}</span>
           {c.kind === "article" && (

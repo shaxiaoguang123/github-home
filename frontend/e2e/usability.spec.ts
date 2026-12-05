@@ -12,6 +12,7 @@ test("timer UI · real ticks, pause/resume, reload, stop and CSV download", asyn
   page,
 }) => {
   await login(page);
+  await page.getByRole("button",{name:"计划",exact:true}).click();
   await page.getByRole("link", { name: "专注与复盘", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "专注与复盘", exact: true }),

@@ -9,7 +9,7 @@ async function loadedFeatures(page: Page) {
       .getEntriesByType("resource")
       .map((entry) => new URL(entry.name).pathname)
       .filter((path) =>
-        /\/(?:editor|renderer|markdown|chart)-[^/]+\.js$|\/markdown\/(?:Renderer|Editor)\.tsx$|\/(?:react-markdown|echarts|@uiw_react-codemirror)\.js$/i.test(
+        /\/(?:documenteditor|editor|renderer|markdown|chart)-[^/]+\.js$|\/markdown\/(?:Renderer|Editor)\.tsx$|\/(?:react-markdown|echarts|@uiw_react-codemirror)\.js$/i.test(
           path,
         ),
       )
@@ -47,7 +47,7 @@ test("public home and collection defer feature bundles until reading or editing"
   await expect(page).toHaveURL(
     new RegExp("/workspace/editor/" + note.id + "$"),
   );
-  await expect(page.locator(".cm-content").first()).toBeVisible();
+  await expect(page.locator(".v3-document, .cm-content").first()).toBeVisible();
   const editor = await loadedFeatures(page);
   const output = info.outputPath("feature-requests.json");
   await writeFile(

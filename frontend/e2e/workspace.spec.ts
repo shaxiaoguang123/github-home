@@ -88,6 +88,7 @@ test("B · Markdown creation, real preview, refresh, revision and export", async
   const title = unique("Markdown 笔记");
   await page.goto("/workspace/new/note");
   await page.getByLabel("标题", { exact: true }).fill(title);
+  await page.getByRole("button",{name:"Markdown 源码",exact:true}).click();
   await fillEditor(page, sampleMarkdown);
   await expect(page.locator(".editor-preview table")).toBeVisible();
   await expect(page.locator(".editor-preview .katex").first()).toBeVisible();
@@ -494,6 +495,7 @@ test("G · algorithm note multiple solutions, edit and export", async ({
   await login(page);
   await page.goto("/workspace/new/algorithm");
   await page.getByLabel("标题", { exact: true }).fill(unique("二分查找"));
+  await page.getByRole("button",{name:"Markdown 源码",exact:true}).click();
   await fillEditor(page, "# 二分查找\n\n边界与不变量。");
   await page.getByRole("button", { name: "保存", exact: true }).click();
   await expect(page).toHaveURL(/\/editor\/\d+/);
@@ -983,7 +985,7 @@ test("K · browser backup, integrity validation, actual restore and reauthentica
   await expect(page.getByLabel("标题", { exact: true })).toHaveValue(
     note.title,
   );
-  await expect(page.locator(".cm-content").first()).toContainText(
+  await expect(page.locator(".v3-document,.cm-content").first()).toContainText(
     "备份前的原始笔记",
   );
   await mutate(page, "/settings", "PATCH", {

@@ -130,6 +130,7 @@ beforeEach(() => {
       });
     if (path === "/content/3")
       return record({ id: 3, kind: "note", title: "并发学习笔记" });
+    if (path === "/v3/practice/presets") return [];
     if (path === "/tasks/4") return linkedTask;
     return { items: [], total: 0 };
   });

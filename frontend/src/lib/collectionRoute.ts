@@ -86,7 +86,7 @@ export function collectionBack(state: unknown, fallback: string) {
   if (
     from &&
     typeof from.collection === "string" &&
-    /^\/workspace\/(?:content\/[a-z]+|favorites|wrong)(?:\?[^#]*)?$/.test(
+    /^\/workspace\/(?:content\/[a-z]+|favorites|wrong|notebooks|saved-notes)(?:\?[^#]*)?$/.test(
       from.collection,
     )
   ) {

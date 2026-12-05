@@ -28,6 +28,9 @@ export function ExtractionControls({
 }) {
   const path = `/v2/import/${jid}`;
   const qc = useQueryClient();
+  const [automatic, setAutomatic] = useState(true),
+    [generate, setGenerate] = useState(false),
+    [budget, setBudget] = useState(500000);
   const [analyzeAgain, setAnalyzeAgain] = useState(false);
   const [extractionOpen, setExtractionOpen] = useState(false);
   const [mode, setMode] = useState("standard"),
@@ -35,9 +38,10 @@ export function ExtractionControls({
     [end, setEnd] = useState(pageCount),
     [model, setModel] = useState("");
   const config = useQuery<{
-    models: { id: string; model_id: string }[];
+    models: { id: string; model_id: string; provider_id: string }[];
     roles: Record<string, string>;
   }>({ queryKey: ["ai-config-import"], queryFn: () => api("/ai/config") });
+  const auto = automatic && !revision && start === 1 && end === pageCount;
   const analyze = () =>
     run(async () => {
       setAnalyzeAgain(false);
@@ -49,6 +53,10 @@ export function ExtractionControls({
         first_page: start,
         last_page: end,
         expected_revision: revision,
+        automatic: auto,
+        generate_missing: auto && generate,
+        answer_model: auto && generate ? config.data?.roles.answer : null,
+        token_limit: auto ? budget : null,
       });
       onTrack(r.job_id);
     });
@@ -77,7 +85,9 @@ export function ExtractionControls({
             <Field label="提取模型">
               <select value={model} onChange={(e) => setModel(e.target.value)}>
                 <option value="">
-                  {config.data?.roles.text ? `文本角色 · ${config.data.roles.text}` : "尚未配置"}
+                  {config.data?.roles.text
+                    ? `文本角色 · ${config.data.roles.text}`
+                    : "尚未配置"}
                 </option>
                 {config.data?.models.map((m) => (
                   <option key={m.id} value={m.id}>
@@ -104,13 +114,59 @@ export function ExtractionControls({
                 onChange={(e) => setEnd(+e.target.value)}
               />
             </Field>
+            {!revision && start === 1 && end === pageCount && (
+              <label>
+                <input
+                  type="checkbox"
+                  checked={automatic}
+                  onChange={(e) => setAutomatic(e.target.checked)}
+                />
+                自动归类并私有入库，异常留待校对
+              </label>
+            )}
+            {auto && (
+              <>
+                <Field label="拆题令牌上限">
+                  <input
+                    type="number"
+                    min={1000}
+                    max={20000000}
+                    value={budget}
+                    onChange={(e) => setBudget(Number(e.target.value))}
+                  />
+                </Field>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={generate}
+                    onChange={(e) => setGenerate(e.target.checked)}
+                  />
+                  生成缺失答案（单独计费，
+                  {config.data?.roles.answer || "未绑定答案模型"}）
+                </label>
+                <p>
+                  提交即授权将本文件的文本、分类和标签发送至{" "}
+                  {config.data?.models.find(
+                    (m) => m.id === (model || config.data?.roles.text),
+                  )?.provider_id || "所选服务"}
+                  。系统可新建分类和标签。
+                  {generate &&
+                    "缺失答案的题干将发送给答案模型，每题独立计算预算。"}
+                </p>
+              </>
+            )}
             <Button
-              disabled={disabled || dirty || !config.data?.models.length}
+              disabled={
+                disabled ||
+                dirty ||
+                !config.data?.models.length ||
+                (auto && generate && !config.data?.roles.answer)
+              }
               onClick={() =>
                 revision ? setAnalyzeAgain(true) : void analyze()
               }
             >
-              提交智能拆题
+              {auto ? "授权拆题并自动入库" : "提交智能拆题"}
             </Button>
             {!revision && (
               <Button

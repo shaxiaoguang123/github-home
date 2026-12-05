@@ -3,7 +3,6 @@ import {
   Cable,
   CalendarDays,
   ChartNoAxesCombined,
-  Code2,
   Files,
   FolderOpen,
   Heart,
@@ -11,8 +10,6 @@ import {
   LayoutDashboard,
   Library,
   ListChecks,
-  MessagesSquare,
-  Microscope,
   NotebookPen,
   RotateCcw,
   Settings,
@@ -20,121 +17,71 @@ import {
   Timer,
   TriangleAlert,
   Upload,
+  Plus,
   type LucideIcon,
 } from "lucide-react";
-
-interface Destination {
-  to: string;
-  label: string;
-  icon: LucideIcon;
-  keywords?: string;
+function link(path: string, label: string, icon: LucideIcon, keywords = "") {
+  return { to: "/workspace" + path, label, icon, keywords };
 }
-interface Section {
-  label: string;
-  primary: Destination[];
-  more: Destination[];
-}
-export const overview: Destination = {
-  to: "/workspace",
-  label: "工作台概览",
-  icon: LayoutDashboard,
-};
-export const workspaceSections: Section[] = [
+export const overview = link("", "总览", LayoutDashboard);
+export const workspaceSections = [
   {
-    label: "个人题库",
-    primary: [
-      {
-        to: "/workspace/content/question",
-        label: "全部题目",
-        icon: BookOpen,
-        keywords: "题库 八股 question bank",
-      },
-      {
-        to: "/workspace/import",
-        label: "资料导入",
-        icon: Upload,
-        keywords: "上传 PDF 图片 扫描 OCR 校对",
-      },
-      {
-        to: "/workspace/practice",
-        label: "主动回忆",
-        icon: Layers,
-        keywords: "练习 面试训练",
-      },
-      {
-        to: "/workspace/reviews",
-        label: "间隔复习",
-        icon: RotateCcw,
-        keywords: "FSRS 到期",
-      },
-      { to: "/workspace/wrong", label: "错题本", icon: TriangleAlert },
-    ],
-    more: [
-      { to: "/workspace/favorites", label: "收藏夹", icon: Heart },
-      { to: "/workspace/content/algorithm", label: "算法笔记", icon: Code2 },
-      {
-        to: "/workspace/content/interview",
-        label: "面试复盘",
-        icon: MessagesSquare,
-        keywords: "面试总结",
-      },
+    label: "笔记",
+    items: [
+      link(
+        "/notebooks",
+        "我的文档",
+        NotebookPen,
+        "文件夹 技术笔记 算法笔记 面试复盘",
+      ),
+      link("/saved-notes", "收藏笔记", Heart),
     ],
   },
   {
-    label: "知识笔记",
-    primary: [
-      { to: "/workspace/content/note", label: "技术笔记", icon: NotebookPen },
-    ],
-    more: [
-      { to: "/workspace/content/article", label: "博客文章", icon: Files },
-      {
-        to: "/workspace/content/project",
-        label: "项目档案",
-        icon: FolderOpen,
-        keywords: "项目展示",
-      },
-      { to: "/workspace/content/page", label: "自定义页面", icon: Files },
+    label: "题库",
+    items: [
+      link("/content/question", "全部题目", BookOpen, "八股"),
+      link("/categories", "分类与标签", Library),
+      link("/favorites", "收藏题目", Heart),
+      link("/wrong", "错题", TriangleAlert),
+      link("/import", "导入中心", Upload, "资料导入 OCR PDF 校对"),
     ],
   },
   {
-    label: "AI 研究与学习",
-    primary: [
-      {
-        to: "/workspace/research",
-        label: "研究工作台",
-        icon: Microscope,
-        keywords: "证据 来源 报告 research evidence",
-      },
-      { to: "/workspace/plans", label: "学习计划", icon: Target },
-      { to: "/workspace/models", label: "模型服务", icon: Cable, keywords: "AI API Key Base URL 模型配置 提示词" },
+    label: "刷题",
+    items: [
+      link("/practice", "开始练习", Layers, "主动回忆 历史记录"),
+      link("/reviews", "今日复习", RotateCcw, "间隔复习 FSRS"),
     ],
-    more: [
-      { to: "/workspace/tasks", label: "今日任务", icon: ListChecks },
-      { to: "/workspace/calendar", label: "学习日历", icon: CalendarDays },
-      {
-        to: "/workspace/analytics",
-        label: "学习统计",
-        icon: ChartNoAxesCombined,
-      },
-      { to: "/workspace/study", label: "专注与复盘", icon: Timer },
+  },
+  {
+    label: "项目",
+    items: [
+      link("/content/project", "我的项目", FolderOpen),
+      link("/dossiers", "技术档案", Library),
+      link("/new/project", "新建项目", Plus),
+    ],
+  },
+  {
+    label: "计划",
+    items: [
+      link("/plans", "我的计划", Target),
+      link("/tasks", "今日任务", ListChecks),
+      link("/calendar", "学习日历", CalendarDays),
+      link("/study", "专注与复盘", Timer),
+      link("/analytics", "学习统计", ChartNoAxesCombined),
     ],
   },
 ];
-export const workspaceTools: Destination[] = [
-  { to: "/workspace/categories", label: "分类与标签", icon: Library },
-  { to: "/workspace/files", label: "文件与附件", icon: Files },
-  {
-    to: "/workspace/settings",
-    label: "设置与管理",
-    icon: Settings,
-    keywords: "网站与公开设置 隐私 privacy theme",
-  },
+export const workspaceTools = [
+  link("/content/article", "博客管理", Files),
+  link("/models", "模型服务", Cable, "AI API Key 提示词"),
+  link("/settings", "设置", Settings, "公开 隐私 备份"),
 ];
 export const workspaceDestinations = [
   overview,
-  ...workspaceSections.flatMap((section) => [
-    ...section.primary,
-    ...section.more,
-  ]),
+  ...workspaceSections.flatMap((s) => s.items),
   ...workspaceTools,
+  link("/files", "文件与附件", Files),
+  link("/content/page", "自定义页面", Files),
 ];

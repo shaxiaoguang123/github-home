@@ -31,54 +31,6 @@ export function ConfigurationExtras({
     <>
       <section className="settings-section">
         <div className="settings-section-title">
-          <h2>工作台布局与时间范围</h2>
-          <p>设置各区域宽度，以及热力图与汇总数据使用的时间范围。</p>
-        </div>
-        <div className="settings-section-body">
-          <Field label="工作台统计时间范围">
-            <select
-              value={value.dashboard_range || 365}
-              onChange={(e) =>
-                onChange("dashboard_range", Number(e.target.value))
-              }
-            >
-              <option value={7}>最近 7 天</option>
-              <option value={30}>最近 30 天</option>
-              <option value={90}>最近 90 天</option>
-              <option value={365}>最近一年</option>
-            </select>
-          </Field>
-          <div className="configuration-size-grid">
-            {Object.entries({
-              today: "今日任务",
-              reviews: "主动回忆",
-              heatmap: "学习热力图",
-              goals: "学习目标",
-              recent: "最近学习",
-            }).map(([key, label]) => (
-              <Field key={key} label={`${label}区域宽度`}>
-                <select
-                  value={
-                    value.dashboard_sizes?.[key] ||
-                    (key === "heatmap" ? "wide" : "normal")
-                  }
-                  onChange={(e) =>
-                    onChange("dashboard_sizes", {
-                      ...value.dashboard_sizes,
-                      [key]: e.target.value,
-                    })
-                  }
-                >
-                  <option value="normal">常规宽度</option>
-                  <option value="wide">整行宽度</option>
-                </select>
-              </Field>
-            ))}
-          </div>
-        </div>
-      </section>
-      <section className="settings-section">
-        <div className="settings-section-title">
           <h2>页面与导航名称</h2>
           <p>为公开页面设置标题，也可以调整导航文字、图标与地址。</p>
         </div>

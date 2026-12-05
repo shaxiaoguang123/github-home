@@ -68,6 +68,52 @@ export default function ImportPage() {
     nav = useNavigate();
   const [citation, setCitation] = useSearchParams();
   const citationVersion = citation.get("version");
+  const [audit, setAudit] = useState(false);
+  const [automatic, setAutomatic] = useState(false),
+    [generateMissing, setGenerateMissing] = useState(false),
+    [budget, setBudget] = useState(500000);
+  const registry = useQuery({
+    queryKey: ["ai", "config"],
+    queryFn: () => api("/ai/config"),
+    enabled: !id,
+  });
+  const [extractChoice, pickExtract] = useState(""),
+    [reviewChoice, pickReview] = useState(""),
+    [answerChoice, pickAnswer] = useState("");
+  const model = extractChoice || registry.data?.roles.text,
+    answerModel = answerChoice || registry.data?.roles.answer,
+    reviewModel = reviewChoice || registry.data?.roles.review;
+  function modelPicker(
+    label: string,
+    value: string,
+    set: (v: string) => void,
+    role: string,
+  ) {
+    return (
+      <label>
+        {label}
+        <select value={value} onChange={(e) => set(e.target.value)}>
+          <option value="">默认 · {service(registry.data?.roles[role])}</option>
+          {registry.data?.models.map((m: { id: string }) => (
+            <option value={m.id} key={m.id}>
+              {service(m.id)}
+            </option>
+          ))}
+        </select>
+      </label>
+    );
+  }
+  const service = (id: string) => {
+    const m = registry.data?.models.find((m: { id: string }) => m.id === id);
+    return m ? m.provider_id + " / " + m.model_id : "尚未绑定";
+  };
+  const batch = citation.get("batch");
+  const batchInfo = useQuery({
+    queryKey: ["import-batch", batch],
+    queryFn: () => api("/v3/imports/batches/" + batch),
+    enabled: !!batch && !id,
+    refetchInterval: (q) => (q.state.data?.active ? 3000 : false),
+  });
   const fileRef = useRef<HTMLInputElement>(null);
   const [progress, setProgress] = useState(0),
     [uploading, setUploading] = useState(""),
@@ -128,10 +174,19 @@ export default function ImportPage() {
     refetchInterval: (query) =>
       ["queued", "processing", "importing"].includes(
         (query.state.data as any)?.status,
-      )
+      ) ||
+      ["queued", "running"].includes(
+        (query.state.data as any)?.extraction?.status,
+      ) ||
+      (query.state.data as any)?.extraction?.waiting_answers > 0
         ? 1500
         : false,
   });
+  const stageStatus = job.data?.extraction?.status;
+  useEffect(() => {
+    if (stageStatus === "completed")
+      void qc.invalidateQueries({ queryKey: ["import-review", Number(id)] });
+  }, [stageStatus, id, qc]);
   const version = citationVersion || job.data?.options?.document_version;
   const ir = useQuery<DocumentIR>({
     queryKey: ["document-ir", id, version],
@@ -201,6 +256,56 @@ export default function ImportPage() {
   }, [job.data, id, cacheKey]);
   async function uploadFiles(files: FileList | File[]) {
     if (uploadLock.current) return;
+    let path = "/import";
+    if (automatic) {
+      if (!registry.data || !model || (generateMissing && !answerModel)) {
+        toast("请先在模型服务绑定任务模型", true);
+        return;
+      }
+      const query = new URLSearchParams({
+        model,
+        profile: registry.data.active_profiles[model],
+        budget: String(budget),
+        batch: crypto.randomUUID(),
+      });
+      if (audit) {
+        const reviewer = reviewModel;
+        if (!reviewer) {
+          toast("请先绑定复核模型", true);
+          return;
+        }
+        query.set("reviewer", reviewer);
+        query.set("reviewer_profile", registry.data.active_profiles[reviewer]);
+      }
+      if (generateMissing) {
+        query.set("answer", answerModel);
+        query.set("answer_profile", registry.data.active_profiles[answerModel]);
+      }
+      if (
+        !window.confirm(
+          "授权处理本批 " +
+            files.length +
+            " 个文件？将发送解析文本、分类和标签至 " +
+            service(model) +
+            "，每份拆题上限 " +
+            budget +
+            " tokens。" +
+            (audit
+              ? "原文片段与候选题另发至 " +
+                service(reviewModel) +
+                " 独立复核，另有相同令牌上限。"
+              : "") +
+            (generateMissing
+              ? "缺失答案的题干另发至 " +
+                service(answerModel) +
+                "，按题额外计费。"
+              : "") +
+            "通过检查的题目自动私有入库。",
+        )
+      )
+        return;
+      path = "/v3/imports?" + query;
+    }
     uploadLock.current = true;
     setHistoryPage(1);
     try {
@@ -216,7 +321,7 @@ export default function ImportPage() {
         setUploading(f.name);
         setProgress(0);
         try {
-          const data = await upload(f, "/import", setProgress);
+          const data = await upload(f, path, setProgress);
           toast(
             data.duplicate
               ? "检测到重复文件，已返回已有任务"
@@ -233,6 +338,8 @@ export default function ImportPage() {
       uploadLock.current = false;
     }
   }
+  const currentUpload = useRef(uploadFiles);
+  currentUpload.current = uploadFiles;
   useEffect(() => {
     function paste(e: ClipboardEvent) {
       if (
@@ -248,7 +355,7 @@ export default function ImportPage() {
       );
       if (image.length) {
         e.preventDefault();
-        void uploadFiles(image);
+        void currentUpload.current(image);
       }
     }
     window.addEventListener("paste", paste);
@@ -451,6 +558,76 @@ export default function ImportPage() {
             </Button>
           }
         />
+        <section className="v3-import-options" aria-label="处理方式">
+          <div className="v3-methods">
+            <button
+              type="button"
+              aria-pressed={automatic}
+              onClick={() => setAutomatic(true)}
+            >
+              <strong>AI 自动整理</strong>
+              <span>拆题、查重、分类并入库。只需处理存疑内容。</span>
+            </button>
+            <button
+              type="button"
+              aria-pressed={!automatic}
+              onClick={() => setAutomatic(false)}
+            >
+              <strong>本地解析</strong>
+              <span>先保留原文，稍后选择智能拆题或手动校对。</span>
+            </button>
+          </div>
+          {automatic && (
+            <div className="panel">
+              <div className="v3-controls">
+                <h2>本批处理设置</h2>
+                <Link to="/workspace/models">管理模型 →</Link>
+              </div>
+              {registry.isError && (
+                <ErrorState
+                  error={registry.error}
+                  retry={() => void registry.refetch()}
+                />
+              )}
+              <div className="form-row">
+                {modelPicker("拆题模型", extractChoice, pickExtract, "text")}
+                <label>
+                  每份文件拆题令牌上限
+                  <input
+                    type="number"
+                    min={1000}
+                    max={20000000}
+                    value={budget}
+                    onChange={(e) => setBudget(Number(e.target.value))}
+                  />
+                </label>
+              </div>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={audit}
+                  onChange={(e) => setAudit(e.target.checked)}
+                />
+                独立复核 · 额外检查题目边界和分类，另有相同令牌上限
+              </label>
+              {audit &&
+                modelPicker("复核模型", reviewChoice, pickReview, "review")}
+              <label>
+                <input
+                  type="checkbox"
+                  checked={generateMissing}
+                  onChange={(e) => setGenerateMissing(e.target.checked)}
+                />
+                只为缺失答案的题目生成参考草稿，按题另计费用
+              </label>
+              {generateMissing &&
+                modelPicker("答案模型", answerChoice, pickAnswer, "answer")}
+              <small>
+                上传前会显示本批发送范围。授权后可以关闭页面，任务继续在后台运行。
+              </small>
+            </div>
+          )}
+        </section>
         <div
           className={cn("upload-zone", drag && "dragging")}
           onDragOver={(e) => {
@@ -497,6 +674,70 @@ export default function ImportPage() {
             </div>
           )}
         </div>
+        {batch && (
+          <section className="panel">
+            <Button variant="ghost" onClick={() => setCitation({})}>
+              关闭批次详情
+            </Button>
+            {batchInfo.isError ? (
+              <ErrorState error={batchInfo.error} />
+            ) : !batchInfo.data ? (
+              <Loading />
+            ) : (
+              <>
+                <h2>
+                  本批 {batchInfo.data.files.length} 份资料 ·{" "}
+                  {batchInfo.data.state}
+                </h2>
+                <p>
+                  自动创建 {batchInfo.data.created} 题 · 待处理{" "}
+                  {batchInfo.data.pending} 项
+                </p>
+                {batchInfo.data.files.map(
+                  (f: { id: number; filename: string }) => (
+                    <p key={f.id}>
+                      <Link to={"/workspace/import/" + f.id}>{f.filename}</Link>
+                    </p>
+                  ),
+                )}
+                <Button
+                  variant="secondary"
+                  disabled={
+                    busy || batchInfo.data.active || !batchInfo.data.created
+                  }
+                  onClick={async () => {
+                    if (
+                      !window.confirm(
+                        "撤回整批未使用的自动入库题目？已修改和被引用的题目将保留。",
+                      )
+                    )
+                      return;
+                    setBusy(true);
+                    try {
+                      const r = await post(
+                        "/v3/imports/batches/" + batch + "/withdraw",
+                      );
+                      toast(
+                        "已移入回收站 " +
+                          r.removed +
+                          " 题，保护 " +
+                          r.protected +
+                          " 题",
+                      );
+                      await refresh();
+                    } catch (e) {
+                      errorToast(e);
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                >
+                  撤回整批
+                </Button>
+              </>
+            )}
+          </section>
+        )}
         <section className="panel import-history">
           <div className="panel-head">
             <h2>导入记录</h2>
@@ -512,6 +753,37 @@ export default function ImportPage() {
                 <FileText size={24} strokeWidth={1.4} />
                 <div>
                   <h3>{j.filename}</h3>
+                  {j.options?.batch && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setCitation({ batch: j.options.batch })}
+                    >
+                      查看本批
+                    </Button>
+                  )}
+                  {j.extraction && (
+                    <p>
+                      {j.extraction.stage} {j.extraction.done}/
+                      {j.extraction.total} ·{" "}
+                      {
+                        (
+                          {
+                            queued: "排队中",
+                            running: "处理中",
+                            paused: "暂停",
+                            failed: "失败",
+                            interrupted: "已中断",
+                            completed: "已完成",
+                            cancelled: "已取消",
+                            budget_exceeded: "预算不足",
+                          } as Record<string, string>
+                        )[j.extraction.status]
+                      }{" "}
+                      · 自动入库 {j.extraction.automatic} 题 · 待处理{" "}
+                      {j.extraction.pending} 项
+                    </p>
+                  )}
                   <small>
                     {dateLabel(j.created_at, true)} · {j.page_count || 0} 页
                   </small>
@@ -531,7 +803,9 @@ export default function ImportPage() {
                         : "neutral"
                   }
                 >
-                  {statusLabels[j.status]}
+                  {["queued", "running"].includes(j.extraction?.status)
+                    ? j.extraction.stage + "中"
+                    : statusLabels[j.status]}
                 </Badge>
                 <div className="import-row-actions">
                   <Button
@@ -792,6 +1066,143 @@ export default function ImportPage() {
           <summary>本次已入库 {results.length} 条</summary>
           {resultLinks}
         </details>
+      )}
+      {j.extraction && (
+        <section className="panel">
+          <h2>
+            {j.extraction.stage} · {j.extraction.done}/{j.extraction.total}
+          </h2>
+          <p>
+            {
+              (
+                {
+                  queued: "排队中",
+                  running: "处理中",
+                  paused: "已暂停",
+                  interrupted: "已中断",
+                  failed: "失败",
+                  cancelled: "已取消",
+                  completed: "处理完成",
+                  budget_exceeded: "预算不足",
+                } as Record<string, string>
+              )[j.extraction.status]
+            }{" "}
+            {j.extraction.error} · 待处理 {j.extraction.pending} 项
+          </p>
+          {(["queued", "running"].includes(j.extraction.status)
+            ? ["pause", "cancel"]
+            : ["paused", "interrupted", "failed"].includes(j.extraction.status)
+              ? ["resume", "cancel"]
+              : []
+          ).map((action) => (
+            <Button
+              key={action}
+              disabled={busy}
+              variant="secondary"
+              onClick={async () => {
+                setBusy(true);
+                try {
+                  await post("/ai/jobs/" + j.extraction.id + "/" + action);
+                  await refresh("import", "imports", "import-task");
+                } catch (e) {
+                  errorToast(e);
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            >
+              {action === "pause"
+                ? "暂停"
+                : action === "resume"
+                  ? "继续处理"
+                  : "取消剩余处理"}
+            </Button>
+          ))}
+          <Link to="/workspace/models?studio=jobs">查看执行记录与用量</Link>
+        </section>
+      )}
+      {!!j.extraction?.automatic && (
+        <section className="panel">
+          <h2>自动整理记录</h2>
+          <p>
+            本次自动入库 {j.extraction.automatic} 题。待处理{" "}
+            {j.extraction.pending} 项。
+          </p>
+          {(j.extraction.completed_answers > 0 ||
+            j.extraction.waiting_answers > 0) && (
+            <p>
+              答案草稿已生成 {j.extraction.completed_answers} 份，处理中{" "}
+              {j.extraction.waiting_answers} 份。
+            </p>
+          )}
+          {!!j.extraction.failed_answers.length && (
+            <p role="alert">
+              以下题目的答案尚未生成。题目已保留，请在执行记录中检查任务后重试。
+              {j.extraction.failed_answers.map((qid: number) => (
+                <Link key={qid} to={"/workspace/questions/" + qid}>
+                  {" "}
+                  题目 #{qid}{" "}
+                </Link>
+              ))}
+            </p>
+          )}
+          <details>
+            <summary>分类依据与标签</summary>
+            {Object.entries(
+              j.extraction.decisions as Record<
+                string,
+                {
+                  reason: string;
+                  tags: string[];
+                  category?: string;
+                  question_id?: number;
+                }
+              >,
+            ).map(([key, value]) => (
+              <p key={key}>
+                {value.question_id ? (
+                  <Link to={"/workspace/questions/" + value.question_id}>
+                    题目 #{value.question_id}
+                  </Link>
+                ) : (
+                  key
+                )}{" "}
+                · {value.category || "原分类已变更"} · {value.reason} ·{" "}
+                {value.tags.join("、")}
+              </p>
+            ))}
+          </details>
+          <Button
+            variant="secondary"
+            disabled={busy}
+            onClick={async () => {
+              if (
+                !window.confirm(
+                  "将本次自动创建且未被修改或引用的题目移至回收站？原文、分类和标签会保留。",
+                )
+              )
+                return;
+              setBusy(true);
+              try {
+                const r = await post("/v3/imports/" + id + "/withdraw");
+                toast(
+                  "移至回收站 " +
+                    r.removed.length +
+                    " 题，保护 " +
+                    r.protected.length +
+                    " 题",
+                );
+                await refresh();
+              } catch (e) {
+                errorToast(e);
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            撤回未使用的题目
+          </Button>
+        </section>
       )}
       {j.status === "imported" ? (
         <section className="panel">

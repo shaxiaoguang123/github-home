@@ -8,7 +8,7 @@ test("unsaved new draft survives command navigation and reload", async ({
   await page.goto("/workspace/new/note");
   const title = unique("编辑中");
   await page.getByLabel("标题", { exact: true }).fill(title);
-  await page.locator(".cm-content").first().fill("草稿尚未入库");
+  await page.locator(".v3-document, .cm-content").first().fill("草稿尚未入库");
   await page.getByRole("button", { name: "全局搜索", exact: true }).click();
   await page.getByRole("combobox", { name: "全局搜索" }).fill("工作台概览");
   await page.getByRole("option", { name: /工作台概览/ }).click();
@@ -21,7 +21,7 @@ test("unsaved new draft survives command navigation and reload", async ({
   await expect(page.getByLabel("标题", { exact: true })).toHaveValue(title);
   page.once("dialog", (d) => d.accept());
   await page.reload();
-  await expect(page.locator(".cm-content").first()).toContainText(
+  await expect(page.locator(".v3-document, .cm-content").first()).toContainText(
     "草稿尚未入库",
   );
 });
@@ -33,7 +33,7 @@ test("first save retains edits made after the real database commit", async ({
   await page.goto("/workspace/new/note");
   const title = unique("首次保存");
   await page.getByLabel("标题", { exact: true }).fill(title);
-  const editor = page.locator(".cm-content").first();
+  const editor = page.locator(".v3-document, .cm-content").first();
   await editor.fill("first snapshot");
   let posted!: () => void, release!: () => void;
   const accepted = new Promise<void>((resolve) => {
@@ -76,7 +76,7 @@ test("conflicts preserve the server version and let the user keep a private copy
     status: "published",
   });
   await page.goto("/workspace/editor/" + q.id);
-  const editor = page.locator(".cm-content").first();
+  const editor = page.locator(".v3-document, .cm-content").first();
   await expect(editor).toContainText("原创验收内容");
   await mutate(page, "/content/" + q.id, "PATCH", {
     version: q.version,
@@ -121,7 +121,7 @@ test("retry after an unseen create acknowledgement reuses the created identity",
   await page.goto("/workspace/new/note");
   const title = unique("断线重试");
   await page.getByLabel("标题", { exact: true }).fill(title);
-  await page.locator(".cm-content").first().fill("A");
+  await page.locator(".v3-document, .cm-content").first().fill("A");
   const headers: string[] = [];
   await page.route("**/api/content", async (route) => {
     if (route.request().method() !== "POST") return route.continue();
@@ -133,7 +133,7 @@ test("retry after an unseen create acknowledgement reuses the created identity",
   });
   await page.getByRole("button", { name: "保存", exact: true }).click();
   await expect(page.getByText("保存失败，可重试")).toBeVisible();
-  await page.locator(".cm-content").first().fill("B");
+  await page.locator(".v3-document, .cm-content").first().fill("B");
   await page.getByRole("button", { name: "保存", exact: true }).click();
   await expect(page).toHaveURL(/\/workspace\/editor\/\d+$/);
   expect(headers.length).toBe(2);
@@ -226,7 +226,7 @@ test("OCR corrections and rule drafts restore after leaving the document", async
     .toBe("ready");
   await page.goto("/workspace/import/" + id);
   await page.getByRole("button", {name: "文字校对", exact: true}).click();
-  const edit = page.locator(".cm-content").first();
+  const edit = page.locator(".v3-document, .cm-content").first();
   await edit.fill("1. " + title + "\nAnswer: revised answer");
   page.once("dialog", (d) => d.accept());
   await page.reload();
@@ -324,7 +324,7 @@ for (const [width, height, theme] of [
       .getByLabel("标题", { exact: true })
       .fill("原创草稿：异常退出时如何保存文字");
     await page
-      .locator(".cm-content")
+      .locator(".v3-document, .cm-content")
       .first()
       .fill("这是一份用来验证恢复与放弃操作的原创资料。");
     await page.locator("a.back-link").click();

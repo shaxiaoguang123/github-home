@@ -234,8 +234,8 @@ test("chart motion · real data, day/week/month, number changes and reduced moti
     let firstSeen: number | undefined;
     const read = () => {
       const number = document.querySelectorAll<HTMLElement>(
-        ".dashboard-stats .stat-number > span",
-      )[3];
+        ".v3-numbers strong > span",
+      )[2];
       if (number) {
         firstSeen ??= performance.now();
         const style = getComputedStyle(number);
@@ -422,21 +422,20 @@ test("chart motion · real data, day/week/month, number changes and reduced moti
       const returned = await openAnalytics(page, category.id, expectedReviews);
       const exitStarted = performance.now();
       await page.getByRole("tab", { name: "按周汇总", exact: true }).click();
-      await page.getByRole("link", { name: "工作台概览", exact: true }).click();
+      await page.getByRole("link", { name: "总览", exact: true }).click();
       await expect(page).toHaveURL(/\/workspace$/);
       const exitMs = performance.now() - exitStarted;
       await expect(page.locator(".analytics-charts canvas")).toHaveCount(0);
       const beforeStats = await (
-        await page.request.get("/api/analytics")
+        await page.request.get("/api/v3/overview")
       ).json();
       const number = page
-        .locator(".dashboard-stats .stat-number > span")
-        .nth(3);
-      const numberCard = page.locator(".dashboard-stats .stat-card").nth(3);
-      const beforeValue = beforeStats.summary.mastered as number;
+        .locator(".v3-numbers strong > span")
+        .nth(2);
+      const numberCard = page.locator(".v3-numbers a").nth(2);
+      const beforeValue = beforeStats.reviews as number;
       await expect(number).toHaveText(beforeValue.toLocaleString());
-      // A new genuine rating changes a controlled question from forgotten to
-      // mastered. Unlike "today minutes", this fixture is safe at midnight.
+      // A real rating increments the overview’s daily review count.
       await mutate(
         page,
         `/reviews/${questionIds[mode === "normal" ? 0 : 4]}`,
@@ -448,8 +447,8 @@ test("chart motion · real data, day/week/month, number changes and reduced moti
           request_id: `${prefix}-${mode}-number-update`,
         },
       );
-      const after = await (await page.request.get("/api/analytics")).json();
-      const afterValue = after.summary.mastered as number;
+      const after = await (await page.request.get("/api/v3/overview")).json();
+      const afterValue = after.reviews as number;
       expect(afterValue).toBe(beforeValue + 1);
       await page.reload({ waitUntil: "domcontentloaded" });
       await number.waitFor({ state: "attached" });

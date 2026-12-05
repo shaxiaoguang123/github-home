@@ -14,6 +14,15 @@ import { SourceSampler } from "./PromptSamples";
 import "./PromptStudio.css";
 
 const descriptions: Record<string, [string, string]> = {
+  category_repair:["分类复查","在原预算内复查归类不明的候选题。"],
+  import_layout: ["版面与原文", "识别章节、正文、页边文字和表格。"],
+  import_boundaries: ["拆题与跨页", "核对题首、题干、选项和答案的来源范围。"],
+  import_taxonomy: ["主分类", "先复用已有分类，再决定是否新增。"],
+  import_tags: ["知识标签", "优先匹配已有标签和别名。"],
+  import_duplicates: ["重复题判断", "保留可能重复或存在冲突的原文。"],
+  import_quality: ["独立复核", "逐题核对原文和分类，存疑项交给你处理。"],
+  import_repair: ["局部修复", "模型返回无效分配后，只修复当前片段。"],
+  answer_writing: ["参考答案写作", "控制回答深度、口述表达与不确定性说明。"],
   qa_extraction: [
     "题目提取",
     "从资料中划分题干、答案和原文块，处理跨页与缺失答案。",

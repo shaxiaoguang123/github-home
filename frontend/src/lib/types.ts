@@ -19,6 +19,7 @@ export interface Content {
   code?: string;
   personal_notes?: string;
   pitfalls?: string;
+  category_name?: string | null;
   category_id?: number | null;
   tags: string[];
   difficulty?: string;

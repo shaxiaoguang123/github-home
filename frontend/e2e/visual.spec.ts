@@ -1,6 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { evidencePath } from "./evidence";
@@ -114,10 +114,6 @@ for (const size of sizes) {
         question_ids: [question.id],
         limit: 1,
       });
-      const study = await write(page, "/research", {
-        request_key: randomUUID(), question: "原创演示 · 如何验证笔记中的结论？", plan: ["查找可验证的原始记录"],
-      });
-      await write(page, `/research/${study.id}/sources/excerpt`, {title: "原创演示 · 样本记录", body: "先记录测试条件，保存原始观测，再用相同条件重复测量。"});
       const assessment = await write(page, "/practice", {mode: "selftest", question_ids: [question.id]});
       const me = await (await page.request.get("/api/auth/me")).json();
       const uploaded = await page.request.post("/api/import", {
@@ -156,7 +152,7 @@ for (const size of sizes) {
           ["new-question", "/workspace/new/question"], ["new-note", "/workspace/new/note"],
           ["ai-settings", "/workspace/settings?tab=ai"], ["practice-setup", "/workspace/practice"],
           ["self-interview", "/workspace/practice?session=" + assessment.id],
-          ["research-evidence", "/workspace/research?run=" + study.id],
+          ["question-reader", "/workspace/questions/" + question.id],["notebooks","/workspace/notebooks"],["blog-archive","/archive"],
           ["not-found", "/no-such-margin-page"],
         ].map(([key, url]) => ({ key, url })),
         { key: "review-studio", url: "/workspace/import/" + job.id, action: p => p.getByRole("button", {name: "智能拆题与复核", exact: true}).click() },

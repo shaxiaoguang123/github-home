@@ -1,0 +1,93 @@
+import { useEffect } from "react";
+import { Link, useParams, useLocation } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
+import { api, patch, refresh } from "../lib/api";
+import { errorToast, useUI } from "../lib/store";
+import { Button, Loading, ErrorState } from "../components/ui";
+import { AnswerLibrary } from "../components/AnswerLibrary";
+import { Markdown } from "../components/markdown/Deferred";
+import type { Content } from "../lib/types";
+export default function Question() {
+  const { id } = useParams(),
+    loc = useLocation(),
+    { focus, setFocus } = useUI();
+  useEffect(() => {
+    setFocus(true);
+    return () => setFocus(false);
+  }, [setFocus]);
+  const q = useQuery({
+    queryKey: ["question", id],
+    queryFn: () => api<Content>("/content/" + id),
+  });
+  if (q.isError) return <ErrorState error={q.error} />;
+  if (!q.data) return <Loading />;
+  const item = q.data;
+  if (item.kind !== "question") return <p>此内容不属于题库。</p>;
+  const back =
+    typeof loc.state?.back === "string" &&
+    loc.state.back.startsWith("/workspace/")
+      ? loc.state.back
+      : "/workspace/content/question";
+  const ids: number[] = Array.isArray(loc.state?.ids) ? loc.state.ids : [];
+  const index = ids.indexOf(item.id);
+  const url = new URL(back, location.origin);
+  url.searchParams.set("item", String(item.id));
+  return (
+    <article
+      style={{ maxWidth: 840, margin: "auto", overflowWrap: "anywhere" }}
+    >
+      <div className="v3-controls">
+        <Link to={url.pathname + url.search}>← 返回题库</Link>
+        {index >= 0 && (
+          <>
+            {index > 0 && (
+              <Link
+                replace
+                state={loc.state}
+                to={"/workspace/questions/" + ids[index - 1]}
+              >
+                上一题
+              </Link>
+            )}
+            <span>
+              {loc.state.offset + index + 1} / {loc.state.total}
+            </span>
+            {index + 1 < ids.length && (
+              <Link
+                replace
+                state={loc.state}
+                to={"/workspace/questions/" + ids[index + 1]}
+              >
+                下一题
+              </Link>
+            )}
+          </>
+        )}
+        <Link to={"/workspace/practice?question=" + item.id}>练习此题</Link>
+        <Button
+          variant="ghost"
+          onClick={async () => {
+            try {
+              await patch("/content/" + id + "/personal", {
+                favorite: !item.favorite,
+              });
+              await refresh("question", "content");
+            } catch (e) {
+              errorToast(e);
+            }
+          }}
+        >
+          {item.favorite ? "★ 已收藏" : "☆ 收藏"}
+        </Button>
+        <Link to={"/workspace/editor/" + id}>编辑题目</Link>
+        <Button variant="ghost" onClick={() => setFocus(!focus)}>
+          {focus ? "退出全屏" : "全屏"}
+        </Button>
+      </div>
+      <p className="muted">{item.tags?.join(" · ")}</p>
+      <h1>{item.title}</h1>
+      <Markdown content={item.body} />
+      <AnswerLibrary key={id} questionId={item.id} />
+    </article>
+  );
+}

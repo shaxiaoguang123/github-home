@@ -1,3 +1,5 @@
+import { useRecoverableChanges } from "./DraftNavigation";
+import { clearDraft, readDraft } from "../lib/privateDrafts";
 import { useEffect, useState, useId } from "react";
 import { Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -10,7 +12,7 @@ import { QuestionSources } from "./QuestionSources";
 import "./AnswerLibrary.css";
 
 const labels = {
-  source: "原始答案",
+  source: "参考答案",
   ai: "AI 答案",
   project: "项目答案",
   personal: "我的答案",
@@ -45,6 +47,8 @@ interface Entry {
   answer_type: Kind;
   label: string;
   current_revision: number;
+  stars: number;
+  project_ids: number[];
   project_id?: number;
   preferred: boolean;
   locked: boolean;
@@ -125,13 +129,22 @@ export function AnswerLibrary({
     });
   }
   const entries = library.data?.entries || [];
-  const [type, setType] = useState<Kind | null>(null),
-    [selected, setSelected] = useState<number | null>(null),
-    [edit, setEdit] = useState<{
-      entryId?: number;
-      revision: number;
-      body: string;
-    } | null>(null),
+  type Edit = {
+    label?: string;
+    projects?: number[];
+    entryId?: number;
+    revision: number;
+    body: string;
+  };
+  const draftKey = "answer-edit:" + questionId;
+  const [recovered] = useState(() =>
+    readDraft<{ type: Kind; edit: Edit }>(draftKey),
+  );
+  const [type, setType] = useState<Kind | null>(recovered?.type || null),
+    [selected, setSelected] = useState<number | null>(
+      recovered?.edit.entryId || null,
+    ),
+    [edit, setEdit] = useState<Edit | null>(recovered?.edit || null),
     [busy, setBusy] = useState(false),
     [showHistory, setHistory] = useState(false),
     [version, setVersion] = useState(0),
@@ -146,7 +159,8 @@ export function AnswerLibrary({
     entries.find(
       (e) =>
         e.answer_type === "project" &&
-        e.project_id === projectId &&
+        projectId !== undefined &&
+        e.project_ids.includes(projectId) &&
         e.status === "approved",
     ) ||
     entries.find((e) => e.preferred && e.status !== "archived") ||
@@ -156,10 +170,22 @@ export function AnswerLibrary({
       )
       .find(Boolean) ||
     entries[0];
-  const activeType = type || defaultEntry?.answer_type || "source";
+  const activeType =
+    type ||
+    (projectId && defaultEntry?.answer_type === "project"
+      ? "project"
+      : "source");
+  useRecoverableChanges(
+    draftKey,
+    edit ? { type: activeType, edit } : null,
+    busy,
+  );
+  useEffect(() => {
+    if (!edit) clearDraft(draftKey);
+  }, [edit, draftKey]);
   const group =
     activeType === "project" ? "project_grounding" : "knowledge_enrichment";
-  const generating = activeType === "project" || activeType === "ai";
+  const generating = activeType !== "personal";
   const profiles = useQuery({
     queryKey: ["ai-generation-models"],
     queryFn: () =>
@@ -176,10 +202,20 @@ export function AnswerLibrary({
       ),
     enabled: generating,
   });
-  const candidates = entries.filter((e) => e.answer_type === activeType);
+  const candidates = entries.filter(
+    (e) =>
+      e.answer_type === activeType ||
+      (activeType === "source" && e.answer_type === "ai"),
+  );
   const entry =
-    candidates.find((e) => e.id === selected) ||
-    candidates.find((e) => e.id === defaultEntry?.id) ||
+    candidates.find((e) => e.id === (edit?.entryId || selected)) ||
+    (activeType === "source"
+      ? candidates.find((e) => e.preferred)
+      : undefined) ||
+    (projectId
+      ? candidates.find((e) => e.project_ids.includes(projectId))
+      : undefined) ||
+    candidates.find((e) => e.status !== "archived") ||
     candidates[0];
   const endpoint = base + "/entries/" + entry?.id;
   const versions = useQuery({
@@ -256,7 +292,7 @@ export function AnswerLibrary({
           ? { model_id: modelId }
           : {}),
         ...(kind !== "personal_suggestion" &&
-        prompts.data?.versions.some((v) => v.id === promptId)
+        prompts.data?.versions?.some((v) => v.id === promptId)
           ? { prompt_version_id: promptId }
           : {}),
         ...(kind === "project" ? { project_id: targetProject } : {}),
@@ -297,11 +333,17 @@ export function AnswerLibrary({
         group={panelGroup}
         value={activeType}
         onChange={(v) => {
+          if (edit && !window.confirm("切换会放弃未保存的答案，确定切换？"))
+            return;
           reset();
           setType(v as Kind);
           setSelected(null);
         }}
-        items={Object.entries(labels).map(([value, label]) => ({
+        items={Object.entries({
+          source: labels.source,
+          personal: labels.personal,
+          project: labels.project,
+        }).map(([value, label]) => ({
           value,
           label,
         }))}
@@ -313,13 +355,18 @@ export function AnswerLibrary({
             <select
               value={entry?.id}
               onChange={(e) => {
+                if (
+                  edit &&
+                  !window.confirm("切换会放弃未保存的答案，确定切换？")
+                )
+                  return;
                 reset();
                 setSelected(Number(e.target.value));
               }}
             >
               {candidates.map((x) => (
                 <option key={x.id} value={x.id}>
-                  {x.label} · #{x.id}
+                  {"★".repeat(x.stars)} {x.label} · #{x.id}
                 </option>
               ))}
             </select>
@@ -327,6 +374,21 @@ export function AnswerLibrary({
         )}
         {entry ? (
           <>
+            {activeType === "source" && candidates.length > 1 && (
+              <details>
+                <summary>对照其他参考答案</summary>
+                {candidates
+                  .filter((x) => x.id !== entry.id)
+                  .map((x) => (
+                    <section key={x.id}>
+                      <h3>
+                        {x.label} · v{x.current_revision}
+                      </h3>
+                      <Markdown content={x.current.body_md} />
+                    </section>
+                  ))}
+              </details>
+            )}
             <p className="muted">
               {entry.label} · v{entry.current_revision} ·{" "}
               {entry.status === "approved"
@@ -338,6 +400,45 @@ export function AnswerLibrary({
               {entry.preferred ? " · 首选" : ""}
               {entry.visibility === "public" ? " · 可公开显示" : ""}
             </p>
+            {activeType !== "source" && (
+              <div aria-label="答案星级">
+                {[1, 2, 3, 4, 5].map((n) => (
+                  <button
+                    type="button"
+                    key={n}
+                    style={{ fontSize: 24, padding: 6, color: "var(--accent)" }}
+                    disabled={busy}
+                    aria-label={n + " 星"}
+                    aria-pressed={entry.stars >= n}
+                    onClick={() => pref({ stars: entry.stars === n ? 0 : n })}
+                  >
+                    {entry.stars >= n ? "★" : "☆"}
+                  </button>
+                ))}
+              </div>
+            )}
+            {activeType === "project" && (
+              <details>
+                <summary>关联项目</summary>
+                {projects.data?.items.map((p) => (
+                  <label key={p.id} style={{ display: "block" }}>
+                    <input
+                      type="checkbox"
+                      disabled={busy || entry.project_id === p.id}
+                      checked={entry.project_ids.includes(p.id)}
+                      onChange={(e) =>
+                        pref({
+                          project_ids: e.target.checked
+                            ? [...entry.project_ids, p.id]
+                            : entry.project_ids.filter((id) => id !== p.id),
+                        })
+                      }
+                    />
+                    {p.title}
+                  </label>
+                ))}
+              </details>
+            )}
             <Markdown content={entry.current.body_md} />
             {[
               ["口述版", entry.current.oral_md],
@@ -523,13 +624,64 @@ export function AnswerLibrary({
         ) : (
           <p className="muted">还没有{labels[activeType]}。</p>
         )}
-        {activeType === "personal" && !entry && !edit && (
-          <Button size="sm" onClick={() => setEdit({ revision: 0, body: "" })}>
-            撰写我的答案
+        {!edit && (
+          <Button
+            size="sm"
+            onClick={() =>
+              setEdit({
+                revision: 0,
+                body: "",
+                label: labels[activeType],
+                projects:
+                  activeType === "project" && targetProject
+                    ? [targetProject]
+                    : [],
+              })
+            }
+          >
+            {activeType === "personal" && !entry
+              ? "撰写我的答案"
+              : "新建" + labels[activeType]}
           </Button>
         )}
         {edit && (
           <div>
+            {!edit.entryId && (
+              <>
+                <label>
+                  答案名称
+                  <input
+                    maxLength={200}
+                    value={edit.label}
+                    onChange={(e) =>
+                      setEdit({ ...edit, label: e.target.value })
+                    }
+                  />
+                </label>
+                {activeType === "project" && (
+                  <fieldset>
+                    <legend>关联项目</legend>
+                    {projects.data?.items.map((p) => (
+                      <label key={p.id}>
+                        <input
+                          type="checkbox"
+                          checked={edit.projects?.includes(p.id)}
+                          onChange={(e) =>
+                            setEdit({
+                              ...edit,
+                              projects: e.target.checked
+                                ? [...(edit.projects || []), p.id]
+                                : edit.projects?.filter((id) => id !== p.id),
+                            })
+                          }
+                        />
+                        {p.title}
+                      </label>
+                    ))}
+                  </fieldset>
+                )}
+              </>
+            )}
             <MarkdownEditor
               value={edit.body}
               onChange={(body) => setEdit({ ...edit, body })}
@@ -551,7 +703,18 @@ export function AnswerLibrary({
                           body_md: edit.body,
                         },
                       );
-                    else await post(base + "/personal", { body_md: edit.body });
+                    else {
+                      const saved = await post<{ id: number }>(
+                        "/v3/answers/" + questionId,
+                        {
+                          kind: activeType,
+                          label: edit.label,
+                          body_md: edit.body,
+                          project_ids: edit.projects,
+                        },
+                      );
+                      setSelected(saved.id);
+                    }
                     setEdit(null);
                   })
                 }
@@ -580,53 +743,58 @@ export function AnswerLibrary({
             </select>
           </label>
         )}
-        {(activeType === "ai" || activeType === "project") && (
+        {generating && (
           <div className="answer-actions">
-            <label>
-              生成模型{" "}
+            <details>
+              <summary>生成选项</summary>
+              <label>
+                生成模型{" "}
+                <select
+                  value={modelId}
+                  onChange={(e) => setModelId(e.target.value)}
+                >
+                  <option value="">使用角色绑定</option>
+                  {profiles.data?.models?.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.model_id} · {m.provider_id}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                提示词版本{" "}
+                <select
+                  value={
+                    prompts.data?.versions?.some((v) => v.id === promptId)
+                      ? promptId
+                      : 0
+                  }
+                  onChange={(e) => setPromptId(Number(e.target.value))}
+                >
+                  <option value={0}>当前发布版本</option>
+                  {prompts.data?.versions?.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      v{v.version}
+                    </option>
+                  ))}
+                </select>
+              </label>
               <select
-                value={modelId}
-                onChange={(e) => setModelId(e.target.value)}
+                aria-label="口述深度"
+                value={depth}
+                onChange={(e) => setDepth(e.target.value)}
               >
-                <option value="">使用角色绑定</option>
-                {profiles.data?.models.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.model_id} · {m.provider_id}
-                  </option>
-                ))}
+                <option value="brief">简短口述</option>
+                <option value="standard">标准口述</option>
+                <option value="deep">深入讲解</option>
               </select>
-            </label>
-            <label>
-              提示词版本{" "}
-              <select
-                value={
-                  prompts.data?.versions.some((v) => v.id === promptId)
-                    ? promptId
-                    : 0
-                }
-                onChange={(e) => setPromptId(Number(e.target.value))}
-              >
-                <option value={0}>当前发布版本</option>
-                {prompts.data?.versions.map((v) => (
-                  <option key={v.id} value={v.id}>
-                    v{v.version}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <select
-              aria-label="口述深度"
-              value={depth}
-              onChange={(e) => setDepth(e.target.value)}
-            >
-              <option value="brief">简短口述</option>
-              <option value="standard">标准口述</option>
-              <option value="deep">深入讲解</option>
-            </select>
+            </details>
             <Button
               size="sm"
               disabled={busy || (activeType === "project" && !targetProject)}
-              onClick={() => generate(activeType)}
+              onClick={() =>
+                generate(activeType === "source" ? "ai" : activeType)
+              }
             >
               生成{labels[activeType]}
             </Button>
@@ -794,7 +962,9 @@ export function AnswerLibrary({
           size="sm"
           onClick={() =>
             download(
-              base + "/export?format=json&answer_type=" + activeType,
+              base +
+                "/export?format=json&answer_type=" +
+                (activeType === "source" ? "reference" : activeType),
               "answers-" + activeType + ".json",
             ).catch(errorToast)
           }

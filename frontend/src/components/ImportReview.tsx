@@ -310,6 +310,15 @@ function Workbench({
       seen.current !== task.id
     ) {
       seen.current = task.id;
+      for (const key of [
+        "import",
+        "imports",
+        "content",
+        "overview",
+        "categories",
+        "tags",
+      ])
+        void qc.invalidateQueries({ queryKey: [key] });
       void qc.invalidateQueries({ queryKey: ["import-review", jid] });
     }
   }, [task, job.data?.status, qc, jid]);
@@ -888,6 +897,12 @@ function Workbench({
                           .get(row.question_block_ids[0])
                           ?.chapter_path.join(" / ")}
                     </small>
+                  )}
+                  {row.audit && <p>独立复核 · {row.audit.reason}</p>}
+                  {row.rationale && (
+                    <p>
+                      分类建议 · {row.new_category} {row.rationale}
+                    </p>
                   )}
                   <Field label="题目">
                     <textarea

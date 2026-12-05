@@ -17,7 +17,7 @@ export interface CollectionFilters {
   page: number;
   page_size: number;
   favorite?: boolean;
-  wrong?: boolean;
+  wrong?: boolean;question_state?:string;
   deleted: boolean;
 }
 export function collectionQuery(filters: CollectionFilters) {
@@ -39,6 +39,7 @@ export function contentQuery(id: string | undefined) {
 // and private search history have independent lifecycles.
 const contentViews = new Set([
   "content",
+  "overview","notebooks","question","article-index",
   "content-detail",
   "related-content",
   "revisions",
@@ -74,6 +75,7 @@ export function invalidateContent(client: QueryClient) {
 }
 const personalViews = new Set([
   "content",
+  "overview","notebooks","question","article-index",
   "content-detail",
   "reviews",
   "analytics",

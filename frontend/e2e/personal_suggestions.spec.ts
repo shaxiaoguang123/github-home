@@ -76,6 +76,7 @@ test("personal suggestions survive reload and remain independently reviewable", 
           "&q=" +
           encodeURIComponent(q.title),
       );
+      await page.getByRole("tab",{name:"我的答案"}).click();
       await page.locator(".answer-reflections summary").click();
       await page.getByLabel(/整理我的思路/).check();
       const generate = page.getByRole("button", {
@@ -89,6 +90,7 @@ test("personal suggestions survive reload and remain independently reviewable", 
       await generate.click();
       await expect(suggestions).toContainText("个人建议 2");
       await page.reload();
+      await page.getByRole("tab",{name:"我的答案"}).click();
       await expect(suggestions).toContainText("个人建议 2");
       await suggestions.getByRole("button", { name: "较早建议" }).click();
       await expect(suggestions).toContainText("个人建议 1");
@@ -97,6 +99,7 @@ test("personal suggestions survive reload and remain independently reviewable", 
       await suggestions.getByRole("button", { name: "采纳为新版本" }).click();
       await expect(suggestions).toHaveCount(0);
       await page.reload();
+      await page.getByRole("tab",{name:"我的答案"}).click();
       await expect(page.getByText("个人建议 2", { exact: true })).toBeVisible();
       await expect(suggestions).toHaveCount(0);
       const library = await (await page.request.get("/api" + base)).json();

@@ -18,8 +18,7 @@ for (const [width, theme] of [
     await login(page);
     const project = await create(page, "project"),
       q = await create(page, "question");
-    await page.goto("/workspace/settings");
-    await page.getByRole("tab", { name: "项目档案" }).click();
+    await page.goto("/workspace/dossiers");
     await page
       .getByLabel("选择项目", { exact: true })
       .selectOption(String(project.id));

@@ -145,7 +145,6 @@ export function PlansPage() {
   return (
     <>
       <PageHead
-
         title="学习计划"
         actions={
           <Button onClick={create}>
@@ -514,6 +513,7 @@ function refreshTaskViews() {
   return refresh(
     "tasks",
     "task-detail",
+    "overview",
     "calendar-tasks",
     "study-tasks",
     "plans",
@@ -546,6 +546,10 @@ export function TasksPage() {
   const cats = useQuery({
     queryKey: ["categories"],
     queryFn: () => api("/categories"),
+  });
+  const presets = useQuery({
+    queryKey: ["practice-presets"],
+    queryFn: () => api<{ id: number; name: string }[]>("/v3/practice/presets"),
   });
   const target = useQuery({
     queryKey: ["task-detail", targetId],
@@ -595,6 +599,7 @@ export function TasksPage() {
         "plan_id",
         "parent_id",
         "content_id",
+        "preset_id",
         "category_id",
         "status",
         "priority",
@@ -631,7 +636,6 @@ export function TasksPage() {
   return (
     <>
       <PageHead
-
         title="学习任务"
         actions={
           <>
@@ -941,7 +945,27 @@ export function TasksPage() {
                 </select>
               </Field>
             </div>
-            <Field label="关联笔记或题目 ID">
+            <Field label="练习方案">
+              <select
+                value={edit.preset_id || ""}
+                onChange={(e) =>
+                  change("preset_id", Number(e.target.value) || null)
+                }
+              >
+                <option value="">不关联</option>
+                {presets.data?.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            {!!edit.preset_id && (
+              <Link to={"/workspace/practice?preset=" + edit.preset_id}>
+                按此方案练习
+              </Link>
+            )}
+            <Field label="关联笔记、项目或题目 ID">
               <input
                 type="number"
                 min="1"
@@ -1014,6 +1038,7 @@ export function TasksPage() {
   );
 }
 export function CalendarPage() {
+  const [weekly, setWeekly] = useState(false);
   const [month, setMonth] = useState(
       () =>
         new Date(
@@ -1023,15 +1048,28 @@ export function CalendarPage() {
         ),
     ),
     [selected, setSelected] = useState<string | null>(null);
-  const first = new Date(month.getFullYear(), month.getMonth(), 1);
+  async function reschedule(id: number, due_date: string) {
+    try {
+      await patch("/tasks/" + id, { due_date });
+      await refreshTaskViews();
+      toast("已调整任务日期");
+    } catch (e) {
+      errorToast(e);
+    }
+  }
+  const first = new Date(
+    month.getFullYear(),
+    month.getMonth(),
+    weekly ? month.getDate() : 1,
+  );
   first.setDate(first.getDate() - ((first.getDay() + 6) % 7));
-  const dates = Array.from({ length: 42 }, (_, i) => {
+  const dates = Array.from({ length: weekly ? 7 : 42 }, (_, i) => {
     const date = new Date(first);
     date.setDate(first.getDate() + i);
     return { date, iso: date.toLocaleDateString("sv-SE") };
   });
   const start = dates[0].iso,
-    end = dates[41].iso;
+    end = dates[dates.length - 1].iso;
   const range = params({ start, end });
   const tasks = useQuery({
     queryKey: ["calendar-tasks", start, end],
@@ -1070,7 +1108,6 @@ export function CalendarPage() {
   return (
     <>
       <PageHead
-
         title="学习日历"
         actions={
           <Button asChild variant="secondary">
@@ -1080,13 +1117,29 @@ export function CalendarPage() {
       />
       <div className="calendar-toolbar">
         <h2>
-          {month.getFullYear()} 年 {month.getMonth() + 1} 月
+          {weekly
+            ? start + " – " + end
+            : month.getFullYear() + " 年 " + (month.getMonth() + 1) + " 月"}
         </h2>
         <div>
+          <Button
+            variant="secondary"
+            onClick={() => {
+              if (!weekly)
+                setMonth(new Date((selected || todayISO()) + "T12:00:00"));
+              setWeekly(!weekly);
+            }}
+          >
+            {weekly ? "月视图" : "周视图"}
+          </Button>
           <IconButton
-            label="上个月"
+            label={weekly ? "上一周" : "上个月"}
             onClick={() =>
-              setMonth((m) => new Date(m.getFullYear(), m.getMonth() - 1, 1))
+              setMonth((m) =>
+                weekly
+                  ? new Date(m.getFullYear(), m.getMonth(), m.getDate() - 7)
+                  : new Date(m.getFullYear(), m.getMonth() - 1, 1),
+              )
             }
           >
             <ChevronLeft size={18} />
@@ -1099,17 +1152,21 @@ export function CalendarPage() {
                 new Date(
                   Number(todayISO().slice(0, 4)),
                   Number(todayISO().slice(5, 7)) - 1,
-                  1,
+                  Number(todayISO().slice(8)),
                 ),
               )
             }
           >
-            本月
+            {weekly ? "本周" : "本月"}
           </Button>
           <IconButton
-            label="下个月"
+            label={weekly ? "下一周" : "下个月"}
             onClick={() =>
-              setMonth((m) => new Date(m.getFullYear(), m.getMonth() + 1, 1))
+              setMonth((m) =>
+                weekly
+                  ? new Date(m.getFullYear(), m.getMonth(), m.getDate() + 7)
+                  : new Date(m.getFullYear(), m.getMonth() + 1, 1),
+              )
             }
           >
             <ChevronRight size={18} />
@@ -1143,11 +1200,29 @@ export function CalendarPage() {
               d.date.getMonth() !== month.getMonth() && "outside",
               d.iso === todayISO() && "today",
             )}
+            onDragOver={(e) => e.preventDefault()}
+            onDrop={(e) => {
+              e.preventDefault();
+              const id = Number(
+                e.dataTransfer.getData("application/x-margin-task"),
+              );
+              if (id && tasks.data?.some((t) => t.id === id))
+                void reschedule(id, d.iso);
+            }}
             onClick={() => setSelected(d.iso)}
           >
             <span>{d.date.getDate()}</span>
             {d.tasks.slice(0, 2).map((t: any) => (
-              <small key={t.id}>
+              <small
+                key={t.id}
+                draggable
+                onDragStart={(e) =>
+                  e.dataTransfer.setData(
+                    "application/x-margin-task",
+                    String(t.id),
+                  )
+                }
+              >
                 {t.status === "done" ? "✓ " : ""}
                 {t.title}
               </small>
@@ -1175,6 +1250,15 @@ export function CalendarPage() {
                 <small>
                   {statuses[t.status]} · {t.estimated_minutes} 分钟
                 </small>
+                <input
+                  aria-label={"调整日期 " + t.title}
+                  type="date"
+                  defaultValue={t.due_date}
+                  onBlur={(e) => {
+                    if (e.target.value && e.target.value !== t.due_date)
+                      void reschedule(t.id, e.target.value);
+                  }}
+                />
               </div>
             </div>
           ))

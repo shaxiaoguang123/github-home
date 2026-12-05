@@ -190,7 +190,7 @@ test("F2 · UI creates long/short plans and linked task, then verifies completio
     expect(saved.completed_tasks).toBe(1);
     expect(saved.progress).toBe(100);
   }
-  await page.getByRole("link", { name: "学习计划", exact: true }).click();
+  await page.getByRole("link", { name: "我的计划", exact: true }).click();
   await expect(planCard(page, longTitle)).toContainText("100%");
   await expect(planCard(page, longTitle)).toContainText("1 / 1 项任务");
   await page.getByRole("tab", { name: /^短期计划/ }).click();

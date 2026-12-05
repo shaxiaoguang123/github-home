@@ -1,0 +1,189 @@
+import { test, expect } from "@playwright/test";
+import { login, unique, create, mutate } from "./helpers";
+test("V3 overview, independent folders, rich editing and archive", async ({
+  page,
+}) => {
+  await login(page);
+  await expect(page.getByRole("heading", { name: "学习总览" })).toBeVisible();
+  await expect(page.locator(".v3-year button")).toHaveCount(365);
+  await page.goto("/workspace/notebooks");
+  const folder = unique("目录"),
+    note = unique("文档");
+  await page.getByRole("button", { name: "新建文件夹" }).click();
+  await page.getByRole("dialog").getByRole("textbox").fill(folder);
+  await page.getByRole("dialog").getByRole("button", { name: "确定" }).click();
+  await expect(page.getByRole("heading", { name: folder })).toBeVisible();
+  await page.getByRole("button", { name: "新建文档" }).click();
+  await page.getByRole("dialog").getByRole("textbox").fill(note);
+  await page.getByRole("dialog").getByRole("button", { name: "确定" }).click();
+  const editor = page.locator(".v3-document");
+  await editor.fill("V3 文档持久化");
+  await expect(
+    page.getByText(/已保存/, { exact: false }).first(),
+  ).toBeVisible();
+  await page.reload();
+  await expect(editor).toContainText("V3 文档持久化");
+  await page.goto("/workspace/research");
+  await expect(
+    page.getByRole("heading", { name: "历史研究归档" }),
+  ).toBeVisible();
+});
+test("overview fits requested viewports", async ({ page }, info) => {
+  test.setTimeout(180000);
+  await login(page);
+  for (const [width, height] of [
+    [360, 800],
+    [375, 667],
+    [390, 844],
+    [393, 852],
+    [430, 932],
+    [768, 1024],
+    [1024, 768],
+    [1366, 768],
+    [1440, 900],
+    [1536, 864],
+    [1920, 1080],
+    [2560, 1440],
+    [3440, 1440],
+  ]) {
+    for (const theme of ["light", "dark"] as const) {
+      await page.setViewportSize({ width, height });
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" });
+      await page.goto("/workspace");
+      await expect(page.locator(".v3-year")).toBeVisible();
+      expect(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= innerWidth,
+        ),
+        String(width),
+      ).toBeTruthy();
+      await page.waitForFunction(() =>
+        document
+          .getAnimations()
+          .every(
+            (a) =>
+              a.playState !== "running" ||
+              a.effect?.getTiming().iterations === Infinity,
+          ),
+      );
+      await page.screenshot({
+        path: info.outputPath(width + "-" + theme + ".png"),
+      });
+    }
+  }
+});
+
+test("full question switches independent answers and retains stars", async ({
+  page,
+}) => {
+  await login(page);
+  const q = await create(page, "question", { answer: "参考内容" });
+  await mutate(page, "/v3/answers/" + q.id, "POST", {
+    kind: "personal",
+    label: "我的表达",
+    body_md: "自己的话",
+  });
+  await page.goto("/workspace/questions/" + q.id);
+  await expect(page.getByText("参考内容", { exact: true })).toBeVisible();
+  await page.getByRole("tab", { name: "我的答案" }).click();
+  await page.getByRole("button", { name: "5 星", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "5 星", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await page.reload();
+  await page.getByRole("tab", { name: "我的答案" }).click();
+  await expect(page.getByText("自己的话", { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "5 星", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("tab", { name: "项目答案" }).click();
+  await expect(page.getByText("还没有项目答案。")).toBeVisible();
+});
+
+test("private tools fit phone and desktop", async ({ page }, info) => {
+  test.setTimeout(180000);
+  await login(page);
+  for (const width of [390, 1440]) {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    for (const theme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" });
+      for (const path of [
+        "notebooks",
+        "import",
+        "practice",
+        "models",
+        "calendar",
+      ]) {
+        await page.goto("/workspace/" + path);
+        await expect(page.locator("#workspace-main h1").first()).toBeVisible();
+        await page.waitForFunction(() =>
+          document
+            .getAnimations()
+            .every(
+              (a) =>
+                a.playState !== "running" ||
+                a.effect?.getTiming().iterations === Infinity,
+            ),
+        );
+        await page.screenshot({
+          path: info.outputPath(path + "-" + width + "-" + theme + ".png"),
+        });
+        expect
+          .soft(
+            await page.evaluate(
+              () => document.documentElement.scrollWidth <= innerWidth,
+            ),
+            path + " " + width,
+          )
+          .toBeTruthy();
+      }
+    }
+  }
+});
+
+test("two devices resume the same practice and stale work cannot overwrite the answer", async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  await login(page);
+  const q = await create(page, "question");
+  const s = await (
+    await mutate(page, "/practice", "POST", {
+      question_ids: [q.id],
+      clock: "up",
+    })
+  ).json();
+  const phone = await browser.newContext({
+    baseURL,
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+    storageState: await page.context().storageState(),
+  });
+  try {
+    const other = await phone.newPage();
+    await Promise.all(
+      [page, other].map(async (p) => {
+        await p.goto("/workspace/practice?session=" + s.id);
+        await expect(p.locator(".cm-content").first()).toBeVisible();
+      }),
+    );
+    await page.locator(".cm-content").first().fill("desktop answer");
+    await expect(page.getByText(/已自动保存/).first()).toBeVisible();
+    const conflict = other.waitForResponse(
+      (r) => r.url().endsWith("/answer") && r.status() === 409,
+    );
+    await other.locator(".cm-content").first().fill("phone answer");
+    await conflict;
+    await expect(other.locator(".cm-content").first()).toContainText(
+      "phone answer",
+    );
+    const saved = await (
+      await page.request.get("/api/practice/" + s.id)
+    ).json();
+    expect(saved.answers[0].answer).toBe("desktop answer");
+    expect(saved.answers[0].rating).toBeNull();
+  } finally {
+    await phone.close();
+  }
+});

@@ -284,6 +284,12 @@ function ConfigPanel({ data, onJobs }: { data: Registry; onJobs: () => void }) {
   const { act, busy } = useAction();
   const client = useQueryClient();
   const [params, setParams] = useSearchParams();
+  const providerId = params.get("service") || "";
+  function chooseProvider(id: string) {
+    setParams({ service: id }, { replace: true });
+  }
+  const activeProvider =
+    data.providers.find((p) => p.id === providerId) || data.providers[0];
   const view = params.get("view") ?? (data.providers.length ? "list" : "add");
   function setView(next: string) {
     setParams(next === "list" ? {} : { view: next }, { replace: true });
@@ -328,7 +334,13 @@ function ConfigPanel({ data, onJobs }: { data: Registry; onJobs: () => void }) {
         onSaved={(config, message) => {
           client.setQueryData(["ai", "config"], config);
           toast(message || "模型已添加");
+          const added = config.models.find(
+            (m) => !data.models.some((old) => old.id === m.id),
+          );
           back();
+          chooseProvider(
+            added?.provider_id || params.get("provider") || providerId,
+          );
         }}
       />
     );
@@ -366,17 +378,53 @@ function ConfigPanel({ data, onJobs }: { data: Registry; onJobs: () => void }) {
           </Button>
         </div>
       </div>
-      {data.providers.map((p) => (
-        <ProviderModels
-          key={p.id}
-          provider={p}
-          roles={roles}
-          data={data}
-          onManage={() =>
-            setParams({ view: "add", provider: p.id }, { replace: true })
-          }
-        />
-      ))}
+      <div className="v3-providers">
+        <nav aria-label="模型供应商">
+          {data.providers.map((p) => (
+            <button
+              type="button"
+              key={p.id}
+              aria-pressed={p === activeProvider}
+              onClick={() => chooseProvider(p.id)}
+            >
+              <strong>{p.name}</strong>
+              <small>
+                {data.models.filter((m) => m.provider_id === p.id).length}{" "}
+                个模型 ·{" "}
+                {!p.enabled
+                  ? "已停用"
+                  : data.configured[p.id]
+                    ? "已配置"
+                    : "待配置"}
+              </small>
+            </button>
+          ))}
+        </nav>
+        <select
+          aria-label="当前供应商"
+          value={activeProvider?.id || ""}
+          onChange={(e) => chooseProvider(e.target.value)}
+        >
+          {data.providers.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.name}
+            </option>
+          ))}
+        </select>
+        {data.providers
+          .filter((p) => p === activeProvider)
+          .map((p) => (
+            <ProviderModels
+              key={p.id}
+              provider={p}
+              roles={roles}
+              data={data}
+              onManage={() =>
+                setParams({ view: "add", provider: p.id }, { replace: true })
+              }
+            />
+          ))}
+      </div>
       {!!data.models.length && (
         <>
           <details className="model-disclosure">

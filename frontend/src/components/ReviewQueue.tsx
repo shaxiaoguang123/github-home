@@ -5,6 +5,9 @@ import { Button, IconButton } from "./ui";
 export interface ReviewDraft {
   id: string;
   title: string;
+  audit?: { decision: string; reason: string };
+  rationale?: string;
+  new_category?: string;
   question_block_ids: string[];
   answer_block_ids: string[];
   answer: string;

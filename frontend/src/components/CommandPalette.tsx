@@ -54,7 +54,7 @@ const managementActions: CommandAction[] = [
     keywords: "创建 编辑 文档 markdown note new",
   },
   {
-    title: "研究工作台",
+    title: "历史研究归档",
     url: "/workspace/research",
     icon: Search,
     keywords: "证据 来源 报告 research evidence",

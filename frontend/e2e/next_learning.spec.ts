@@ -148,6 +148,7 @@ test("system appearance, chart lifecycle, tab panels and calendar range", async 
     body: "alpha",
   });
   await page.goto("/workspace/editor/" + item.id);
+  await page.getByRole("button",{name:"Markdown 源码",exact:true}).click();
   const cm = page.locator(".cm-content").first();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await cm.focus();

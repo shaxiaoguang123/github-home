@@ -1,3 +1,4 @@
+import { layout, imageStyle } from "./imageLayout";
 import {
   useEffect,
   useState,
@@ -95,7 +96,15 @@ function CopyButton({ text }: { text: string }) {
     </IconButton>
   );
 }
-function LocalImage({ src, alt }: { src?: string; alt?: string }) {
+function LocalImage({
+  src,
+  alt,
+  format,
+}: {
+  src?: string;
+  alt?: string;
+  format?: unknown;
+}) {
   const [open, setOpen] = useState(false);
   if (!src) return null;
   const local = src.startsWith("/api/files/") || src.startsWith("/api/import/");
@@ -113,11 +122,13 @@ function LocalImage({ src, alt }: { src?: string; alt?: string }) {
   return (
     <>
       <button
+        style={format ? imageStyle(layout(format)) : undefined}
         className="markdown-image"
         onClick={() => setOpen(true)}
         aria-label="放大图片"
       >
         <img src={src} alt={alt || "附件图片"} loading="lazy" />
+        {layout(format).caption && <small>{layout(format).caption}</small>}
       </button>
       <Modal open={open} onOpenChange={setOpen} title={alt || "图片"} wide>
         <img className="lightbox-image" src={src} alt={alt || "附件图片"} />
@@ -129,10 +140,12 @@ export const Markdown = memo(function Markdown({
   content = "",
   toc = false,
   documentTitle,
+  images,
 }: {
   content?: string;
   toc?: boolean;
   documentTitle?: string;
+  images?: Record<string, unknown>;
 }) {
   const instance = useId();
   useEffect(() => {
@@ -171,6 +184,7 @@ export const Markdown = memo(function Markdown({
           img: ({ src, alt }) => (
             <LocalImage
               src={typeof src === "string" ? src : undefined}
+              format={typeof src === "string" ? images?.[src] : undefined}
               alt={alt}
             />
           ),

@@ -71,9 +71,13 @@ function mount() {
 }
 beforeEach(() => {
   vi.clearAllMocks();
-  mocks.api.mockResolvedValue(session);
+  mocks.api.mockImplementation(async (path: string) =>
+    path === "/v3/practice/presets" ? [] : session,
+  );
   mocks.patch.mockResolvedValue({});
-  mocks.post.mockResolvedValue({ answer: {} });
+  mocks.post.mockImplementation(
+    async (_path: string, body: { answer: string }) => ({ answer: body }),
+  );
   mocks.refresh.mockResolvedValue(undefined);
 });
 describe("durable practice answers", () => {
@@ -139,8 +143,11 @@ describe("durable practice answers", () => {
     fireEvent.change(answer, { target: { value: "最新答案必须最后写入" } });
     fireEvent.click(screen.getByRole("button", { name: "保存回答" }));
     expect(mocks.post).toHaveBeenCalledOnce();
-    await act(async () => resolveFirst({ answer: {} }));
+    await act(async () =>
+      resolveFirst({ answer: { answer: "较早的自动草稿" } }),
+    );
     await waitFor(() => expect(mocks.post).toHaveBeenCalledTimes(2));
+    expect(mocks.post.mock.calls[1][1].expected_answer).toBe("较早的自动草稿");
     expect(mocks.post.mock.calls[1][1].answer).toBe("最新答案必须最后写入");
   });
 });

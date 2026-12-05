@@ -47,7 +47,11 @@ function SiteLink({ url, children }: { url: unknown; children: string }) {
   ) : null;
 }
 
-function Blog({ body, title }: Pick<ReadingContent, "body" | "title">) {
+function Blog({
+  body,
+  title,
+  extra,
+}: Pick<ReadingContent, "body" | "title" | "extra">) {
   const article = useRef<HTMLDivElement>(null);
   const meter = useRef<HTMLProgressElement>(null);
   useEffect(() => {
@@ -76,7 +80,12 @@ function Blog({ body, title }: Pick<ReadingContent, "body" | "title">) {
   return (
     <div ref={article} className="blog-manuscript">
       <progress aria-label="阅读进度" ref={meter} value={0} max={1} />
-      <Markdown content={body} documentTitle={title} toc />
+      <Markdown
+        images={extra.image_layout}
+        content={body}
+        documentTitle={title}
+        toc
+      />
     </div>
   );
 }
@@ -101,7 +110,7 @@ function Project({ body, extra }: ReadingContent) {
         {text(extra.summary) && (
           <p className="project-summary">{text(extra.summary)}</p>
         )}
-        <Markdown content={body} />
+        <Markdown images={extra.image_layout} content={body} />
         {list(extra.images)
           .filter((u) => /^\/api\/files\/\d+\/download$/.test(u))
           .map((url, i) => (
@@ -133,7 +142,7 @@ function Algorithm({ body, code, extra }: ReadingContent) {
           </h2>
           <SiteLink url={extra.problem_url}>前往原题练习</SiteLink>
         </div>
-        <Markdown content={body} />
+        <Markdown images={extra.image_layout} content={body} />
       </div>
       <Section title="边界条件" body={extra.boundaries} />
       {solutions.map((s, i) => (
@@ -177,7 +186,7 @@ export function ContentReading({
 }) {
   switch (c.kind) {
     case "article":
-      return <Blog body={c.body} title={c.title} />;
+      return <Blog extra={c.extra} body={c.body} title={c.title} />;
     case "project":
       return <Project {...c} />;
     case "algorithm":
@@ -237,10 +246,22 @@ export function ContentReading({
               查看研究来源、证据与执行记录 →
             </Link>
           )}
-          <Markdown content={c.body} documentTitle={c.title} toc />
+          <Markdown
+            images={c.extra.image_layout}
+            content={c.body}
+            documentTitle={c.title}
+            toc
+          />
         </div>
       );
     default:
-      return <Markdown content={c.body} documentTitle={c.title} toc />;
+      return (
+        <Markdown
+          images={c.extra.image_layout}
+          content={c.body}
+          documentTitle={c.title}
+          toc
+        />
+      );
   }
 }

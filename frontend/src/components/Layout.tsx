@@ -38,7 +38,12 @@ import { hasUnsavedInputs } from "./DraftNavigation";
 import { hasPrivateDrafts } from "../lib/privateDrafts";
 import { Button, IconButton, Loading, ErrorState, cn } from "./ui";
 import { ScrollProgress } from "./motion";
-import { overview, workspaceDestinations, workspaceSections, workspaceTools } from "../lib/workspaceNavigation";
+import {
+  overview,
+  workspaceDestinations,
+  workspaceSections,
+  workspaceTools,
+} from "../lib/workspaceNavigation";
 import { collectionBack } from "../lib/collectionRoute";
 import { contentQuery } from "../lib/contentApi";
 import { resolvedNavigation } from "../lib/navigation";
@@ -72,7 +77,9 @@ export function Brand() {
       )}
       <span>
         {data?.site_name || "页间"}
-        {!data?.site_name?.toLowerCase().includes("margin") && <span className="brand-en">Margin</span>}
+        {!data?.site_name?.toLowerCase().includes("margin") && (
+          <span className="brand-en">Margin</span>
+        )}
       </span>
     </span>
   );
@@ -203,9 +210,17 @@ export function PublicLayout() {
       meta?.setAttribute("content", summary);
     };
   }, [item, settings?.site_name, settings?.description]);
-  const links = resolvedNavigation(settings).filter(
-    (entry) => entry.key !== "home",
-  );
+  const links = resolvedNavigation(settings)
+    .filter((entry) => entry.key !== "home")
+    .flatMap((entry) =>
+      entry.key === "articles" && settings?.modules?.articles !== false
+        ? [
+            entry,
+            { key: "article-categories", label: "分类", url: "/categories" },
+            { key: "article-tags", label: "标签", url: "/tags" },
+          ]
+        : [entry],
+    );
   return (
     <div className="public-shell">
       <ScrollProgress />
@@ -217,7 +232,7 @@ export function PublicLayout() {
           <Brand />
         </Link>
         <nav className="public-nav">
-          {links.slice(0, 4).map((l) =>
+          {links.slice(0, 6).map((l) =>
             /^https?:/.test(l.url) ? (
               <a
                 key={l.key}
@@ -323,6 +338,37 @@ export function PublicLayout() {
     </div>
   );
 }
+function FolderLinks() {
+  const q = useQuery({
+    queryKey: ["notebooks"],
+    queryFn: () =>
+      api<{
+        folders: { id: number; name: string; parent_id: number | null }[];
+      }>("/v3/notebooks"),
+  });
+  const folders = q.data?.folders || [];
+  function branch(parent: number | null): import("react").ReactNode {
+    return folders
+      .filter((f) => f.parent_id === parent)
+      .map((f) => {
+        const link = (
+          <Link to={"/workspace/notebooks?folder=" + f.id}>{f.name}</Link>
+        );
+        return folders.some((n) => n.parent_id === f.id) ? (
+          <details key={f.id}>
+            <summary>{f.name} ▾</summary>
+            <div style={{ paddingLeft: 10 }}>
+              {link}
+              {branch(f.id)}
+            </div>
+          </details>
+        ) : (
+          <div key={f.id}>{link}</div>
+        );
+      });
+  }
+  return <div className="v3-folders">{branch(null)}</div>;
+}
 export function WorkspaceLayout() {
   const { data: user, isLoading, isError, error, refetch } = useAuth();
   useEffect(() => {
@@ -369,30 +415,75 @@ export function WorkspaceLayout() {
   useEffect(() => setMobileOpen(false), [loc.key]);
   const path = loc.pathname.replace(/\/$/, "") || "/workspace";
   const editorId = path.match(/^\/workspace\/editor\/(\d+)$/)?.[1];
-  const content = useQuery({ ...contentQuery(editorId), enabled: !!user && !!editorId });
-  const kind = content.data?.kind || path.match(/^\/workspace\/new\/([a-z]+)$/)?.[1];
-  const editParent = (editorId || kind) ? collectionBack(loc.state, kind ? `/workspace/content/${kind}` : "/workspace") : null;
-  const selectedPath = editParent?.to.split("?")[0] ||
+  const content = useQuery({
+    ...contentQuery(editorId),
+    enabled: !!user && !!editorId,
+  });
+  const kind =
+    content.data?.kind || path.match(/^\/workspace\/new\/([a-z]+)$/)?.[1];
+  const editParent =
+    editorId || kind
+      ? collectionBack(
+          loc.state,
+          kind ? `/workspace/content/${kind}` : "/workspace",
+        )
+      : null;
+  const originPath =
+    editParent?.to.split("?")[0] ||
     (path === "/workspace/tags" ? "/workspace/categories" : path);
-  const destination = workspaceDestinations.find(i => selectedPath === i.to) ||
-    workspaceDestinations.find(i => i !== overview && selectedPath.startsWith(i.to + "/")) || overview;
+  const selectedPath = path.startsWith("/workspace/questions/")
+    ? "/workspace/content/question"
+    : /^\/workspace\/content\/(note|algorithm|interview)$/.test(originPath)
+      ? "/workspace/notebooks"
+      : originPath;
+  const destination =
+    workspaceDestinations.find((i) => selectedPath === i.to) ||
+    workspaceDestinations.find(
+      (i) => i !== overview && selectedPath.startsWith(i.to + "/"),
+    ) ||
+    overview;
+  const section = workspaceSections.find((g) => g.items.includes(destination));
+  const last = useRef(new Map<string, string>());
+  useEffect(() => {
+    if (section && !editorId && !kind)
+      last.current.set(section.label, path + loc.search);
+  }, [section, editorId, kind, path, loc.search]);
+  const [expanded, expand] = useState(section?.label);
+  useEffect(() => expand(section?.label), [section, path]);
   const search = new URLSearchParams(loc.search);
-  const detailLabel = editorId ? (content.data?.title || "编辑内容") : kind ? "新建" :
-    path.startsWith("/workspace/import/") ? "资料校对" :
-    path === "/workspace/research" && search.has("run") ? "研究记录" :
-    path === "/workspace/practice" && search.has("session") ? "练习会话" : "";
-  const up = detailLabel ? (editParent || { to: destination.to }) : { to: overview.to };
+  const detailLabel = editorId
+    ? content.data?.title || "编辑内容"
+    : kind
+      ? "新建"
+      : path.startsWith("/workspace/import/")
+        ? "资料校对"
+        : path === "/workspace/research" && search.has("run")
+          ? "研究记录"
+          : path === "/workspace/practice" && search.has("session")
+            ? "练习会话"
+            : "";
+  const up = detailLabel
+    ? editParent || { to: destination.to }
+    : { to: overview.to };
   useEffect(() => {
     if (!user) return;
     const previous = document.title;
     document.title = `${destination.label} · ${appearance?.site_name || "Margin"}`;
-    return () => { document.title = previous; };
+    return () => {
+      document.title = previous;
+    };
   }, [user, destination.label, appearance?.site_name]);
   if (isLoading) return <Loading />;
   if (!user && isError)
     return <ErrorState error={error} retry={() => void refetch()} />;
   if (!user)
-    return <Navigate to="/login" replace state={{ from: loc.pathname + loc.search }} />;
+    return (
+      <Navigate
+        to="/login"
+        replace
+        state={{ from: loc.pathname + loc.search }}
+      />
+    );
   async function logout() {
     try {
       if (
@@ -407,11 +498,18 @@ export function WorkspaceLayout() {
       errorToast(e);
     }
   }
-  function navLink(item: typeof workspaceDestinations[number]) {
-    return <NavLink key={item.to} to={item.to} end={item === overview}
-      className={item.to === destination.to ? "active" : undefined}>
-      <item.icon size={16} aria-hidden="true" /><span>{item.label}</span>
-    </NavLink>;
+  function navLink(item: (typeof workspaceDestinations)[number]) {
+    return (
+      <NavLink
+        key={item.to}
+        to={item.to}
+        end={item === overview}
+        className={item.to === destination.to ? "active" : undefined}
+      >
+        <item.icon size={16} aria-hidden="true" />
+        <span>{item.label}</span>
+      </NavLink>
+    );
   }
   const sidebarPanel = (
     <aside
@@ -449,22 +547,30 @@ export function WorkspaceLayout() {
       </button>
       <nav aria-label="工作台导航">
         <div className="nav-group workspace-overview">{navLink(overview)}</div>
-        {workspaceSections.map(group => (
-          <div className="nav-group" key={group.label}>
-            <div className="nav-group-label">{group.label}</div>
-            {group.primary.map(navLink)}
-            <details key={[...group.primary, ...group.more].some(item => item.to === destination.to) ? "active" : "rest"}
-              open={[...group.primary, ...group.more].some(item => item.to === destination.to) || undefined}>
-              <summary aria-label={group.label + "更多入口"}>更多<ChevronDown size={13} /></summary>
-              {group.more.map(navLink)}
-            </details>
-          </div>
-        ))}
-        <details className="nav-group workspace-tools" key={workspaceTools.includes(destination) ? "active" : "rest"}
-          open={workspaceTools.includes(destination) || undefined}>
-          <summary>空间管理<ChevronDown size={13} /></summary>
-          {workspaceTools.map(navLink)}
-        </details>
+        {workspaceSections.map((group) => {
+          const Icon = group.items[0].icon;
+          return (
+            <div className="nav-group v3-section" key={group.label}>
+              <button
+                aria-expanded={expanded === group.label}
+                onClick={() =>
+                  expand(expanded === group.label ? undefined : group.label)
+                }
+              >
+                <Icon size={17} />
+                {group.label}
+                <ChevronDown size={15} />
+              </button>
+              {expanded === group.label && (
+                <div>
+                  {group.items.map(navLink)}
+                  {group.label === "笔记" && <FolderLinks />}
+                </div>
+              )}
+            </div>
+          );
+        })}
+        <div className="nav-group v3-tools">{workspaceTools.map(navLink)}</div>
       </nav>
       <div className="sidebar-bottom">
         <Link to="/" className="guest-link">
@@ -517,6 +623,26 @@ export function WorkspaceLayout() {
       ) : (
         sidebarPanel
       )}
+      {!focus && !mobileOpen && (
+        <nav className="v3-mobile" aria-label="快捷导航">
+          {[
+            { label: overview.label, items: [overview] },
+            ...workspaceSections.filter((g) => g.label !== "项目"),
+          ].map((g) => {
+            const item = g.items[0];
+            return (
+              <Link
+                key={item.to}
+                to={last.current.get(g.label) || item.to}
+                className={g.items.includes(destination) ? "active" : ""}
+              >
+                <item.icon size={19} />
+                {g.label}
+              </Link>
+            );
+          })}
+        </nav>
+      )}
       <div className="workspace-body">
         <header className="workspace-topbar">
           <div className="topbar-left">
@@ -540,11 +666,17 @@ export function WorkspaceLayout() {
             <nav className="workspace-crumbs" aria-label="当前位置">
               {path !== overview.to && (
                 <>
-                  <Link {...up}>{detailLabel && destination !== overview ? destination.label : "工作台"}</Link>
+                  <Link {...up}>
+                    {detailLabel && destination !== overview
+                      ? destination.label
+                      : "工作台"}
+                  </Link>
                   <span aria-hidden="true">/</span>
                 </>
               )}
-              <span aria-current="page">{detailLabel || destination.label}</span>
+              <span aria-current="page">
+                {detailLabel || destination.label}
+              </span>
             </nav>
           </div>
           <div className="topbar-right">

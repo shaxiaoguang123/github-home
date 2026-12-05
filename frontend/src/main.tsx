@@ -43,7 +43,7 @@ const Auth = lazy(() => import("./pages/Auth")),
   Reviews = lazy(() =>
     import("./pages/Practice").then((m) => ({ default: m.ReviewsPage })),
   ),
-  Research = lazy(() => import("./pages/Research")),
+  Research = lazy(() => import("./pages/Archive")),
   ImportPage = lazy(() => import("./pages/Import")),
   Plans = lazy(() =>
     import("./pages/Planning").then((m) => ({ default: m.PlansPage })),
@@ -60,7 +60,9 @@ const Auth = lazy(() => import("./pages/Auth")),
   Analytics = lazy(() =>
     import("./pages/Analytics").then((m) => ({ default: m.AnalyticsPage })),
   ),
-  ModelStudio = lazy(() => import("./components/AIStudio").then(m => ({ default: m.AIStudio }))),
+  ModelStudio = lazy(() =>
+    import("./components/AIStudio").then((m) => ({ default: m.AIStudio })),
+  ),
   Settings = lazy(() =>
     import("./pages/Admin").then((m) => ({ default: m.SettingsPage })),
   ),
@@ -122,6 +124,12 @@ function App() {
               <Routes>
                 <Route element={<PublicLayout />}>
                   <Route index element={<Home />} />
+                  <Route
+                    path="categories"
+                    element={<ArticleIndex by="分类" />}
+                  />
+                  <Route path="tags" element={<ArticleIndex by="标签" />} />
+                  <Route path="archive" element={<ArticleIndex by="归档" />} />
                   <Route path="about" element={<About />} />
                   <Route path="content/:id" element={<Detail />} />
                   <Route path="plans" element={<PublicPlans />} />
@@ -147,6 +155,10 @@ function App() {
                 <Route path="login" element={<Auth />} />
                 <Route path="workspace" element={<WorkspaceLayout />}>
                   <Route index element={<Dashboard />} />
+                  <Route path="questions/:id" element={<Question />} />
+                  <Route path="dossiers" element={<ProjectDossier />} />
+                  <Route path="notebooks" element={<Notebooks />} />
+                  <Route path="saved-notes" element={<Notebooks saved />} />
                   <Route path="content/:kind" element={<Content />} />
                   <Route path="new/:kind" element={<Editor />} />
                   <Route path="editor/:id" element={<Editor />} />
@@ -186,6 +198,14 @@ function App() {
     </MotionConfig>
   );
 }
+const ArticleIndex = lazy(() => import("./pages/ArticleIndex"));
+const ProjectDossier = lazy(() =>
+  import("./components/ProjectDossier").then((m) => ({
+    default: m.ProjectDossier,
+  })),
+);
+const Question = lazy(() => import("./pages/Question"));
+const Notebooks = lazy(() => import("./pages/Notebooks"));
 const router = createBrowserRouter([{ path: "*", element: <App /> }]);
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
