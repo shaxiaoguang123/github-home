@@ -222,3 +222,24 @@ def test_bibliography_and_reading_tail_return_to_review_while_solution_notes_sta
     blocks["2"]["raw_text"] = "Solution. Apply the recurrence from Writer et al."
     blocks["5"]["kind"] = "code"
     assert not separate_references([row()], blocks, notes)
+
+
+def test_only_verified_bibliography_is_scoped_to_its_own_question():
+    from app.auto_import import uncertain_pages
+
+    blocks = {
+        k: dict(page=1, extraction_method="native-pdf", raw_text=t)
+        for k, t in {
+            "q1": "First?",
+            "q2": "Second?",
+            "n": "Author et al. (2022), p. 19.",
+            "extra": "Unidentified line",
+        }.items()
+    }
+    rows = [dict(question_block_ids=[q], answer_block_ids=[], flags=[]) for q in ["q1", "q2"]]
+    notes = [dict(reference="q1", nearby_note_blocks=["n"])]
+    assert uncertain_pages(rows, blocks, notes, ["n"]) == set()
+    assert rows[0]["flags"] == ["reference_review"] and not rows[1]["flags"]
+    assert uncertain_pages(rows, blocks, notes, ["n", "extra"]) == {1}
+    blocks["n"]["raw_text"] = "Solution. Author et al. (2022), p. 19."
+    assert uncertain_pages(rows, blocks, notes, ["n"]) == {1}

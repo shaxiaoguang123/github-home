@@ -29,7 +29,10 @@ HARD = {
 def join_blocks(ids, blocks, display=False):
     parts = []
     prev = None
-    for bid in ids:
+    skip = 0
+    for offset, bid in enumerate(ids):
+        if offset < skip:
+            continue
         b = blocks[bid]
         if prev:
             gap = 1
@@ -41,7 +44,29 @@ def join_blocks(ids, blocks, display=False):
             ):
                 gap = max(1, b["line"] - prev["line"])
             parts.append("\n" * gap)
-        parts.append(b.get("markdown", b["raw_text"]) if display else b["raw_text"])
+        if display and b.get("table_start"):
+            start, end = b["table_start"], b["table_end"]
+            group = [f"p{b['page']:03}-b{i:03}" for i in range(start, end + 1)] if end - start < 100 else []
+            aid = b.get("table_image")
+            if (
+                aid
+                and group
+                and ids[offset : offset + len(group)] == group
+                and all(blocks[k].get("table_image") == aid for k in group)
+            ):
+                raw = "\n".join(blocks[k]["raw_text"] for k in group)
+                parts.append(
+                    f"\n![第 {b['page']} 页表格原图](/api/files/{aid}/download)\n\n"
+                    + wrap(raw, "text")
+                    + "\n"
+                )
+                skip = offset + len(group)
+            else:
+                if not prev or (prev["page"], prev.get("table_start")) != (b["page"], start):
+                    parts.append("[表格原图或行不完整，请核对原页]\n")
+                parts.append(b["raw_text"])
+        else:
+            parts.append(b.get("markdown", b["raw_text"]) if display else b["raw_text"])
         prev = b
     return "".join(parts)
 
@@ -52,7 +77,12 @@ def source_of(row, blocks, display=False):
         [ids[0]] if blocks[ids[0]]["raw_text"].strip() == row["title"].strip() else []
     )
     full = " ".join(blocks[i]["raw_text"].strip() for i in title_ids)
-    if full != row["title"] or len(full) >= 500 or CODE.search(full):
+    if (
+        full != row["title"]
+        or len(full) >= 500
+        or CODE.search(full)
+        or any(blocks[i].get("table_start") for i in title_ids)
+    ):
         title_ids = []
     stem = ids[len(title_ids) :] if ids[: len(title_ids)] == title_ids else ids
     answer = row["answer_block_ids"]
@@ -60,6 +90,16 @@ def source_of(row, blocks, display=False):
         title=row["title"],
         stem=join_blocks(stem, blocks, display),
         answer=join_blocks(answer, blocks, display),
+        table_crops=[
+            dict(
+                page=blocks[i]["page"],
+                first=blocks[i]["table_start"],
+                last=blocks[i]["table_end"],
+                attachment=blocks[i]["table_image"],
+            )
+            for i in ids + answer
+            if blocks[i].get("table_image") and i == f"p{blocks[i]['page']:03}-b{blocks[i]['table_start']:03}"
+        ],
         question_blocks=ids,
         answer_blocks=answer,
         pages=sorted({blocks[i]["page"] for i in ids + answer}),
@@ -120,7 +160,14 @@ def local(text):
 
 def inspect(text):
     errors = []
-    if "[内嵌图片，见原始 DOCX]" in text or "[复杂表格，见原始 DOCX]" in text:
+    if any(
+        marker in text
+        for marker in (
+            "[内嵌图片，见原始 DOCX]",
+            "[复杂表格，见原始 DOCX]",
+            "[表格原图或行不完整，请核对原页]",
+        )
+    ):
         errors.append(("unsupported_layout", 1))
     opened = None
     math = None

@@ -61,7 +61,7 @@ def revise(db, review, row, source, draft, issues, actor, state, job=None):
     return r
 
 
-def allowed_images(db, jid, draft=None):
+def allowed_images(db, jid, draft=None, *, used=None):
     import hashlib
 
     from .file_usage import inline_ids
@@ -71,7 +71,9 @@ def allowed_images(db, jid, draft=None):
     f = db.get(ImportJob, jid) if jid else None
     ids = set(f.options.get("embedded_images", [])) if f else set()
     if draft is not None:
-        ids.update(inline_ids(draft))
+        ids = inline_ids(draft)
+    elif used is not None:
+        ids.intersection_update(inline_ids(used))
     urls = []
     for aid in ids:
         a = db.get(Attachment, aid)
@@ -90,7 +92,11 @@ def prepare(db, review, rows, blocks):
         for src in (md.source_of(row, blocks, display=True) for row in rows)
     ]
     for row, source, draft, issues in zip(
-        rows, sources, drafts, md.check_many(drafts, allowed_images(db, review.import_id)), strict=True
+        rows,
+        sources,
+        drafts,
+        md.check_many(drafts, allowed_images(db, review.import_id, used=drafts)),
+        strict=True,
     ):
         if "code_truncated" in row.get("flags", []) and not any(i["code"] == "open_fence" for i in issues):
             issues.append(dict(field="answer", code="source_truncated", line=1))
@@ -130,6 +136,11 @@ def queue(db, source, review, row, round_no=1, *, manual_profile=None):
     unit = dict(
         title=r.source["title"], fields=r.draft, issues=r.issues, output_schema=Verdict.model_json_schema()
     )
+    if r.source.get("table_crops"):
+        unit["table_crops"] = r.source["table_crops"]
+        unit["_contract"] = (
+            "table_crops 是服务端从原页裁切的表格范围。图片留在本机，模型只收到文字。紧随图片的 text 围栏是原始行转录，用于检索，列对齐以原图为准。检查 Markdown 结构和已给证据，不要猜测单元格或改写数字。不要声称看过图片；如有缺行、归属不明或内容冲突，返回 review。"
+        )
     job = enqueue(
         db,
         kind="format",
@@ -232,7 +243,7 @@ def apply(db, job, result):
     if bool(verdict.edits) != (verdict.decision == "repair"):
         raise ValueError("unexpected_edits")
     draft, manual = edit_fields(prior.draft, verdict.edits)
-    issues = md.check_many([draft], allowed_images(db, review.import_id))[0]
+    issues = md.check_many([draft], allowed_images(db, review.import_id, used=draft))[0]
     protected = {
         "indent_evidence",
         "source_truncated",
@@ -481,6 +492,7 @@ def adopt(jid: int, rid: int, data: Adopt, db: Session = Depends(get_db)):
         raise HTTPException(422, "请核对原文并确认改动")
     rev = revise(db, review, row, r.source, draft, issues, "owner", "passed")
     row.pop("format_job", None)
+    row.pop("auto_hold", None)
     row["certainty"] = "review"
     review.drafts = rows
     db.commit()
@@ -501,7 +513,8 @@ def prepare_manual(db, review, rows, blocks):
         pending.append((row, source, draft))
     if not pending:
         return
-    checks = md.check_many([item[2] for item in pending], allowed_images(db, review.import_id))
+    drafts = [item[2] for item in pending]
+    checks = md.check_many(drafts, allowed_images(db, review.import_id, used=drafts))
     for (row, source, draft), issues in zip(pending, checks, strict=True):
         parent = row.pop("previous_format", None)
         if parent:

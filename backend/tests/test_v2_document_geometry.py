@@ -172,3 +172,49 @@ def test_reanalysis_copy_reuses_verified_page_pixels_and_survives_backup(admin_c
     )
     archive = BACKUP_DIR / create_backup()["filename"]
     assert validate_backup(archive.read_bytes())
+
+
+def test_numeric_pdf_keeps_original_pixels_and_text_without_cross_question_leak(admin_client, db):
+    from app import markdown_checks as md
+    from app.formatting import allowed_images
+    from app.models import ImportJob
+
+    stream = io.BytesIO()
+    c = canvas.Canvas(stream, pagesize=(480, 400))
+    c.setFont("Courier", 12)
+    for index, line in enumerate(
+        [
+            "Which group has the highest score?",
+            "Group     Count     Score",
+            "East      120       9.25",
+            "West      130       8.50",
+            "(a) Explain your choice.",
+        ]
+    ):
+        c.drawString(40, 350 - index * 18, line)
+    c.save()
+    jid = admin_client.post(
+        "/api/import", files={"file": ("table.pdf", stream.getvalue(), "application/pdf")}
+    ).json()["id"]
+    process_job(jid)
+    ir = read_ir(db, jid)
+    blocks = {b["id"]: b for b in ir["blocks"]}
+    ids = list(blocks)
+    assert len(ids) == 5
+    assert [b.get("table_start") for b in blocks.values()] == [None, 2, 2, 2, None]
+    aid = db.get(ImportJob, jid).options["embedded_images"][0]
+    url = f"/api/files/{aid}/download"
+    image = admin_client.get(url)
+    assert (
+        image.status_code == 200
+        and Image.open(io.BytesIO(image.content)).height < ir["pages"][0]["height_px"]
+    )
+    crop = Image.open(io.BytesIO(image.content))
+    assert crop.crop((0, 0, crop.width, 10)).getextrema() == ((255, 255),) * 3
+    raw = md.join_blocks(ids, blocks)
+    display = md.join_blocks(ids, blocks, display=True)
+    assert url not in raw and display.count(url) == 1
+    assert all(b["raw_text"] in display for b in blocks.values())
+    assert not md.check_many([dict(stem=display, answer="")], allowed_images(db, jid))[0]
+    partial = md.join_blocks(ids[:3], blocks, display=True)
+    assert url not in partial and ("unsupported_layout", 1) in md.inspect(partial)

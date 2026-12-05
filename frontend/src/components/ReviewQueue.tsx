@@ -14,6 +14,7 @@ export interface ReviewDraft {
   category_id: number | null;
   tags: string[];
   flags?: string[];
+  auto_hold?: { reasons: string[]; pages: number[] };
   chapter?: string;
   duplicate_id?: number | null;
   gap_suggestions?: {
@@ -34,7 +35,19 @@ export interface ReviewDraft {
   similar_questions?: { id: number; title: string }[];
 }
 
-const flagLabels: Record<string, string> = {
+export const flagLabels: Record<string, string> = {
+  empty_title: "题名缺少可检索文字",
+  same_batch_duplicate: "本批有同名题",
+  same_batch_similar: "本批有相似题",
+  source_gap: "有待核对的原文片段",
+  low_confidence: "拆题、归类或复核结论不确定",
+  category_unclear: "分类或分类依据不完整",
+  category_conflict: "存在多个同名分类",
+  commit_capacity: "本轮入库数量已满",
+  page_unassigned: "同页仍有未归属原文",
+  tag_conflict: "标签为空或别名冲突",
+  format_review: "Markdown 待核对",
+
   ocr_uncertain: "识别文字待核对",
   uncertain_boundary: "边界待核对",
   reference_review: "疑似参考文献或延伸阅读已移至未归属区，请核对",
@@ -48,7 +61,9 @@ const flagLabels: Record<string, string> = {
 function risks(d: ReviewDraft, available: Set<string>) {
   return [
     ...new Set([
-      ...(d.flags || []).map((f) => flagLabels[f] || f),
+      ...[...(d.flags || []), ...(d.auto_hold?.reasons || [])].map(
+        (f) => flagLabels[f] || f,
+      ),
       ...(d.gap_suggestions?.some(
         (g) =>
           g.reason === "source_footnote" ||

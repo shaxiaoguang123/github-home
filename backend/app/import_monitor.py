@@ -437,8 +437,16 @@ def issues(db: Session = Depends(get_db)):
         for d in review.drafts:
             if d.get("format_state") == "waiting":
                 continue
-            code = next(iter(d.get("flags", [])), "candidate_review")
-            add(code, review.import_id, candidate=d["id"])
+            hold = d.get("auto_hold", {})
+            reasons = list(dict.fromkeys([*d.get("flags", []), *hold.get("reasons", [])]))
+            add(
+                reasons[0] if reasons else "candidate_review",
+                review.import_id,
+                candidate=d["id"],
+                title=d["title"],
+                reasons=reasons,
+                pages=hold.get("pages", []),
+            )
         if review.unassigned:
             add("unassigned", review.import_id, blocks=len(review.unassigned))
     return list(groups.values())
@@ -688,6 +696,7 @@ def adopt_classification(jid: int, job_id: int, db: Session = Depends(get_db)):
     updated = {**row, **s.model_dump(), "certainty": "review"}
     resolve_taxonomy(db, updated, names, tags)
     updated["new_category"] = ""
+    updated.pop("auto_hold", None)
     review.drafts = [updated if d["id"] == row["id"] else d for d in review.drafts]
     result = dict(category_id=updated["category_id"], tags=updated["tags"])
     job.payload = {**p, "adopted": result}

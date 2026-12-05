@@ -1,6 +1,8 @@
 import { test, expect } from "@playwright/test";
 import { createServer } from "node:http";
-import { login, mutate, unique } from "./helpers";
+import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { csrf, login, mutate, unique } from "./helpers";
 
 // Only the vendor boundary is synthetic. Files, model requests, jobs, and storage use the application.
 test("one authorization imports a file, audits it, generates only missing answers and protects references", async ({
@@ -22,7 +24,29 @@ test("one authorization imports a file, audits it, generates only missing answer
         .text,
     );
     let output: unknown;
-    if (input.blocks) {
+    if (input.table_crops) {
+      calls.push(input.image_jpeg ? "unexpected-pixels" : "table-check");
+      output = {
+        decision: "pass",
+        edits: [],
+        reason: "Table crop and source lines present",
+      };
+    } else if (input.blocks?.[0]?.[1]?.startsWith("Table exercise")) {
+      const ids = input.primary_block_ids;
+      output = {
+        questions: [
+          {
+            question: ids[0],
+            stem: [{ start: ids[1], end: ids.at(-1) }],
+            certainty: "high",
+            category_id: null,
+            new_category: "统计学",
+            tags: ["数据分析"],
+            rationale: "比较表格数据",
+          },
+        ],
+      };
+    } else if (input.blocks) {
       calls.push("extract");
       await hold;
       const ids = input.blocks.map((b: string[]) => b[0]);
@@ -311,6 +335,90 @@ test("one authorization imports a file, audits it, generates only missing answer
       "classify",
       "extract",
     ]);
+    const pdf = execFileSync("uv", [
+      "run",
+      "--directory",
+      "..",
+      "--locked",
+      "python",
+      "-c",
+      `
+import io,sys
+from reportlab.pdfgen.canvas import Canvas
+stream=io.BytesIO()
+c=Canvas(stream,pagesize=(480,400))
+c.setFont("Courier",12)
+for i,line in enumerate(["Table exercise ${browserName === "webkit" ? "Which group has the highest score?" : "Compare the two sample sizes."}","Group     Count     Score","East      120       9.25","West      130       8.50"]):
+ c.drawString(40,350-i*18,line)
+c.save()
+sys.stdout.buffer.write(stream.getvalue())
+`,
+    ]);
+    const config = await (await page.request.get("/api/ai/config")).json();
+    const uploaded = await page.request.post("/api/v3/imports", {
+      headers: { "X-CSRF-Token": await csrf(page) },
+      params: {
+        batch: randomUUID(),
+        model: id,
+        profile: config.active_profiles[id],
+        format_ai: true,
+      },
+      multipart: {
+        file: { name: "table.pdf", mimeType: "application/pdf", buffer: pdf },
+      },
+    });
+    expect(uploaded.ok()).toBeTruthy();
+    const file = (await uploaded.json()).id;
+    const read = async () =>
+      (await (await page.request.get("/api/import/" + file)).json()).result_ids;
+    await expect.poll(read, { timeout: 35000 }).toHaveLength(1);
+    expect(calls.at(-1)).toBe("table-check");
+    const qid = (await read())[0];
+    await page.goto("/workspace/questions/" + qid);
+    const image = page.getByRole("img", { name: "第 1 页表格原图" });
+    await expect(image).toBeVisible();
+    await expect
+      .poll(() => image.evaluate((el) => (el as HTMLImageElement).naturalWidth))
+      .toBeGreaterThan(50);
+    const guest = await browser.newContext({ baseURL });
+    try {
+      expect(
+        (await guest.request.get((await image.getAttribute("src"))!)).ok(),
+      ).toBeFalsy();
+    } finally {
+      await guest.close();
+    }
+    const zip = await page.request.get("/api/v3/questions/" + qid + "/export");
+    expect(zip.ok()).toBeTruthy();
+    execFileSync(
+      "uv",
+      [
+        "run",
+        "--directory",
+        "..",
+        "--locked",
+        "python",
+        "-c",
+        `
+import zipfile,io,sys
+z=zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read()))
+asset,=[n for n in z.namelist() if n.endswith(".png")]
+md,=[n for n in z.namelist() if n.endswith(".md")]
+assert asset.encode() in z.read(md) and b"9.25" in z.read(md)
+`,
+      ],
+      { input: await zip.body() },
+    );
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+      await page.emulateMedia({
+        colorScheme: width === 390 ? "dark" : "light",
+        reducedMotion: "reduce",
+      });
+      await page.screenshot({
+        path: info.outputPath("table-" + width + ".png"),
+      });
+    }
   } finally {
     release();
     await mutate(page, "/ai/config/roles", "PUT", { roles: original.roles });
@@ -605,7 +713,21 @@ test("format review keeps intentionally broken C++ and exposes the rejected edit
         { timeout: 30000 },
       )
       .toBe("model");
-    await page.goto("/workspace/import/" + jid);
+    await page.goto("/workspace/import");
+    const issues = page.locator(".intake-issues");
+    await issues.locator(":scope > summary").click();
+    await issues
+      .locator("details > summary")
+      .filter({ hasText: "Markdown 需要核对" })
+      .click();
+    await issues.getByRole("link").filter({ hasText: title }).click();
+    await expect(page).toHaveURL(
+      new RegExp("/workspace/import/" + jid + "\\?candidate="),
+    );
+    const hold = page.getByRole("region", { name: "上次自动入库检查" });
+    await expect(hold).toContainText("Markdown 待核对");
+    await hold.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: info.outputPath("hold-reasons.png") });
     await page.getByRole("button", { name: "逐题核对" }).click();
     await page.locator(".format-item").first().click();
     const dialog = page.getByRole("dialog");

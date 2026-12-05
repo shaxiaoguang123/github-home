@@ -139,6 +139,9 @@ def pdf_lines(page, image_size):
         if raw.strip():
             item = {"text": raw, "box": [], **raised_markers(textpage, raw, indices)}
             if rects:
+                # Wide gaps between glyphs survive even when PDF text extraction collapses spaces.
+                em = pdfium.FPDFText_GetFontSize(textpage, indices[len(raw) - len(raw.lstrip())])
+                item["column_gaps"] = sum(b[0] - a[2] > max(5, 1.15 * em) for a, b in zip(rects, rects[1:]))
                 left = min(r[0] for r in rects)
                 bottom = min(r[1] for r in rects)
                 right = max(r[2] for r in rects)
@@ -254,7 +257,18 @@ def build_ir(job_id, version, file_hash, pages, attachment_id):
                     "order": len(blocks) + 1,
                     "page": n,
                     "kind": kind,
-                    **{k: item[k] for k in ("note_refs", "note_label", "markdown") if k in item},
+                    **{
+                        k: item[k]
+                        for k in (
+                            "note_refs",
+                            "note_label",
+                            "markdown",
+                            "table_image",
+                            "table_start",
+                            "table_end",
+                        )
+                        if k in item
+                    },
                     **({"confidence": item["confidence"]} if "confidence" in item else {}),
                     "raw_text": raw,
                     "chapter_path": list(chapter),
@@ -372,3 +386,47 @@ def fork_source(db, original, *, key):
     child.progress = 100
     db.flush()
     return child
+
+
+def numeric_tables(lines):
+    """Detect bounded runs of aligned numeric rows, without guessing cell values."""
+    group = []
+
+    def table():
+        if (
+            len(group) < 3
+            or sum(len(re.findall(r"\d+(?:[.,]\d+)*|X{3,}", lines[i]["text"])) >= 2 for i in group) < 2
+        ):
+            return None
+        boxes = [lines[i]["box"] for i in group]
+        left = min(b[0][0] for b in boxes)
+        right = max(b[2][0] for b in boxes)
+        top = min(b[0][1] for b in boxes)
+        bottom = max(b[2][1] for b in boxes)
+        if right <= left or bottom <= top:
+            return None
+        return list(group), (left, top, right, bottom)
+
+    for i, line in enumerate([*lines, {}]):
+        box = line.get("box")
+        eligible = bool(
+            box
+            and line.get("column_gaps", 0) >= 2
+            and not re.match(r"^\s*(?:[（(][a-zA-Z][）)]|\d+[.、]\s|\d+\.\d+\s+[A-Za-z])", line["text"])
+            and box[2][0] > box[0][0]
+            and box[2][1] > box[0][1]
+        )
+        adjacent = False
+        if eligible and group:
+            prev = lines[group[-1]]["box"]
+            gap = box[0][1] - prev[2][1]
+            adjacent = -2 <= gap <= max(4, prev[2][1] - prev[0][1]) * 1.5 and min(
+                prev[2][0], box[2][0]
+            ) > max(prev[0][0], box[0][0])
+        if group and not adjacent:
+            found = table()
+            if found:
+                yield found
+            group = []
+        if eligible:
+            group.append(i)

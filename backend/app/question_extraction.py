@@ -409,9 +409,19 @@ def contradicts_page_order(block, left, right):
     return False
 
 
-def separate_references(rows, blocks, notes):
-    """Return bibliographic footnotes and explicit reading tails to unassigned review."""
+def bibliography(blocks, notes):
     references = set()
+    # Some PDFs put the superscript on its own line. A labelled, link-only
+    # reading citation can still be detached, but cannot exempt the whole page.
+    for bid, b in blocks.items():
+        if b.get("note_label") and b.get("extraction_method") == "native-pdf":
+            text = b["raw_text"]
+            if (
+                re.match(r"^\s*\d+\s*(?:see\b|参见|详见)", text, re.I)
+                and re.search(r"(?:https?://|\b[a-z0-9.-]+\.[a-z]{2,}/)", text, re.I)
+                and not re.search(r"\b(?:answer|solution|proof)\b|答案|解答|证明", text, re.I)
+            ):
+                references.add(bid)
     for note in notes:
         ids = note["nearby_note_blocks"]
         text = " ".join(blocks[i]["raw_text"] for i in ids)
@@ -423,6 +433,12 @@ def separate_references(rows, blocks, notes):
             and re.search(r"\bet al\.|\bpp?\.\s*\d|出版社|期刊", text, re.I)
         ):
             references.update(ids)
+    return references
+
+
+def separate_references(rows, blocks, notes):
+    """Return bibliographic footnotes and explicit reading tails to unassigned review."""
+    references = bibliography(blocks, notes)
     detached = set()
     reading = re.compile(
         r"^\s*(?:further reading\s*[:.]?|recommended reading\s*[:.]?|延伸阅读[：:]?|推荐阅读[：:]?)\s*$|^\s*for (?:additional|further|more) (?:information|reading|details)\b.{0,200}\b(?:recommend|see|read|consult)\b",
@@ -431,7 +447,7 @@ def separate_references(rows, blocks, notes):
     for row in rows:
         title = set(row["title_block_ids"])
         drop = references.intersection(row["question_block_ids"] + row["answer_block_ids"]) - title
-        answer = row["answer_block_ids"]
+        answer = [bid for bid in row["answer_block_ids"] if bid not in drop]
         for i, bid in enumerate(answer[1:], 1):
             b = blocks[bid]
             if b.get("extraction_method") != "native-pdf" or not reading.search(b["raw_text"]):

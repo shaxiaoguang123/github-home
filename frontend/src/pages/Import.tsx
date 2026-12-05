@@ -76,6 +76,7 @@ export default function ImportPage() {
     nav = useNavigate();
   const [citation, setCitation] = useSearchParams();
   const citationVersion = citation.get("version");
+  const requestedCandidate = citation.get("candidate");
   const [parallel, setParallel] = useState(true);
   const [formatAI, setFormatAI] = useState(true);
   const [audit, setAudit] = useState(false);
@@ -253,20 +254,24 @@ export default function ImportPage() {
     setDrafts(recovered?.drafts ?? savedDrafts);
     setManual(recovered?.manual || "");
     setStep(
-      recovered?.drafts
-        ? "preview"
-        : recovered?.texts ||
-            recovered?.manual ||
-            savedDrafts.length ||
-            job.data.status !== "ready" ||
-            !job.data.options?.document_version
-          ? "correct"
-          : "smart",
+      requestedCandidate &&
+        job.data.status === "ready" &&
+        job.data.options?.document_version
+        ? "smart"
+        : recovered?.drafts
+          ? "preview"
+          : recovered?.texts ||
+              recovered?.manual ||
+              savedDrafts.length ||
+              job.data.status !== "ready" ||
+              !job.data.options?.document_version
+            ? "correct"
+            : "smart",
     );
     setMode(job.data.options?.split_mode || "numbered");
     setPageIndex(0);
     loaded.current = signature;
-  }, [job.data, id, cacheKey]);
+  }, [job.data, id, cacheKey, requestedCandidate]);
   const [receipt, setReceipt] = useState<{
     added: { id: number; name: string }[];
     reused: { id: number; name: string }[];

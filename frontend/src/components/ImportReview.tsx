@@ -11,7 +11,11 @@ import { errorToast, toast } from "../lib/store";
 import type { Category } from "../lib/types";
 import { Button, ErrorState, Field, Loading, Modal } from "./ui";
 import { invalidateContent } from "../lib/contentApi";
-import { ReviewQueue, type ReviewDraft as Draft } from "./ReviewQueue";
+import {
+  ReviewQueue,
+  flagLabels,
+  type ReviewDraft as Draft,
+} from "./ReviewQueue";
 import { PageImageReview } from "./PageImageReview";
 import { AnswerBlocks } from "./AnswerBlocks";
 import { ReviewGaps } from "./ReviewGaps";
@@ -180,14 +184,28 @@ function Workbench({
     }>(contextKey);
     return stored?.revision === review.version ? stored : null;
   });
-  const [selected, setSelected] = useState(context?.selected || ""),
+  const requested = new URLSearchParams(location.search).get("candidate");
+  useEffect(() => {
+    if (!requested) return;
+    const frame = requestAnimationFrame(() =>
+      document
+        .getElementById("review-editor")
+        ?.scrollIntoView({ block: "start" }),
+    );
+    return () => cancelAnimationFrame(frame);
+  }, [requested]);
+  const initialSelection =
+    requested && rows.some((d) => d.id === requested)
+      ? requested
+      : context?.selected || "";
+  const [selected, setSelected] = useState(initialSelection),
     [block, setBlock] = useState(""),
     [page, setPage] = useState(
       () =>
         ir.blocks.find(
           (b) =>
             b.id ===
-            (rows.find((d) => d.id === context?.selected) || rows[0])
+            (rows.find((d) => d.id === initialSelection) || rows[0])
               ?.question_block_ids[0],
         )?.page || 1,
     ),
@@ -950,6 +968,47 @@ function Workbench({
                           .get(row.question_block_ids[0])
                           ?.chapter_path.join(" / ")}
                     </small>
+                  )}
+                  {row.auto_hold && (
+                    <section aria-label="上次自动入库检查">
+                      <strong>上次自动入库时需要核对</strong>
+                      <ul>
+                        {row.auto_hold.reasons.map((reason) => (
+                          <li key={reason}>
+                            {flagLabels[reason] || reason}
+                            {reason === "page_unassigned" &&
+                              " · 第 " +
+                                row.auto_hold!.pages.join("、") +
+                                " 页"}
+                          </li>
+                        ))}
+                      </ul>
+                      {review.unassigned.filter((id) =>
+                        row.auto_hold!.pages.includes(
+                          blocks.get(id)?.page || 0,
+                        ),
+                      ).length > 0 && (
+                        <details>
+                          <summary>定位同页未归属原文</summary>
+                          {review.unassigned
+                            .filter((id) =>
+                              row.auto_hold!.pages.includes(
+                                blocks.get(id)?.page || 0,
+                              ),
+                            )
+                            .map((id) => (
+                              <p key={id}>
+                                <Button
+                                  variant="ghost"
+                                  onClick={() => locate(id)}
+                                >
+                                  {id} · {blocks.get(id)?.raw_text.slice(0, 60)}
+                                </Button>
+                              </p>
+                            ))}
+                        </details>
+                      )}
+                    </section>
                   )}
                   {row.audit && <p>独立复核 · {row.audit.reason}</p>}
                   {row.rationale && (

@@ -226,6 +226,61 @@ def _cancelled(job_id: int, attempt: int) -> bool:
         return not job or job.status != "processing" or job.attempt != attempt or _stopping
 
 
+def keep_table_images(job_id, attempt, number, image, blocks):
+    from .document_ir import numeric_tables
+    from .files import store_bytes
+    from .scheduling import lock
+
+    for table_number, (indexes, box) in enumerate(numeric_tables(blocks)):
+        for i in indexes:
+            blocks[i].update(table_start=indexes[0] + 1, table_end=indexes[-1] + 1)
+        left, top, right, bottom = box
+        # Include antialiasing at glyph edges. Add the larger display margin
+        # synthetically so no neighbouring source text enters the crop.
+        left, top = max(0, left - 2), max(0, top - 2)
+        right, bottom = min(image.width, right + 2), min(image.height, bottom + 2)
+        if (
+            table_number >= 100
+            or len(indexes) > 100
+            or box[0] < 0
+            or box[1] < 0
+            or box[2] > image.width
+            or box[3] > image.height
+        ):
+            continue
+        # Do not include neighbouring text or silently attach a partial table.
+        if any(
+            i not in indexes
+            and b.get("box")
+            and b["box"][0][0] < right
+            and b["box"][2][0] > left
+            and b["box"][0][1] < bottom
+            and b["box"][2][1] > top
+            for i, b in enumerate(blocks)
+        ):
+            continue
+        buf = io.BytesIO()
+        crop = image.crop((left, top, right, bottom))
+        ImageOps.expand(crop, border=max(12, crop.width // 24), fill="white").save(buf, format="PNG")
+        if buf.tell() > 4 * 1024 * 1024:
+            continue
+        with SessionLocal.begin() as db:
+            lock(db)
+            job = db.get(ImportJob, job_id)
+            if not job or job.attempt != attempt or job.status != "processing":
+                return
+            embedded = set(job.options.get("embedded_images", []))
+            if len(embedded) >= 500:
+                return
+            a = store_bytes(db, f"table-{number}-{indexes[0] + 1}.png", buf.getvalue())
+            if a.mime_type != "image/png":
+                continue
+            embedded.add(a.id)
+            job.options = {**job.options, "embedded_images": sorted(embedded)}
+            for i in indexes:
+                blocks[i]["table_image"] = a.id
+
+
 def process_job(job_id: int, attempt: int | None = None) -> None:
     """A direct invocation claims its own queued attempt, just like the worker."""
     if attempt is None:
@@ -402,6 +457,7 @@ def process_job(job_id: int, attempt: int | None = None) -> None:
                 digest = save_preview(output_dir, preview.getvalue())
                 if number not in force_pages and reliable_text(native_text):
                     text, blocks, confidence, method = native_text, native_blocks, None, "native-pdf"
+                    keep_table_images(job_id, attempt, number, image, blocks)
                 else:
                     text, blocks, confidence = recognize_image(image)
                     method = "rapidocr-cpu"

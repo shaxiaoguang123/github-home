@@ -736,7 +736,13 @@ def retry_import(job_id: int, data: RetryIn | None = None, db: Session = Depends
             raise HTTPException(409, "已创建其他范围的识别任务，请在新任务中选择页面")
         return job_out(_job(db, job.options["retry_job_id"]), db)
     if needs_copy(db, job):
-        child = _new_import(db, job.attachment_id, retry_source_id=job_id, force_pages=pages)
+        child = _new_import(
+            db,
+            job.attachment_id,
+            retry_source_id=job_id,
+            force_pages=pages,
+            embedded_images=job.options.get("embedded_images", []) if pages else [],
+        )
         job.options = {**job.options, "retry_job_id": child.id, "retry_pages": pages}
         db.commit()
         return job_out(child, db)

@@ -52,6 +52,33 @@ def resolve_taxonomy(db, d, names, tags):
     d["tags"] = list(dict.fromkeys(resolved))
 
 
+def uncertain_pages(rows, blocks, notes, unassigned):
+    from .ingestion import draft_blocks
+    from .question_extraction import bibliography
+
+    pending = set(unassigned)
+    # Keep each uniquely linked bibliography note in review with its owner.
+    # Unidentified gaps still hold every candidate sharing the page.
+    refs = bibliography(blocks, notes)
+    owners = {bid: d for d in rows for bid in draft_blocks(d)}
+    scoped = set()
+    for note in notes:
+        ids = set(note["nearby_note_blocks"])
+        owner = owners.get(note["reference"])
+        if (
+            owner
+            and ids
+            and len(ids) <= 4
+            and not any("?" in blocks[i]["raw_text"] or "？" in blocks[i]["raw_text"] for i in ids)
+            and ids <= refs
+            and ids <= pending
+            and all(blocks[i].get("extraction_method") == "native-pdf" for i in ids)
+        ):
+            scoped.update(ids)
+            owner["flags"] = list(dict.fromkeys([*owner.get("flags", []), "reference_review"]))
+    return {blocks[b]["page"] for b in pending - scoped}
+
+
 def apply_safe(db, job, review, *, only=None, receipt_suffix=""):
     from .ai_business import Generate, queue_answers
     from .document_ir import read_ir
@@ -67,8 +94,10 @@ def apply_safe(db, job, review, *, only=None, receipt_suffix=""):
     names, valid, tags = taxonomy(db)
     titles = [_normalized(d["title"]) for d in rows]
     counts = Counter(titles)
-    blocks = {b["id"]: b for b in read_ir(db, jid, review.document_version)["blocks"]}
-    uncertain = {blocks[b]["page"] for b in review.unassigned}
+
+    ir = read_ir(db, jid, review.document_version)
+    blocks = {b["id"]: b for b in ir["blocks"]}
+    uncertain = uncertain_pages(rows, blocks, ir.get("footnotes", []), review.unassigned)
     decisions = []
     missing = []
     reasons = {}
@@ -79,35 +108,46 @@ def apply_safe(db, job, review, *, only=None, receipt_suffix=""):
         proposed = clean(d.get("new_category", ""))
         choices = names[key(proposed)]
         why = d.get("rationale", "").strip()
-        if (
-            not title
-            or counts[title] > 1
-            or d.get("flags")
-            or d.get("gap_suggestions")
-            or d.get("certainty") != "high"
-            or not why
-            or bool(cid) == bool(proposed)
-            or (cid and cid not in valid)
-            or len(choices) > 1
-            or len(decisions) >= 1000
-            or any(blocks[b]["page"] in uncertain for b in draft_blocks(d))
-            or any(len(tags[key(t)]) > 1 or not clean(t) for t in d["tags"])
-            or any(
-                other != title
-                and abs(len(other) - len(title)) <= max(len(title), 1) * 0.25
-                and SequenceMatcher(None, title, other).ratio() >= 0.9
-                for other in titles
-            )
+        affected = sorted({blocks[b]["page"] for b in draft_blocks(d)} & uncertain)
+        holds = list(d.get("flags", []))
+        if not title:
+            holds.append("empty_title")
+        if counts[title] > 1:
+            holds.append("same_batch_duplicate")
+        if d.get("gap_suggestions"):
+            holds.append("source_gap")
+        if d.get("certainty") != "high":
+            holds.append("low_confidence")
+        if not why or bool(cid) == bool(proposed) or (cid and cid not in valid):
+            holds.append("category_unclear")
+        if len(choices) > 1:
+            holds.append("category_conflict")
+        if len(decisions) >= 1000:
+            holds.append("commit_capacity")
+        if affected:
+            holds.append("page_unassigned")
+        if any(len(tags[key(t)]) > 1 or not clean(t) for t in d["tags"]):
+            holds.append("tag_conflict")
+        if any(
+            other != title
+            and abs(len(other) - len(title)) <= max(len(title), 1) * 0.25
+            and (matcher := SequenceMatcher(None, title, other)).quick_ratio() >= 0.9
+            and matcher.ratio() >= 0.9
+            for other in counts
         ):
+            holds.append("same_batch_similar")
+        if holds:
+            d["auto_hold"] = dict(reasons=list(dict.fromkeys(holds)), pages=affected)
             continue
+        d.pop("auto_hold", None)
         resolve_taxonomy(db, d, names, tags)
         cid = d["category_id"]
         decisions.append(Decision(draft_id=d["id"], action="create_question", expected_duplicate_id=None))
         reasons[d["id"]] = dict(category_id=cid, tags=d["tags"], reason=why)
         missing.append(not d["answer_block_ids"])
+    review.drafts = rows
     if not decisions:
         return
-    review.drafts = rows
     db.flush()
     receipt = confirm(
         db,

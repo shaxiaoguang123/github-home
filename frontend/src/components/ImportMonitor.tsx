@@ -1,3 +1,4 @@
+import { flagLabels } from "./ReviewQueue";
 import { operationId } from "../lib/intake";
 import { useState, useSyncExternalStore } from "react";
 import { Link, useNavigate } from "react-router-dom";
@@ -717,6 +718,7 @@ export function ImportMonitor({ jid }: { jid: number }) {
 }
 
 const problems: Record<string, string> = {
+  ...flagLabels,
   checkpoint_mismatch: "保存的响应校验失败，已停止写入，请核对备份",
   source_changed: "原文或候选已变化，已保留响应，未重新发送",
   result_unknown: "请求可能已计费，请核对后决定是否重发",
@@ -748,6 +750,9 @@ export function ImportIssues() {
             unit?: number;
             provider?: string;
             candidate?: string;
+            title?: string;
+            reasons?: string[];
+            pages?: number[];
             blocks?: number;
           }[];
         }[]
@@ -772,13 +777,27 @@ export function ImportIssues() {
                 to={
                   "/workspace/import/" +
                   r.file +
-                  (r.job ? "?task=" + r.job : "")
+                  (r.job
+                    ? "?task=" + r.job
+                    : r.candidate
+                      ? "?candidate=" + encodeURIComponent(r.candidate)
+                      : "")
                 }
               >
                 文件 #{r.file} {r.provider}{" "}
                 {r.job && "任务 #" + r.job + " · 第 " + r.unit + " 段"}{" "}
-                {r.candidate} {r.blocks && r.blocks + " 个原文块"} →
+                {r.title || r.candidate} {r.blocks && r.blocks + " 个原文块"} →
               </Link>
+              {!!r.reasons?.length && (
+                <small>
+                  {" "}
+                  ·{" "}
+                  {r.reasons
+                    .map((reason) => problems[reason] || reason)
+                    .join("、")}
+                  {!!r.pages?.length && " · 第 " + r.pages.join("、") + " 页"}
+                </small>
+              )}
             </p>
           ))}
           {g.count > g.items.length && (

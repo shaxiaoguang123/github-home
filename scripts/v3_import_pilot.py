@@ -289,6 +289,40 @@ def main():
                     jobs = list(db.scalars(select(AIJob)))
                     runs = [r for j in jobs if not j.payload.get("children") for r in j.runs]
                     score = score_boundaries(gold, rows)
+                    from app.document_ir import read_ir
+
+                    ir = read_ir(db, jid)
+                    score["table_images"] = len(
+                        {b["table_image"] for b in ir["blocks"] if b.get("table_image")}
+                    )
+                    score["stored_table_images"] = sum(
+                        q.body.count("页表格原图](/api/files/")
+                        for q in db.scalars(select(Content).where(Content.kind == "question"))
+                    )
+                    from app.v2_models import FormatRevision
+
+                    score["format_diagnostics"] = [
+                        dict(decision=r.get("decision"), reason=r.get("reason", "")[:300])
+                        for j in jobs
+                        if j.kind == "format"
+                        for r in j.results
+                    ]
+                    score["holds"] = (
+                        [
+                            dict(
+                                id=d["id"],
+                                hold=d.get("auto_hold"),
+                                flags=d.get("flags", []),
+                                issues=[i["code"] for i in db.get(FormatRevision, d["format_id"]).issues]
+                                if d.get("format_id")
+                                else [],
+                            )
+                            for d in review.drafts
+                        ]
+                        if review
+                        else []
+                    )
+                    score["unassigned_ids"] = review.unassigned if review else []
                     score["ranges"] = [dict(stem=q, answer=a, stored=stored) for q, a, stored in rows]
                     score.update(
                         case="public_boundaries",
