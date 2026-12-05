@@ -245,8 +245,8 @@ export function PageImageReview({
                 </strong>
                 {job.data && (
                   <p>
-                    {job.data.model} · {job.data.calls}/{job.data.max_calls}{" "}
-                    次调用 {job.data.error_code}
+                    {job.data.model} · {job.data.calls} 次调用{" "}
+                    {job.data.error_code}
                   </p>
                 )}
                 {job.data &&

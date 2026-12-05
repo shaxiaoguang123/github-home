@@ -6,7 +6,11 @@ import { login, mutate, unique } from "./helpers";
 test("one authorization imports a file, audits it, generates only missing answers and protects references", async ({
   page,
   browserName,
-}) => {
+}, info) => {
+  let release!: () => void;
+  const hold = new Promise<void>((resolve) => {
+    release = resolve;
+  });
   const calls: string[] = [];
   const server = createServer(async (req, res) => {
     const chunks: Buffer[] = [];
@@ -18,6 +22,7 @@ test("one authorization imports a file, audits it, generates only missing answer
     let output: unknown;
     if (input.blocks) {
       calls.push("extract");
+      await hold;
       const ids = input.blocks.map((b: string[]) => b[0]);
       output = {
         questions: [
@@ -113,7 +118,18 @@ test("one authorization imports a file, audits it, generates only missing answer
       mimeType: "text/markdown",
       buffer: Buffer.from(title + "\n撤销修改\n" + missing),
     });
+    expect(new URL((await sent).url()).searchParams.has("budget")).toBe(false);
     const upload = await (await sent).json();
+    const running = page
+      .locator(".import-row")
+      .filter({ hasText: "正在拆题" })
+      .first();
+    await expect(running.getByLabel("当前阶段进度")).toBeVisible({
+      timeout: 25000,
+    });
+    await running.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: info.outputPath("processing.png") });
+    release();
     await page.goto("/workspace");
     await expect
       .poll(() => calls.join(","), { timeout: 40000 })
@@ -130,9 +146,12 @@ test("one authorization imports a file, audits it, generates only missing answer
       )
       .toBe("模型生成的独立草稿");
     await page.goto("/workspace/import/" + upload.id);
+    await expect(page.getByLabel("导入进度")).toContainText("独立复核");
+    await expect(page.getByLabel("导入进度")).toContainText("补充答案");
     await expect(
       page.getByText("答案草稿已生成 1 份，处理中 0 份。"),
     ).toBeVisible();
+    await page.screenshot({ path: info.outputPath("finished.png") });
     page.once("dialog", (d) => d.accept());
     await page.getByRole("button", { name: "撤回未使用的题目" }).click();
     await expect
@@ -143,6 +162,7 @@ test("one authorization imports a file, audits it, generates only missing answer
       )
       .toEqual([second]);
   } finally {
+    release();
     await mutate(page, "/ai/config/roles", "PUT", { roles: original.roles });
     server.closeAllConnections();
     server.close();
@@ -167,4 +187,119 @@ test("category aliases survive reload and find their canonical category", async 
     page.getByRole("button", { name: "编辑" + name, exact: true }),
   ).toBeVisible();
   await expect(page.locator(".taxonomy-row")).toHaveCount(1);
+});
+
+test("paste a screenshot and document together, track real jobs and leave text alone", async ({
+  page,
+}, info) => {
+  await login(page);
+  await page.goto("/workspace/import");
+  await expect(
+    page.getByRole("button", { name: "粘贴", exact: true }),
+  ).toBeVisible();
+  const name = "paste-" + Date.now() + ".md";
+  const sent: string[] = [];
+  page.on("response", (r) => {
+    if (
+      r.request().method() === "POST" &&
+      new URL(r.url()).pathname === "/api/import" &&
+      r.ok()
+    )
+      sent.push(r.url());
+  });
+  const accepted = await page.evaluate(async (name) => {
+    const data = new DataTransfer();
+    data.items.add(
+      new File(["# " + name + "\n什么是闭包？"], name, {
+        type: "text/markdown",
+      }),
+    );
+    const canvas = document.createElement("canvas");
+    canvas.width = 480;
+    canvas.height = 100;
+    const ctx = canvas.getContext("2d")!;
+    ctx.fillStyle = "white";
+    ctx.fillRect(0, 0, 480, 100);
+    ctx.fillStyle = "black";
+    ctx.font = "24px sans-serif";
+    ctx.fillText(name, 12, 50);
+    const png = await new Promise<Blob>((resolve) =>
+      canvas.toBlob((b) => resolve(b!)),
+    );
+    data.items.add(new File([png], "screenshot", { type: "image/png" }));
+    function paste(target: HTMLElement, items: DataTransfer) {
+      const e = new Event("paste", { bubbles: true, cancelable: true });
+      Object.defineProperty(e, "clipboardData", { value: items });
+      return target.dispatchEvent(e);
+    }
+    const input = document.createElement("textarea");
+    document.body.append(input);
+    const untouched = paste(input, data);
+    input.remove();
+    const text = new DataTransfer();
+    text.setData("text/plain", "private clipboard text");
+    return [untouched, paste(document.body, text), paste(document.body, data)];
+  }, name);
+  expect(accepted).toEqual([true, true, false]);
+  await expect.poll(() => sent.length).toBe(2);
+  const row = page.locator(".import-row").filter({ hasText: name });
+  await expect(row.getByLabel("导入进度")).toContainText("解析原文");
+  await expect(
+    page.locator(".import-row").filter({ hasText: "screenshot.png" }).first(),
+  ).toBeVisible();
+  for (const width of [1440, 360]) {
+    await page.setViewportSize({ width, height: width === 360 ? 800 : 900 });
+    for (const colorScheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+      await expect
+        .poll(() =>
+          page.evaluate(
+            () => document.documentElement.scrollWidth <= innerWidth,
+          ),
+        )
+        .toBeTruthy();
+      await page.screenshot({
+        path: info.outputPath("paste-" + width + "-" + colorScheme + ".png"),
+      });
+    }
+  }
+});
+
+test("paste button handles clipboard denial and opens the original task on duplicate", async ({
+  page,
+}) => {
+  await login(page);
+  await page.goto("/workspace/import");
+  const button = page.getByRole("button", { name: "粘贴", exact: true });
+  await page.evaluate(() =>
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        read: async () => {
+          throw Error("denied");
+        },
+      },
+    }),
+  );
+  await button.click();
+  await expect(page.getByText(/浏览器无法直接读取/)).toBeVisible();
+  await page.evaluate(() => {
+    const value = "sample " + Date.now();
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        read: async () => [
+          {
+            types: ["text/markdown"],
+            getType: async () => new Blob([value], { type: "text/markdown" }),
+          },
+        ],
+      },
+    });
+  });
+  await button.click();
+  await expect(page.getByText(/新增 1 份 · 重复 0 份/)).toBeVisible();
+  await button.click();
+  await page.getByRole("link", { name: /打开原任务/ }).click();
+  await expect(page).toHaveURL(/workspace\/import\/\d+$/);
 });

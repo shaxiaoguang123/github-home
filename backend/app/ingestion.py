@@ -397,7 +397,6 @@ def queue_extraction(db, jid, data):
             "request": request,
         },
         units=units,
-        max_calls=len(units) * 2,
         token_budget=data.token_limit,
     )
     if data.automatic:
@@ -730,7 +729,7 @@ def confirm(db, jid, data, *, commit=True):
     if data.generate_answers and linked:
         from .ai_business import Generate, queue_answers
 
-        jobs = queue_answers(db, Generate(question_ids=list(dict.fromkeys(linked))))
+        jobs = queue_answers(db, Generate(question_ids=list(dict.fromkeys(linked))), from_import=True)
     result = {
         "created_question_ids": created,
         "created_answer_ids": answers,

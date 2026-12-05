@@ -29,8 +29,7 @@ export function ExtractionControls({
   const path = `/v2/import/${jid}`;
   const qc = useQueryClient();
   const [automatic, setAutomatic] = useState(true),
-    [generate, setGenerate] = useState(false),
-    [budget, setBudget] = useState(500000);
+    [generate, setGenerate] = useState(false);
   const [analyzeAgain, setAnalyzeAgain] = useState(false);
   const [extractionOpen, setExtractionOpen] = useState(false);
   const [mode, setMode] = useState("standard"),
@@ -56,7 +55,6 @@ export function ExtractionControls({
         automatic: auto,
         generate_missing: auto && generate,
         answer_model: auto && generate ? config.data?.roles.answer : null,
-        token_limit: auto ? budget : null,
       });
       onTrack(r.job_id);
     });
@@ -126,15 +124,6 @@ export function ExtractionControls({
             )}
             {auto && (
               <>
-                <Field label="拆题令牌上限">
-                  <input
-                    type="number"
-                    min={1000}
-                    max={20000000}
-                    value={budget}
-                    onChange={(e) => setBudget(Number(e.target.value))}
-                  />
-                </Field>
                 <label>
                   <input
                     type="checkbox"
@@ -145,13 +134,12 @@ export function ExtractionControls({
                   {config.data?.roles.answer || "未绑定答案模型"}）
                 </label>
                 <p>
-                  提交即授权将本文件的文本、分类和标签发送至{" "}
+                  提交即授权将本文件的文本、分类、标签及别名发送至{" "}
                   {config.data?.models.find(
                     (m) => m.id === (model || config.data?.roles.text),
                   )?.provider_id || "所选服务"}
-                  。系统可新建分类和标签。
-                  {generate &&
-                    "缺失答案的题干将发送给答案模型，每题独立计算预算。"}
+                  。系统可新建分类和标签，模型服务按实际用量计费。
+                  {generate && "缺失答案的题干将发送给答案模型，按题另计费用。"}
                 </p>
               </>
             )}

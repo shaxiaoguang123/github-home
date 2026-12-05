@@ -309,11 +309,11 @@ test("D2 @ocr · real image/scan cancellation, retry, page results and failed-fi
     const requeued = page.waitForResponse(r => r.url().endsWith(`/api/import/${job.id}/retry`) && r.request().method() === "POST");
     await jobHeader.getByRole("button", { name: "重新识别", exact: true }).click();
     expect((await requeued).ok()).toBeTruthy();
-    await expect(jobHeader.getByText(/当前状态：(等待识别|正在识别)/)).toBeVisible();
+    await expect(page.locator(".import-detail .intake-status").filter({ hasText: /等待识别|正在识别/ })).toBeVisible();
     const cancelled = page.waitForResponse(r => r.url().endsWith(`/api/import/${job.id}/cancel`) && r.request().method() === "POST");
     await jobHeader.getByRole("button", { name: "取消任务", exact: true }).click();
     expect((await cancelled).ok()).toBeTruthy();
-    await expect(jobHeader.getByText(/当前状态：已取消/)).toBeVisible();
+    await expect(page.locator(".import-detail .intake-status").filter({ hasText: "已取消" })).toBeVisible();
     await jobHeader.getByRole("button", { name: "重新识别", exact: true }).click();
     await expect
       .poll(

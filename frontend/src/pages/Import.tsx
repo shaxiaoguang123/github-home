@@ -1,3 +1,8 @@
+import {
+  ImportProgress,
+  type ImportJobProgress,
+} from "../components/ImportProgress";
+import { pastedFiles, readClipboardFiles } from "../components/importClipboard";
 import { useRecoverableChanges } from "../components/DraftNavigation";
 import { readDraft, clearDraft, writeDraft } from "../lib/privateDrafts";
 import { invalidateContent } from "../lib/contentApi";
@@ -13,6 +18,7 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Upload,
+  ClipboardPaste,
   FileText,
   Check,
   RotateCcw,
@@ -47,15 +53,6 @@ import {
 import { MarkdownEditor } from "../components/markdown/Editor";
 import { DocumentPage, type DocumentIR } from "../components/DocumentPage";
 import type { Category, PageResult } from "../lib/types";
-const statusLabels: Record<string, string> = {
-  queued: "等待识别",
-  processing: "正在识别",
-  ready: "待校对",
-  failed: "处理失败",
-  cancelled: "已取消",
-  importing: "入库中",
-  imported: "已入库",
-};
 interface ImportEdits {
   signature: string;
   texts?: Record<number, string>;
@@ -70,8 +67,9 @@ export default function ImportPage() {
   const citationVersion = citation.get("version");
   const [audit, setAudit] = useState(false);
   const [automatic, setAutomatic] = useState(false),
-    [generateMissing, setGenerateMissing] = useState(false),
-    [budget, setBudget] = useState(500000);
+    [generateMissing, setGenerateMissing] = useState(false);
+  const [position, setPosition] = useState(""),
+    [pasteHint, setPasteHint] = useState("");
   const registry = useQuery({
     queryKey: ["ai", "config"],
     queryFn: () => api("/ai/config"),
@@ -254,8 +252,19 @@ export default function ImportPage() {
     setPageIndex(0);
     loaded.current = signature;
   }, [job.data, id, cacheKey]);
-  async function uploadFiles(files: FileList | File[]) {
-    if (uploadLock.current) return;
+  const [receipt, setReceipt] = useState<{
+    added: { id: number; name: string }[];
+    reused: { id: number; name: string }[];
+    errors: string[];
+  } | null>(null);
+  async function uploadFiles(input: FileList | File[]) {
+    const files = Array.from(input);
+    if (uploadLock.current) {
+      toast("当前文件还在上传，请稍后再试", true);
+      return;
+    }
+    if (!files.length) return;
+    setPasteHint("");
     let path = "/import";
     if (automatic) {
       if (!registry.data || !model || (generateMissing && !answerModel)) {
@@ -265,7 +274,6 @@ export default function ImportPage() {
       const query = new URLSearchParams({
         model,
         profile: registry.data.active_profiles[model],
-        budget: String(budget),
         batch: crypto.randomUUID(),
       });
       if (audit) {
@@ -287,13 +295,9 @@ export default function ImportPage() {
             files.length +
             " 个文件？将发送解析文本、分类、标签及其别名至 " +
             service(model) +
-            "，每份拆题上限 " +
-            budget +
-            " tokens。" +
+            "。模型服务可能按实际用量收费，本批不设累计上限。" +
             (audit
-              ? "原文片段与候选题另发至 " +
-                service(reviewModel) +
-                " 独立复核，另有相同令牌上限。"
+              ? "原文片段与候选题另发至 " + service(reviewModel) + " 独立复核。"
               : "") +
             (generateMissing
               ? "缺失答案的题干另发至 " +
@@ -306,36 +310,43 @@ export default function ImportPage() {
         return;
       path = "/v3/imports?" + query;
     }
+    const result = {
+      added: [] as { id: number; name: string }[],
+      reused: [] as { id: number; name: string }[],
+      errors: [] as string[],
+    };
+    setReceipt(null);
     uploadLock.current = true;
     setHistoryPage(1);
     try {
-      for (const f of Array.from(files)) {
+      for (const [index, f] of files.entries()) {
+        setPosition(index + 1 + " / " + files.length);
         if (f.size > 50 * 1024 * 1024) {
-          toast(`${f.name} 超过 50 MB`, true);
+          result.errors.push(f.name + " 超过 50 MB");
           continue;
         }
         if (!/\.(pdf|docx|png|jpe?g|webp|md|txt)$/i.test(f.name)) {
-          toast(`${f.name} 不支持此格式`, true);
+          result.errors.push(f.name + " 不支持此格式");
           continue;
         }
         setUploading(f.name);
         setProgress(0);
         try {
           const data = await upload(f, path, setProgress);
-          toast(
-            data.duplicate
-              ? "检测到重复文件，已返回已有任务"
-              : "文件已上传，后台开始处理",
-          );
-          await refresh("import", "imports", "dossier-imports", "files");
+          if (data.duplicate) result.reused.push({ id: data.id, name: f.name });
+          else result.added.push({ id: data.id, name: f.name });
+          void refresh("import", "imports", "dossier-imports", "files");
         } catch (e) {
-          errorToast(e);
+          result.errors.push(
+            f.name + " · " + (e instanceof Error ? e.message : "上传失败"),
+          );
         } finally {
           setUploading("");
         }
       }
     } finally {
       uploadLock.current = false;
+      setReceipt(result);
     }
   }
   const currentUpload = useRef(uploadFiles);
@@ -344,23 +355,39 @@ export default function ImportPage() {
     function paste(e: ClipboardEvent) {
       if (
         id ||
-        uploading ||
+        e.defaultPrevented ||
         (e.target as HTMLElement)?.closest?.(
-          "input,textarea,[contenteditable=true]",
+          "input:not([type=checkbox]):not([type=radio]),textarea,[contenteditable=true],[role=dialog]",
         )
       )
         return;
-      const image = Array.from(e.clipboardData?.files || []).filter((f) =>
-        f.type.startsWith("image/"),
-      );
-      if (image.length) {
+      const files = e.clipboardData ? pastedFiles(e.clipboardData) : [];
+      if (files.length) {
         e.preventDefault();
-        void currentUpload.current(image);
+        void currentUpload.current(files);
       }
     }
     window.addEventListener("paste", paste);
     return () => window.removeEventListener("paste", paste);
-  }, [id, uploading]);
+  }, [id]);
+  async function pasteFromButton() {
+    let files: File[];
+    try {
+      files = await readClipboardFiles();
+    } catch {
+      setPasteHint(
+        "浏览器无法直接读取剪贴板。请在本页按 ⌘V 或 Ctrl+V，手机可用上传文件。",
+      );
+      return;
+    }
+    if (!files.length) {
+      setPasteHint(
+        "未读取到可上传的文件。复制电脑中的文件后，请直接按 ⌘V 或 Ctrl+V，也可以拖入文件。",
+      );
+      return;
+    }
+    await uploadFiles(files);
+  }
   async function saveOnly(fn: () => Promise<void>, message: string) {
     if (writing.current) return;
     writing.current = true;
@@ -591,16 +618,6 @@ export default function ImportPage() {
               )}
               <div className="form-row">
                 {modelPicker("拆题模型", extractChoice, pickExtract, "text")}
-                <label>
-                  每份文件拆题令牌上限
-                  <input
-                    type="number"
-                    min={1000}
-                    max={20000000}
-                    value={budget}
-                    onChange={(e) => setBudget(Number(e.target.value))}
-                  />
-                </label>
               </div>
               <label>
                 <input
@@ -608,7 +625,7 @@ export default function ImportPage() {
                   checked={audit}
                   onChange={(e) => setAudit(e.target.checked)}
                 />
-                独立复核 · 额外检查题目边界和分类，另有相同令牌上限
+                独立复核 · 再检查一次题目边界和分类
               </label>
               {audit &&
                 modelPicker("复核模型", reviewChoice, pickReview, "review")}
@@ -623,7 +640,7 @@ export default function ImportPage() {
               {generateMissing &&
                 modelPicker("答案模型", answerChoice, pickAnswer, "answer")}
               <small>
-                上传前会显示本批发送范围。授权后可以关闭页面，任务继续在后台运行。
+                上传前会显示本批发送范围。文件上传完成后可以关闭页面，任务继续在后台运行。
               </small>
             </div>
           )}
@@ -643,8 +660,12 @@ export default function ImportPage() {
         >
           <Upload size={27} strokeWidth={1.6} aria-hidden="true" />
           <div>
-            <h2>拖入资料，或粘贴图片</h2>
-            <p>PDF、图片、Markdown、TXT、DOCX · 每份最多 50 MB</p>
+            <h2>{drag ? "松开即可导入" : "拖入文件，或直接粘贴"}</h2>
+            <p>
+              复制截图或文件后，在本页按 <kbd>⌘V</kbd> 或 <kbd>Ctrl+V</kbd>
+              ，支持一次粘贴多份资料。
+            </p>
+            <p>PDF、DOCX、Markdown、TXT、PNG、JPEG、WebP · 每份最多 50 MB</p>
           </div>
           <input
             type="file"
@@ -658,22 +679,72 @@ export default function ImportPage() {
               e.target.value = "";
             }}
           />
-          <Button busy={!!uploading} onClick={() => fileRef.current?.click()}>
-            <Plus size={16} />
-            上传文件
-          </Button>
+          <div className="intake-buttons">
+            <Button
+              variant="secondary"
+              disabled={!!uploading}
+              onClick={() => void pasteFromButton()}
+            >
+              <ClipboardPaste size={16} />
+              粘贴
+            </Button>
+            <Button busy={!!uploading} onClick={() => fileRef.current?.click()}>
+              <Plus size={16} />
+              上传文件
+            </Button>
+          </div>
+          {pasteHint && (
+            <p role="status" style={{ gridColumn: "1/-1" }}>
+              {pasteHint}
+            </p>
+          )}
 
           {uploading && (
             <div className="upload-progress">
               <p>
-                正在上传 {uploading} · {progress}%
+                {position} · {uploading} ·{" "}
+                {progress === 100 ? "服务器正在接收资料" : progress + "%"}
               </p>
-              <div className="progress-track">
-                <span style={{ width: progress + "%" }} />
-              </div>
+              <progress aria-label="上传进度" value={progress} max={100} />
             </div>
           )}
         </div>
+        {receipt && (
+          <div className="intake-receipt" role="status">
+            <span>
+              新增 {receipt.added.length} 份 · 重复 {receipt.reused.length} 份 ·
+              未上传 {receipt.errors.length} 份
+            </span>
+            <IconButton label="关闭上传摘要" onClick={() => setReceipt(null)}>
+              <X size={15} />
+            </IconButton>
+            {receipt.added.length === 1 && (
+              <Link to={"/workspace/import/" + receipt.added[0].id}>
+                查看本次导入进度 →
+              </Link>
+            )}
+            {receipt.added.length > 1 && (
+              <details style={{ gridColumn: "1/-1" }}>
+                <summary>查看本次任务</summary>
+                {receipt.added.map((f) => (
+                  <p key={f.id}>
+                    <Link to={"/workspace/import/" + f.id}>{f.name}</Link>
+                  </p>
+                ))}
+              </details>
+            )}
+            {receipt.reused.map((f, i) => (
+              <Link key={i} to={"/workspace/import/" + f.id}>
+                打开原任务 · {f.name}
+              </Link>
+            ))}
+            {receipt.errors.map((message, i) => (
+              <p className="form-error" key={i}>
+                {message}
+              </p>
+            ))}
+          </div>
+        )}
         {batch && (
           <section className="panel">
             <Button variant="ghost" onClick={() => setCitation({})}>
@@ -694,10 +765,16 @@ export default function ImportPage() {
                   {batchInfo.data.pending} 项
                 </p>
                 {batchInfo.data.files.map(
-                  (f: { id: number; filename: string }) => (
-                    <p key={f.id}>
+                  (
+                    f: ImportJobProgress & {
+                      id: number;
+                      filename: string;
+                    },
+                  ) => (
+                    <div key={f.id}>
                       <Link to={"/workspace/import/" + f.id}>{f.filename}</Link>
-                    </p>
+                      <ImportProgress job={f} />
+                    </div>
                   ),
                 )}
                 <Button
@@ -762,58 +839,26 @@ export default function ImportPage() {
                       查看本批
                     </Button>
                   )}
-                  {j.extraction && (
-                    <p>
-                      {j.extraction.stage} {j.extraction.done}/
-                      {j.extraction.total} ·{" "}
-                      {
-                        (
-                          {
-                            queued: "排队中",
-                            running: "处理中",
-                            paused: "暂停",
-                            failed: "失败",
-                            interrupted: "已中断",
-                            completed: "已完成",
-                            cancelled: "已取消",
-                            budget_exceeded: "预算不足",
-                          } as Record<string, string>
-                        )[j.extraction.status]
-                      }{" "}
-                      · 自动入库 {j.extraction.automatic} 题 · 待处理{" "}
-                      {j.extraction.pending} 项
-                    </p>
-                  )}
                   <small>
                     {dateLabel(j.created_at, true)} · {j.page_count || 0} 页
                   </small>
-                  {["queued", "processing"].includes(j.status) && (
-                    <div className="progress-track">
-                      <span style={{ width: j.progress + "%" }} />
-                    </div>
-                  )}
+                  <ImportProgress job={j} />
                   {j.error && <p className="form-error">{j.error}</p>}
                 </div>
-                <Badge
-                  tone={
-                    j.status === "ready" || j.status === "imported"
-                      ? "green"
-                      : j.status === "failed"
-                        ? "red"
-                        : "neutral"
-                  }
-                >
-                  {["queued", "running"].includes(j.extraction?.status)
-                    ? j.extraction.stage + "中"
-                    : statusLabels[j.status]}
-                </Badge>
                 <div className="import-row-actions">
                   <Button
                     variant="secondary"
                     size="sm"
                     onClick={() => nav(`/workspace/import/${j.id}`)}
                   >
-                    {j.status === "imported" ? "查看结果" : "校对与拆分"}
+                    {j.status === "imported"
+                      ? "查看结果"
+                      : ["queued", "processing", "importing"].includes(
+                            j.status,
+                          ) ||
+                          ["queued", "running"].includes(j.extraction?.status)
+                        ? "查看进度"
+                        : "校对与拆分"}
                   </Button>
                   {["queued", "processing"].includes(j.status) && (
                     <IconButton
@@ -988,7 +1033,7 @@ export default function ImportPage() {
     <div className="import-detail">
       <PageHead
         title={j.filename}
-        description={`当前状态：${statusLabels[j.status]} · ${j.pages?.length || 0} 页资料`}
+        description={`${j.pages?.length || 0} 页资料 · 上传后可离开本页，后台会继续处理`}
         actions={
           <>
             <Button asChild variant="secondary">
@@ -1021,6 +1066,7 @@ export default function ImportPage() {
           </>
         }
       />
+      <ImportProgress job={j} />
       {j.options?.retry_source_id && (
         <Link
           className="text-link"
@@ -1069,26 +1115,37 @@ export default function ImportPage() {
       )}
       {j.extraction && (
         <section className="panel">
-          <h2>
-            {j.extraction.stage} · {j.extraction.done}/{j.extraction.total}
-          </h2>
-          <p>
-            {
-              (
-                {
-                  queued: "排队中",
-                  running: "处理中",
-                  paused: "已暂停",
-                  interrupted: "已中断",
-                  failed: "失败",
-                  cancelled: "已取消",
-                  completed: "处理完成",
-                  budget_exceeded: "预算不足",
-                } as Record<string, string>
-              )[j.extraction.status]
-            }{" "}
-            {j.extraction.error} · 待处理 {j.extraction.pending} 项
-          </p>
+          {j.extraction.error && j.extraction.status !== "budget_exceeded" && (
+            <p className="form-error">
+              {j.extraction.error === "context_limit"
+                ? "单段超出模型上下文，请缩小页码范围或改用长上下文模型"
+                : j.extraction.error}
+            </p>
+          )}
+          {j.extraction.status === "budget_exceeded" && (
+            <Button
+              disabled={busy}
+              onClick={async () => {
+                if (
+                  !window.confirm(
+                    "取消这项旧任务的累计限制并继续？后续模型调用可能产生费用。",
+                  )
+                )
+                  return;
+                setBusy(true);
+                try {
+                  await post("/ai/jobs/" + j.extraction.id + "/resume_import");
+                  await refresh("import", "imports", "import-task");
+                } catch (e) {
+                  errorToast(e);
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            >
+              取消原限制并继续
+            </Button>
+          )}
           {(["queued", "running"].includes(j.extraction.status)
             ? ["pause", "cancel"]
             : ["paused", "interrupted", "failed"].includes(j.extraction.status)
@@ -1118,7 +1175,9 @@ export default function ImportPage() {
                   : "取消剩余处理"}
             </Button>
           ))}
-          <Link to="/workspace/models?studio=jobs">查看执行记录与用量</Link>
+          <Link className="text-link" to="/workspace/models?studio=jobs">
+            查看执行记录与用量
+          </Link>
         </section>
       )}
       {!!j.extraction?.automatic && (
@@ -1228,18 +1287,7 @@ export default function ImportPage() {
         </section>
       ) : ["queued", "processing", "importing"].includes(j.status) ? (
         <section className="panel">
-          <Empty
-            title={statusLabels[j.status]}
-            description="识别由独立后台进程执行，可以离开本页稍后回来。"
-          />
-          <div className="upload-progress" style={{ marginBottom: 30 }}>
-            <div className="progress-track">
-              <span style={{ width: j.progress + "%" }} />
-            </div>
-            <p className="muted" style={{ textAlign: "center", marginTop: 10 }}>
-              {j.progress}%
-            </p>
-          </div>
+          <p className="muted">原文处理完成后，这里会自动显示识别结果。</p>
         </section>
       ) : (
         <>

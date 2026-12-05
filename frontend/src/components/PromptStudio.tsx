@@ -14,7 +14,7 @@ import { SourceSampler } from "./PromptSamples";
 import "./PromptStudio.css";
 
 const descriptions: Record<string, [string, string]> = {
-  category_repair:["分类复查","在原预算内复查归类不明的候选题。"],
+  category_repair:["分类复查","复查归类不明的候选题。"],
   import_layout: ["版面与原文", "识别章节、正文、页边文字和表格。"],
   import_boundaries: ["拆题与跨页", "核对题首、题干、选项和答案的来源范围。"],
   import_taxonomy: ["主分类", "先复用已有分类，再决定是否新增。"],

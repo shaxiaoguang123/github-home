@@ -108,7 +108,7 @@ const jobLabels: Record<string, string> = {
   paused: "已暂停",
   cancelled: "已取消",
   interrupted: "已中断",
-  budget_exceeded: "已达到预算",
+  budget_exceeded: "旧任务已暂停，可在导入详情继续",
 };
 export function ImportReview(props: Props) {
   const { jid } = props;
@@ -674,12 +674,10 @@ function Workbench({
           )}
           {job.data && (
             <details className="sr-run">
-              <summary>
-                执行记录 · {job.data.calls}/{job.data.max_calls} 次调用
-              </summary>
+              <summary>执行记录 · {job.data.calls} 次调用</summary>
               <p>
                 {job.data.model} · 提示词 v{job.data.prompt_version} · Token{" "}
-                {job.data.tokens ?? "用量未返回"} / {job.data.token_budget}
+                {job.data.tokens ?? "用量未返回"}
               </p>
               <ol>
                 {job.data.runs.map((r, i) => (

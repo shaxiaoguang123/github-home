@@ -69,10 +69,15 @@ test("校对跨页题干、恢复选择、核对批次并只练本次入库题�
   await expect(editor).toBeVisible();
   await undo.click();
   await expect(editor).toContainText("Which key opens search?");
-  await editor.fill("人工整理的 **恢复步骤**");
+  // Use the editor’s selection and text input. DOM fill can add a trailing CodeMirror line.
+  await editor.click();
+  await editor.press("ControlOrMeta+a");
+  await page.keyboard.insertText("人工整理的 **恢复步骤**");
   await remove.click();
   await expect(page.getByRole("button", { name: /移出答案/ })).toBeDisabled();
-  await editor.fill("保留撤下之后的新编辑");
+  await editor.click();
+  await editor.press("ControlOrMeta+a");
+  await page.keyboard.insertText("保留撤下之后的新编辑");
   await undo.click();
   await expect(editor).toHaveText("保留撤下之后的新编辑");
   await remove.click();

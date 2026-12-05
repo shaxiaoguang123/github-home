@@ -1,0 +1,176 @@
+import { Check, CircleAlert, Clock3, LoaderCircle } from "lucide-react";
+import "./ImportProgress.css";
+
+export type ImportJobProgress = {
+  status: string;
+  progress: number;
+  page_count: number;
+  result_ids: number[];
+  error?: string;
+  options?: { automatic_request?: { reviewer?: string; answer?: string } };
+  extraction?: {
+    stage: string;
+    status: string;
+    done: number;
+    total: number;
+    pending: number;
+    audit_requested: boolean;
+    generate_requested: boolean;
+    extracting_done: number;
+    extracting_total: number;
+    failed_answers: number[];
+    waiting_answers: number;
+    completed_answers: number;
+  };
+};
+type State = "done" | "active" | "waiting" | "attention";
+const labels: Record<string, string> = {
+  paused: "已暂停",
+  interrupted: "等待恢复",
+  failed: "处理失败",
+  cancelled: "已取消",
+  budget_exceeded: "旧任务已暂停",
+};
+export function ImportProgress({ job: j }: { job: ImportJobProgress }) {
+  const x = j.extraction,
+    request = j.options?.automatic_request;
+  const parsing = ["queued", "processing"].includes(j.status),
+    stored = j.result_ids?.length || 0;
+  const stages: { name: string; state: State; detail: string }[] = [];
+  const add = (name: string, state: State, detail = "") =>
+    stages.push({ name, state, detail });
+  const interrupted = labels[j.status];
+  add(
+    "解析原文",
+    interrupted ? "attention" : parsing ? "active" : "done",
+    interrupted ||
+      (j.status === "queued"
+        ? "排队中"
+        : parsing
+          ? j.progress + "%"
+          : j.page_count + " 页"),
+  );
+  const audit = x?.stage === "独立复核";
+  const state: State = !x
+    ? "waiting"
+    : labels[x.status]
+      ? "attention"
+      : x.status === "completed"
+        ? "done"
+        : "active";
+  const count = (n: number, total: number) =>
+    total ? n + "/" + total + " 段" : "";
+  add(
+    "拆题分类",
+    audit || (!x && j.status === "imported")
+      ? "done"
+      : !x && j.status === "ready"
+        ? "attention"
+        : state,
+    x
+      ? count(x.extracting_done, x.extracting_total)
+      : j.status === "ready"
+        ? "等待校对"
+        : "",
+  );
+  if (audit || x?.audit_requested || request?.reviewer)
+    add(
+      "独立复核",
+      audit ? state : j.error ? "attention" : "waiting",
+      audit && x ? count(x.done, x.total) : "",
+    );
+  const saved = j.status === "imported",
+    pending = x?.pending || 0;
+  add(
+    "入库",
+    pending && state === "done"
+      ? "attention"
+      : saved
+        ? "done"
+        : j.status === "importing"
+          ? "active"
+          : "waiting",
+    stored ? stored + " 条" : saved ? "已处理" : "",
+  );
+  const failed = x?.failed_answers.length || 0,
+    waiting = x?.waiting_answers || 0,
+    complete = x?.completed_answers || 0;
+  if (request?.answer || x?.generate_requested || failed + waiting + complete)
+    add(
+      "补充答案",
+      waiting ? "active" : failed ? "attention" : saved ? "done" : "waiting",
+      waiting + failed + complete
+        ? complete + "/" + (waiting + failed + complete) + " 份"
+        : saved
+          ? "无需补充"
+          : "",
+    );
+  function summary() {
+    if (interrupted) return interrupted;
+    if (parsing) return j.status === "queued" ? "等待识别" : "正在识别";
+    if (x && labels[x.status]) return labels[x.status];
+    if (x && state === "active")
+      return (x.status === "queued" ? "等待" : "正在") + x.stage;
+    if (waiting) return "生成答案中";
+    if (failed) return "答案待处理";
+    if (j.error) return "需要检查";
+    if (pending) return "待校对 " + pending + " 项";
+    if (j.status === "importing") return "入库中";
+    return saved ? "已入库" : "待校对";
+  }
+  const tone = stages.some((s) => s.state === "active")
+    ? "active"
+    : saved && !pending && !failed && !j.error
+      ? "done"
+      : "attention";
+  const fraction = parsing
+    ? j.progress
+    : x && state === "active" && x.total
+      ? Math.round((x.done * 100) / x.total)
+      : waiting
+        ? Math.round(
+            ((complete + failed) * 100) / (waiting + complete + failed),
+          )
+        : null;
+  return (
+    <div className="intake-progress">
+      <div className="intake-status" data-state={tone}>
+        {summary()}
+        {fraction !== null && (
+          <progress aria-label="当前阶段进度" value={fraction} max={100} />
+        )}
+      </div>
+      <ol aria-label="导入进度">
+        {stages.map(({ name, state, detail }) => {
+          const Icon = {
+            done: Check,
+            active: LoaderCircle,
+            attention: CircleAlert,
+            waiting: Clock3,
+          }[state];
+          return (
+            <li
+              key={name}
+              data-state={state}
+              aria-current={state === "active" ? "step" : undefined}
+            >
+              <span>
+                <Icon size={14} aria-hidden="true" />
+              </span>
+              <b>{name}</b>
+              <small>
+                {detail ||
+                  {
+                    done: "完成",
+                    active: "处理中",
+                    attention: "待处理",
+                    waiting: "等待",
+                  }[state]}
+              </small>
+            </li>
+          );
+        })}
+      </ol>
+    </div>
+  );
+}

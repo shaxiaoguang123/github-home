@@ -59,6 +59,7 @@ def enqueue(
     units=None,
     max_calls=None,
     token_budget=None,
+    import_unlimited=False,
     prompt_version_id=None,
 ):
     profile = profile_for(db, role, model_id)
@@ -90,12 +91,18 @@ def enqueue(
         or len(json.dumps([payload, units], ensure_ascii=False).encode()) > 12_000_000
     ):
         raise HTTPException(422, "任务输入过大，请分批处理")
-    max_calls = max_calls if max_calls is not None else len(units) * 2
-    token_budget = (
-        token_budget if token_budget is not None else min(20_000_000, max_calls * profile["context_limit"])
-    )
-    if not 1 <= max_calls <= 2000 or not 1 <= token_budget <= 20_000_000:
-        raise HTTPException(422, "调用或 Token 预算超出范围")
+    # Zero on both counters means no cumulative cap. Explicit limits from older clients still apply.
+    if import_unlimited or (kind in {"extract", "import_audit", "inspect"} and token_budget is None):
+        max_calls = token_budget = 0
+    else:
+        max_calls = max_calls if max_calls is not None else len(units) * 2
+        token_budget = (
+            token_budget
+            if token_budget is not None
+            else min(20_000_000, max_calls * profile["context_limit"])
+        )
+        if not 1 <= max_calls <= 2000 or not 1 <= token_budget <= 20_000_000:
+            raise HTTPException(422, "调用或 Token 预算超出范围")
     job = AIJob(
         kind=kind,
         role=role,
@@ -477,7 +484,11 @@ def repeat_probe(id: int, db: Session = Depends(get_db)):
 
 
 @router.post("/jobs/{id}/{action}")
-def control(id: int, action: Literal["pause", "cancel", "resume", "retry"], db: Session = Depends(get_db)):
+def control(
+    id: int,
+    action: Literal["pause", "cancel", "resume", "retry", "resume_import"],
+    db: Session = Depends(get_db),
+):
     j = require_job(db, id)
     if j.kind == "probe" and action in ("retry", "resume") and len(j.runs) >= j.max_calls:
         raise HTTPException(409, "本次检测已用完调用次数，请重新检测")
@@ -491,13 +502,21 @@ def control(id: int, action: Literal["pause", "cancel", "resume", "retry"], db: 
         r = db.get(ResearchRun, j.payload["run_id"])
         if r.report:
             raise HTTPException(409, "研究结果已固定，请新建追研")
-    if action in ("pause", "cancel"):
+    changes = {}
+    if action == "resume_import":
+        if j.kind not in ("extract", "import_audit"):
+            raise HTTPException(409, "仅适用于已达到旧限额的导入")
+        allowed, target = ["budget_exceeded"], "queued"
+        changes = dict(max_calls=0, token_budget=0)
+    elif action in ("pause", "cancel"):
         allowed = ["queued", "running", "paused", "interrupted", "failed"]
         target = "paused" if action == "pause" else "cancelled"
     else:
         allowed, target = ["failed", "paused", "interrupted"], "queued"
     if not db.execute(
-        update(AIJob).where(AIJob.id == id, AIJob.status.in_(allowed)).values(status=target, error_code="")
+        update(AIJob)
+        .where(AIJob.id == id, AIJob.status.in_(allowed))
+        .values(status=target, error_code="", **changes)
     ).rowcount:
         raise HTTPException(409, "任务状态已变化")
     research_event(db, j, "run." + target)
@@ -746,14 +765,21 @@ def run_next():
             research_event(db, j, "run.failed", code=j.error_code)
             db.commit()
             return True
-        used = sum(x["tokens"] if x.get("tokens") is not None else x["reserve"] for x in j.runs)
-        if (
-            len(j.runs) >= j.max_calls
-            or estimate + used > j.token_budget
-            or estimate > profile["context_limit"]
+        used = (
+            sum(x["tokens"] if x.get("tokens") is not None else x["reserve"] for x in j.runs)
+            if j.token_budget
+            else 0
+        )
+        if (j.max_calls and len(j.runs) >= j.max_calls) or (
+            j.token_budget and (estimate + used > j.token_budget or estimate > profile["context_limit"])
         ):
             j.status, j.error_code = "budget_exceeded", "budget_exceeded"
             research_event(db, j, "budget.exhausted", step=idx + 1)
+            db.commit()
+            return True
+        if estimate > profile["context_limit"]:
+            j.status, j.error_code = "failed", "context_limit"
+            research_event(db, j, "run.failed", code=j.error_code)
             db.commit()
             return True
         record = {
@@ -876,7 +902,7 @@ def run_next():
                         or (record.get("strict_schema") and code in ("http_400", "http_422"))
                     )
                     and attempts < 2
-                    and len(j.runs) < j.max_calls
+                    and (not j.max_calls or len(j.runs) < j.max_calls)
                 )
                 j.status, j.error_code = ("queued" if retry else "failed"), code
                 if kind == "extract" and code in {

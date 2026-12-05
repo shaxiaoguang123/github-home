@@ -194,13 +194,13 @@ def _checkpoint(
                             audit_model=request.get("reviewer"),
                             audit_profile=request.get("reviewer_profile"),
                             model_id=request["model"],
-                            token_limit=request["budget"],
+                            token_limit=request.get("budget"),
                             generate_missing=bool(request["answer"]),
                             answer_model=request["answer"],
                         ),
                     )
             except (ValueError, HTTPException):
-                job.error = "自动拆题未启动，请核对模型配置、文档和预算后手动提交。原文已保留。"
+                job.error = "自动拆题未启动，请核对模型配置和文档后手动提交。原文已保留。"
         db.commit()
         return bool(changed.rowcount)
 

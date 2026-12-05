@@ -1,0 +1,225 @@
+.intake-progress {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  margin: 10px 0;
+}
+.intake-progress [data-state] {
+  --ink: var(--text-muted);
+}
+.intake-progress [data-state="done"],
+.intake-progress [data-state="active"] {
+  --ink: var(--accent-strong);
+}
+.intake-progress [data-state="attention"] {
+  --ink: light-dark(#925408, #efb75f);
+}
+html[data-theme="dark"] .intake-progress [data-state="attention"] {
+  --ink: #efb75f;
+}
+html[data-theme="light"] .intake-progress [data-state="attention"] {
+  --ink: #925408;
+}
+.intake-status {
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+}
+.intake-progress ol {
+  display: flex;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-width: 760px;
+}
+.intake-progress li {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+  align-content: start;
+  color: var(--ink);
+}
+.intake-progress li:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  top: 11px;
+  left: 30px;
+  right: 6px;
+  height: 2px;
+  background: var(--border);
+}
+.intake-progress li[data-state="done"]::after {
+  background: var(--accent);
+}
+.intake-progress li > span {
+  width: 24px;
+  height: 24px;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+}
+.intake-progress li[data-state="done"] > span {
+  color: var(--surface);
+  background: var(--accent-strong);
+  border-color: transparent;
+}
+.intake-progress li[data-state="active"] > span {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+.intake-progress li b {
+  font-size: 13px;
+  font-weight: 550;
+}
+.intake-progress li small {
+  font-size: 12px;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .intake-progress li[data-state="active"] svg {
+    animation: intake-spin 1.2s linear infinite;
+  }
+}
+@keyframes intake-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.import-center .upload-zone {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 18px;
+  text-align: left;
+  padding: 26px;
+  background: color-mix(in srgb, var(--accent-soft) 36%, var(--surface));
+}
+.import-center .upload-zone.dragging {
+  background: var(--accent-soft);
+  outline: 2px solid var(--accent);
+}
+.import-center .upload-zone > svg {
+  margin: 0;
+}
+.import-center .upload-zone h2 {
+  margin: 0 0 7px;
+  font-size: 18px;
+  font-weight: 600;
+}
+.import-center .upload-zone p {
+  margin: 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.intake-buttons {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.import-center .upload-progress {
+  grid-column: 1/-1;
+  margin: 0;
+  max-width: none;
+  min-width: 0;
+}
+.import-center .upload-progress progress {
+  width: 100%;
+  height: 10px;
+  accent-color: var(--accent);
+}
+.import-center .import-row {
+  align-items: flex-start;
+}
+.import-center .import-row h3 {
+  font-size: 16px;
+  font-weight: 600;
+}
+.import-center .import-row-actions {
+  align-self: center;
+  flex-wrap: wrap;
+}
+.import-detail > .intake-progress {
+  padding: 18px 22px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  margin-bottom: 20px;
+}
+@media (max-width: 850px) {
+  .import-center .upload-zone {
+    grid-template-columns: 1fr;
+    padding: 19px;
+    gap: 14px;
+  }
+  .import-center .upload-zone > svg,
+  .import-center .import-row > svg {
+    display: none;
+  }
+  .import-center .import-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+  .import-center .import-row-actions {
+    margin: 0;
+  }
+  .intake-progress li b,
+  .intake-progress li small {
+    font-size: 11px;
+  }
+  .import-detail > .intake-progress {
+    padding: 14px;
+  }
+}
+
+.intake-status {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.intake-status progress {
+  width: min(38%, 180px);
+  height: 8px;
+  accent-color: var(--accent);
+}
+.intake-receipt {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  padding: 10px 16px;
+  margin-top: 12px;
+  background: var(--accent-soft);
+  border-radius: 10px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.intake-receipt a,
+.intake-receipt p {
+  grid-column: 1/-1;
+  margin: 4px 0;
+}
+.intake-receipt a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.intake-status progress,
+.upload-progress progress {
+  appearance: none;
+  border: none;
+  border-radius: 10px;
+  background: var(--border);
+  overflow: hidden;
+}
+.intake-status progress::-webkit-progress-bar,
+.upload-progress progress::-webkit-progress-bar {
+  background: var(--border);
+}
+.intake-status progress::-webkit-progress-value,
+.upload-progress progress::-webkit-progress-value {
+  background: var(--accent);
+  border-radius: 10px;
+}

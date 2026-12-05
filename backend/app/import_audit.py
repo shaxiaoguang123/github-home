@@ -85,8 +85,7 @@ def schedule(db, source, review, ir):
             document_version=review.document_version,
         ),
         units=units,
-        max_calls=2 * len(units),
-        token_budget=request.get("token_limit"),
+        token_budget=request.get("token_limit") if source.token_budget else None,
     )
     job.prompt_snapshot = {
         **job.prompt_snapshot,
@@ -143,8 +142,8 @@ class Corrections(StrictModel):
 
 
 def retry_categories(job, review, ir):
-    """Spend at most one unused call on ambiguous classifications, within the original budget."""
-    if len(job.runs) >= job.max_calls or len(job.units) >= 1000:
+    """Append one bounded repair pass for ambiguous classifications."""
+    if (job.max_calls and len(job.runs) >= job.max_calls) or len(job.units) >= 1000:
         return False
     blocks = ir["blocks"]
     indexes = {b["id"]: i for i, b in enumerate(blocks)}

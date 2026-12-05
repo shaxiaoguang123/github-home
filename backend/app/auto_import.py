@@ -114,7 +114,9 @@ def apply_safe(db, job, review):
                         != request["answer_profile"]
                     ):
                         raise ValueError("answer_profile_changed")
-                    queued = queue_answers(db, Generate(question_ids=[qid], model_id=request["answer_model"]))
+                    queued = queue_answers(
+                        db, Generate(question_ids=[qid], model_id=request["answer_model"]), from_import=True
+                    )
                 jobs.extend(queued)
             except (HTTPException, ValueError):
                 failed.append(qid)

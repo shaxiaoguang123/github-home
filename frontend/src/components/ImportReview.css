@@ -2,32 +2,6 @@
 .import-detail .page-head {
   margin-bottom: 1rem;
 }
-.import-center .upload-zone {
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  gap: 16px;
-  text-align: left;
-  padding: clamp(16px, 3vw, 30px);
-  flex-wrap: wrap;
-}
-.import-center .upload-zone > svg {
-  margin: 0;
-}
-.import-center .upload-zone h2 {
-  margin: 0 0 4px;
-}
-.import-center .upload-zone p {
-  margin: 0;
-}
-.import-center .upload-zone > .btn {
-  margin-inline-start: auto;
-}
-.import-center .upload-progress {
-  flex-basis: 100%;
-  max-width: 100%;
-  margin: 0;
-}
 .import-center .import-history {
   margin-top: 1.25rem;
 }
@@ -421,26 +395,6 @@
 }
 .import-original .page-image-review {
   padding: 0.65rem 0.8rem;
-}
-@media (max-width: 600px) {
-  .import-center .import-row {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: 6px 12px;
-    align-items: center;
-  }
-  .import-center .import-row > svg {
-    display: none;
-  }
-  .import-center .import-row > div:first-of-type {
-    grid-column: 1;
-    grid-row: 1 / 3;
-  }
-  .import-center .import-row > .badge,
-  .import-center .import-row-actions {
-    grid-column: 2;
-    justify-self: end;
-  }
 }
 .sr-gap {
   padding: 0.55rem 0.65rem;

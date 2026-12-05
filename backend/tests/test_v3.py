@@ -210,6 +210,18 @@ def test_authorized_upload_and_withdraw(admin_client, db, monkeypatch, audit, re
     job = db.scalar(select(AIJob))
     assert job and job.status == "queued"
     assert ["Rust", category["id"]] in job.units[0]["category_aliases"]
+    assert job.token_budget == job.max_calls == 0
+    if repair:
+        # Simulate a legacy upload that stopped before sending. Resume must keep its checkpoints.
+        job.token_budget = 1
+        job.max_calls = 1
+        db.commit()
+        assert ai.run_next()
+        db.refresh(job)
+        assert job.status == "budget_exceeded" and not job.runs
+        c.post(f"/api/ai/jobs/{job.id}/resume_import").raise_for_status()
+        db.refresh(job)
+        assert job.token_budget == job.max_calls == 0
 
     def generate(*args, **kwargs):
         if args[2].get("classification_retry"):
@@ -242,12 +254,15 @@ def test_authorized_upload_and_withdraw(admin_client, db, monkeypatch, audit, re
     db.expire_all()
     if repair:
         assert job.status == "queued" and job.progress_total == 2
+        job.runs = [{**job.runs[0], "tokens": 30_000_000}]
+        db.commit()
         assert ai.run_next()
         db.expire_all()
     assert job.status == "completed"
     if audit:
         assert not db.get(ImportJob, jid).result_ids
         reviewer = db.get(AIJob, job.payload["audit_job"])
+        assert reviewer.token_budget == reviewer.max_calls == 0
         candidates = reviewer.units[0]["candidates"]
         monkeypatch.setattr(
             ai.ai_provider,
