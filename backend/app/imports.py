@@ -7,7 +7,7 @@ import unicodedata
 from typing import Literal
 
 import regex
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select, update
@@ -282,17 +282,24 @@ def _new_import(db, attachment_id, **options):
 
 @router.post("")
 @router.post("/")
-async def enqueue_import(file: UploadFile = File(...), db: Session = Depends(get_db)):
-    return await store_import(db, file, {})
+async def enqueue_import(
+    file: UploadFile = File(...), db: Session = Depends(get_db), x_intake_file: int | None = Header(None)
+):
+    from .intake import require
+
+    options = {"batch": require(db, x_intake_file).batch} if x_intake_file else {}
+    return await store_import(db, file, options, x_intake_file)
 
 
 @v3.post("")
 async def automatic_upload(
     file: UploadFile,
+    x_intake_file: int | None = Header(None),
     model: str = Query(max_length=80),
     profile: str = Query(pattern="^[a-f0-9]{64}$"),
     batch: str = Query(pattern="^[a-f0-9-]{36}$"),
     budget: int | None = Query(None, ge=1000, le=20000000),
+    parallel: bool = False,
     format_ai: bool = False,
     reviewer: str | None = Query(None, max_length=80),
     reviewer_profile: str | None = Query(None, max_length=64),
@@ -315,6 +322,7 @@ async def automatic_upload(
         dict(
             batch=batch,
             automatic_request=dict(
+                parallel=parallel,
                 format_ai=format_ai,
                 reviewer=reviewer,
                 reviewer_profile=reviewer_profile,
@@ -325,12 +333,24 @@ async def automatic_upload(
                 answer_profile=answer_profile,
             ),
         ),
+        x_intake_file,
     )
 
 
-async def store_import(db, file, options):
+async def store_import(db, file, options, fid=None):
     from .files import store_upload
+    from .intake import attach, require
 
+    if fid:
+        import hashlib
+
+        item = require(db, fid)
+        if item.options != options or item.name != file.filename:
+            raise HTTPException(409, "上传清单不匹配")
+        raw = await file.read(item.size + 1)
+        if len(raw) != item.size or hashlib.sha256(raw).hexdigest() != item.sha256:
+            raise HTTPException(409, "文件摘要不同")
+        await file.seek(0)
     attachment = await store_upload(db, file)
     previous = db.scalar(
         select(ImportJob)
@@ -339,9 +359,11 @@ async def store_import(db, file, options):
         .limit(1)
     )
     if previous:
+        attach(db, fid, attachment, previous, True, options)
         db.commit()
         return {**job_out(previous, db), "duplicate": True}
     job = _new_import(db, attachment.id, **options)
+    attach(db, fid, attachment, job, False, options)
     db.commit()
     return {**job_out(job, db), "duplicate": False}
 

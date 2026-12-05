@@ -230,7 +230,7 @@ def prepare_unit(db, job, index):
     unit = job.units[index]
     if job.kind == "extract" and unit.get("classification_retry"):
         return unit
-    if job.kind == "extract":
+    if job.kind in ("extract", "extract_part"):
         previous = open_question(job.results, job.units)
         line = next(
             (value for u in reversed(job.units[:index]) for k, value in u["blocks"] if k == previous), None
@@ -261,7 +261,7 @@ def apply_unit(db, job, index, result):
         from .import_audit import apply_categories
 
         return apply_categories(db, job, index, result)
-    if job.kind == "import_audit":
+    if job.kind in ("import_audit", "import_audit_part"):
         from .import_audit import apply
 
         return apply(db, job, index, result)
@@ -273,7 +273,7 @@ def apply_unit(db, job, index, result):
         from .research_workflow import apply
 
         return apply(db, job, index, result)
-    if job.kind == "extract":
+    if job.kind in ("extract", "extract_part"):
         try:
             previous = open_question(job.results, job.units)
             if use_starts(job, index):
@@ -295,7 +295,7 @@ def apply_unit(db, job, index, result):
             result.clear()
             result.update(questions=[], ignored=[], validation="unassigned_invalid_output")
 
-        if index + 1 == len(job.units):
+        if job.kind == "extract" and index + 1 == len(job.units):
             finish_extraction(db, job, [*job.results, result])
         return
     p = job.payload

@@ -26,6 +26,7 @@ from . import (
     import_monitor,
     imports,
     ingestion,
+    intake,
     interview,
     note_suggestions,
     notebook_archive,  # noqa: F401
@@ -140,6 +141,7 @@ for router in (
     files.router,
     formatting.router,
     imports.router,
+    intake.router,
     imports.v3,
     import_monitor.router,
     reviews.router,

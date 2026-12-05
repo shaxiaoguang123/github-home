@@ -1,0 +1,109 @@
+"""Fan out proven independent ranges, then commit a single ordered result."""
+
+import re
+
+from sqlalchemy import select
+
+from .ai_models import AIJob
+from .import_monitor import event
+
+HEAD = re.compile(
+    r"^\s*(?:#{1,5}\s+|(?:Q(?:uestion)?\s*|题目\s*|第\s*)?\d{1,5}\s*[.)、：:题]\s*).{2,}[?？]\s*$", re.I
+)
+LINKED = re.compile(
+    r"参考答案汇总|答案汇总|答案索引|统一答案|答案见|附录|接上题|根据上题|基于上题|(?:answer key|answers to|previous question)\b",
+    re.I,
+)
+
+
+def ranges(units, ir):
+    if ir.get("footnotes") or any(LINKED.search(b["raw_text"]) for b in ir["blocks"]):
+        return [units]
+    blocks = {b["id"]: b for b in ir["blocks"]}
+    groups = []
+    fence = None
+    for unit in units:
+        first = blocks[unit["primary_block_ids"][0]]
+        if not groups or (not fence and first["kind"] != "code" and HEAD.match(first["raw_text"])):
+            groups.append([])
+        groups[-1].append(unit)
+        for _, line in unit["blocks"]:
+            match = re.match(r"^ {0,3}(`{3,}|~{3,})(.*)$", line)
+            if match:
+                if fence is None:
+                    fence = match[1]
+                elif match[1][0] == fence[0] and len(match[1]) >= len(fence) and not match[2].strip():
+                    fence = None
+    return groups
+
+
+def split(db, parent, groups):
+    if len(groups) < 2 or parent.token_budget:
+        return
+    children = []
+    for group in groups:
+        child = AIJob(
+            kind=parent.kind + "_part",
+            role=parent.role,
+            prompt_version_id=parent.prompt_version_id,
+            prompt_snapshot=parent.prompt_snapshot,
+            model_snapshot=parent.model_snapshot,
+            payload=dict(
+                import_id=parent.payload["import_id"],
+                document_version=parent.payload["document_version"],
+                parent=parent.id,
+            ),
+            units=group,
+            progress_total=len(group),
+            max_calls=0,
+            token_budget=0,
+        )
+        db.add(child)
+        db.flush()
+        children.append(child.id)
+    parent.payload = {**parent.payload, "children": children, "joining": True}
+    event(db, parent.payload["import_id"], "parts.created", job=parent.id, groups=len(children))
+
+
+def collect(db, child):
+    """Called under the same write lock as child completion. No out-of-order append."""
+    from . import import_audit, ingestion
+
+    parent = db.get(AIJob, child.payload["parent"])
+    if not parent or parent.status != "queued" or not parent.payload.get("joining"):
+        return
+    db.flush()
+    ids = parent.payload["children"]
+    parts = {p.id: p for p in db.scalars(select(AIJob).where(AIJob.id.in_(ids)))}
+    parent.progress_done = sum(p.progress_done for p in parts.values())
+    if len(parts) != len(ids) or any(p.status != "completed" for p in parts.values()):
+        return
+    results = []
+    runs = []
+    for ident in ids:
+        part = parts[ident]
+        offset = len(results)
+        runs.extend({**r, "index": r["index"] + offset, "child": ident} for r in part.runs)
+        results.extend(part.results)
+    if len(results) != len(parent.units):
+        raise ValueError("incomplete_join")
+    parent.payload = {**parent.payload, "joining": False}
+    parent.runs = runs
+    if parent.kind == "extract":
+        ingestion.finish_extraction(db, parent, results)
+    else:
+        parent.results = results[:-1]
+        import_audit.apply(db, parent, len(results) - 1, results[-1])
+    parent.results = results
+    parent.progress_done = len(results)
+    parent.status = "completed" if len(parent.units) == len(results) else "queued"
+    event(db, parent.payload["import_id"], "parts.joined", job=parent.id, groups=len(ids))
+
+
+def parent_ready(db, job):
+    if job.payload.get("joining"):
+        return False
+    if not job.payload.get("parent"):
+        return True
+    parent = db.get(AIJob, job.payload["parent"])
+    return bool(parent and parent.status == "queued" and parent.payload.get("joining"))

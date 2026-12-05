@@ -445,6 +445,7 @@ def validate_backup(raw):
             (2, "0014_category_aliases"),
             (2, "0015_dispatch"),
             (2, "0016_scopes"),
+            (2, "0017_format"),
             (FORMAT_VERSION, SCHEMA_VERSION),
         ):
             raise ValueError("不兼容的备份版本")

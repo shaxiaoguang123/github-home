@@ -223,3 +223,101 @@ def test_batch_and_file_pause_survive_resume(admin_client, db, monkeypatch):
     events = c.get(f"/api/v3/imports/{jid}/events").json()["items"]
     assert [e["action"] for e in events].count("model.sent") == 1
     assert events[-1]["action"] == "model.applied"
+
+
+def test_ordered_join_of_parallel_questions_and_independent_audits(admin_client, db, monkeypatch):
+    from uuid import uuid4
+
+    from app.ai_models import AIJob
+    from app.models import Content, ImportJob
+    from app.ocr_worker import process_job
+
+    install(db)
+    c = admin_client
+    model = "local-api2"
+    profile = c.get("/api/ai/config").json()["active_profiles"][model]
+    params = dict(
+        batch=str(uuid4()),
+        model=model,
+        profile=profile,
+        reviewer=model,
+        reviewer_profile=profile,
+        parallel=True,
+    )
+    names = [
+        "virtual memory",
+        "thread scheduling",
+        "cache coherence",
+        "binary trees",
+        "query planning",
+        "index scans",
+    ]
+    text = "\n".join(f"{i}. Explain {name}?\n" + ("evidence " * 280) for i, name in enumerate(names, 1))
+    response = c.post(
+        "/api/v3/imports", params=params, files={"file": ("parallel.md", text.encode(), "text/markdown")}
+    )
+    jid = response.json()["id"]
+    process_job(jid)
+    parent = db.scalar(select(AIJob).where(AIJob.kind == "extract"))
+    assert len(parent.payload["children"]) == len(names)
+    barrier = threading.Barrier(2)
+    release = threading.Event()
+
+    def respond(profile, prompt, unit, **kw):
+        if "candidates" in unit:
+            return dict(
+                verdicts=[dict(id=x["id"], decision="accept", reason="ok") for x in unit["candidates"]]
+            ), {}
+        bid, answer = unit["primary_block_ids"]
+        if unit["chunk_id"] <= 2:
+            barrier.wait(8)
+            if unit["chunk_id"] == 1:
+                assert release.wait(8)
+        return dict(
+            questions=[
+                dict(
+                    question=bid,
+                    answers=[dict(start=answer, end=answer)],
+                    certainty="high",
+                    new_category="Systems",
+                    rationale="systems",
+                )
+            ]
+        ), {}
+
+    monkeypatch.setattr(ai.ai_provider, "generate", respond)
+    with ThreadPoolExecutor(2) as pool:
+        first = pool.submit(ai.run_next)
+        second = pool.submit(ai.run_next)
+        from concurrent.futures import FIRST_COMPLETED, wait
+
+        try:
+            done, _ = wait([first, second], timeout=7, return_when=FIRST_COMPLETED)
+            assert len(done) == 1 and next(iter(done)).result()
+            db.refresh(parent)
+            assert parent.progress_done == 1 and not parent.results
+            assert db.get(ImportJob, jid).result_ids == []
+        finally:
+            release.set()
+        assert first.result() and second.result()
+    for _ in range(15):
+        if not ai.run_next():
+            break
+    db.expire_all()
+    assert parent.status == "completed"
+    audit = db.get(AIJob, parent.payload["audit_job"])
+    assert len(audit.payload["children"]) == 2 and audit.status == "completed"
+    ids = db.get(ImportJob, jid).result_ids
+    assert [db.get(Content, i).title for i in ids] == [
+        f"{i}. Explain {name}?" for i, name in enumerate(names, 1)
+    ]
+
+
+def test_linked_answer_key_disables_fanout():
+    from app.parallel_import import ranges
+
+    units = [dict(primary_block_ids=[k], blocks=[[k, v]]) for k, v in [("a", "1. First?"), ("b", "2. Next?")]]
+    ir = dict(blocks=[dict(id=k, raw_text=v, kind="paragraph") for u in units for k, v in u["blocks"]])
+    assert len(ranges(units, ir)) == 2
+    ir["blocks"].append(dict(id="c", raw_text="统一答案", kind="heading"))
+    assert len(ranges(units, ir)) == 1

@@ -101,3 +101,24 @@ class FormatRevision(Base, Timestamp):
     draft: Mapped[dict] = mapped_column(JSON)
     issues: Mapped[list] = mapped_column(JSON)
     rules: Mapped[str] = mapped_column(String(24), default="markdown-1")
+
+
+class IntakeFile(Base, Timestamp):
+    __tablename__ = "intake_files"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    batch: Mapped[str] = mapped_column(String(36), index=True)
+    name: Mapped[str] = mapped_column(String(255))
+    size: Mapped[int]
+    sha256: Mapped[str] = mapped_column(String(64))
+    received: Mapped[int] = mapped_column(default=0)
+    options: Mapped[dict] = mapped_column(JSON)
+    import_id: Mapped[int | None] = mapped_column(ForeignKey("import_jobs.id", ondelete="SET NULL"))
+    duplicate: Mapped[bool] = mapped_column(default=False)
+
+
+class IntakePart(Base):
+    __tablename__ = "intake_parts"
+    file_id: Mapped[int] = mapped_column(ForeignKey("intake_files.id", ondelete="CASCADE"), primary_key=True)
+    offset: Mapped[int] = mapped_column(primary_key=True)
+    sha256: Mapped[str] = mapped_column(String(64))
+    data: Mapped[bytes]

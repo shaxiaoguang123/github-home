@@ -1,3 +1,4 @@
+import { operationId } from "../lib/intake";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
@@ -164,7 +165,7 @@ export function ScopeControls({ scope: s }: { scope: Scope }) {
         preview_hash: pre.preview_hash,
         action,
         limit,
-        idempotency_key: crypto.randomUUID(),
+        idempotency_key: operationId(),
       });
       toast(
         action === "pause"

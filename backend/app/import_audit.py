@@ -92,6 +92,10 @@ def schedule(db, source, review, ir):
         "audit_protocol": 1,
     }
     source.payload = {**source.payload, "audit_job": job.id}
+    if request.get("parallel"):
+        from .parallel_import import split
+
+        split(db, job, [[u] for u in units])
 
 
 def apply(db, job, index, result):
@@ -99,7 +103,7 @@ def apply(db, job, index, result):
     expected = {r["id"] for r in job.units[index]["candidates"]}
     if len(checked.verdicts) != len(expected) or {r.id for r in checked.verdicts} != expected:
         raise ValueError("incomplete_audit")
-    if index + 1 != len(job.units):
+    if job.kind == "import_audit_part" or index + 1 != len(job.units):
         return
     p = job.payload
     review = db.get(ImportReview, p["import_id"])

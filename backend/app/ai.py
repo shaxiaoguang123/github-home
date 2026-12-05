@@ -21,7 +21,7 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from . import ai_config as cfg
-from . import ai_keys, ai_provider, evaluation
+from . import ai_keys, ai_provider, evaluation, parallel_import
 from . import ai_prompts as prompts
 from . import import_monitor as monitor
 from . import scheduling as sched
@@ -530,6 +530,12 @@ def control(
         .values(status=target, error_code="", **changes)
     ).rowcount:
         raise HTTPException(409, "任务状态已变化")
+    if target == "cancelled" and j.payload.get("joining"):
+        db.execute(
+            update(AIJob)
+            .where(AIJob.id.in_(j.payload["children"]), AIJob.status != "completed")
+            .values(status="cancelled")
+        )
     research_event(db, j, "run." + target)
     db.commit()
     db.refresh(j)
@@ -779,6 +785,8 @@ def next_ready(db):
 
     for j in sorted(db.scalars(stmt), key=priority):
         last = db.scalar(select(Dispatch).where(Dispatch.job_id == j.id, Dispatch.attempt == j.attempt))
+        if not parallel_import.parent_ready(db, j):
+            continue
         if monitor.blocked(db, j.payload.get("import_id"), local=bool(last and last.state == "saved")):
             continue
         if last and last.state == "sent":
@@ -816,7 +824,9 @@ def apply_saved(dispatch_id):
             return
         if j.status not in ("running", "queued"):
             return
-        if monitor.blocked(db, j.payload.get("import_id"), local=True):
+        if not parallel_import.parent_ready(db, j) or monitor.blocked(
+            db, j.payload.get("import_id"), local=True
+        ):
             j.status = "queued"
             db.commit()
             return
@@ -863,6 +873,8 @@ def apply_saved(dispatch_id):
                 monitor.event(
                     db, j.payload.get("import_id"), "model.applied", job=j.id, unit=idx + 1, attempt=j.attempt
                 )
+                if j.payload.get("parent"):
+                    parallel_import.collect(db, j)
                 d.state = "applied"
                 d.response = None
                 db.flush()
@@ -906,7 +918,7 @@ def run_next():
         j.status = "running"
         idx = len(j.results)
         jid, profile, prompt, kind = j.id, j.model_snapshot, j.prompt_snapshot, j.kind
-        if kind == "extract" and prompt.get("repair"):
+        if kind in ("extract", "extract_part") and prompt.get("repair"):
             from .ai_business import rejected_assignment
 
             if j.units[idx].get("classification_retry"):

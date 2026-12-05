@@ -202,6 +202,7 @@ def _checkpoint(
                         job_id,
                         Analyze(
                             automatic=True,
+                            parallel=request.get("parallel", False),
                             format_ai=request.get("format_ai", False),
                             audit_model=request.get("reviewer"),
                             audit_profile=request.get("reviewer_profile"),

@@ -248,6 +248,7 @@ def finalize_automatic(db, job, review, ir):
 
 
 class Analyze(StrictModel):
+    parallel: bool = False
     format_ai: bool = False
     audit_model: str | None = Field(None, max_length=80)
     audit_profile: str | None = Field(None, max_length=64)
@@ -346,6 +347,7 @@ def queue_extraction(db, jid, data):
         data.first_page,
         data.last_page,
         (model.context_limit if model else None) or 32000,
+        align_questions=data.parallel,
     )
     if data.automatic:
         from . import ai_prompts
@@ -414,6 +416,10 @@ def queue_extraction(db, jid, data):
             ),
             "automatic_protocol": 3,
         }
+    if data.parallel:
+        from .parallel_import import ranges, split
+
+        split(db, job, ranges(units, ir))
     return {"job_id": job.id}
 
 

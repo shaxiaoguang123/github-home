@@ -55,6 +55,7 @@ export function ExtractionControls({
         expected_revision: revision,
         automatic: auto,
         format_ai: auto && formatAI,
+        parallel: auto,
         generate_missing: auto && generate,
         answer_model: auto && generate ? config.data?.roles.answer : null,
       });

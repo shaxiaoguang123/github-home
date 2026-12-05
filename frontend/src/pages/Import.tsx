@@ -1,3 +1,5 @@
+import { manifest, transfer, operationId } from "../lib/intake";
+import { PendingUploads } from "../components/PendingUploads";
 import { FormatReview } from "../components/FormatReview";
 import { ImportMonitor, ScopeControls } from "../components/ImportMonitor";
 import { ModelSchedule } from "../components/ModelSchedule";
@@ -39,7 +41,7 @@ import {
   Save,
   Scissors,
 } from "lucide-react";
-import { api, post, patch, upload, refresh, download } from "../lib/api";
+import { api, post, patch, refresh, download } from "../lib/api";
 import { errorToast, toast } from "../lib/store";
 import { dateLabel } from "../lib/hooks";
 import {
@@ -69,6 +71,7 @@ export default function ImportPage() {
     nav = useNavigate();
   const [citation, setCitation] = useSearchParams();
   const citationVersion = citation.get("version");
+  const [parallel, setParallel] = useState(true);
   const [formatAI, setFormatAI] = useState(true);
   const [audit, setAudit] = useState(false);
   const [automatic, setAutomatic] = useState(false),
@@ -163,7 +166,8 @@ export default function ImportPage() {
   );
   useRecoverableChanges(cacheKey, unsaved ? changed : null, busy);
 
-  const uploadLock = useRef(false);
+  const uploadLock = useRef(false),
+    pauseUpload = useRef(false);
   const jobs = useQuery({
     queryKey: ["imports", historyPage],
     queryFn: () => api(`/import?limit=20&offset=${(historyPage - 1) * 20}`),
@@ -280,8 +284,9 @@ export default function ImportPage() {
       const query = new URLSearchParams({
         model,
         profile: registry.data.active_profiles[model],
-        batch: crypto.randomUUID(),
+        batch: operationId(),
         format_ai: String(formatAI),
+        parallel: String(parallel),
       });
       if (audit) {
         const reviewer = reviewModel;
@@ -328,34 +333,76 @@ export default function ImportPage() {
     setReceipt(null);
     uploadLock.current = true;
     setHistoryPage(1);
+    pauseUpload.current = false;
+    setUploading("校验文件内容");
+    setProgress(0);
+    setPosition("准备上传");
     try {
-      for (const [index, f] of files.entries()) {
-        setPosition(index + 1 + " / " + files.length);
-        if (f.size > 50 * 1024 * 1024) {
-          result.errors.push(f.name + " 超过 50 MB");
-          continue;
-        }
-        if (!/\.(pdf|docx|png|jpe?g|webp|md|txt)$/i.test(f.name)) {
-          result.errors.push(f.name + " 不支持此格式");
-          continue;
-        }
-        setUploading(f.name);
-        setProgress(0);
-        try {
-          const data = await upload(f, path, setProgress);
-          if (data.duplicate) result.reused.push({ id: data.id, name: f.name });
-          else result.added.push({ id: data.id, name: f.name });
-          void refresh("import", "imports", "dossier-imports", "files");
-        } catch (e) {
-          result.errors.push(
-            f.name + " · " + (e instanceof Error ? e.message : "上传失败"),
-          );
-        } finally {
-          setUploading("");
+      const valid = files.filter((f) => {
+        const reason = !f.size
+          ? "文件为空"
+          : f.size > 50 * 1024 * 1024
+            ? "超过 50 MB"
+            : !/\.(pdf|docx|png|jpe?g|webp|md|txt)$/i.test(f.name)
+              ? "不支持此格式"
+              : "";
+        if (reason) result.errors.push(f.name + " · " + reason);
+        return !reason;
+      });
+      if (!valid.length) return;
+      const rows = await manifest(valid, path);
+      const percentages = valid.map(() => 0),
+        active = new Set<string>();
+      let next = 0,
+        finished = 0;
+      function display() {
+        setPosition("已接收 " + finished + " / " + valid.length);
+        setUploading([...active].join("、") || "等待上传");
+        setProgress(
+          Math.floor(percentages.reduce((a, b) => a + b, 0) / valid.length),
+        );
+      }
+      async function lane() {
+        while (next < valid.length && !pauseUpload.current) {
+          const index = next++,
+            f = valid[index];
+          active.add(f.name);
+          display();
+          try {
+            const data = await transfer(
+              f,
+              rows[index],
+              path,
+              (n) => {
+                percentages[index] = n;
+                display();
+              },
+              () => pauseUpload.current,
+            );
+            if (!data) continue;
+            finished++;
+            (data.duplicate ? result.reused : result.added).push({
+              id: data.id,
+              name: f.name,
+            });
+            void refresh("import", "imports", "dossier-imports", "files");
+          } catch (e) {
+            result.errors.push(
+              f.name + " · " + (e instanceof Error ? e.message : "上传失败"),
+            );
+          } finally {
+            active.delete(f.name);
+            display();
+          }
         }
       }
+      await Promise.all([lane(), lane()]);
+    } catch (e) {
+      result.errors.push(e instanceof Error ? e.message : "创建上传清单失败");
     } finally {
       uploadLock.current = false;
+      setUploading("");
+      void refresh("pending-uploads");
       setReceipt(result);
     }
   }
@@ -632,11 +679,19 @@ export default function ImportPage() {
               <label>
                 <input
                   type="checkbox"
+                  checked={parallel}
+                  onChange={(e) => setParallel(e.target.checked)}
+                />{" "}
+                并行处理独立分片 · 跨页内容和统一答案表保留顺序
+              </label>
+              <label>
+                <input
+                  type="checkbox"
                   checked={formatAI}
                   onChange={(e) => setFormatAI(e.target.checked)}
                 />{" "}
                 Markdown 审查与修复 ·
-                复杂或异常片段可再次发送给拆题模型。关闭后仅本地检查排版。
+                复杂或异常片段可再次发送给所选模型。关闭后仅本地检查排版。
               </label>
               <label>
                 <input
@@ -725,6 +780,17 @@ export default function ImportPage() {
                 {progress === 100 ? "服务器正在接收资料" : progress + "%"}
               </p>
               <progress aria-label="上传进度" value={progress} max={100} />
+              {crypto.subtle && (
+                <Button
+                  variant="secondary"
+                  onClick={() => {
+                    pauseUpload.current = true;
+                    toast("当前分块接收后暂停，可稍后续传");
+                  }}
+                >
+                  暂停上传
+                </Button>
+              )}
             </div>
           )}
         </div>
@@ -764,6 +830,7 @@ export default function ImportPage() {
             ))}
           </div>
         )}
+        {!uploading && <PendingUploads />}
         {batch && (
           <section className="panel">
             <Button variant="ghost" onClick={() => setCitation({})}>

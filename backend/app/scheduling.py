@@ -128,6 +128,7 @@ class Capacity:
         if s.automatic:
             limit = min(limit, row.adaptive_limit if row else 4)
         live = [r for r in self.live if r.provider_id == pid]
+        kind = kind.removesuffix("_part")
         stage = {"extract": s.extract_limit, "import_audit": s.review_limit, "ai": s.answer_limit}.get(
             kind, 0
         )
@@ -153,7 +154,7 @@ class Capacity:
             reason = "共享额度组已满"
         elif s.rpm and minute >= s.rpm:
             reason = "等待下一分钟的请求额度"
-        elif stage and sum(r.kind == kind for r in live) >= stage:
+        elif stage and sum((r.kind or "").removesuffix("_part") == kind for r in live) >= stage:
             reason = "此阶段已达上限"
         return dict(
             id=pid,

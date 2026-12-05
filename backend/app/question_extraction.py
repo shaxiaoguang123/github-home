@@ -48,7 +48,11 @@ class Extraction(StrictModel):
 NUMBERED_EXAMPLE = re.compile(r"(?:worked example|example|例题|例)\s*\d+(?:[.．-]\d+)*[.:：、]?", re.I)
 
 
-def chunk_units(ir, categories, mode, first_page=None, last_page=None, context_limit=32000):
+def chunk_units(
+    ir, categories, mode, first_page=None, last_page=None, context_limit=32000, *, align_questions=False
+):
+    from .parallel_import import HEAD
+
     # This bound reserves room for both JSON instructions and structured output.
     size = min({"fast": 6500, "standard": 4400, "precise": 2800}[mode], max(500, context_limit // 3))
     blocks = [
@@ -155,7 +159,13 @@ def chunk_units(ir, categories, mode, first_page=None, last_page=None, context_l
             n = weight if linked else len(part[0]["raw_text"]) + overhead
             if n > size * 2:
                 raise HTTPException(422, "单个段落超过模型输入预算，请拆分长段落")
-            if current and (chars + n > size or len(current) + len(part) > 100):
+            aligned = (
+                align_questions
+                and not linked
+                and (chars >= size * 0.55 or len(current) >= 50)
+                and HEAD.match(part[0]["raw_text"])
+            )
+            if current and (aligned or chars + n > size or len(current) + len(part) > 100):
                 finish()
                 current = []
                 chars = 0
