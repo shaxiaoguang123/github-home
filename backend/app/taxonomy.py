@@ -1,19 +1,53 @@
+from collections import defaultdict
+
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
 from .auth import require_admin
 from .common import audit, descendants, prevent_cycle, require_item, serialize
 from .content import index_content
 from .db import get_db
-from .models import Category, Content, PersonalState, Tag
+from .models import Category, CategoryAlias, Content, PersonalState, Tag
 from .schemas import CategoryIn, CategoryPatch, MergeIn, OrderIn, TagIn
 
 router = APIRouter(prefix="/api", tags=["taxonomy"], dependencies=[Depends(require_admin)])
 
 
-def category_view(db, c):
+def save_aliases(db, c, aliases):
+    from .common import taxonomy_key as key
+
+    # The caller already holds the write transaction. Same-named subfolders remain valid.
+    owner = db.get(CategoryAlias, key(c.name))
+    if owner and owner.category_id != c.id:
+        raise HTTPException(409, "分类名称已用作其他分类的别名")
+    if aliases is None:
+        return
+    requested = {key(name): name.strip() for name in aliases}
+    if "" in requested:
+        raise HTTPException(422, "分类别名不能为空")
+    if requested:
+        occupied = {key(n) for n in db.scalars(select(Category.name).where(Category.id != c.id))}
+        occupied.update(db.scalars(select(CategoryAlias.key).where(CategoryAlias.category_id != c.id)))
+        if requested.keys() & occupied:
+            raise HTTPException(409, "别名与已有分类或别名冲突")
+    db.execute(delete(CategoryAlias).where(CategoryAlias.category_id == c.id))
+    db.add_all(CategoryAlias(key=k, name=n, category_id=c.id) for k, n in requested.items())
+
+
+def category_view(db, c, aliases=None):
     result = serialize(c)
+    result["aliases"] = (
+        aliases
+        if aliases is not None
+        else list(
+            db.scalars(
+                select(CategoryAlias.name)
+                .where(CategoryAlias.category_id == c.id)
+                .order_by(CategoryAlias.name)
+            )
+        )
+    )
     ids = descendants(db, Category, c.id)
     result["count"] = db.scalar(
         select(func.count())
@@ -32,15 +66,21 @@ def category_view(db, c):
 @router.get("/categories")
 def categories(db: Session = Depends(get_db)):
     rows = db.scalars(select(Category).order_by(Category.sort_order, Category.id)).all()
-    return {"items": [category_view(db, c) for c in rows], "total": len(rows)}
+    aliases = defaultdict(list)
+    for cid, name in db.execute(
+        select(CategoryAlias.category_id, CategoryAlias.name).order_by(CategoryAlias.name)
+    ):
+        aliases[cid].append(name)
+    return {"items": [category_view(db, c, aliases[c.id]) for c in rows], "total": len(rows)}
 
 
 @router.post("/categories", status_code=201)
 def add_category(payload: CategoryIn, db: Session = Depends(get_db)):
     prevent_cycle(db, Category, None, payload.parent_id)
-    c = Category(**payload.model_dump())
+    c = Category(**payload.model_dump(exclude={"aliases"}))
     db.add(c)
     db.flush()
+    save_aliases(db, c, payload.aliases)
     audit(db, "category.create", "category", c.id)
     db.commit()
     return category_view(db, c)
@@ -70,13 +110,17 @@ def category_impact(id: int, db: Session = Depends(get_db)):
 
 @router.patch("/categories/{id}")
 def patch_category(id: int, payload: CategoryPatch, db: Session = Depends(get_db)):
+    db.execute(
+        update(Category).where(Category.id == id).values(name=Category.name, updated_at=Category.updated_at)
+    )
     c = require_item(db, Category, id)
-    values = payload.model_dump(exclude_unset=True)
+    values = payload.model_dump(exclude_unset=True, exclude={"aliases"})
     if "parent_id" in values:
         prevent_cycle(db, Category, id, values["parent_id"])
     for k, v in values.items():
         if v is not None or k == "parent_id":
             setattr(c, k, v)
+    save_aliases(db, c, payload.aliases)
     audit(db, "category.update", "category", id)
     db.commit()
     return category_view(db, c)
@@ -86,6 +130,7 @@ def migrate_category(db, id, target):
     require_item(db, Category, target)
     if target in descendants(db, Category, id):
         raise HTTPException(409, "不能迁移至自身或子分类")
+    db.execute(update(CategoryAlias).where(CategoryAlias.category_id == id).values(category_id=target))
     for c in db.scalars(select(Content).where(Content.category_id == id)):
         c.category_id = target
     for child in db.scalars(select(Category).where(Category.parent_id == id)):

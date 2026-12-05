@@ -359,7 +359,20 @@ def queue_extraction(db, jid, data):
             if units
             else {}
         )
+        from .models import CategoryAlias
+
+        aliases = [
+            [name, cid]
+            for name, cid in db.execute(
+                select(CategoryAlias.name, CategoryAlias.category_id)
+                .where(CategoryAlias.category_id.in_(parents))
+                .order_by(CategoryAlias.key)
+                .limit(150)
+            )
+        ]
         for unit in units:
+            if aliases:
+                unit["category_aliases"] = aliases
             fields = unit["output_schema"]["$defs"]["Assignment"]
             fields["required"] = ["question", "category_id", "new_category", "tags", "rationale", "certainty"]
             fields["properties"]["new_category"]["description"] = (

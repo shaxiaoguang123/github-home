@@ -1,7 +1,7 @@
 """Validated request boundaries for the single-user workspace."""
 
 from datetime import date, datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -109,7 +109,11 @@ class BatchContent(StrictModel):
     changes: dict[str, Any] = Field(default_factory=dict)
 
 
+AliasName = Annotated[str, Field(min_length=1, max_length=120)]
+
+
 class CategoryIn(StrictModel):
+    aliases: list[AliasName] = Field(default_factory=list, max_length=20)
     name: str = Field(min_length=1, max_length=120)
     parent_id: int | None = None
     color: str = Field(default="#2F7A63", pattern=r"^#[0-9a-fA-F]{6}$")
@@ -118,6 +122,7 @@ class CategoryIn(StrictModel):
 
 
 class CategoryPatch(StrictModel):
+    aliases: list[AliasName] | None = Field(default=None, max_length=20)
     name: str | None = Field(default=None, min_length=1, max_length=120)
     parent_id: int | None = None
     color: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")

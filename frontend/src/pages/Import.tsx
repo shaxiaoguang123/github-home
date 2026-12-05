@@ -285,7 +285,7 @@ export default function ImportPage() {
         !window.confirm(
           "授权处理本批 " +
             files.length +
-            " 个文件？将发送解析文本、分类和标签至 " +
+            " 个文件？将发送解析文本、分类、标签及其别名至 " +
             service(model) +
             "，每份拆题上限 " +
             budget +

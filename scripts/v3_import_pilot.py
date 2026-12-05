@@ -205,7 +205,7 @@ def main():
                         or ""
                     )
                     results.append((note.title, answer, db.get(Category, note.category_id).name))
-                from app.auto_import import key
+                from app.common import taxonomy_key as key
                 from app.v2_models import ImportReview
 
                 review = db.get(ImportReview, jid)

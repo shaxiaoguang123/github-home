@@ -1117,6 +1117,7 @@ function TaxonomyManagement() {
         kind === "categories"
           ? {
               name: editing.name,
+              aliases: editing.aliases || [],
               parent_id: editing.parent_id,
               color: editing.color,
               icon: editing.icon,
@@ -1191,6 +1192,10 @@ function TaxonomyManagement() {
       errorToast(e);
     }
   }
+  const matches = (c: Category) =>
+    [c.name, ...(c.aliases || [])].some((name) =>
+      name.toLowerCase().includes(q.toLowerCase()),
+    );
   function tree(parent: number | null, depth = 0): ReactNode {
     return list
       .filter((c) => c.parent_id === parent)
@@ -1198,12 +1203,8 @@ function TaxonomyManagement() {
         const children = list.filter((v) => v.parent_id === c.id);
         if (
           q &&
-          !c.name.toLowerCase().includes(q.toLowerCase()) &&
-          !list.some(
-            (v) =>
-              descendant(c.id, v.parent_id) &&
-              v.name.toLowerCase().includes(q.toLowerCase()),
-          )
+          !matches(c) &&
+          !list.some((v) => descendant(c.id, v.parent_id) && matches(v))
         )
           return null;
         return (
@@ -1241,7 +1242,10 @@ function TaxonomyManagement() {
                 )}
                 <span>
                   <strong>{c.name}</strong>
-                  <small>{c.count || 0} 条内容</small>
+                  <small>
+                    {c.count || 0} 条内容
+                    {c.aliases?.length ? " · " + c.aliases.join("、") : ""}
+                  </small>
                 </span>
               </div>
               <div className="row-actions">
@@ -1475,19 +1479,25 @@ function TaxonomyManagement() {
               </Field>
             </div>
           </>
-        ) : (
-          <Field label="标签别名" hint="多个别名用逗号分隔">
-            <DelimitedInput
-              value={editing?.aliases || []}
-              onChange={(aliases) =>
-                setEditing((s) => ({
-                  ...s!,
-                  aliases,
-                }))
-              }
-            />
-          </Field>
-        )}
+        ) : null}
+        <Field
+          label={kind === "categories" ? "分类别名" : "标签别名"}
+          hint={
+            kind === "categories"
+              ? "多个名称用逗号分隔。AI 自动整理时会发送别名，用于复用此分类。"
+              : "多个别名用逗号分隔"
+          }
+        >
+          <DelimitedInput
+            value={editing?.aliases || []}
+            onChange={(aliases) =>
+              setEditing((s) => ({
+                ...s!,
+                aliases,
+              }))
+            }
+          />
+        </Field>
         <Field label="标记颜色">
           <input
             type="color"

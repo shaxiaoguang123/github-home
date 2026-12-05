@@ -1,26 +1,14 @@
 """Apply a first-pass extraction inside the worker's guarded completion transaction."""
 
-import unicodedata
 from collections import Counter, defaultdict
 from difflib import SequenceMatcher
 
 from fastapi import HTTPException
 from sqlalchemy import select
 
+from .common import taxonomy_key as key
 from .imports import _normalized
-from .models import Category, Content, Tag
-
-
-def key(name):
-    normalized = " ".join(unicodedata.normalize("NFKC", name).casefold().split())
-    return {
-        "cpp": "c++",
-        "c plus plus": "c++",
-        "c++ 开发": "c++",
-        "c++开发": "c++",
-        "c++ 编程": "c++",
-        "c++编程": "c++",
-    }.get(normalized, normalized)
+from .models import Category, CategoryAlias, Content, Tag
 
 
 def clean(name):
@@ -40,6 +28,9 @@ def apply_safe(db, job, review):
     for cid, name in db.execute(select(Category.id, Category.name)):
         names[key(name)].append(cid)
         valid.add(cid)
+    for alias, cid in db.execute(select(CategoryAlias.key, CategoryAlias.category_id)):
+        if cid not in names[alias]:
+            names[alias].append(cid)
     tags = defaultdict(set)
     for tag in db.scalars(select(Tag)):
         for alias in [tag.name, *tag.aliases]:

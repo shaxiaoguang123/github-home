@@ -47,6 +47,7 @@ export interface Content {
   related?: { id: number; kind: Kind; title: string }[];
 }
 export interface Category {
+  aliases?: string[];
   id: number;
   name: string;
   parent_id: number | null;

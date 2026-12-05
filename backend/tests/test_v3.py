@@ -199,12 +199,17 @@ def test_authorized_upload_and_withdraw(admin_client, db, monkeypatch, audit, re
     )
     if audit:
         params.update(reviewer="test", reviewer_profile=params["profile"])
+    category = c.post("/api/categories", json={"name": "系统语言", "aliases": ["Rust"]}).json()
+    assert category["aliases"] == ["Rust"]
+    assert c.post("/api/categories", json={"name": "ＲＵＳＴ"}).status_code == 409
+    assert c.post("/api/categories", json={"name": "另一个分类", "aliases": ["rust"]}).status_code == 409
     files = {"file": ("test.md", b"Explain ownership\nDefine lifetimes", "text/markdown")}
     assert c.post("/api/v3/imports", params={**params, "profile": "0" * 64}, files=files).status_code == 409
     jid = c.post("/api/v3/imports", params=params, files=files).json()["id"]
     process_job(jid)
     job = db.scalar(select(AIJob))
     assert job and job.status == "queued"
+    assert ["Rust", category["id"]] in job.units[0]["category_aliases"]
 
     def generate(*args, **kwargs):
         if args[2].get("classification_retry"):
@@ -264,6 +269,7 @@ def test_authorized_upload_and_withdraw(admin_client, db, monkeypatch, audit, re
         return
     ids = db.get(ImportJob, jid).result_ids
     assert len(ids) == 2
+    assert all(db.get(Content, i).category_id == category["id"] for i in ids)
     db.get(PersonalState, ids[0]).favorite = True
     db.commit()
     path = f"/api/v3/imports/{jid}/withdraw"

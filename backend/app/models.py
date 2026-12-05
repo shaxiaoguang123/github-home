@@ -70,6 +70,13 @@ class Category(Base, Timestamp):
     sort_order: Mapped[int] = mapped_column(default=0)
 
 
+class CategoryAlias(Base):
+    __tablename__ = "category_aliases"
+    key: Mapped[str] = mapped_column(String(480), primary_key=True)
+    name: Mapped[str] = mapped_column(String(120))
+    category_id: Mapped[int] = mapped_column(ForeignKey("categories.id", ondelete="CASCADE"), index=True)
+
+
 class Tag(Base, Timestamp):
     __tablename__ = "tags"
     id: Mapped[int] = mapped_column(primary_key=True)

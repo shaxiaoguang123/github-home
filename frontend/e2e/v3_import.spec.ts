@@ -148,3 +148,23 @@ test("one authorization imports a file, audits it, generates only missing answer
     server.close();
   }
 });
+
+test("category aliases survive reload and find their canonical category", async ({
+  page,
+}) => {
+  await login(page);
+  const name = unique("语言"),
+    alias = "lang-" + Date.now();
+  await page.goto("/workspace/categories");
+  await page.getByRole("button", { name: "新建分类", exact: true }).click();
+  await page.getByLabel("分类名称", { exact: true }).fill(name);
+  await page.getByLabel("分类别名").fill(alias);
+  await page.getByRole("button", { name: "保存分类" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await page.reload();
+  await page.getByLabel("搜索分类或标签").fill(alias.toUpperCase());
+  await expect(
+    page.getByRole("button", { name: "编辑" + name, exact: true }),
+  ).toBeVisible();
+  await expect(page.locator(".taxonomy-row")).toHaveCount(1);
+});

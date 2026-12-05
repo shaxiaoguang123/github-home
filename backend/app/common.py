@@ -136,3 +136,17 @@ def descendants(db, model, id):
         frontier = [x for x in children if x not in result]
         result.update(frontier)
     return result
+
+
+def taxonomy_key(name):
+    import unicodedata
+
+    normalized = " ".join(unicodedata.normalize("NFKC", name).casefold().split())
+    return {
+        "cpp": "c++",
+        "c plus plus": "c++",
+        "c++ 开发": "c++",
+        "c++开发": "c++",
+        "c++ 编程": "c++",
+        "c++编程": "c++",
+    }.get(normalized, normalized)
