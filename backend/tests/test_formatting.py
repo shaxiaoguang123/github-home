@@ -10,6 +10,9 @@ from app.ocr_worker import process_job
 
 
 def test_shared_renderer_and_code_preservation():
+    assert md.local("答：ReadonlyArray<T>。") == "答：`ReadonlyArray<T>`。"
+    assert md.local("答：ReadonlyArray<T> 或 readonly T[]。") == "答：`ReadonlyArray<T>` 或 readonly T[]。"
+    assert md.local("Array<script>alert(1)</script>") == "Array<script>alert(1)</script>"
     raw = "int* p = new int(10);\ndelete p;\ncout << *p;"
     assert md.local(raw) == "```cpp\n" + raw + "\n```"
     cases = [

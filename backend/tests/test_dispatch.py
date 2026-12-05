@@ -374,3 +374,17 @@ def test_restore_cannot_silently_resend_queued_work(db):
         j = restored.get(AIJob, jid)
         assert (j.status, j.error_code) == ("interrupted", "result_unknown")
         assert not ai.run_next()
+
+
+def test_format_limit_does_not_block_other_stages(admin_client, db):
+    install(db)
+    assert admin_client.put(url, json=dict(expected_revision=0, limit=4, format_limit=1)).is_success
+    j = queue(db)
+    j.kind = "format"
+    p = j.model_snapshot["provider"]
+    cap = scheduling.Capacity(db)
+    scheduling.reserve(db, p, cap.view(p, "format"), j.id, 1)
+    db.flush()
+    cap = scheduling.Capacity(db)
+    assert cap.view(p, "format")["reason"] == "此阶段已达上限"
+    assert not cap.view(p, "extract")["reason"]

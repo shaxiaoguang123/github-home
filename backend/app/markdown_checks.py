@@ -89,6 +89,15 @@ def local(text):
     lines = text.split("\n")
     if any(FENCE.match(line) for line in lines):
         return text
+    # A standalone type expression such as ReadonlyArray<T> otherwise loses <T>
+    # in the HTML sanitizer. Only quote complete, unambiguous generic type names.
+    generic = re.compile(
+        r"((?:答[：:]\s*|Answer:\s*)?)((?:ReadonlyArray|Array|Promise|Record|Map|Set|Partial|List|Optional|std::vector|std::shared_ptr)<[A-Za-z_]\w*(?:, *[A-Za-z_]\w*)*>)(.*)",
+        re.I,
+    )
+    match = generic.fullmatch(text)
+    if match and not re.search(r"[<>`\\$()]|://", match[3]):
+        return match[1] + "`" + match[2] + "`" + match[3]
     start = next((i for i, line in enumerate(lines) if CODE.match(line)), None)
     if start is None:
         return text

@@ -289,6 +289,13 @@ def main():
                     for q, a, k in results
                     if normalized(q) in categories and key(k) != categories[normalized(q)]
                 ]
+
+                # Keep the original strict metric. Also report exact source text after
+                # removing only the inline delimiters around a whole type expression.
+                def visible_answer(value):
+                    return re.sub(r"`([A-Za-z]+<[A-Za-z]+>)`", r"\1", value)
+
+                summary["inline_code_pairs"] = matches([(q, visible_answer(a), k) for q, a, k in all_rows], 2)
                 if args.case in ("markdown", "repair"):
                     bodies = {
                         normalized(q.title): q.body

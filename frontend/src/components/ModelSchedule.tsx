@@ -15,6 +15,7 @@ type Settings = {
   group_limit: number;
   extract_limit: number;
   review_limit: number;
+  format_limit: number;
   answer_limit: number;
 };
 type Runtime = {
@@ -38,6 +39,7 @@ const advanced = [
   ["rpm", "每分钟请求上限", 0, 100000],
   ["group_limit", "共享组并发上限", 1, 64],
   ["extract_limit", "拆题并发上限", 0, 64],
+  ["format_limit", "Markdown 审查并发上限", 0, 64],
   ["review_limit", "复核并发上限", 0, 64],
   ["answer_limit", "答案并发上限", 0, 64],
 ] as const;

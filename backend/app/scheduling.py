@@ -31,6 +31,7 @@ class Settings(cfg.Strict):
     group_limit: int = Field(18, ge=1, le=POOL)
     extract_limit: int = Field(0, ge=0, le=POOL)
     review_limit: int = Field(0, ge=0, le=POOL)
+    format_limit: int = Field(0, ge=0, le=POOL)
     answer_limit: int = Field(0, ge=0, le=POOL)
 
 
@@ -131,9 +132,12 @@ class Capacity:
             limit = min(limit, row.adaptive_limit if row else 4)
         live = [r for r in self.live if r.provider_id == pid]
         kind = kind.removesuffix("_part")
-        stage = {"extract": s.extract_limit, "import_audit": s.review_limit, "ai": s.answer_limit}.get(
-            kind, 0
-        )
+        stage = {
+            "extract": s.extract_limit,
+            "import_audit": s.review_limit,
+            "format": s.format_limit,
+            "ai": s.answer_limit,
+        }.get(kind, 0)
         minute = sum(r.provider_id == pid and r.started > self.now - 60 for r in self.calls)
         blocked = row.blocked if row else ""
         reason = ""
