@@ -154,16 +154,18 @@ def command(data: Command, db: Session = Depends(get_db)):
     elif data.action == "cancel":
         r.state = "cancelled"
         for j in work:
-            if j.status == "running":
-                # Fence late output. A sent request cannot safely be replayed without confirmation.
-                d = db.scalar(select(Dispatch).where(Dispatch.job_id == j.id, Dispatch.attempt == j.attempt))
-                if d and d.state == "saved":
+            if j.status not in ("running", "queued", "paused"):
+                continue
+            # Pausing a job does not recall a request already in transit.
+            d = db.scalar(select(Dispatch).where(Dispatch.job_id == j.id, Dispatch.attempt == j.attempt))
+            if d and d.state == "saved":
+                if j.status == "running":
                     j.status = "queued"
-                else:
-                    j.attempt += 1
-                    j.status, j.error_code = "interrupted", "result_unknown"
-                    if d:
-                        d.state = "unknown"
+            elif j.status == "running" or (d and d.state == "sent"):
+                j.attempt += 1
+                j.status, j.error_code = "interrupted", "result_unknown"
+                if d:
+                    d.state = "unknown"
         for f in rows:
             if f.status == "processing":
                 f.attempt += 1

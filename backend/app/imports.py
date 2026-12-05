@@ -746,6 +746,7 @@ def batch_status(batch: str, db: Session = Depends(get_db)):
         or j.get("extraction", {}).get("formatting", 0) > 0
         or j.get("extraction", {}).get("waiting_answers", 0) > 0
         for j in files
+        if not any(s["state"] == "cancelled" for s in j["scopes"])
     )
     pending = sum(j.get("extraction", {}).get("pending", 0) for j in files)
     created = sum(j.get("extraction", {}).get("automatic", 0) for j in files)

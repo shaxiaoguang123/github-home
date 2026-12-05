@@ -486,3 +486,53 @@ def test_invalid_receipt_is_quarantined(tmp_path, monkeypatch):
     path.write_bytes(path.read_bytes().replace(b"source", b"forged"))
     checkpoint.recover(startup=True)
     assert path.with_suffix(".invalid").exists() and not path.exists()
+
+
+def test_cancel_fences_even_individually_paused_request(admin_client, db, monkeypatch):
+    from uuid import uuid4
+
+    from app.ocr_worker import process_job
+
+    install(db)
+    c = admin_client
+    base = "/api/v3/imports"
+    batch = str(uuid4())
+    params = dict(
+        batch=batch,
+        model="local-api2",
+        profile=c.get("/api/ai/config").json()["active_profiles"]["local-api2"],
+    )
+    jid = c.post(base, params=params, files={"file": ("cancel.md", b"Why pause?", "text/markdown")}).json()[
+        "id"
+    ]
+    process_job(jid)
+    job = c.get(f"{base}/{jid}/stages").json()["jobs"][0]["id"]
+
+    def act(action):
+        key = "batch:" + batch
+        pre = c.get(base + "/control/preview", params={"key": key}).json()
+        c.post(
+            base + "/control",
+            json=dict(
+                key=key,
+                action=action,
+                expected_revision=pre["revision"],
+                preview_hash=pre["preview_hash"],
+                idempotency_key=str(uuid4()),
+            ),
+        ).raise_for_status()
+
+    def late(*a, **kw):
+        c.post(f"/api/ai/jobs/{job}/pause").raise_for_status()
+        act("cancel")
+        assert not c.get(base + "/batches/" + batch).json()["active"]
+        assert c.post(base + "/batches/" + batch + "/withdraw?preview=true").is_success
+        act("resume_safe")
+        return {"questions": []}, {"tokens": 1}
+
+    monkeypatch.setattr(ai.ai_provider, "generate", late)
+    assert ai.run_next() and not ai.run_next()
+    db.expire_all()
+    j = db.get(ai.AIJob, job)
+    assert j.error_code == "result_unknown" and not j.results
+    assert db.scalar(select(Dispatch)).state == "unknown"
