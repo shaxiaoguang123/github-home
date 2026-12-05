@@ -44,6 +44,26 @@ type Snapshot = {
   jobs: Work[];
 };
 type Unit = {
+  questions?: {
+    ignored: number;
+    unassigned: number;
+    items: {
+      id: string;
+      title: string;
+      stem: string;
+      answer: string;
+      category: string;
+      tags: string[];
+      reason: string;
+    }[];
+  } | null;
+  replay?: {
+    expected: string;
+    destination: string;
+    model: string;
+    blocks: number;
+    context: number;
+  } | null;
   blocks: [string, string][];
   version: string;
   result: unknown;
@@ -95,6 +115,7 @@ const verbs: Record<string, string> = {
   "format.review": "排版需核对",
   "parts.created": "已划分独立分组",
   "parts.joined": "已按原文顺序合并",
+  "unit.replay": "已单独重跑原文片段",
   "unit.deferred": "保留原文转人工",
   "upload.received": "已接收文件",
   "ocr.page": "已保存页面",
@@ -240,7 +261,16 @@ function UnitPanel({
   index: number;
 }) {
   const q = useQuery({
-    queryKey: ["monitor", "unit", jid, job.id, index],
+    queryKey: [
+      "monitor",
+      "unit",
+      jid,
+      job.id,
+      index,
+      job.done,
+      job.attempt,
+      job.status,
+    ],
     queryFn: () =>
       api<Unit>(base + "/" + jid + "/units/" + job.id + "/" + index),
     refetchInterval: job.status === "running" ? 2000 : false,
@@ -266,6 +296,45 @@ function UnitPanel({
             : ""}
         </p>
       ))}
+      {u.questions && (
+        <section aria-label="本段拆题结果">
+          <h4>本段提取 · {u.questions.items.length} 项</h4>
+          <p>
+            未归属 {u.questions.unassigned} 块 · 建议忽略 {u.questions.ignored}{" "}
+            块。以下为拆题时的候选，最终版本见校对区或题库。
+          </p>
+          {u.questions.items.map((item) => (
+            <details key={item.id}>
+              <summary>{item.title}</summary>
+              <p>
+                建议分类 · {item.category || "待判断"}
+                {item.tags.length > 0 && " · " + item.tags.join("、")}
+              </p>
+              {item.reason && <p>{item.reason}</p>}
+              {item.stem && (
+                <>
+                  <strong>题干原文</strong>
+                  <pre>{item.stem}</pre>
+                </>
+              )}
+              <strong>来源答案</strong>
+              <pre>{item.answer || "本段没有来源答案"}</pre>
+              <Link
+                to={
+                  "/workspace/import/" +
+                  jid +
+                  "?version=" +
+                  encodeURIComponent(u.version) +
+                  "&block=" +
+                  encodeURIComponent(item.id)
+                }
+              >
+                定位题目原文
+              </Link>
+            </details>
+          ))}
+        </section>
+      )}
       {u.blocks.length > 0 && (
         <details>
           <summary>原文范围 · {u.blocks.length} 块</summary>
@@ -288,9 +357,35 @@ function UnitPanel({
           ))}
         </details>
       )}
+      {u.replay && (
+        <Button
+          variant="secondary"
+          onClick={async () => {
+            const scope = u.replay!;
+            if (
+              !confirm(
+                `仅重新拆分这 ${scope.blocks} 个未归属块，发送原片段、相邻上下文和分类信息至 ${scope.destination} / ${scope.model}。本次可能计费，结果将进入校对区。继续？`,
+              )
+            )
+              return;
+            try {
+              await post(
+                base + "/" + jid + "/units/" + job.id + "/" + index + "/replay",
+                { expected: scope.expected },
+              );
+              toast("已排队重新拆分此段");
+              await sync();
+            } catch (e) {
+              errorToast(e);
+            }
+          }}
+        >
+          仅重拆此段
+        </Button>
+      )}
       {u.result != null && (
         <details>
-          <summary>查看本段结果</summary>
+          <summary>查看本段结构化结果</summary>
           <pre>{JSON.stringify(u.result, null, 2)}</pre>
         </details>
       )}
@@ -587,6 +682,8 @@ export function ImportMonitor({ jid }: { jid: number }) {
 }
 
 const problems: Record<string, string> = {
+  checkpoint_mismatch: "保存的响应校验失败，已停止写入，请核对备份",
+  source_changed: "原文或候选已变化，已保留响应，未重新发送",
   result_unknown: "请求可能已计费，请核对后决定是否重发",
   rate_limited: "服务限流",
   quota_exhausted: "供应商余额或额度不足",

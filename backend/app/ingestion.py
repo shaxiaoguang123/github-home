@@ -137,7 +137,7 @@ def finish_extraction(db, job, results):
         or original.options.get("document_version") != ir["document_version"]
         or (review.version if review else 0) != payload["expected_revision"]
     ):
-        raise ValueError("review_changed")
+        raise HTTPException(409, "原文或候选已变化，保留响应供核对")
     blocks = {b["id"]: b for b in ir["blocks"]}
     rows = {}
     covered = {bid for u in job.units for bid in u["primary_block_ids"]}

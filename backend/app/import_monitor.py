@@ -321,6 +321,44 @@ def stages(jid: int, db: Session = Depends(get_db)):
     )
 
 
+def extracted_questions(job, index):
+    from .question_extraction import assigned, earlier_questions, open_question
+
+    if job.kind not in ("extract", "extract_part") or index >= len(job.results):
+        return None
+    item = job.units[index]
+    if "primary_block_ids" not in item:
+        return None
+    units, results = job.units[:index], job.results[:index]
+    try:
+        earlier = earlier_questions(units, results)
+        rows, ignored, unassigned = assigned(item, job.results[index], open_question(results, units), earlier)
+    except (ValueError, KeyError, TypeError):
+        return None
+    text = dict(item["blocks"])
+    names = dict(item.get("categories", []))
+
+    def join(ids):
+        return "\n".join(text.get(k, k) for k in ids)
+
+    return dict(
+        ignored=len(ignored),
+        unassigned=len(unassigned),
+        items=[
+            dict(
+                id=r["id"],
+                title=join(r["title_block_ids"]) or "续接 " + earlier.get(r["id"], r["id"]),
+                stem=join(r["question_block_ids"][len(r["title_block_ids"]) :]),
+                answer=join(r["answer_block_ids"]),
+                category=names.get(r["category_id"]) or r.get("new_category", ""),
+                tags=r["tags"],
+                reason=r.get("rationale", ""),
+            )
+            for r in rows
+        ],
+    )
+
+
 @router.get("/{jid}/units/{job_id}/{index}")
 def unit(jid: int, job_id: int, index: int, db: Session = Depends(get_db)):
     job = db.get(AIJob, job_id)
@@ -330,6 +368,8 @@ def unit(jid: int, job_id: int, index: int, db: Session = Depends(get_db)):
     blocks = item.get("blocks", [])
     result = job.results[index] if index < len(job.results) else None
     return dict(
+        replay=replay_scope(db, job, index),
+        questions=extracted_questions(job, index),
         blocks=blocks,
         version=job.payload.get("document_version"),
         result=result,
@@ -443,3 +483,87 @@ def defer(jid: int, job_id: int, data: Skip, db: Session = Depends(get_db)):
     event(db, jid, "unit.deferred", job=j.id, unit=data.index + 1, reason=data.reason)
     db.commit()
     return {"status": j.status}
+
+
+def replay_scope(db, job, index):
+    from .v2_models import ImportReview
+
+    if job.kind not in ("extract", "extract_part") or index >= len(job.results):
+        return None
+    item = job.units[index]
+    ids = set(item.get("primary_block_ids", []))
+    jid = job.payload["import_id"]
+    review = db.get(ImportReview, jid)
+    if not ids or not review or review.document_version != job.payload.get("document_version"):
+        return None
+    # Never replace a linked, confirmed or manually edited candidate in a replay.
+    if not ids <= set(review.unassigned):
+        return None
+    p = job.model_snapshot
+    return dict(
+        expected=digest([job.id, index, job.attempt, review.version, p, item]),
+        destination=p["provider"]["base_url"],
+        model=p["model_id"],
+        blocks=len(ids),
+        context=len(item.get("context_block_ids", [])),
+    )
+
+
+class Replay(Strict):
+    expected: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+@router.post("/{jid}/units/{job_id}/{index}/replay")
+def replay(jid: int, job_id: int, index: int, data: Replay, db: Session = Depends(get_db)):
+    from .ai import enqueue, profile_for
+    from .ingestion import extraction_jobs
+    from .v2_models import ImportReview
+
+    lock(db)
+    old = db.get(AIJob, job_id)
+    if not old or old.payload.get("import_id") != jid or not 0 <= index < len(old.units):
+        raise HTTPException(404, "分片不存在")
+    scope = replay_scope(db, old, index)
+    f = db.get(ImportJob, jid)
+    version = f.options.get("document_version")
+    if (
+        not scope
+        or scope["expected"] != data.expected
+        or f.status != "ready"
+        or version != old.payload.get("document_version")
+    ):
+        raise HTTPException(409, "原文或归属已改变，只允许重跑尚未分配的完整片段")
+    model = old.model_snapshot["id"]
+    if profile_for(db, "text", model) != old.model_snapshot:
+        raise HTTPException(409, "原模型配置已变化，请重新选择页面分析")
+    active = db.scalar(
+        extraction_jobs(jid, version)
+        .where(AIJob.status.in_(("queued", "running", "interrupted", "paused")))
+        .limit(1)
+    )
+    if active:
+        task = db.get(AIJob, active)
+        if task.payload.get("replay_key") == data.expected:
+            return {"job": active}
+        raise HTTPException(409, "请先处理现有拆题任务")
+    job = enqueue(
+        db,
+        kind="extract",
+        role="text",
+        model_id=model,
+        prompt_group="qa_extraction",
+        prompt_version_id=old.prompt_version_id,
+        units=[old.units[index]],
+        payload=dict(
+            import_id=jid,
+            document_version=version,
+            expected_revision=db.get(ImportReview, jid).version,
+            request={"automatic": False},
+            replay_key=data.expected,
+            replay_of=[job_id, index],
+        ),
+    )
+    job.prompt_snapshot = old.prompt_snapshot
+    event(db, jid, "unit.replay", job=job.id, unit=index + 1, previous=job_id)
+    db.commit()
+    return {"job": job.id}

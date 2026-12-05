@@ -225,6 +225,23 @@ def test_batch_and_file_pause_survive_resume(admin_client, db, monkeypatch):
     events = c.get(f"/api/v3/imports/{jid}/events").json()["items"]
     assert [e["action"] for e in events].count("model.sent") == 1
     assert events[-1]["action"] == "model.applied"
+    unit = f"/api/v3/imports/{jid}/units/{stage['id']}/0"
+    preview = c.get(unit).json()["replay"]
+    assert preview["blocks"] == 1
+    body = {"expected": preview["expected"]}
+    replay = c.post(unit + "/replay", json=body)
+    replay.raise_for_status()
+    assert c.post(unit + "/replay", json=body).json() == replay.json()
+
+    def recover(*args, **kwargs):
+        return {"questions": [dict(question=args[2]["primary_block_ids"][0])]}, {}
+
+    monkeypatch.setattr(ai.ai_provider, "generate", recover)
+    assert ai.run_next()
+    reviewed = c.get(f"/api/v2/import/{jid}/review").json()
+    assert len(reviewed["drafts"]) == 1 and not reviewed["unassigned"]
+    assert c.post(unit + "/replay", json=body).status_code == 409
+    assert c.get(f"/api/import/{jid}").json()["result_ids"] == []
 
 
 def test_ordered_join_of_parallel_questions_and_independent_audits(admin_client, db, monkeypatch):
@@ -388,3 +405,84 @@ def test_format_limit_does_not_block_other_stages(admin_client, db):
     cap = scheduling.Capacity(db)
     assert cap.view(p, "format")["reason"] == "此阶段已达上限"
     assert not cap.view(p, "extract")["reason"]
+
+
+def test_corrupted_saved_response_never_applies_or_resends(db, monkeypatch):
+    install(db)
+    j = queue(db)
+    calls = []
+
+    def generate(*a, **kw):
+        calls.append(1)
+        return {"body_md": "original"}, {"tokens": 2}
+
+    monkeypatch.setattr(ai.ai_provider, "generate", generate)
+    with monkeypatch.context() as m:
+        m.setattr(ai, "apply_saved", lambda _: None)
+        assert ai.run_next()
+    with SessionLocal.begin() as other:
+        other.scalar(select(Dispatch)).response = {"body_md": "changed"}
+        ai.recover_expired(other, startup=True)
+    assert ai.run_next() and not ai.run_next()
+    db.refresh(j)
+    assert calls == [1] and j.error_code == "checkpoint_mismatch" and not j.results
+
+
+def test_process_loss_after_receipt_and_before_sql_does_not_resend(db, monkeypatch, tmp_path):
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    from app import response_checkpoint as checkpoint
+
+    install(db)
+    j = queue(db)
+    jid = j.id
+    db.close()
+    spool = tmp_path / "private"
+    monkeypatch.setattr(checkpoint, "ROOT", spool)
+    code = """
+import os,sys
+from pathlib import Path
+from app.main import app
+from app import ai,response_checkpoint as checkpoint
+checkpoint.ROOT=Path(sys.argv[1])
+ai.ai_provider.generate=lambda *a,**kw:({"body_md":"durable"}, {"tokens":5})
+# Fault injection in the disposable child after fsync and before opening SQL.
+checkpoint.save=lambda *a,**kw:os._exit(73)
+ai.run_next()
+"""
+    child = subprocess.run(
+        [sys.executable, "-c", code, str(spool)],
+        env={**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1])},
+        timeout=60,
+    )
+    assert child.returncode == 73
+    (receipt,) = spool.glob("*.json")
+    if os.name == "posix":
+        assert receipt.stat().st_mode & 0o077 == 0
+    checkpoint.recover(startup=True)
+    checkpoint.recover(startup=True)
+    assert not receipt.exists()
+    with SessionLocal.begin() as other:
+        ai.recover_expired(other, startup=True)
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("response must be consumed locally")
+
+    monkeypatch.setattr(ai.ai_provider, "generate", forbidden)
+    assert ai.run_next() and not ai.run_next()
+    restored = db.get(ai.AIJob, jid)
+    assert restored.status == "completed" and restored.results == [{"body_md": "durable"}]
+    assert len(restored.runs) == 1 and restored.runs[0]["tokens"] == 5
+
+
+def test_invalid_receipt_is_quarantined(tmp_path, monkeypatch):
+    from app import response_checkpoint as checkpoint
+
+    monkeypatch.setattr(checkpoint, "ROOT", tmp_path)
+    path = checkpoint.stage(1, "abc", {"body_md": "source"}, {})
+    path.write_bytes(path.read_bytes().replace(b"source", b"forged"))
+    checkpoint.recover(startup=True)
+    assert path.with_suffix(".invalid").exists() and not path.exists()

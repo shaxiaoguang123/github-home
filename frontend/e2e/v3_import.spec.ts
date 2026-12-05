@@ -191,6 +191,16 @@ test("one authorization imports a file, audits it, generates only missing answer
     await expect(
       page.getByRole("navigation", { name: "处理阶段" }),
     ).toBeVisible();
+    await page
+      .getByRole("navigation", { name: "处理阶段" })
+      .getByRole("button", { name: /拆题与归属/ })
+      .click();
+    const candidates = page.getByRole("region", { name: "本段拆题结果" });
+    await candidates.locator("summary").filter({ hasText: title }).click();
+    await expect(candidates).toContainText("撤销修改");
+    await expect(candidates).toContainText("数据库");
+    await candidates.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: info.outputPath("extracted.png") });
     await page.getByRole("button", { name: "逐题核对" }).click();
     await page.locator(".format-item").filter({ hasText: "AI 生成 ·" }).click();
     await expect(page.getByRole("dialog")).toContainText("模型原始回答");

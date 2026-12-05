@@ -25,6 +25,7 @@ from . import ai_keys, ai_provider, evaluation, parallel_import
 from . import ai_prompts as prompts
 from . import import_monitor as monitor
 from . import markdown_checks as md
+from . import response_checkpoint as checkpoint
 from . import scheduling as sched
 from .ai_config import ID, Strict
 from .ai_models import AIJob, Dispatch, PromptVersion
@@ -888,6 +889,10 @@ def _apply_saved(dispatch_id):
         result = deepcopy(d.response)
         idx = d.unit
         record = dict(j.runs[-1])
+        if record.get("response_hash") and cfg.digest(result) != record["response_hash"]:
+            j.status, j.error_code = "failed", "checkpoint_mismatch"
+            db.commit()
+            return
         try:
             with db.begin_nested():
                 if j.kind == "evaluation":
@@ -935,6 +940,11 @@ def _apply_saved(dispatch_id):
                 db.flush()
         except md.RenderPending:
             raise
+        except HTTPException as exc:
+            j.status, j.error_code = (
+                "failed",
+                "source_changed" if exc.status_code == 409 else "local_apply_failed",
+            )
         except SQLAlchemyError:
             j.status, j.error_code = "failed", "local_commit_failed"
         except Exception as exc:
@@ -1029,6 +1039,7 @@ def run_next():
             "attempt": attempt,
             "index": idx,
             "reserve": estimate,
+            "receipt": secrets.token_hex(24),
             "input_hash": cfg.digest(unit),
             "profile_hash": cfg.digest(profile),
             "prompt_hash": cfg.digest(prompt),
@@ -1125,25 +1136,15 @@ def run_next():
                     )
             db.commit()
         return True
-    with SessionLocal() as db:
-        sched.lock(db)
-        d = db.get(Dispatch, dispatch_id)
-        j = db.get(AIJob, jid)
-        if not d or d.state != "sent":
-            return True
-        d.finished = time.time()
-        sched.feedback(db, d)
-        valid = j and j.attempt == attempt and j.status in ("running", "paused", "queued")
-        d.state = "saved" if valid else "discarded"
-        if valid:
-            monitor.event(
-                db, j.payload.get("import_id"), "model.saved", job=j.id, unit=idx + 1, attempt=attempt
-            )
-            d.response = result
-        if j and j.attempt == attempt:
-            record.update(**info, status=d.state)
-            j.runs = [*j.runs[:-1], record]
-        db.commit()
+    finished = time.time()
+    try:
+        path = checkpoint.stage(dispatch_id, record["receipt"], result, info)
+    except (OSError, ValueError, TypeError):
+        # A full or read-only spool must not prevent the authoritative SQL save.
+        path = None
+    valid = checkpoint.save(dispatch_id, record["receipt"], result, info, finished)
+    if path:
+        path.unlink(missing_ok=True)
     if valid:
         apply_saved(dispatch_id)
     return True
@@ -1168,6 +1169,7 @@ def worker():
 
     try:
         with FileLock(str(DATA_DIR / ".ai-worker.lock"), timeout=0):
+            checkpoint.recover(startup=True)
             with SessionLocal() as db:
                 sched.lock(db)
                 recover_expired(db, startup=True)
@@ -1178,7 +1180,16 @@ def worker():
                         time.sleep(0.35)
             with ThreadPoolExecutor(max_workers=sched.POOL, thread_name_prefix="model") as pool:
                 running = set()
+                recover_receipts = False
                 while True:
+                    if recover_receipts:
+                        try:
+                            checkpoint.recover()
+                            recover_receipts = False
+                        except Exception as exc:
+                            logging.error("Receipt recovery deferred (%s)", type(exc).__name__)
+                            time.sleep(5)
+                            continue
                     idle = False
                     for f in list(running):
                         if f.done():
@@ -1186,6 +1197,7 @@ def worker():
                             try:
                                 idle = not f.result() or idle
                             except Exception as exc:
+                                recover_receipts = True
                                 logging.error(
                                     "Dispatch stopped (%s), checkpoint retained", type(exc).__name__
                                 )

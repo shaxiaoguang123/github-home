@@ -165,7 +165,22 @@ def job_out(job: ImportJob, db: Session, *, detail: bool = True) -> dict:
             ],
         )
         review = db.get(ImportReview, job.id)
-        automatic = run.payload.get("automatic_result", {})
+        original = (
+            db.scalar(
+                select(AIJob.payload["automatic_result"])
+                .where(
+                    AIJob.kind == "extract",
+                    AIJob.payload["import_id"].as_integer() == job.id,
+                    AIJob.payload["document_version"].as_string() == version,
+                    AIJob.payload["request"]["automatic"].as_boolean().is_(True),
+                )
+                .order_by(AIJob.id.desc())
+                .limit(1)
+            )
+            if run.payload.get("replay_key")
+            else None
+        )
+        automatic = original or run.payload.get("automatic_result", {})
         stage = (
             db.get(
                 AIJob,
