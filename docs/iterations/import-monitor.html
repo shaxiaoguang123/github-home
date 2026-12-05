@@ -1,0 +1,625 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  />
+  <title>Margin · 导入过程交互原型</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f6f7f3;
+      --paper: #fff;
+      --ink: #192923;
+      --muted: #596a62;
+      --line: #dce4de;
+      --green: #14674d;
+      --soft: #e3f3eb;
+      --warn: #89460e;
+      --warm: #fff0da;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #131915;
+        --paper: #1b241f;
+        --ink: #eff6f1;
+        --muted: #b1c2b9;
+        --line: #36483e;
+        --green: #8fdbb9;
+        --soft: #213f33;
+        --warn: #ffcd94;
+        --warm: #422e1e;
+      }
+    }
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font:
+        15px/1.65 system-ui,
+        sans-serif;
+    }
+    main,
+    header {
+      max-width: 1110px;
+      margin: auto;
+      padding: 18px 24px;
+    }
+    header,
+    .row {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    header {
+      border-bottom: 1px solid var(--line);
+    }
+    header strong {
+      font: 700 24px Georgia;
+      color: var(--green);
+    }
+    .push {
+      margin-left: auto;
+    }
+    h1 {
+      font-size: clamp(22px, 3vw, 31px);
+      margin: 10px 0;
+    }
+    h2 {
+      font-size: 18px;
+      margin: 0;
+    }
+    p {
+      margin: 8px 0;
+    }
+    small,
+    .muted {
+      color: var(--muted);
+      font-size: 13px;
+    }
+    button,
+    select,
+    input {
+      font: inherit;
+      color: inherit;
+      background: var(--paper);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 8px 12px;
+      min-height: 44px;
+      max-width: 100%;
+    }
+    button {
+      cursor: pointer;
+    }
+    button:hover,
+    button:focus-visible {
+      border-color: var(--green);
+    }
+    button:disabled {
+      opacity: 0.55;
+      cursor: default;
+    }
+    .primary {
+      background: var(--green);
+      color: var(--paper);
+    }
+    section,
+    article,
+    aside {
+      background: var(--paper);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      padding: 20px;
+      margin: 16px 0;
+    }
+    mark {
+      background: var(--soft);
+      color: var(--green);
+      border-radius: 8px;
+      padding: 4px 9px;
+      font-weight: 600;
+    }
+    .warn {
+      background: var(--warm);
+      color: var(--warn);
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: 265px minmax(0, 1fr);
+      gap: 16px;
+    }
+    .grid > * {
+      margin: 0;
+    }
+    aside {
+      padding: 8px;
+    }
+    aside button {
+      display: flex;
+      align-items: center;
+      text-align: left;
+      justify-content: space-between;
+      width: 100%;
+      border: 0;
+      gap: 5px;
+      margin: 3px 0;
+    }
+    aside button[aria-pressed="true"] {
+      background: var(--soft);
+      color: var(--green);
+    }
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 12px;
+      margin: 20px 0;
+    }
+    .stats b {
+      display: block;
+      font-size: 26px;
+      font-variant-numeric: tabular-nums;
+    }
+    progress {
+      width: 100%;
+      accent-color: var(--green);
+      height: 12px;
+    }
+    #tiles {
+      display: grid;
+      grid-template-columns: repeat(12, 1fr);
+      gap: 6px;
+      margin: 14px 0;
+    }
+    #tiles button {
+      padding: 0;
+      min-height: 36px;
+      font-size: 12px;
+    }
+    .ok {
+      background: var(--soft);
+      color: var(--green);
+    }
+    .busy {
+      border-color: var(--green);
+      color: var(--green);
+      font-weight: bold;
+    }
+    #tiles button[aria-pressed="true"] {
+      outline: 2px solid var(--ink);
+      outline-offset: 1px;
+    }
+    .box {
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 14px;
+      margin: 12px 0;
+    }
+    summary {
+      cursor: pointer;
+    }
+    input {
+      width: 88px;
+    }
+    dialog {
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      background: var(--paper);
+      color: var(--ink);
+      max-width: min(440px, 92vw);
+      padding: 24px;
+    }
+    dialog::backdrop {
+      background: #10241f77;
+    }
+    li {
+      margin: 6px 0;
+    }
+    #log {
+      max-height: 220px;
+      overflow: auto;
+    }
+    button,
+    select {
+      touch-action: manipulation;
+    }
+    @media (max-width: 740px) {
+      main,
+      header {
+        padding: 14px;
+      }
+      .grid {
+        grid-template-columns: minmax(0, 1fr);
+      }
+      aside {
+        display: flex;
+        overflow: auto;
+      }
+      aside button {
+        min-width: max-content;
+        gap: 10px;
+      }
+      .stats {
+        grid-template-columns: 1fr 1fr;
+      }
+      .push {
+        margin-left: 0;
+      }
+      #tiles {
+        grid-template-columns: repeat(6, 1fr);
+      }
+      section,
+      article {
+        padding: 15px;
+      }
+      .row {
+        gap: 8px;
+      }
+    }
+  </style>
+  <header>
+    <strong>Margin</strong> 题库 / 导入中心
+    <mark class="push">交互原型 · 全部为模拟数据</mark>
+  </header>
+  <main>
+    <div class="row">
+      <label
+        >演示场景
+        <select id="scenario">
+          <option value="normal">正常处理</option>
+          <option value="dependency">跨页依赖</option>
+          <option value="limit">429 限流</option>
+          <option value="key">密钥失效</option>
+          <option value="lost">断网后结果未知</option>
+          <option value="format">模型输出格式异常</option>
+          <option value="write">入库写入失败</option>
+        </select></label
+      ><button id="reset">重置演示</button
+      ><small>切换场景会重置进度。操作不会修改真实配置或调用模型。</small>
+    </div>
+    <div class="row">
+      <h1>数据库面试题.pdf</h1>
+      <mark id="status"></mark><button id="pause" class="push"></button
+      ><button id="tick" class="primary">模拟完成一轮</button>
+    </div>
+    <section>
+      <div class="row">
+        <h2>API2 · 拆题模型</h2>
+        <small>供应商共享设置</small
+        ><label class="push"
+          >并发上限
+          <input id="cap" type="number" min="1" max="64" value="8" /></label
+        ><label
+          ><select id="mode" aria-label="并发模式">
+            <option value="manual">手动</option>
+            <option value="auto">自动调节</option>
+          </select></label
+        ><button id="apply">应用</button>
+      </div>
+      <div class="stats" id="stats"></div>
+      <div id="reason" aria-live="polite"></div>
+    </section>
+    <div class="grid">
+      <aside id="steps" aria-label="选择处理阶段"></aside>
+      <article id="stage"></article>
+    </div>
+    <section>
+      <details open>
+        <summary>最近事件 · 最新在前</summary>
+        <ol id="log"></ol>
+      </details>
+    </section>
+    <dialog id="confirm">
+      <form method="dialog">
+        <h2>只重发第 13 段？</h2>
+        <p>
+          第 37–39
+          页已发送，但没有收到结果。原请求可能已计费。重发会再次发送相同原文，可能再次计费。已完成的
+          12 段不会重发。
+        </p>
+        <div class="row">
+          <button value="cancel" autofocus>暂不重发</button
+          ><button value="retry" class="primary">确认重发这一段</button>
+        </div>
+      </form>
+    </dialog>
+  </main>
+  <script>
+    const el = (id) => document.getElementById(id);
+    let cap = 8,
+      auto = false,
+      paused = false,
+      done,
+      active,
+      issue,
+      selected,
+      part,
+      events,
+      ceiling;
+    const scenarios = {
+      dependency: [
+        "等待上文",
+        "第 40 页接续前一页答案。目前只有第 13 段可独立执行。增加并发不会加快这一步。",
+        "模拟上文就绪",
+      ],
+      limit: [
+        "限流冷却",
+        "服务返回 429，要求等待 30 秒。其他服务照常运行。冷却结束后按当前模式恢复。",
+        "模拟冷却结束",
+      ],
+      key: [
+        "等待修复配置",
+        "此服务返回 401，已停止派发。修正密钥并测试连接后再继续。不会切换到其他服务。",
+        "模拟修复并验证",
+      ],
+      lost: [
+        "需确认是否重发",
+        "第 13 段已发送，断网后没有收到结果，也无法向服务商取回。其他独立片段仍可继续。",
+        "检查重发范围",
+      ],
+      format: [
+        "等待局部修复",
+        "第 13 段返回的题目引用了不存在的原文块。已保留原文和响应，先用本地校验修复，仍失败则转人工。",
+        "模拟修复成功",
+      ],
+      write: [
+        "等待本地写入",
+        "本段模型结果已保存，数据库暂时繁忙。只重试本地提交，不重新调用模型。",
+        "重试本地写入",
+      ],
+    };
+    function log(s) {
+      events.unshift(new Date().toLocaleTimeString("zh-CN") + "　" + s);
+    }
+    function reset() {
+      issue = el("scenario").value;
+      done = new Set(Array.from({ length: 12 }, (_, i) => i + 1));
+      active = [];
+      paused = false;
+      selected = 2;
+      part = 13;
+      ceiling = 4;
+      events = [];
+      log("已保存 12 / 24 段，刷新或退出后可从检查点继续。");
+      if (scenarios[issue]) log(scenarios[issue][0]);
+      render();
+    }
+    const blocked = () => ["lost", "format", "write"].includes(issue);
+    function allowance() {
+      if (paused || ["limit", "key"].includes(issue)) return 0;
+      return Math.min(cap, auto ? ceiling : cap);
+    }
+    function dispatch() {
+      for (let i = 13; i <= 24 && active.length < allowance(); i++) {
+        if (issue === "dependency" && i > 13) break;
+        if (!done.has(i) && !active.includes(i) && !(blocked() && i === 13))
+          active.push(i);
+      }
+    }
+    function render() {
+      dispatch();
+      const n = done.size,
+        problem = scenarios[issue],
+        remaining = 24 - n,
+        queued = remaining - active.length - Number(blocked());
+      const state = paused
+        ? active.length
+          ? "正在暂停"
+          : "已暂停"
+        : problem
+          ? problem[0]
+          : remaining
+            ? "拆题中"
+            : "拆题已完成";
+      el("status").textContent = state;
+      el("status").className = problem ? "warn" : "";
+      el("pause").textContent = paused ? "从检查点继续" : "暂停文件";
+      el("pause").disabled = !remaining;
+      el("tick").disabled = !active.length;
+      el("stats").innerHTML = [
+        ["实际在途请求", active.length],
+        ["当前派发上限", allowance() + " / " + cap],
+        ["等待中的分片", queued],
+        ["已保存分片", n + " / 24"],
+      ]
+        .map(([k, v]) => "<div><small>" + k + "</small><b>" + v + "</b></div>")
+        .join("");
+      let why = paused
+        ? "停止领取新片段。已发请求返回后保存，随后保持暂停。可点击模拟完成一轮。"
+        : active.length > allowance()
+          ? "正在降低并发。已发请求会自然结束，暂不新增。"
+          : remaining
+            ? "当前仅演示拆题阶段。点击分片查看原文范围和处理状态。"
+            : "24 段已保存，下一步将核对边界。原型在这里结束。";
+      el("reason").innerHTML =
+        "<p>" +
+        why +
+        "</p>" +
+        (problem
+          ? '<div class="box warn">' +
+            problem[1] +
+            ' <button id="resolve">' +
+            problem[2] +
+            "</button></div>"
+          : "");
+      if (problem)
+        el("resolve").onclick = () => {
+          if (issue === "lost") {
+            el("confirm").returnValue = "";
+            el("confirm").showModal();
+          } else resolve();
+        };
+      const stages = [
+        [
+          "上传资料",
+          "完成",
+          "已接收 1 份 PDF，文件校验完成。重复提交可直接打开原任务。",
+        ],
+        [
+          "原文识别",
+          "72 / 72 页",
+          "原生文本 60 页，OCR 12 页。可按页对照识别文本和原图，单独重识别。",
+        ],
+        [
+          "拆题与分类",
+          n + " / 24 段",
+          "每格是一段原文。绿色已保存，描边正在请求，浅灰等待，橙色需要处理。",
+        ],
+        [
+          "跨页核对",
+          "待执行",
+          "将按页码检查未完题、答案归属和遗漏块。发现冲突时展示交界原文与候选答案。",
+        ],
+        [
+          "分类与查重",
+          "待执行",
+          "将列出复用分类、新增分类、标签别名和相似题对。疑似重复单独留审。",
+        ],
+        [
+          "独立复核",
+          "已启用 · 等待",
+          "将逐组展示通过、待校对和异常原因。未启用时显示已跳过。",
+        ],
+        [
+          "私有入库",
+          "待执行",
+          "只统计事务已提交的题目。可打开本批题目、查看保护项和撤回范围。",
+        ],
+        [
+          "生成参考答案",
+          "按需执行",
+          "仅为没有参考答案的题目创建草稿。失败只需重试对应题目。",
+        ],
+      ];
+      el("steps").innerHTML = stages
+        .map(
+          ([s, v], i) =>
+            '<button data-i="' +
+            i +
+            '" aria-pressed="' +
+            (i === selected) +
+            '">' +
+            s +
+            "<small>" +
+            v +
+            "</small></button>",
+        )
+        .join("");
+      const [title, value, note] = stages[selected];
+      el("stage").innerHTML =
+        '<div class="row"><h2>' +
+        title +
+        '</h2><mark class="push">' +
+        value +
+        '</mark></div><p class="muted">' +
+        note +
+        "</p>";
+      if (selected === 2) {
+        const phase = (i) =>
+          done.has(i)
+            ? ["ok", "已保存"]
+            : blocked() && i === 13
+              ? ["warn", problem[0]]
+              : active.includes(i)
+                ? ["busy", "等待模型返回"]
+                : ["", "等待派发"];
+        el("stage").innerHTML +=
+          '<progress aria-label="拆题完成进度" max="24" value="' +
+          n +
+          '"></progress><div id="tiles">' +
+          Array.from(
+            { length: 24 },
+            (_, i) =>
+              '<button data-part="' +
+              (i + 1) +
+              '" class="' +
+              phase(i + 1)[0] +
+              '" aria-label="第 ' +
+              (i + 1) +
+              " 段，" +
+              phase(i + 1)[1] +
+              '" aria-pressed="' +
+              (part === i + 1) +
+              '">' +
+              (i + 1) +
+              "</button>",
+          ).join("") +
+          '</div><div class="box"><b>第 ' +
+          part +
+          " 段 · 第 " +
+          (part * 3 - 2) +
+          "–" +
+          part * 3 +
+          " 页</b><p>" +
+          phase(part)[1] +
+          "</p><small>" +
+          (done.has(part)
+            ? "原文位置和结果已保存，继续时会跳过这一段。"
+            : blocked() && part === 13
+              ? problem[1]
+              : "模型返回后校验结构和原文引用。未收到结果前不估算完成百分比。") +
+          "</small></div>";
+      }
+      el("log").innerHTML = events.map((e) => "<li>" + e + "</li>").join("");
+    }
+    function resolve() {
+      if (["write", "format"].includes(issue)) done.add(13);
+      if (issue === "limit")
+        ceiling = Math.max(1, Math.floor(Math.min(cap, ceiling) / 2));
+      log(scenarios[issue][2] + "。已保存的片段保持不变。");
+      issue = "normal";
+      render();
+    }
+    el("confirm").onclose = () => {
+      if (el("confirm").returnValue === "retry") {
+        log("已同意重新发送第 13 段");
+        resolve();
+      }
+    };
+    el("apply").onclick = () => {
+      if (!el("cap").reportValidity() || !el("cap").value) return;
+      cap = Number(el("cap").value);
+      auto = el("mode").value === "auto";
+      log("并发上限已调整为 " + cap + "，" + (auto ? "自动调节" : "手动模式"));
+      render();
+    };
+    el("pause").onclick = () => {
+      paused = !paused;
+      log(
+        paused
+          ? "暂停派发，等待在途请求结束"
+          : "从检查点继续，只领取未完成分片",
+      );
+      render();
+    };
+    el("tick").onclick = () => {
+      active.forEach((i) => done.add(i));
+      log("保存 " + active.length + " 段结果");
+      active = [];
+      if (auto && !paused) ceiling = Math.min(cap, ceiling + 1);
+      render();
+    };
+    el("scenario").onchange = el("reset").onclick = reset;
+    el("steps").onclick = (e) => {
+      const b = e.target.closest("button");
+      if (b) {
+        selected = +b.dataset.i;
+        render();
+        el("steps").children[selected].focus();
+      }
+    };
+    el("stage").onclick = (e) => {
+      const b = e.target.closest("[data-part]");
+      if (b) {
+        part = +b.dataset.part;
+        render();
+        el("tiles").children[part - 1].focus();
+      }
+    };
+    reset();
+  </script>
+</html>
