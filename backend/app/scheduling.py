@@ -10,6 +10,7 @@ from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session
 
 from . import ai_config as cfg
+from . import storage_retry
 from .ai_models import AIJob, Dispatch, ProviderSchedule
 from .auth import require_admin
 from .db import get_db
@@ -142,7 +143,12 @@ class Capacity:
         minute = sum(r.provider_id == pid and r.started > self.now - 60 for r in self.calls)
         blocked = row.blocked if row else ""
         reason = ""
-        if s.paused:
+        storage_paused = storage_retry.blocked()
+        if storage_paused:
+            reason = (
+                "本地存储写入失败，已暂停新请求。请检查可用空间和写入权限，恢复后自动继续。请保持服务运行。"
+            )
+        elif s.paused:
             reason = "已暂停派发"
         elif blocked and not probe:
             reason = "请检查服务配置 · " + blocked
@@ -169,7 +175,9 @@ class Capacity:
             settings=s.model_dump(),
             defaults=defaults(p).model_dump(),
             hard_limit=hard,
-            effective=0 if s.paused or (blocked and not probe) or cooldown > self.now else limit,
+            effective=0
+            if storage_paused or s.paused or (blocked and not probe) or cooldown > self.now
+            else limit,
             inflight=len(live),
             uncertain=sum(r.state != "sent" for r in live),
             reason=reason,

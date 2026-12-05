@@ -29,6 +29,12 @@ def stage(dispatch, nonce, result, info):
             out.flush()
             os.fsync(out.fileno())
         os.replace(tmp, path)
+        if os.name == "posix":
+            folder = os.open(ROOT, os.O_RDONLY)
+            try:
+                os.fsync(folder)
+            finally:
+                os.close(folder)
     finally:
         tmp.unlink(missing_ok=True)
     return path
@@ -78,7 +84,10 @@ def recover(*, startup=False):
     # consumer is harmless because save checks both the nonce and dispatch state.
     if startup:
         for tmp in ROOT.glob("*.tmp"):
-            tmp.unlink(missing_ok=True)
+            # The process may have died after flush but before rename. Validate the
+            # complete envelope below, never discard an intact response on startup.
+            path = tmp.with_suffix(".json")
+            tmp.replace(path if not path.exists() else tmp.with_suffix(".duplicate"))
     for path in ROOT.glob("*.json"):
         try:
             stat = path.stat()

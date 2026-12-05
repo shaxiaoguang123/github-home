@@ -1,6 +1,7 @@
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
+import pytest
 from sqlalchemy import select
 
 from app import ai, ai_config, scheduling
@@ -428,7 +429,8 @@ def test_corrupted_saved_response_never_applies_or_resends(db, monkeypatch):
     assert calls == [1] and j.error_code == "checkpoint_mismatch" and not j.results
 
 
-def test_process_loss_after_receipt_and_before_sql_does_not_resend(db, monkeypatch, tmp_path):
+@pytest.mark.parametrize("point", ["before_stage", "before_rename", "before_sql", "after_sql", "after_apply"])
+def test_process_loss_never_implicitly_resends(db, monkeypatch, tmp_path, point):
     import os
     import subprocess
     import sys
@@ -449,30 +451,47 @@ from app.main import app
 from app import ai,response_checkpoint as checkpoint
 checkpoint.ROOT=Path(sys.argv[1])
 ai.ai_provider.generate=lambda *a,**kw:({"body_md":"durable"}, {"tokens":5})
-# Fault injection in the disposable child after fsync and before opening SQL.
-checkpoint.save=lambda *a,**kw:os._exit(73)
+crash=lambda *a,**kw:os._exit(73)
+if sys.argv[2]=="before_stage":
+    checkpoint.stage=crash
+elif sys.argv[2]=="before_rename":
+    checkpoint.os.replace=crash
+elif sys.argv[2]=="before_sql":
+    checkpoint.save=crash
+elif sys.argv[2]=="after_sql":
+    ai.apply_saved=crash
+else:
+    apply=ai.apply_saved
+    ai.apply_saved=lambda d:(apply(d),crash())
 ai.run_next()
 """
     child = subprocess.run(
-        [sys.executable, "-c", code, str(spool)],
+        [sys.executable, "-c", code, str(spool), point],
         env={**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1])},
         timeout=60,
     )
     assert child.returncode == 73
-    (receipt,) = spool.glob("*.json")
+    if point == "before_stage":
+        ai.recover_worker()
+        ai.recover_worker()
+        assert not ai.run_next()
+        lost = db.get(ai.AIJob, jid)
+        assert (lost.status, lost.error_code) == ("interrupted", "result_unknown")
+        assert len(lost.runs) == 1 and not lost.results
+        return
+    (receipt,) = spool.glob("*.tmp" if point == "before_rename" else "*.json")
     if os.name == "posix":
         assert receipt.stat().st_mode & 0o077 == 0
-    checkpoint.recover(startup=True)
-    checkpoint.recover(startup=True)
+    ai.recover_worker()
+    ai.recover_worker()
     assert not receipt.exists()
-    with SessionLocal.begin() as other:
-        ai.recover_expired(other, startup=True)
 
     def forbidden(*args, **kwargs):
         raise AssertionError("response must be consumed locally")
 
     monkeypatch.setattr(ai.ai_provider, "generate", forbidden)
-    assert ai.run_next() and not ai.run_next()
+    assert ai.run_next() == (point != "after_apply")
+    assert not ai.run_next()
     restored = db.get(ai.AIJob, jid)
     assert restored.status == "completed" and restored.results == [{"body_md": "durable"}]
     assert len(restored.runs) == 1 and restored.runs[0]["tokens"] == 5
@@ -669,3 +688,171 @@ def test_crop_permission_bound_to_batch_and_provider(admin_client, db):
     auth.pop("table_model")
     auth.pop("table_profile")
     assert post().status_code == 409
+
+
+@pytest.mark.parametrize(("spool_full", "cancel"), [(False, False), (True, False), (True, True)])
+def test_sqlite_full_pauses_admission_and_keeps_returned_response(
+    admin_client, db, tmp_path, monkeypatch, spool_full, cancel
+):
+    import errno
+
+    from sqlalchemy import event
+
+    from app import response_checkpoint, storage_retry
+    from app.db import engine
+
+    install(db)
+    j = queue(db)
+    other = queue(db, "local-api")
+    db.close()
+    with engine.connect() as conn:
+        conn.exec_driver_sql("VACUUM")
+    monkeypatch.setattr(storage_retry, "READY", tmp_path / storage_retry.READY.name)
+    monkeypatch.setattr(storage_retry, "BLOCKED", tmp_path / storage_retry.BLOCKED.name)
+    storage_retry.ready()
+    monkeypatch.setattr(response_checkpoint, "ROOT", tmp_path / "receipts")
+    if spool_full:
+
+        def no_space(*args):
+            raise OSError(errno.ENOSPC, "full")
+
+        monkeypatch.setattr(response_checkpoint, "stage", no_space)
+    calls = []
+    full = False
+    waits = []
+
+    def cap_pages(conn, *args):
+        count = conn.execute("PRAGMA page_count").fetchone()[0]
+        conn.execute(f"PRAGMA max_page_count={count if full else 1073741823}")
+
+    def generate(*args, **kwargs):
+        nonlocal full
+        calls.append(1)
+        full = True
+        return {"body_md": "x" * 90000}, {"tokens": 5}
+
+    def restore_space(delay):
+        nonlocal full
+        waits.append(delay)
+        assert waits == [2]
+        assert storage_retry.BLOCKED.exists()
+        runtime = admin_client.get("/api/v3/ai/runtime").json()
+        assert all(p["effective"] == 0 and "存储" in p["reason"] for p in runtime["providers"])
+        assert not ai.run_next()
+        assert bool(list(response_checkpoint.ROOT.glob("*.json"))) != spool_full
+        full = False
+        if cancel:
+            import os
+            import subprocess
+            import sys
+            from pathlib import Path
+
+            # The web process does not share the worker's in-memory pause counter.
+            subprocess.run(
+                [sys.executable, "-c", "from app.storage_retry import blocked; assert blocked()"],
+                cwd=Path(__file__).resolve().parents[1],
+                env={**os.environ, "WORKSPACE_DATA_DIR": str(tmp_path)},
+                check=True,
+                timeout=30,
+            )
+            admin_client.post(f"/api/ai/jobs/{j.id}/cancel").raise_for_status()
+
+    monkeypatch.setattr(ai.ai_provider, "generate", generate)
+    monkeypatch.setattr(storage_retry, "sleep", restore_space)
+    event.listen(engine, "checkout", cap_pages)
+    try:
+        assert ai.run_next()
+    finally:
+        event.remove(engine, "checkout", cap_pages)
+        engine.dispose()
+    assert calls == [1] and waits == [2] and not storage_retry.blocked()
+    assert db.get(ai.AIJob, other.id).status == "queued"
+    restored = db.get(ai.AIJob, j.id)
+    if cancel:
+        assert restored.status == "cancelled" and not restored.results
+        assert db.scalar(select(Dispatch)).state == "discarded"
+    else:
+        assert restored.status == "completed" and len(restored.results[0]["body_md"]) == 90000
+    assert len(restored.runs) == 1 and not list(response_checkpoint.ROOT.glob("*.json"))
+
+
+def test_partial_temp_is_quarantined(tmp_path, monkeypatch):
+    from app import response_checkpoint as checkpoint
+
+    monkeypatch.setattr(checkpoint, "ROOT", tmp_path)
+    (tmp_path / "partial.tmp").write_bytes(b'{"body":')
+    checkpoint.recover(startup=True)
+    assert (tmp_path / "partial.invalid").exists()
+
+
+def test_storage_full_while_applying_replays_only_local_transaction(db, monkeypatch, tmp_path):
+    from app import ai_business, storage_retry
+
+    install(db)
+    job = queue(db)
+    calls = []
+    applies = []
+    waits = []
+    original = ai_business.apply_unit
+    monkeypatch.setattr(storage_retry, "READY", tmp_path / "ready")
+    monkeypatch.setattr(storage_retry, "BLOCKED", tmp_path / "blocked")
+    storage_retry.ready()
+
+    def generate(*args, **kwargs):
+        calls.append(1)
+        return {"body_md": "retained"}, {"tokens": 3}
+
+    def apply(session, *args):
+        applies.append(1)
+        conn = session.connection()
+        if len(applies) == 1:
+            count = conn.exec_driver_sql("PRAGMA page_count").scalar_one()
+            conn.exec_driver_sql(f"PRAGMA max_page_count={count}")
+            # Exercise SQLite rolling back the outer transaction and its savepoint.
+            conn.exec_driver_sql("UPDATE ai_jobs SET error_code=hex(zeroblob(2000000))")
+        conn.exec_driver_sql("PRAGMA max_page_count=1073741823")
+        return original(session, *args)
+
+    def wait(delay):
+        assert storage_retry.blocked() and not waits
+        waits.append(delay)
+
+    monkeypatch.setattr(storage_retry, "sleep", wait)
+    monkeypatch.setattr(ai.ai_provider, "generate", generate)
+    monkeypatch.setattr(ai_business, "apply_unit", apply)
+    try:
+        assert ai.run_next()
+    finally:
+        from app.db import engine
+
+        engine.dispose()
+    db.refresh(job)
+    assert job.status == "completed" and job.results == [{"body_md": "retained"}]
+    assert calls == [1] and applies == [1, 1] and waits == [2]
+
+
+def test_simultaneous_storage_waiters_release_only_after_last_save(tmp_path, monkeypatch):
+    import errno
+
+    from app import storage_retry
+
+    monkeypatch.setattr(storage_retry, "READY", tmp_path / "ready")
+    monkeypatch.setattr(storage_retry, "BLOCKED", tmp_path / "blocked")
+    storage_retry.ready()
+    attempts = [0, 0]
+
+    def write(i):
+        attempts[i] += 1
+        if attempts[i] == 1:
+            raise OSError(errno.ENOSPC, "full")
+        assert storage_retry.blocked()
+
+    def wait(delay):
+        assert delay == 2
+        if not attempts[1]:
+            storage_retry.retry(write, 1)
+            assert storage_retry.BLOCKED.exists()
+
+    monkeypatch.setattr(storage_retry, "sleep", wait)
+    storage_retry.retry(write, 0)
+    assert attempts == [2, 2] and not storage_retry.blocked()

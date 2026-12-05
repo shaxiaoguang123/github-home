@@ -21,7 +21,7 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from . import ai_config as cfg
-from . import ai_keys, ai_provider, evaluation, parallel_import
+from . import ai_keys, ai_provider, evaluation, parallel_import, storage_retry
 from . import ai_prompts as prompts
 from . import import_monitor as monitor
 from . import markdown_checks as md
@@ -945,9 +945,13 @@ def _apply_saved(dispatch_id):
                 "failed",
                 "source_changed" if exc.status_code == 409 else "local_apply_failed",
             )
-        except SQLAlchemyError:
+        except SQLAlchemyError as exc:
+            if storage_retry.unavailable(exc):
+                raise
             j.status, j.error_code = "failed", "local_commit_failed"
         except Exception as exc:
+            if storage_retry.unavailable(exc):
+                raise
             # Only explicit validation failures may trigger a fresh model repair.
             if not isinstance(exc, (ValueError, KeyError, TypeError)):
                 j.status, j.error_code = "failed", "local_apply_failed"
@@ -975,6 +979,8 @@ def run_next():
             return False
         db.rollback()
         sched.lock(db)
+        if storage_retry.blocked():
+            return False
         recover_expired(db)
         j, saved, view = next_ready(db)
         if not j:
@@ -983,7 +989,7 @@ def run_next():
         if saved:
             j.status = "running"
             db.commit()
-            apply_saved(saved.id)
+            storage_retry.retry(apply_saved, saved.id)
             return True
         j.attempt += 1
         attempt = j.attempt
@@ -1142,11 +1148,11 @@ def run_next():
     except (OSError, ValueError, TypeError):
         # A full or read-only spool must not prevent the authoritative SQL save.
         path = None
-    valid = checkpoint.save(dispatch_id, record["receipt"], result, info, finished)
-    if path:
-        path.unlink(missing_ok=True)
+    valid = storage_retry.retry(checkpoint.save, dispatch_id, record["receipt"], result, info, finished)
     if valid:
-        apply_saved(dispatch_id)
+        storage_retry.retry(apply_saved, dispatch_id)
+    if path:
+        storage_retry.retry(path.unlink, missing_ok=True)
     return True
 
 
@@ -1161,6 +1167,14 @@ def _dispatch_one(claimed):
         claimed.set()
 
 
+def recover_worker():
+    checkpoint.recover(startup=True)
+    with SessionLocal() as db:
+        sched.lock(db)
+        recover_expired(db, startup=True)
+        db.commit()
+
+
 def worker():
     import logging
     from concurrent.futures import ThreadPoolExecutor
@@ -1169,11 +1183,8 @@ def worker():
 
     try:
         with FileLock(str(DATA_DIR / ".ai-worker.lock"), timeout=0):
-            checkpoint.recover(startup=True)
-            with SessionLocal() as db:
-                sched.lock(db)
-                recover_expired(db, startup=True)
-                db.commit()
+            storage_retry.retry(recover_worker)
+            storage_retry.ready()
             if legacy_enabled():
                 while True:
                     if not run_next():
@@ -1184,7 +1195,7 @@ def worker():
                 while True:
                     if recover_receipts:
                         try:
-                            checkpoint.recover()
+                            storage_retry.retry(checkpoint.recover)
                             recover_receipts = False
                         except Exception as exc:
                             logging.error("Receipt recovery deferred (%s)", type(exc).__name__)
@@ -1202,6 +1213,10 @@ def worker():
                                     "Dispatch stopped (%s), checkpoint retained", type(exc).__name__
                                 )
                                 idle = True
+                    if recover_receipts or storage_retry.blocked():
+                        storage_retry.ready()
+                        time.sleep(0.35)
+                        continue
                     if idle or len(running) >= sched.POOL:
                         time.sleep(0.35)
                     if len(running) < sched.POOL:
