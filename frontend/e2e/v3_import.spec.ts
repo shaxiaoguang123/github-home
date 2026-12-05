@@ -5,6 +5,8 @@ import { login, mutate, unique } from "./helpers";
 // Only the vendor boundary is synthetic. Files, model requests, jobs, and storage use the application.
 test("one authorization imports a file, audits it, generates only missing answers and protects references", async ({
   page,
+  browser,
+  baseURL,
   browserName,
 }, info) => {
   let release!: () => void;
@@ -141,13 +143,29 @@ test("one authorization imports a file, audits it, generates only missing answer
     ).toBeVisible();
     release();
     await page.reload();
-    page.once("dialog", (d) => d.accept());
-    const resumed = page.waitForResponse(
-      (r) =>
-        r.url().endsWith("/imports/control") && r.request().method() === "POST",
-    );
-    await page.getByRole("button", { name: "继续文件安全部分" }).click();
-    expect((await resumed).ok()).toBeTruthy();
+    const mobile = await browser.newContext({
+      baseURL,
+      viewport: { width: 390, height: 844 },
+      hasTouch: true,
+      storageState: await page.context().storageState(),
+    });
+    try {
+      const phone = await mobile.newPage();
+      await phone.goto("/workspace/import/" + upload.id);
+      phone.once("dialog", (d) => d.accept());
+      const resumed = phone.waitForResponse(
+        (r) =>
+          r.url().endsWith("/imports/control") &&
+          r.request().method() === "POST",
+      );
+      const resume = phone.getByRole("button", { name: "继续文件安全部分" });
+      await expect(resume).toBeVisible();
+      await phone.screenshot({ path: info.outputPath("phone-resume.png") });
+      await resume.tap();
+      expect((await resumed).ok()).toBeTruthy();
+    } finally {
+      await mobile.close();
+    }
     await page.goto("/workspace");
     await expect
       .poll(() => calls.join(","), { timeout: 40000 })
@@ -364,6 +382,8 @@ test("interrupted upload resumes at the verified byte offset", async ({
 
 test("format review keeps intentionally broken C++ and exposes the rejected edit", async ({
   page,
+  browser,
+  baseURL,
   browserName,
 }, info) => {
   const server = createServer(async (req, res) => {
@@ -506,11 +526,35 @@ test("format review keeps intentionally broken C++ and exposes the rejected edit
     await dialog
       .getByLabel("整理稿 Markdown")
       .fill("```cpp\nint* p = new int(10);\ndelete p;\ncout << *p;\n```");
-    page.once("dialog", (d) => d.accept());
-    await dialog.getByRole("button", { name: "本地格式检查" }).click();
-    await expect(dialog).toContainText("本地检查发现 0 项问题");
-    await dialog.getByRole("button", { name: "核对并采用此版本" }).click();
-    await expect(dialog.getByText(/人工 · markdown/)).toBeVisible();
+    const mobile = await browser.newContext({
+      baseURL,
+      viewport: { width: 390, height: 844 },
+      hasTouch: true,
+      storageState: await page.context().storageState(),
+    });
+    try {
+      const phone = await mobile.newPage();
+      await phone.goto("/workspace/import/" + jid);
+      await phone.getByRole("button", { name: "逐题核对" }).tap();
+      await phone.locator(".format-item").first().tap();
+      const stale = phone.getByRole("dialog");
+      await stale.getByRole("button", { name: "源码", exact: true }).tap();
+      await stale.getByLabel("整理稿 Markdown").fill("手机尚未保存的版本");
+      page.once("dialog", (d) => d.accept());
+      await dialog.getByRole("button", { name: "本地格式检查" }).click();
+      await expect(dialog).toContainText("本地检查发现 0 项问题");
+      await dialog.getByRole("button", { name: "核对并采用此版本" }).click();
+      await expect(dialog.getByText(/人工 · markdown/)).toBeVisible();
+      phone.once("dialog", (d) => d.accept());
+      const conflict = phone.waitForResponse((r) => r.url().endsWith("/adopt"));
+      await stale.getByRole("button", { name: "核对并采用此版本" }).tap();
+      expect((await conflict).status()).toBe(409);
+      await expect(stale.getByLabel("整理稿 Markdown")).toHaveValue(
+        "手机尚未保存的版本",
+      );
+    } finally {
+      await mobile.close();
+    }
     expect(
       (await (await page.request.get("/api/import/" + jid)).json()).result_ids,
     ).toEqual([]);
