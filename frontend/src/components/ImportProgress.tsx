@@ -14,6 +14,7 @@ export type ImportJobProgress = {
     status: string;
     done: number;
     total: number;
+    formatting?: number;
     pending: number;
     audit_requested: boolean;
     generate_requested: boolean;
@@ -80,6 +81,7 @@ export function ImportProgress({ job: j }: { job: ImportJobProgress }) {
       audit ? state : j.error ? "attention" : "waiting",
       audit && x ? count(x.done, x.total) : "",
     );
+  if (x?.formatting) add("格式审查", "active", x.formatting + " 题");
   const saved = j.status === "imported",
     pending = x?.pending || 0;
   add(
@@ -114,6 +116,7 @@ export function ImportProgress({ job: j }: { job: ImportJobProgress }) {
     if (x && labels[x.status]) return labels[x.status];
     if (x && state === "active")
       return (x.status === "queued" ? "等待" : "正在") + x.stage;
+    if (x?.formatting) return "正在审查 Markdown";
     if (waiting) return "生成答案中";
     if (failed) return "答案待处理";
     if (j.error) return "需要检查";

@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { Link, useParams, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { api, patch, refresh } from "../lib/api";
+import { api, patch, refresh, download } from "../lib/api";
 import { errorToast, useUI } from "../lib/store";
 import { Button, Loading, ErrorState } from "../components/ui";
 import { AnswerLibrary } from "../components/AnswerLibrary";
@@ -78,6 +78,14 @@ export default function Question() {
           }}
         >
           {item.favorite ? "★ 已收藏" : "☆ 收藏"}
+        </Button>
+        <Button
+          variant="ghost"
+          onClick={() =>
+            void download("/v3/questions/" + id + "/export").catch(errorToast)
+          }
+        >
+          导出 Markdown
         </Button>
         <Link to={"/workspace/editor/" + id}>编辑题目</Link>
         <Button variant="ghost" onClick={() => setFocus(!focus)}>

@@ -186,6 +186,7 @@ def finish_extraction(db, job, results):
                 row["answer_block_ids"] = row["answer_block_ids"][len(extra) :]
                 detached[row["id"]] = extra
         next_start = blocks[row["question_block_ids"][0]]["order"]
+        row["source_title_ids"] = list(row["title_block_ids"])
         row["title"] = " ".join(blocks[b]["raw_text"].strip() for b in row.pop("title_block_ids"))[:500]
         row["answer"] = "\n".join(blocks[b]["raw_text"] for b in row["answer_block_ids"])
         row["source_answer_status"] = "present" if row["answer_block_ids"] else "missing"
@@ -215,6 +216,9 @@ def finish_extraction(db, job, results):
     ordered = sorted(
         [*previous_drafts, *rows.values()], key=lambda d: blocks[d["question_block_ids"][0]]["order"]
     )
+    from .formatting import prepare
+
+    prepare(db, review, list(rows.values()), blocks)
     review.drafts = snapshot_matches(db, ordered)
     review.document_version = ir["document_version"]
     review.ignored = ignored
@@ -244,6 +248,7 @@ def finalize_automatic(db, job, review, ir):
 
 
 class Analyze(StrictModel):
+    format_ai: bool = False
     audit_model: str | None = Field(None, max_length=80)
     audit_profile: str | None = Field(None, max_length=64)
     automatic: bool = False
@@ -539,8 +544,20 @@ def revise(jid: int, data: ReviewEdits, db: Session = Depends(get_db)):
         draft_ids.add(d.id)
         seen.update(ids)
         prior = next((v for v in row.drafts if v["id"] == d.id), {})
+        unchanged = (
+            prior.get("question_block_ids") == d.question_block_ids
+            and prior.get("answer_block_ids") == d.answer_block_ids
+            and prior.get("answer") == d.answer
+            and prior.get("title") == d.title
+        )
+        retained = {
+            k: prior[k]
+            for k in ("source_title_ids", "format_id", "format_state", "formatted_stem", "format_job")
+            if unchanged and k in prior
+        }
         rows.append(
             {
+                **retained,
                 **d.model_dump(),
                 "source_answer_status": "present" if d.answer_block_ids else "missing",
                 "flags": prior.get("flags", []),
@@ -576,6 +593,9 @@ def revise(jid: int, data: ReviewEdits, db: Session = Depends(get_db)):
                     or (d["answer_block_ids"] and blocks[g["block_ids"][-1]]["order"] < limit)
                 )
             ]
+    from .formatting import prepare_manual
+
+    prepare_manual(db, row, rows, blocks)
     row.drafts = snapshot_matches(db, rows)
     row.unassigned = sorted(pending, key=lambda b: blocks[b]["order"])
     if not row.drafts and not row.unassigned and has_confirmed_review(db, jid):
@@ -651,11 +671,14 @@ def confirm(db, jid, data, *, commit=True):
         processed.append(key)
         if i.action == "skip":
             continue
+        from . import markdown_checks as md
+        from .v2_models import FormatRevision
+
+        revision = db.get(FormatRevision, d["format_id"]) if d.get("format_id") else None
+        if i.action != "link_existing" and d.get("format_state") in ("waiting", "review"):
+            raise HTTPException(409, "请先在 Markdown 审查中核对待处理内容，或等待整理完成")
         if i.action == "create_question":
-            lines = [blocks[b]["raw_text"] for b in d["question_block_ids"]]
-            if lines[0].strip() == d["title"].strip():
-                lines = lines[1:]
-            raw_stem = "\n".join(lines)
+            raw_stem = d.get("formatted_stem", md.source_of(d, blocks)["stem"])
             q = create_content(
                 db,
                 ContentIn(
@@ -684,6 +707,8 @@ def confirm(db, jid, data, *, commit=True):
             )
             if ref is None:
                 db.add(AttachmentReference(content_id=q.id, attachment_id=ir["attachment_id"], public=False))
+        if revision:
+            revision.question_id = q.id
         linked.append(q.id)
         db.add(
             QuestionDocumentSource(
@@ -696,7 +721,7 @@ def confirm(db, jid, data, *, commit=True):
         )
         ids = d["answer_block_ids"]
         if ids and i.action != "link_existing":
-            raw = "\n".join(blocks[b]["raw_text"] for b in ids)
+            raw = md.join_blocks(ids, blocks)
             prov = {
                 "document_id": jid,
                 "document_version": row.document_version,
@@ -705,6 +730,7 @@ def confirm(db, jid, data, *, commit=True):
                 "question_block_ids": d["question_block_ids"],
                 "block_ids": ids,
                 "pages": sorted({blocks[b]["page"] for b in ids}),
+                "format_revision": revision.id if revision else None,
                 "raw_text": raw,
                 "raw_sha256": hashlib.sha256(raw.encode()).hexdigest(),
             }

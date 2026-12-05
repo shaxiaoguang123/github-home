@@ -182,7 +182,26 @@ def job_out(job: ImportJob, db: Session, *, detail: bool = True) -> dict:
                     waiting += 1
                 else:
                     failed.append(qid)
+        format_ids = (
+            [
+                d["format_job"]
+                for d in review.drafts
+                if d.get("format_state") == "waiting" and d.get("format_job")
+            ]
+            if review
+            else []
+        )
+        formatting = (
+            db.scalar(
+                select(func.count(AIJob.id)).where(
+                    AIJob.id.in_(format_ids), AIJob.status.in_(("running", "queued"))
+                )
+            )
+            if format_ids
+            else 0
+        )
         result["extraction"] = dict(
+            formatting=formatting,
             id=stage.id,
             attempt=stage.attempt,
             stage="独立复核" if stage != run else "拆题",
@@ -194,7 +213,7 @@ def job_out(job: ImportJob, db: Session, *, detail: bool = True) -> dict:
             done=stage.progress_done,
             total=stage.progress_total,
             error=stage.error_code,
-            pending=len(review.drafts) + len(review.unassigned) if review else 0,
+            pending=len(review.drafts) + len(review.unassigned) - formatting if review else 0,
             automatic=len(automatic.get("created", [])),
             failed_answers=failed,
             waiting_answers=waiting,
@@ -274,6 +293,7 @@ async def automatic_upload(
     profile: str = Query(pattern="^[a-f0-9]{64}$"),
     batch: str = Query(pattern="^[a-f0-9-]{36}$"),
     budget: int | None = Query(None, ge=1000, le=20000000),
+    format_ai: bool = False,
     reviewer: str | None = Query(None, max_length=80),
     reviewer_profile: str | None = Query(None, max_length=64),
     answer: str | None = Query(None, max_length=80),
@@ -295,6 +315,7 @@ async def automatic_upload(
         dict(
             batch=batch,
             automatic_request=dict(
+                format_ai=format_ai,
                 reviewer=reviewer,
                 reviewer_profile=reviewer_profile,
                 model=model,
@@ -669,6 +690,7 @@ def batch_status(batch: str, db: Session = Depends(get_db)):
     active = any(
         j["status"] in ("queued", "processing", "importing")
         or j.get("extraction", {}).get("status") in ("queued", "running", "paused", "interrupted")
+        or j.get("extraction", {}).get("formatting", 0) > 0
         or j.get("extraction", {}).get("waiting_answers", 0) > 0
         for j in files
     )

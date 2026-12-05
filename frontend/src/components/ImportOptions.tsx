@@ -30,6 +30,7 @@ export function ExtractionControls({
   const qc = useQueryClient();
   const [automatic, setAutomatic] = useState(true),
     [generate, setGenerate] = useState(false);
+  const [formatAI, setFormatAI] = useState(true);
   const [analyzeAgain, setAnalyzeAgain] = useState(false);
   const [extractionOpen, setExtractionOpen] = useState(false);
   const [mode, setMode] = useState("standard"),
@@ -53,6 +54,7 @@ export function ExtractionControls({
         last_page: end,
         expected_revision: revision,
         automatic: auto,
+        format_ai: auto && formatAI,
         generate_missing: auto && generate,
         answer_model: auto && generate ? config.data?.roles.answer : null,
       });
@@ -124,6 +126,14 @@ export function ExtractionControls({
             )}
             {auto && (
               <>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={formatAI}
+                    onChange={(e) => setFormatAI(e.target.checked)}
+                  />{" "}
+                  允许向拆题模型再次发送复杂或异常片段，进行 Markdown 审查和修复
+                </label>
                 <label>
                   <input
                     type="checkbox"

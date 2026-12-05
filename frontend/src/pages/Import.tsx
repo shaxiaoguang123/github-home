@@ -1,3 +1,4 @@
+import { FormatReview } from "../components/FormatReview";
 import { ImportMonitor, ScopeControls } from "../components/ImportMonitor";
 import { ModelSchedule } from "../components/ModelSchedule";
 import { resumeModel } from "../lib/modelDispatch";
@@ -38,7 +39,7 @@ import {
   Save,
   Scissors,
 } from "lucide-react";
-import { api, post, patch, upload, refresh } from "../lib/api";
+import { api, post, patch, upload, refresh, download } from "../lib/api";
 import { errorToast, toast } from "../lib/store";
 import { dateLabel } from "../lib/hooks";
 import {
@@ -68,6 +69,7 @@ export default function ImportPage() {
     nav = useNavigate();
   const [citation, setCitation] = useSearchParams();
   const citationVersion = citation.get("version");
+  const [formatAI, setFormatAI] = useState(true);
   const [audit, setAudit] = useState(false);
   const [automatic, setAutomatic] = useState(false),
     [generateMissing, setGenerateMissing] = useState(false);
@@ -179,6 +181,7 @@ export default function ImportPage() {
       ["queued", "running"].includes(
         (query.state.data as any)?.extraction?.status,
       ) ||
+      (query.state.data as any)?.extraction?.formatting > 0 ||
       (query.state.data as any)?.extraction?.waiting_answers > 0
         ? 1500
         : false,
@@ -187,7 +190,7 @@ export default function ImportPage() {
   useEffect(() => {
     if (stageStatus === "completed")
       void qc.invalidateQueries({ queryKey: ["import-review", Number(id)] });
-  }, [stageStatus, id, qc]);
+  }, [stageStatus, id, qc, job.data?.extraction?.formatting]);
   const version = citationVersion || job.data?.options?.document_version;
   const ir = useQuery<DocumentIR>({
     queryKey: ["document-ir", id, version],
@@ -278,6 +281,7 @@ export default function ImportPage() {
         model,
         profile: registry.data.active_profiles[model],
         batch: crypto.randomUUID(),
+        format_ai: String(formatAI),
       });
       if (audit) {
         const reviewer = reviewModel;
@@ -299,6 +303,9 @@ export default function ImportPage() {
             " 个文件？将发送解析文本、分类、标签及其别名至 " +
             service(model) +
             "。模型服务可能按实际用量收费，本批不设累计上限。" +
+            (formatAI
+              ? "复杂排版与异常片段可再次发送至拆题模型审查和修复，最多两轮。"
+              : "") +
             (audit
               ? "原文片段与候选题另发至 " + service(reviewModel) + " 独立复核。"
               : "") +
@@ -625,6 +632,15 @@ export default function ImportPage() {
               <label>
                 <input
                   type="checkbox"
+                  checked={formatAI}
+                  onChange={(e) => setFormatAI(e.target.checked)}
+                />{" "}
+                Markdown 审查与修复 ·
+                复杂或异常片段可再次发送给拆题模型。关闭后仅本地检查排版。
+              </label>
+              <label>
+                <input
+                  type="checkbox"
                   checked={audit}
                   onChange={(e) => setAudit(e.target.checked)}
                 />
@@ -767,6 +783,18 @@ export default function ImportPage() {
                   自动创建 {batchInfo.data.created} 题 · 待处理{" "}
                   {batchInfo.data.pending} 项
                 </p>
+                {!!batchInfo.data.created && (
+                  <Button
+                    variant="secondary"
+                    onClick={() =>
+                      void download(
+                        "/v3/imports/batches/" + batch + "/export",
+                      ).catch(errorToast)
+                    }
+                  >
+                    导出整批 Markdown
+                  </Button>
+                )}
                 {batchInfo.data.files[0]?.scopes?.[1] && (
                   <ScopeControls scope={batchInfo.data.files[0].scopes[1]} />
                 )}
@@ -1074,7 +1102,18 @@ export default function ImportPage() {
         }
       />
       <ImportProgress job={j} />
+      {!!questions.length && (
+        <Button
+          variant="secondary"
+          onClick={() =>
+            void download("/v3/imports/" + j.id + "/export").catch(errorToast)
+          }
+        >
+          导出本文件题目
+        </Button>
+      )}
       <ImportMonitor key={j.id} jid={j.id} />
+      <FormatReview key={"format-" + j.id} jid={j.id} />
       {j.options?.retry_source_id && (
         <Link
           className="text-link"

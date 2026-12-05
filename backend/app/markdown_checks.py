@@ -1,0 +1,193 @@
+"""Conservative source reconstruction. Never run source code or infer missing program text."""
+
+import json
+import os
+import re
+import shutil
+import subprocess
+
+from .config import ROOT
+
+FENCE = re.compile(r"^[ ]{0,3}(`{3,}|~{3,})(.*)$")
+CODE = re.compile(
+    r"^\s*(?:#include\s*[<\"]|(?:int|void|double|float|char|bool|auto|const)\s*\*?\s+\w+\s*[(=;]|(?:std::)?(?:cout|cin)\s*[<>]{2}|delete\s+\w+;|(?:async )?def\s+\w+\(|(?:from\s+[\w.]+\s+)?import\s+[\w.]+\s*$|print\(|(?:public |private )?(?:static )?class\s+\w+\s*[:{]|(?:let|const|var)\s+\w+\s*=|function\s+\w+\(|(?:SELECT|INSERT INTO|CREATE TABLE)\s+\w+\s+)",
+    re.I,
+)
+COMPLEX = re.compile(r"[`~$|<>\\*\[\]]|^\s*(?:#|[-+] |\d+\. |    |\t)", re.M)
+HARD = {
+    "unsafe_link",
+    "image_source",
+    "raw_html",
+    "render_error",
+    "render_unavailable",
+    "empty_render",
+    "too_large",
+}
+
+
+def join_blocks(ids, blocks):
+    parts = []
+    prev = None
+    for bid in ids:
+        b = blocks[bid]
+        if prev:
+            gap = 1
+            if (
+                b.get("extraction_method") == "text"
+                and prev.get("line")
+                and b.get("line")
+                and b["page"] == prev["page"]
+            ):
+                gap = max(1, b["line"] - prev["line"])
+            parts.append("\n" * gap)
+        parts.append(b["raw_text"])
+        prev = b
+    return "".join(parts)
+
+
+def source_of(row, blocks):
+    ids = row["question_block_ids"]
+    title_ids = row.get("source_title_ids") or (
+        [ids[0]] if blocks[ids[0]]["raw_text"].strip() == row["title"].strip() else []
+    )
+    full = " ".join(blocks[i]["raw_text"].strip() for i in title_ids)
+    if full != row["title"] or len(full) >= 500 or CODE.search(full):
+        title_ids = []
+    stem = ids[len(title_ids) :] if ids[: len(title_ids)] == title_ids else ids
+    answer = row["answer_block_ids"]
+    return dict(
+        title=row["title"],
+        stem=join_blocks(stem, blocks),
+        answer=join_blocks(answer, blocks),
+        question_blocks=ids,
+        answer_blocks=answer,
+        pages=sorted({blocks[i]["page"] for i in ids + answer}),
+    )
+
+
+def language(text):
+    if re.search(r"std::|\b(?:cout|cin)\s*[<>]{2}|#include\s*<iostream>|\bnew\s+\w+", text):
+        return "cpp"
+    if re.search(r"(?m)^\s*(?:def\s+\w+\(|from\s+\w+\s+import\b|print\()", text):
+        return "python"
+    if re.search(r"(?im)^\s*(?:SELECT .* FROM |INSERT INTO |CREATE TABLE )", text):
+        return "sql"
+    if re.search(r"(?m)^\s*(?:function\s+\w+\(|console\.log\()", text):
+        return "javascript"
+    return "text"
+
+
+def wrap(text, lang):
+    width = max([2] + [len(m) for m in re.findall(r"`+", text)]) + 1
+    fence = "`" * width
+    return fence + lang + "\n" + text + "\n" + fence
+
+
+def local(text):
+    """Wrap only a self-contained run with strong evidence and no following prose."""
+    lines = text.split("\n")
+    if any(FENCE.match(line) for line in lines):
+        return text
+    start = next((i for i, line in enumerate(lines) if CODE.match(line)), None)
+    if start is None:
+        return text
+    code = "\n".join(lines[start:])
+    lang = language(code)
+    if lang == "text" or len(lines) - start < 2:
+        return text
+    if any(
+        line.strip()
+        and not (
+            CODE.match(line)
+            or re.match(r"^\s*(?:[{}]|//|#|return\b|\w+(?:\[.*?\])?\s*=|\w+\(.*\)\s*;?$)", line)
+        )
+        for line in lines[start:]
+    ):
+        return text
+    before = "\n".join(lines[:start])
+    return (before + "\n\n" if before else "") + wrap(code, lang)
+
+
+def inspect(text):
+    errors = []
+    opened = None
+    math = None
+    text_lines = text.split("\n")
+    for n, line in enumerate(text_lines, 1):
+        match = FENCE.match(line)
+        if opened:
+            if (
+                match
+                and match[1][0] == opened[0][0]
+                and len(match[1]) >= len(opened[0])
+                and not match[2].strip()
+            ):
+                if opened[2] in ("py", "python", "") and re.search(
+                    r"(?m)^\s*(?:async )?def\s+\w+\(.*\):\s*\n[^\s#]", "\n".join(opened[3])
+                ):
+                    errors.append(("indent_evidence", opened[1]))
+                opened = None
+            else:
+                opened[3].append(line)
+        elif match:
+            opened = (match[1], n, match[2].strip().lower(), [])
+        elif CODE.match(line):
+            errors.append(("unfenced_code", n))
+        elif line.strip().startswith("|") and line.count("|") > 1:
+            if n == 1 or not text_lines[n - 2].lstrip().startswith("|"):
+                if n >= len(text_lines) or not re.fullmatch(r"\s*\|(?:\s*:?-+:?\s*\|)+\s*", text_lines[n]):
+                    errors.append(("table_header", n))
+        else:
+            clean = re.sub(r"`[^`]*`|\\\$", "", line)
+            if clean.count("$$") % 2:
+                math = None if math else n
+            if clean.replace("$$", "").count("$") % 2 and not re.search(r"\$\d", clean):
+                errors.append(("math_boundary", n))
+    if opened:
+        errors.append(("open_fence", opened[1]))
+    if math:
+        errors.append(("math_boundary", math))
+    return errors[:100]
+
+
+def render(texts):
+    if not texts:
+        return []
+    node = shutil.which("node")
+    try:
+        if not node:
+            raise OSError
+        proc = subprocess.run(
+            [node, "--max-old-space-size=192", str(ROOT / "frontend/check-markdown.mjs")],
+            input=json.dumps(texts, ensure_ascii=False),
+            text=True,
+            capture_output=True,
+            timeout=12,
+            check=True,
+            env={"PATH": os.environ.get("PATH", ""), "NODE_ENV": "production"},
+        )
+        result = json.loads(proc.stdout)
+        if len(result) != len(texts):
+            raise ValueError
+        return result
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return [[("render_unavailable", 1)] for _ in texts]
+
+
+def check_many(drafts):
+    issues = [[] for _ in drafts]
+    targets = []
+    for i, draft in enumerate(drafts):
+        for field in ("stem", "answer"):
+            text = draft[field]
+            if len(text) > 500000:
+                issues[i].append(dict(field=field, code="too_large", line=1))
+                continue
+            issues[i].extend(dict(field=field, code=c, line=n) for c, n in inspect(text))
+            if COMPLEX.search(text):
+                targets.append((i, field, text))
+    for start in range(0, len(targets), 32):
+        group = targets[start : start + 32]
+        for (i, field, _), errs in zip(group, render([t[2] for t in group]), strict=True):
+            issues[i].extend(dict(field=field, code=c, line=n) for c, n in errs)
+    return issues

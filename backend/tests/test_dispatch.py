@@ -169,9 +169,10 @@ def test_pause_during_request_saves_result_without_redispatch(db, monkeypatch):
 
 
 def test_batch_and_file_pause_survive_resume(admin_client, db, monkeypatch):
-    from app.ocr_worker import process_job
-    from app.models import ImportJob
     from uuid import uuid4
+
+    from app.models import ImportJob
+    from app.ocr_worker import process_job
 
     c = admin_client
     install(db)

@@ -8,11 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
-import remarkMath from "remark-math";
-import rehypeKatex from "rehype-katex";
-import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
-import rehypeHighlight from "rehype-highlight";
+import {remarkPlugins,rehypePlugins} from "./pipeline.mjs";
 import { Copy, Check, ExternalLink } from "lucide-react";
 import { Modal, IconButton } from "../ui";
 import { safeUrl } from "../../lib/hooks";
@@ -20,16 +16,6 @@ import "katex/dist/katex.min.css";
 import { withHeadings } from "./headings";
 export { headingId } from "./headings";
 import { useResolvedTheme } from "../../lib/store";
-const schema = {
-  ...defaultSchema,
-  attributes: {
-    ...defaultSchema.attributes,
-    code: [
-      ...(defaultSchema.attributes?.code || []),
-      ["className", /^language-./, "math-inline", "math-display"],
-    ],
-  },
-};
 export function plainText(node: ReactNode): string {
   if (typeof node === "string" || typeof node === "number") return String(node);
   if (Array.isArray(node)) return node.map(plainText).join("");
@@ -161,11 +147,9 @@ export const Markdown = memo(function Markdown({
   return (
     <div className={toc ? "reading-layout" : ""}>
       <ReactMarkdown
-        remarkPlugins={[remarkGfm, remarkMath]}
+        remarkPlugins={remarkPlugins}
         rehypePlugins={[
-          [rehypeSanitize, schema],
-          rehypeKatex,
-          rehypeHighlight,
+          ...rehypePlugins,
           [
             withHeadings,
             { toc, prefix: toc ? "" : instance + "-", documentTitle },

@@ -253,6 +253,10 @@ def prepare_unit(db, job, index):
 
 
 def apply_unit(db, job, index, result):
+    if job.kind == "format":
+        from .formatting import apply
+
+        return apply(db, job, result)
     if job.kind == "extract" and job.units[index].get("classification_retry"):
         from .import_audit import apply_categories
 

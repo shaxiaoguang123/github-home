@@ -15,13 +15,17 @@ def clean(name):
     return "C++" if key(name) == "c++" else " ".join(name.split())
 
 
-def apply_safe(db, job, review):
+def apply_safe(db, job, review, *, only=None, receipt_suffix=""):
     from .ai_business import Generate, queue_answers
     from .document_ir import read_ir
     from .ingestion import Confirm, Decision, confirm, draft_blocks, mark_duplicates
 
     jid = review.import_id
     request = job.payload["request"]
+    if only is None:
+        from .formatting import queue_needed
+
+        queue_needed(db, job, review)
     rows = mark_duplicates(db, [dict(d) for d in review.drafts])
     names = defaultdict(list)
     valid = set()
@@ -43,6 +47,8 @@ def apply_safe(db, job, review):
     missing = []
     reasons = {}
     for d, title in zip(rows, titles, strict=True):
+        if only is not None and d["id"] != only:
+            continue
         cid = d.get("category_id")
         proposed = clean(d.get("new_category", ""))
         choices = names[key(proposed)]
@@ -93,7 +99,11 @@ def apply_safe(db, job, review):
     receipt = confirm(
         db,
         jid,
-        Confirm(idempotency_key=f"auto-{job.id}", expected_draft_revision=review.version, items=decisions),
+        Confirm(
+            idempotency_key=f"auto-{job.id}" + ("-" + receipt_suffix if receipt_suffix else ""),
+            expected_draft_revision=review.version,
+            items=decisions,
+        ),
         commit=False,
     )
     for decision, qid in zip(decisions, receipt["created_question_ids"], strict=True):
@@ -120,19 +130,25 @@ def apply_safe(db, job, review):
                 jobs.extend(queued)
             except (HTTPException, ValueError):
                 failed.append(qid)
+    previous = job.payload.get("automatic_result", {})
     job.payload = {
         **job.payload,
         "automatic_result": {
-            "decisions": reasons,
-            "created": receipt["created_question_ids"],
+            "decisions": {**previous.get("decisions", {}), **reasons},
+            "created": [*previous.get("created", []), *receipt["created_question_ids"]],
             "versions": {
-                str(i): v
-                for i, v in db.execute(
-                    select(Content.id, Content.version).where(Content.id.in_(receipt["created_question_ids"]))
-                )
+                **previous.get("versions", {}),
+                **{
+                    str(i): v
+                    for i, v in db.execute(
+                        select(Content.id, Content.version).where(
+                            Content.id.in_(receipt["created_question_ids"])
+                        )
+                    )
+                },
             },
-            "answer_jobs": jobs,
-            "answer_queue_failed": failed,
+            "answer_jobs": [*previous.get("answer_jobs", []), *jobs],
+            "answer_queue_failed": [*previous.get("answer_queue_failed", []), *failed],
         },
     }
 
@@ -171,7 +187,7 @@ def withdraw(db, jid, *, commit=True):
     imported = set()
     for receipt in receipts:
         # Manual callers can supply receipt keys. Only trust a matching server-side extraction.
-        suffix = receipt.key.removeprefix("auto-")
+        suffix = receipt.key.removeprefix("auto-").split("-", 1)[0]
         if not suffix.isdecimal() or len(suffix) > 18:
             continue
         run = db.get(AIJob, int(suffix))

@@ -22,6 +22,7 @@ from . import (
     content,
     document_ir,
     files,
+    formatting,
     import_monitor,
     imports,
     ingestion,
@@ -34,6 +35,7 @@ from . import (
     project_scheduler,
     projects,
     public,
+    question_archive,
     research,
     reviews,
     scheduling,
@@ -136,6 +138,7 @@ for router in (
     content.router,
     taxonomy.router,
     files.router,
+    formatting.router,
     imports.router,
     imports.v3,
     import_monitor.router,
@@ -159,6 +162,7 @@ for router in (
     document_ir.router,
     ingestion.router,
     projects.router,
+    question_archive.router,
     backup.router,
 ):
     app.include_router(router)

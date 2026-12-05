@@ -1,0 +1,310 @@
+import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { Link } from "react-router-dom";
+import { api, post, refresh } from "../lib/api";
+import { errorToast, toast } from "../lib/store";
+import { Button, ErrorState, Loading, Modal } from "./ui";
+import { Markdown } from "./markdown/Deferred";
+import { changedLines } from "./RevisionChanges";
+type Pair = { stem: string; answer: string };
+type Row = {
+  id: number;
+  title: string;
+  state: string;
+  actor: string;
+  question_id: number | null;
+  pages: number[];
+  issues: { field: string; code: string; line: number }[];
+};
+type Detail = Row & {
+  source: Pair & { question_blocks: string[]; answer_blocks: string[] };
+  draft: Pair;
+  history: number[];
+  version: string;
+  expected_revision: number | null;
+  current: number | null;
+  rules: string;
+};
+type List = {
+  items: Row[];
+  total: number;
+  counts: { passed: number; waiting: number; review: number };
+};
+const labels: Record<string, string> = {
+  all: "全部",
+  passed: "已通过",
+  waiting: "模型处理中",
+  review: "需核对",
+  owner: "人工",
+  model: "模型",
+  local: "本地",
+  open_fence: "代码围栏未闭合",
+  source_truncated: "原始代码可能截断",
+  unfenced_code: "疑似代码缺少围栏",
+  indent_evidence: "需要核对缩进",
+  math_boundary: "公式边界不完整",
+  math_render: "公式无法渲染",
+  table_width: "表格列数不一致",
+  manual_difference: "需人工核对内容变化",
+  raw_html: "原始 HTML 需转义或置于代码块",
+  image_source: "请核对图片来源",
+  unsafe_link: "不安全链接",
+  diagram_review: "请核对图表",
+  render_unavailable: "本地渲染器不可用",
+  empty_render: "内容未能显示",
+  render_error: "无法渲染",
+  too_large: "片段过长",
+};
+const visible = (v: string) => v.replaceAll(" ", "·").replaceAll("\t", "→   ");
+function Check({
+  jid,
+  initial,
+  select,
+}: {
+  jid: number;
+  initial: Detail;
+  select: (id: number) => void;
+}) {
+  const [field, setField] = useState<keyof Pair>("stem"),
+    [mode, setMode] = useState("预览"),
+    [draft, setDraft] = useState(initial.draft),
+    [busy, setBusy] = useState(false);
+  const source = initial.source[field],
+    value = draft[field],
+    delta = changedLines(source, value);
+  const editable = !!initial.current;
+  const block = (
+    field === "stem"
+      ? initial.source.question_blocks
+      : initial.source.answer_blocks
+  )[0];
+  async function adopt() {
+    if (!confirm("已对照原文？将保存为新整理版本，仍需在校对区确认入库。"))
+      return;
+    setBusy(true);
+    try {
+      const r = await post<{ id: number }>(
+        "/v3/imports/" + jid + "/format/" + initial.id + "/adopt",
+        {
+          ...draft,
+          expected_revision: initial.expected_revision,
+          current: initial.current,
+          acknowledge: true,
+        },
+      );
+      await refresh("format", "import", "imports", "import-review", "monitor");
+      toast("已保存整理稿，旧版本已保留");
+      select(r.id);
+    } catch (e) {
+      errorToast(e);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="format-check">
+      <h3>{initial.title}</h3>
+      <div className="v3-controls">
+        <label>
+          整理版本{" "}
+          <select
+            value={initial.id}
+            onChange={(e) => {
+              if (
+                draft === initial.draft ||
+                confirm("放弃未保存的编辑并切换版本？")
+              )
+                select(+e.target.value);
+            }}
+          >
+            {initial.history.map((id) => (
+              <option key={id} value={id}>
+                #{id}
+              </option>
+            ))}
+          </select>
+        </label>
+        <small>
+          {labels[initial.actor]} · {initial.rules}
+        </small>
+        {initial.question_id && (
+          <Link to={"/workspace/questions/" + initial.question_id}>
+            查看已入库题目
+          </Link>
+        )}
+      </div>
+      {initial.issues.map((i, k) => (
+        <p key={k} className="form-error">
+          {i.field === "both" ? "内容" : i.field === "stem" ? "题干" : "答案"} ·
+          第 {i.line} 行 · {labels[i.code] || i.code}
+        </p>
+      ))}
+      <div className="v3-controls">
+        {(["stem", "answer"] as const).map((f) => (
+          <Button
+            key={f}
+            variant={f === field ? "default" : "secondary"}
+            onClick={() => setField(f)}
+          >
+            {f === "stem" ? "题干正文" : "来源答案"}
+          </Button>
+        ))}
+      </div>
+      <div className="trace-grid format-columns">
+        <div>
+          <h4>原始提取文本</h4>
+          {block && (
+            <a
+              target="_blank"
+              rel="noreferrer"
+              href={`/workspace/import/${jid}?version=${encodeURIComponent(initial.version)}&block=${encodeURIComponent(block)}`}
+            >
+              对照来源 · 第 {initial.pages.join("、")} 页 ↗
+            </a>
+          )}
+          <pre>{source || "空"}</pre>
+        </div>
+        <div>
+          <div className="v3-controls">
+            {["预览", "源码", "差异"].map((m) => (
+              <button
+                type="button"
+                key={m}
+                aria-pressed={m === mode}
+                onClick={() => setMode(m)}
+              >
+                {m}
+              </button>
+            ))}
+          </div>
+          {mode === "预览" ? (
+            <Markdown content={value || "空"} />
+          ) : mode === "源码" ? (
+            <textarea
+              aria-label="整理稿 Markdown"
+              readOnly={!editable}
+              value={value}
+              rows={15}
+              onChange={(e) => setDraft({ ...draft, [field]: e.target.value })}
+            />
+          ) : source === value ? (
+            <p>与原文一致</p>
+          ) : (
+            <>
+              <p>
+                从第 {delta.line} 行开始有变化。空格显示为 ·，制表符显示为 →。
+              </p>
+              <pre className="format-old">− {visible(delta.previous)}</pre>
+              <pre className="format-new">＋ {visible(delta.current)}</pre>
+            </>
+          )}
+        </div>
+      </div>
+      {editable && (
+        <Button busy={busy} onClick={() => void adopt()}>
+          核对并采用此版本
+        </Button>
+      )}
+    </div>
+  );
+}
+export function FormatReview({ jid }: { jid: number }) {
+  const [open, toggle] = useState(false),
+    [state, filter] = useState("all"),
+    [offset, page] = useState(0),
+    [id, select] = useState(0);
+  const path = "/v3/imports/" + jid + "/format";
+  const q = useQuery({
+    queryKey: ["format", jid, state, offset],
+    queryFn: () => api<List>(path + "?state=" + state + "&offset=" + offset),
+    refetchInterval: (q) => (q.state.data?.counts.waiting ? 1800 : 9000),
+  });
+  const detail = useQuery({
+    queryKey: ["format", jid, id],
+    queryFn: () => api<Detail>(path + "/" + id),
+    enabled: !!id,
+  });
+  if (q.isError) return <ErrorState error={q.error} />;
+  if (!q.data) return null;
+  const { counts, total, items } = q.data;
+  if (!counts.passed && !counts.waiting && !counts.review && !id) return null;
+  return (
+    <section className="panel">
+      <div className="v3-controls">
+        <h2>Markdown 审查</h2>
+        <Button
+          variant="secondary"
+          aria-expanded={open}
+          onClick={() => toggle(!open)}
+        >
+          {open ? "收起题目" : "逐题核对"}
+        </Button>
+      </div>
+      <p>
+        已通过 {counts.passed} · 模型处理中 {counts.waiting} · 需核对{" "}
+        {counts.review}
+      </p>
+      {open && (
+        <>
+          <div className="v3-controls">
+            {["all", "review", "waiting", "passed"].map((k) => (
+              <Button
+                key={k}
+                variant={state === k ? "default" : "ghost"}
+                onClick={() => {
+                  filter(k);
+                  page(0);
+                }}
+              >
+                {labels[k]}
+              </Button>
+            ))}
+          </div>
+          {items.map((r) => (
+            <button
+              type="button"
+              className="format-item"
+              key={r.id}
+              onClick={() => select(r.id)}
+            >
+              <strong>{r.title}</strong>
+              <span>
+                {labels[r.state]} · 第 {r.pages.join("、")} 页
+              </span>
+            </button>
+          ))}
+          {!total && <p>此筛选下暂无题目。</p>}
+          {(offset > 0 || total > 40) && (
+            <div className="v3-controls">
+              <Button disabled={!offset} onClick={() => page(offset - 40)}>
+                上一组
+              </Button>
+              <Button
+                disabled={offset + 40 >= total}
+                onClick={() => page(offset + 40)}
+              >
+                下一组
+              </Button>
+            </div>
+          )}
+        </>
+      )}
+      <Modal
+        wide
+        open={!!id}
+        title="原文与整理稿"
+        onOpenChange={(v) => {
+          if (!v) select(0);
+        }}
+      >
+        {detail.isError ? (
+          <ErrorState error={detail.error} />
+        ) : detail.data ? (
+          <Check key={id} jid={jid} initial={detail.data} select={select} />
+        ) : (
+          <Loading />
+        )}
+      </Modal>
+    </section>
+  );
+}

@@ -82,3 +82,22 @@ class QuestionDocumentSource(Base):
     document_version: Mapped[str] = mapped_column(String(100))
     question_block_ids: Mapped[list] = mapped_column(JSON)
     answer_block_ids: Mapped[list] = mapped_column(JSON)
+
+
+class FormatRevision(Base, Timestamp):
+    """Private, append-only document formatting evidence."""
+
+    __tablename__ = "import_format_revisions"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    import_id: Mapped[int] = mapped_column(ForeignKey("import_jobs.id", ondelete="CASCADE"), index=True)
+    document_version: Mapped[str] = mapped_column(String(100))
+    candidate: Mapped[str] = mapped_column(String(160))
+    parent_id: Mapped[int | None] = mapped_column(ForeignKey("import_format_revisions.id"))
+    job_id: Mapped[int | None] = mapped_column(ForeignKey("ai_jobs.id", ondelete="SET NULL"))
+    question_id: Mapped[int | None] = mapped_column(ForeignKey("contents.id", ondelete="SET NULL"))
+    actor: Mapped[str] = mapped_column(String(20))
+    state: Mapped[str] = mapped_column(String(20))
+    source: Mapped[dict] = mapped_column(JSON)
+    draft: Mapped[dict] = mapped_column(JSON)
+    issues: Mapped[list] = mapped_column(JSON)
+    rules: Mapped[str] = mapped_column(String(24), default="markdown-1")
