@@ -95,6 +95,29 @@ def chunk_units(
         examples = [bid for bid, line in units if NUMBERED_EXAMPLE.fullmatch(line.strip())]
         if examples:
             chunks[-1]["numbered_examples"] = examples
+            # Evidence for checking skipped premises, never an automatic ownership assignment.
+            spans = {}
+            for offset, (anchor, _) in enumerate(units):
+                if anchor not in examples:
+                    continue
+                preceding = []
+                for bid, line in units[offset + 1 : offset + 21]:
+                    if (
+                        bid in examples
+                        or bid.split("-")[0] != anchor.split("-")[0]
+                        or re.match(r"^\s*(?:答案|解答|answer|solution)\s*[:：]", line, re.I)
+                    ):
+                        break
+                    preceding.append(bid)
+                    if re.search(r"[?？]", line):
+                        spans[anchor] = preceding
+                        break
+            if spans:
+                chunks[-1]["example_context"] = spans
+                chunks[-1]["_contract"] += (
+                    "example_context 列出编号之后到首个问号的同页块。逐块核对这些前提，特别是单独成行的公式、变量、假设和表格。若它们是作答所需条件，用连续的 stem 范围完整保留。若是无关内容则留待复核。"
+                )
+
             chunks[-1]["_contract"] += (
                 "numbered_examples 列出独立编号块。逐个检查其后是否有题目。若有，必须以该编号块 ID 作为 question，"
                 "把编号之后到最后一个提问的全部条件与问题放进 stem，提问之后的完整解法放进 answers。"
@@ -384,6 +407,50 @@ def contradicts_page_order(block, left, right):
         if bound is not None and block["page"] == anchor["page"] and direction * (y - bound) < -0.02:
             return True
     return False
+
+
+def separate_references(rows, blocks, notes):
+    """Return bibliographic footnotes and explicit reading tails to unassigned review."""
+    references = set()
+    for note in notes:
+        ids = note["nearby_note_blocks"]
+        text = " ".join(blocks[i]["raw_text"] for i in ids)
+        # Raised numerals also introduce real solutions. Require publication evidence.
+        if re.search(r"\b(?:answer|solution|proof)\b|答案|解答|证明", text, re.I):
+            continue
+        if re.search(r"\bdoi\s*:|\bISBN[- :]|10\.\d{4,9}/", text, re.I) or (
+            re.search(r"\b(?:19|20)\d{2}\b", text)
+            and re.search(r"\bet al\.|\bpp?\.\s*\d|出版社|期刊", text, re.I)
+        ):
+            references.update(ids)
+    detached = set()
+    reading = re.compile(
+        r"^\s*(?:further reading\s*[:.]?|recommended reading\s*[:.]?|延伸阅读[：:]?|推荐阅读[：:]?)\s*$|^\s*for (?:additional|further|more) (?:information|reading|details)\b.{0,200}\b(?:recommend|see|read|consult)\b",
+        re.I,
+    )
+    for row in rows:
+        title = set(row["title_block_ids"])
+        drop = references.intersection(row["question_block_ids"] + row["answer_block_ids"]) - title
+        answer = row["answer_block_ids"]
+        for i, bid in enumerate(answer[1:], 1):
+            b = blocks[bid]
+            if b.get("extraction_method") != "native-pdf" or not reading.search(b["raw_text"]):
+                continue
+            tail = answer[i:]
+            if all(
+                blocks[t]["page"] == b["page"]
+                and blocks[t]["order"] == b["order"] + n
+                and blocks[t]["kind"] == "paragraph"
+                for n, t in enumerate(tail)
+            ):
+                drop.update(tail)
+                break
+        if drop:
+            for field in ("question_block_ids", "answer_block_ids"):
+                row[field] = [bid for bid in row[field] if bid not in drop]
+            row["flags"] = list(dict.fromkeys([*row["flags"], "reference_review"]))
+            detached.update(drop)
+    return detached
 
 
 def disputed_footnote_answers(rows, notes):

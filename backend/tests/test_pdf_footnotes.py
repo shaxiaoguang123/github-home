@@ -187,3 +187,38 @@ def test_only_isolated_followup_prose_with_a_complete_linked_note_is_set_aside()
     blocks["body"]["raw_text"] = "Another question arises. Can we generalize?"
     blocks["n"]["raw_text"] = "1See the chart."
     assert not check()
+
+
+def test_bibliography_and_reading_tail_return_to_review_while_solution_notes_stay():
+    from app.question_extraction import separate_references
+
+    texts = [
+        "Question",
+        "Conditions",
+        "A. Writer et al. Journal",
+        "(2021), pp. 14–17",
+        "Solve by induction.",
+        "For further reading, see the handbook.",
+        "Chapter 2.",
+    ]
+    blocks = {
+        str(i): dict(raw_text=t, page=1, order=i, kind="paragraph", extraction_method="native-pdf")
+        for i, t in enumerate(texts)
+    }
+
+    def row():
+        return dict(
+            title_block_ids=["0"],
+            question_block_ids=["0", "1", "2", "3"],
+            answer_block_ids=["4", "5", "6"],
+            flags=[],
+        )
+
+    notes = [dict(nearby_note_blocks=["2", "3"])]
+    draft = row()
+    assert separate_references([draft], blocks, notes) == {"2", "3", "5", "6"}
+    assert draft["question_block_ids"] == ["0", "1"] and draft["answer_block_ids"] == ["4"]
+    assert draft["flags"] == ["reference_review"]
+    blocks["2"]["raw_text"] = "Solution. Apply the recurrence from Writer et al."
+    blocks["5"]["kind"] = "code"
+    assert not separate_references([row()], blocks, notes)

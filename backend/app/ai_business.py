@@ -298,10 +298,17 @@ def apply_unit(db, job, index, result):
             rows, _, _ = assigned(unit, result, previous, earlier_questions(job.units[:index], job.results))
             # Recheck omitted example headings once. Retain usable work on the final attempt.
             missed = set(unit.get("numbered_examples", [])) - {row["id"] for row in rows}
+            gaps = any(
+                set(unit.get("example_context", {}).get(row["id"], [])) - set(row["question_block_ids"])
+                for row in rows
+            )
             # A transport retry also consumes the second attempt.
             prior = any(r["index"] == index and r.get("error_code") for r in job.runs)
-            if missed and not prior:
-                raise ValueError("missed_example")
+            if not prior:
+                if missed:
+                    raise ValueError("missed_example")
+                if gaps:
+                    raise ValueError("missing_example_context")
         except ValueError:
             # After a rejected response and one fresh attempt, keep this whole chunk for human review.
             if not rejected_assignment(job, index):

@@ -31,6 +31,7 @@ from .question_extraction import (
     disputed_footnote_answers,
     earlier_questions,
     open_question,
+    separate_references,
     suggest_answer_gaps,
     verified_margin,
 )
@@ -176,6 +177,7 @@ def finish_extraction(db, job, results):
             else:
                 rows[rid] = row
     notes = ir.get("footnotes", [])
+    unassigned.extend(sorted(separate_references(rows.values(), blocks, notes)))
     unassigned.extend(disputed_footnote_answers(rows.values(), notes))
     by_ref = {n["reference"]: n for n in notes}
     detached = {}

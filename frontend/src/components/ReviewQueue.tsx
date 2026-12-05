@@ -37,6 +37,7 @@ export interface ReviewDraft {
 const flagLabels: Record<string, string> = {
   ocr_uncertain: "识别文字待核对",
   uncertain_boundary: "边界待核对",
+  reference_review: "疑似参考文献或延伸阅读已移至未归属区，请核对",
   answer_mismatch: "答案可能错配",
   code_truncated: "代码不完整",
   unresolved_image: "图片待核对",

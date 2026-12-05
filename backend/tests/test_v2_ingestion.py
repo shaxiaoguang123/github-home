@@ -419,3 +419,27 @@ def test_only_complete_same_question_title_prefix_can_overlap():
     ]:
         with pytest.raises(ValueError):
             assigned(unit, dict(questions=bad))
+
+
+def test_numbered_example_rechecks_skipped_premises_without_inventing_ownership():
+    from types import SimpleNamespace
+
+    from app.ai_business import apply_unit
+    from app.question_extraction import assigned, chunk_units
+
+    blocks = [
+        dict(id=f"p001-b{i:03}", page=1, raw_text=t, chapter_path=[])
+        for i, t in enumerate(["例题 1", "已知条件", "x + y = 2", "求 x？", "解答：信息不足"], 1)
+    ]
+    unit = chunk_units(dict(document_version="v", blocks=blocks), [], "standard")[0]
+    anchor, a, b, c, d = unit["primary_block_ids"]
+    assert unit["example_context"] == {anchor: [a, b, c]}
+    result = dict(
+        questions=[dict(question=anchor, stem=[dict(start=c, end=c)], answers=[dict(start=d, end=d)])]
+    )
+    job = SimpleNamespace(kind="extract_part", results=[], units=[unit], runs=[])
+    with pytest.raises(ValueError, match="missing_example_context"):
+        apply_unit(None, job, 0, result)
+    job.runs = [dict(index=0, error_code="invalid_result")]
+    apply_unit(None, job, 0, result)
+    assert assigned(unit, result)[2] == [a, b]

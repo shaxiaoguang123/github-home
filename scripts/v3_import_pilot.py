@@ -289,6 +289,7 @@ def main():
                     jobs = list(db.scalars(select(AIJob)))
                     runs = [r for j in jobs if not j.payload.get("children") for r in j.runs]
                     score = score_boundaries(gold, rows)
+                    score["ranges"] = [dict(stem=q, answer=a, stored=stored) for q, a, stored in rows]
                     score.update(
                         case="public_boundaries",
                         provider="local-api2",
