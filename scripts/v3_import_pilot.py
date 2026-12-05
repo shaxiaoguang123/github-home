@@ -13,6 +13,7 @@ import unicodedata
 from collections import Counter
 from pathlib import Path
 
+CODE_SAMPLE = "int* p = new int(10);\ndelete p;\ncout << *p;"
 CASES = [
     ("Python 的生成器如何暂停执行？", "yield 保存执行位置。", "Python"),
     ("C++ 中 shared_ptr 如何共享所有权？", "通过控制块维护引用计数。", "C++"),
@@ -23,6 +24,13 @@ CASES = [
 
 def material(case):
     fixtures = Path(__file__).resolve().parents[1] / "tests/fixtures/generated"
+    if case == "markdown":
+        q = "下面的 C++ 程序最后一行有什么问题？"
+        a = "访问了已经释放的对象。"
+        q2 = "Python 中这个函数为什么返回 1？"
+        a2 = "因为执行了 return 1。"
+        raw = f"1. {q}\n{CODE_SAMPLE}\n答：{a}\n\n2. {q2}\ndef f():\n    return 1\n答：{a2}"
+        return "format.md", raw.encode(), [(q, a, "C++"), (q2, a2, "Python")]
     if case == "holdout":
         gold = [
             ("Go 的 defer 何时执行？", "在所在函数返回时执行。", "Go"),
@@ -109,7 +117,9 @@ def main():
     p.add_argument("--python-only", action="store_true")
     p.add_argument("--audit", action="store_true")
     p.add_argument(
-        "--case", choices=["basic", "scan", "spread", "columns", "code", "holdout"], default="basic"
+        "--case",
+        choices=["basic", "scan", "spread", "columns", "code", "holdout", "markdown"],
+        default="basic",
     )
     args = p.parse_args()
     with tempfile.TemporaryDirectory() as temp:
@@ -166,6 +176,7 @@ def main():
                 params=dict(
                     model=model["id"],
                     profile=profile,
+                    format_ai=args.case == "markdown",
                     batch=str(uuid4()),
                     **(dict(reviewer=model["id"], reviewer_profile=profile) if args.audit else {}),
                 ),
@@ -272,9 +283,32 @@ def main():
                     for q, a, k in results
                     if normalized(q) in categories and key(k) != categories[normalized(q)]
                 ]
+                if args.case == "markdown":
+                    bodies = {
+                        normalized(q.title): q.body
+                        for q in db.scalars(select(Content).where(Content.kind == "question"))
+                    }
+                    summary["preserved_fenced"] = sum(
+                        bool(
+                            re.search(
+                                r"(?m)^`{3,}[^\n]*\n" + re.escape(src) + r"\n`{3,}\s*$",
+                                bodies.get(normalized(question), ""),
+                            )
+                        )
+                        for (question, _, _), src in zip(
+                            gold, [CODE_SAMPLE, "def f():\n    return 1"], strict=True
+                        )
+                    )
+                    summary["format_jobs"] = sum(
+                        j.kind == "format" and j.status == "completed" for j in db.scalars(select(AIJob))
+                    )
                 print(json.dumps(summary, ensure_ascii=False))
                 if (
-                    job.status != "completed"
+                    (
+                        args.case == "markdown"
+                        and (summary["preserved_fenced"] != 2 or summary["format_jobs"] != 2)
+                    )
+                    or job.status != "completed"
                     or correct != len(gold)
                     or matched != len(all_rows)
                     or len(results) < 0.9 * len(gold)
