@@ -237,6 +237,10 @@ def prepare_unit(db, job, index):
 
         return prepare(db, job, index)
     unit = job.units[index]
+    if job.kind == "format" and job.payload.get("send_tables"):
+        from .formatting import table_input
+
+        return table_input(db, job, unit)
     if job.kind == "extract" and unit.get("classification_retry"):
         return unit
     if job.kind in ("extract", "extract_part"):

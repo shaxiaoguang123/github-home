@@ -16,6 +16,7 @@ export type Scope = {
   limit: number;
 };
 type Work = {
+  send_tables: boolean;
   id: number;
   kind: string;
   joining: boolean;
@@ -542,7 +543,9 @@ export function ImportMonitor({ jid }: { jid: number }) {
               {job ? (
                 <>
                   <h3>
-                    {kinds[job.kind] || job.kind} · {job.done}/{job.total}
+                    {kinds[job.kind] || job.kind}
+                    {job.send_tables && "（含本题表格裁图）"} · {job.done}/
+                    {job.total}
                   </h3>
                   <p>
                     {job.provider} / {job.model} · 提示词 v{job.prompt}

@@ -78,6 +78,7 @@ export default function ImportPage() {
   const citationVersion = citation.get("version");
   const requestedCandidate = citation.get("candidate");
   const [parallel, setParallel] = useState(true);
+  const [tableModel, setTableModel] = useState("");
   const [formatAI, setFormatAI] = useState(true);
   const [audit, setAudit] = useState(false);
   const [automatic, setAutomatic] = useState(false),
@@ -99,13 +100,17 @@ export default function ImportPage() {
     label: string,
     value: string,
     set: (v: string) => void,
-    role: string,
+    role: string | null,
   ) {
     return (
       <label>
         {label}
         <select value={value} onChange={(e) => set(e.target.value)}>
-          <option value="">默认 · {service(registry.data?.roles[role])}</option>
+          <option value="">
+            {role
+              ? "默认 · " + service(registry.data?.roles[role])
+              : "关闭 · 仅发送文字"}
+          </option>
           {registry.data?.models.map((m: { id: string }) => (
             <option value={m.id} key={m.id}>
               {service(m.id)}
@@ -298,6 +303,29 @@ export default function ImportPage() {
         format_ai: String(formatAI),
         parallel: String(parallel),
       });
+      let imageScope = "";
+      if (formatAI && tableModel) {
+        const cfg = registry.data;
+        const selected = cfg.models.find(
+          (m: { id: string }) => m.id === tableModel,
+        );
+        const provider = cfg.providers.find(
+          (p: { id: string }) => p.id === selected?.provider_id,
+        );
+        const profile = cfg.active_profiles[tableModel];
+        if (!profile || !provider?.base_url) {
+          toast("请重新选择表格复核服务", true);
+          return;
+        }
+        query.set("table_model", tableModel);
+        query.set("table_profile", profile);
+        imageScope =
+          "本批允许将 PDF 表格裁图及对应题目、原文答案发送至 " +
+          service(tableModel) +
+          "（" +
+          new URL(provider.base_url).host +
+          "）核对，图片可能额外计费。";
+      }
       if (audit) {
         const reviewer = reviewModel;
         if (!reviewer) {
@@ -321,6 +349,7 @@ export default function ImportPage() {
             (formatAI
               ? "复杂排版与异常片段可再次发送至拆题模型审查和修复，最多两轮。"
               : "") +
+            imageScope +
             (audit
               ? "原文片段与候选题另发至 " + service(reviewModel) + " 独立复核。"
               : "") +
@@ -333,6 +362,7 @@ export default function ImportPage() {
         )
       )
         return;
+      setTableModel("");
       path = "/v3/imports?" + query;
     }
     const result = {
@@ -665,7 +695,10 @@ export default function ImportPage() {
             <button
               type="button"
               aria-pressed={!automatic}
-              onClick={() => setAutomatic(false)}
+              onClick={() => {
+                setAutomatic(false);
+                setTableModel("");
+              }}
             >
               <strong>本地解析</strong>
               <span>先保留原文，稍后选择智能拆题或手动校对。</span>
@@ -698,11 +731,23 @@ export default function ImportPage() {
                 <input
                   type="checkbox"
                   checked={formatAI}
-                  onChange={(e) => setFormatAI(e.target.checked)}
+                  onChange={(e) => {
+                    setFormatAI(e.target.checked);
+                    setTableModel("");
+                  }}
                 />{" "}
                 Markdown 审查与修复 ·
                 复杂或异常片段可再次发送给所选模型。关闭后仅本地检查排版。
               </label>
+              {formatAI && (
+                <div className="form-row">
+                  {modelPicker("表格裁图复核", tableModel, setTableModel, null)}
+                  <small>
+                    可选支持图片的模型，仅本批生效。只发送能完整归入本题的 PDF
+                    表格裁图和对应文字。裁图可能包含相邻文字。
+                  </small>
+                </div>
+              )}
               <label>
                 <input
                   type="checkbox"

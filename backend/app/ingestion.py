@@ -254,6 +254,8 @@ def finalize_automatic(db, job, review, ir):
 class Analyze(StrictModel):
     parallel: bool = False
     format_ai: bool = False
+    table_model: Short | None = Field(None, exclude_if=lambda v: v is None)
+    table_profile: str | None = Field(None, max_length=64, exclude_if=lambda v: v is None)
     audit_model: str | None = Field(None, max_length=80)
     audit_profile: str | None = Field(None, max_length=64)
     automatic: bool = False
@@ -303,6 +305,9 @@ def queue_extraction(db, jid, data):
         raise HTTPException(422, "结束页不能早于起始页")
     if any(p is not None and p > len(ir["pages"]) for p in (data.first_page, data.last_page)):
         raise HTTPException(422, "所选页超出文档范围")
+    from .intake import table_permission
+
+    table_permission(db, data.automatic and data.format_ai, data.table_model, data.table_profile)
     request = {
         **data.model_dump(),
         "first_page": data.first_page or 1,

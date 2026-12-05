@@ -1,8 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { createServer } from "node:http";
 import { execFileSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
-import { csrf, login, mutate, unique } from "./helpers";
+import { login, mutate, unique } from "./helpers";
 
 // Only the vendor boundary is synthetic. Files, model requests, jobs, and storage use the application.
 test("one authorization imports a file, audits it, generates only missing answers and protects references", async ({
@@ -19,13 +18,23 @@ test("one authorization imports a file, audits it, generates only missing answer
   const server = createServer(async (req, res) => {
     const chunks: Buffer[] = [];
     for await (const chunk of req) chunks.push(chunk);
+    const parts = JSON.parse(Buffer.concat(chunks).toString()).messages.at(
+      -1,
+    ).content;
     const input = JSON.parse(
-      JSON.parse(Buffer.concat(chunks).toString()).messages.at(-1).content[0]
-        .text,
+      parts.find((p: { type: string }) => p.type === "text").text,
     );
     let output: unknown;
     if (input.table_crops) {
-      calls.push(input.image_jpeg ? "unexpected-pixels" : "table-check");
+      calls.push(
+        parts.some(
+          (p: { type: string; image_url?: { url: string } }) =>
+            p.type === "image_url" &&
+            p.image_url?.url.startsWith("data:image/jpeg;base64,"),
+        )
+          ? "table-vision"
+          : "table-check",
+      );
       output = {
         decision: "pass",
         edits: [],
@@ -354,25 +363,37 @@ c.save()
 sys.stdout.buffer.write(stream.getvalue())
 `,
     ]);
-    const config = await (await page.request.get("/api/ai/config")).json();
-    const uploaded = await page.request.post("/api/v3/imports", {
-      headers: { "X-CSRF-Token": await csrf(page) },
-      params: {
-        batch: randomUUID(),
-        model: id,
-        profile: config.active_profiles[id],
-        format_ai: true,
-      },
-      multipart: {
-        file: { name: "table.pdf", mimeType: "application/pdf", buffer: pdf },
-      },
+    await page.goto("/workspace/import");
+    await page.getByRole("button", { name: /AI 自动整理/ }).click();
+    await page.getByLabel("拆题模型").selectOption(id);
+    const vision = browserName === "chromium";
+    const selector = page.getByLabel("表格裁图复核");
+    await expect(selector).toHaveValue("");
+    if (vision) await selector.selectOption(id);
+    let grant = "";
+    page.once("dialog", async (d) => {
+      grant = d.message();
+      await d.accept();
     });
+    const pending = page.waitForResponse((r) =>
+      r.url().includes("/api/v3/imports?"),
+    );
+    await page
+      .getByLabel("上传资料", { exact: true })
+      .setInputFiles({
+        name: "table.pdf",
+        mimeType: "application/pdf",
+        buffer: pdf,
+      });
+    const uploaded = await pending;
+    expect(grant.includes("本批允许将 PDF 表格裁图")).toBe(vision);
+    await expect(selector).toHaveValue("");
     expect(uploaded.ok()).toBeTruthy();
     const file = (await uploaded.json()).id;
     const read = async () =>
       (await (await page.request.get("/api/import/" + file)).json()).result_ids;
     await expect.poll(read, { timeout: 35000 }).toHaveLength(1);
-    expect(calls.at(-1)).toBe("table-check");
+    expect(calls.at(-1)).toBe(vision ? "table-vision" : "table-check");
     const qid = (await read())[0];
     await page.goto("/workspace/questions/" + qid);
     const image = page.getByRole("img", { name: "第 1 页表格原图" });

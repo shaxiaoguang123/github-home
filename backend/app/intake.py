@@ -38,6 +38,8 @@ class Authorization(Strict):
     answer_profile: Hash | None = None
     parallel: bool = False
     format_ai: bool = False
+    table_model: ID | None = Field(None, exclude_if=lambda v: v is None)
+    table_profile: Hash | None = Field(None, exclude_if=lambda v: v is None)
 
 
 class Manifest(Strict):
@@ -46,11 +48,24 @@ class Manifest(Strict):
     automatic: Authorization | None = None
 
 
+def table_permission(db, enabled, model, profile):
+    from .ai import profile_for
+
+    if model is None and profile is None:
+        return {}
+    if not enabled or not model or not profile:
+        raise HTTPException(422, "表格原图复核需要启用格式审查并明确选择服务")
+    if digest(profile_for(db, "vision", model)) != profile:
+        raise HTTPException(409, "表格复核服务已变化，请重新授权")
+    return dict(table_model=model, table_profile=profile)
+
+
 def validate(db, options):
     from .ai import profile_for
 
     req = options.get("automatic_request")
     if req:
+        table_permission(db, req.get("format_ai"), req.get("table_model"), req.get("table_profile"))
         for role, key, signature in [
             ("text", "model", "profile"),
             ("review", "reviewer", "reviewer_profile"),
@@ -71,7 +86,8 @@ def view(f):
         received=f.received,
         import_id=f.import_id,
         duplicate=f.duplicate,
-        models=[req[k] for k in ("model", "reviewer", "answer") if req.get(k)],
+        table_model=req.get("table_model"),
+        models=[req[k] for k in ("model", "table_model", "reviewer", "answer") if req.get(k)],
     )
 
 

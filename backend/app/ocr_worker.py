@@ -204,6 +204,8 @@ def _checkpoint(
                             automatic=True,
                             parallel=request.get("parallel", False),
                             format_ai=request.get("format_ai", False),
+                            table_model=request.get("table_model"),
+                            table_profile=request.get("table_profile"),
                             audit_model=request.get("reviewer"),
                             audit_profile=request.get("reviewer_profile"),
                             model_id=request["model"],

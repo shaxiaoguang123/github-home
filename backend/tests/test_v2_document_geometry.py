@@ -218,3 +218,37 @@ def test_numeric_pdf_keeps_original_pixels_and_text_without_cross_question_leak(
     assert not md.check_many([dict(stem=display, answer="")], allowed_images(db, jid))[0]
     partial = md.join_blocks(ids[:3], blocks, display=True)
     assert url not in partial and ("unsupported_layout", 1) in md.inspect(partial)
+
+    # Even an authorized request must still match the saved candidate and exact crop.
+    from types import SimpleNamespace
+
+    from app.formatting import fingerprint, table_input
+    from app.v2_models import ImportReview
+
+    version = db.get(ImportJob, jid).options["document_version"]
+    row = dict(
+        id="test",
+        title="Which group has the highest score?",
+        question_block_ids=ids,
+        answer_block_ids=[],
+        format_job=42,
+    )
+    review = db.get(ImportReview, jid) or ImportReview(import_id=jid, document_version=version)
+    review.drafts = [row]
+    db.add(review)
+    db.flush()
+    job = SimpleNamespace(
+        id=42,
+        payload=dict(import_id=jid, candidate="test", document_version=version, fingerprint=fingerprint(row)),
+    )
+    unit = dict(table_crops=md.source_of(row, blocks)["table_crops"])
+    assert table_input(db, job, unit)["image_jpeg"].startswith("/9j/")
+    with pytest.raises(ValueError, match="invalid_crop_scope"):
+        table_input(db, job, dict(table_crops=[{**unit["table_crops"][0], "attachment": aid + 1}]))
+    row = {**row, "question_block_ids": ids[:3]}
+    review.drafts = [row]
+    with pytest.raises(ValueError, match="superseded"):
+        table_input(db, job, unit)
+    job.payload["fingerprint"] = fingerprint(row)
+    with pytest.raises(ValueError, match="partial_table"):
+        table_input(db, job, unit)

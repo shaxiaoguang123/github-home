@@ -25,6 +25,7 @@ export function PendingUploads() {
           <span>
             {r.name} · {Math.floor((r.received * 100) / r.size)}% ·{" "}
             {r.models.join(" / ") || "本地解析"}
+            {r.table_model && " · 本批允许发送表格裁图至 " + r.table_model}
           </span>
           <input
             aria-label={"续传 " + r.name}

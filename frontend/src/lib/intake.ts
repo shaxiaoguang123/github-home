@@ -8,6 +8,7 @@ export type PendingFile = {
   size: number;
   received: number;
   models: string[];
+  table_model?: string | null;
 };
 export function operationId() {
   if (crypto.randomUUID) return crypto.randomUUID();

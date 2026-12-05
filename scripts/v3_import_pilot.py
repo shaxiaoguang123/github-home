@@ -118,6 +118,7 @@ def normalized(text):
 
 def textbook(path):
     import hashlib
+
     from pypdf import PdfReader, PdfWriter
 
     gold = json.loads(
@@ -182,7 +183,10 @@ def main():
         type=Path,
         help="Use only the two hash-verified OpenIntro pages in the frozen boundary fixture",
     )
+    p.add_argument("--table-vision", action="store_true")
     args = p.parse_args()
+    if args.table_vision and not args.boundary_pdf:
+        p.error("--table-vision requires --boundary-pdf")
     if args.boundary_pdf and (args.replay_scan or args.case != "basic"):
         p.error("Choose a single fixture")
     if args.replay_scan and (args.case != "scan" or not args.python_only):
@@ -246,6 +250,7 @@ def main():
                     profile=profile,
                     format_ai=bool(args.boundary_pdf) or args.case in ("markdown", "repair"),
                     batch=str(uuid4()),
+                    **(dict(table_model=model["id"], table_profile=profile) if args.table_vision else {}),
                     **(dict(reviewer=model["id"], reviewer_profile=profile) if args.audit else {}),
                 ),
                 files={
@@ -289,6 +294,10 @@ def main():
                     jobs = list(db.scalars(select(AIJob)))
                     runs = [r for j in jobs if not j.payload.get("children") for r in j.runs]
                     score = score_boundaries(gold, rows)
+                    score.update(
+                        table_vision=args.table_vision,
+                        image_jobs=sum(bool(j.payload.get("send_tables")) for j in jobs),
+                    )
                     from app.document_ir import read_ir
 
                     ir = read_ir(db, jid)

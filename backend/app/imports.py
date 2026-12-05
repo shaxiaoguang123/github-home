@@ -354,6 +354,8 @@ async def automatic_upload(
     budget: int | None = Query(None, ge=1000, le=20000000),
     parallel: bool = False,
     format_ai: bool = False,
+    table_model: str | None = Query(None, max_length=80),
+    table_profile: str | None = Query(None, max_length=64),
     reviewer: str | None = Query(None, max_length=80),
     reviewer_profile: str | None = Query(None, max_length=64),
     answer: str | None = Query(None, max_length=80),
@@ -362,6 +364,7 @@ async def automatic_upload(
 ):
     from .ai import profile_for
     from .ai_config import digest
+    from .intake import table_permission
 
     if reviewer and digest(profile_for(db, "review", reviewer)) != reviewer_profile:
         raise HTTPException(409, "复核配置已变更")
@@ -377,6 +380,7 @@ async def automatic_upload(
             automatic_request=dict(
                 parallel=parallel,
                 format_ai=format_ai,
+                **table_permission(db, format_ai, table_model, table_profile),
                 reviewer=reviewer,
                 reviewer_profile=reviewer_profile,
                 model=model,

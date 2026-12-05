@@ -303,6 +303,7 @@ def stages(jid: int, db: Session = Depends(get_db)):
             dict(
                 id=j.id,
                 kind=j.kind,
+                send_tables=bool(j.payload.get("send_tables")),
                 **activity(j),
                 joining=bool(j.payload.get("joining")),
                 parent=j.payload.get("parent"),

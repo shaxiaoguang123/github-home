@@ -341,7 +341,7 @@ def changed_target(db, jid):
         remaining=len(j.units) - len(j.results),
         kind=j.kind,
         source=j.payload.get("import_id"),
-        vision="vision" in old["capabilities"],
+        vision=bool(j.payload.get("send_tables")) or "vision" in old["capabilities"],
         expected=cfg.digest([j.id, j.attempt, old, new, len(j.results), j.updated_at.isoformat()]),
     )
     return j, new, view

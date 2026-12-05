@@ -640,3 +640,32 @@ def test_shared_provider_group_and_minute_quota(admin_client, db):
     cap = scheduling.Capacity(db)
     assert not cap.view(other)["reason"]
     assert cap.view(p)["reason"] == "等待下一分钟的请求额度"
+
+
+def test_crop_permission_bound_to_batch_and_provider(admin_client, db):
+    from uuid import uuid4
+
+    install(db)
+    c = admin_client
+    profiles = c.get("/api/ai/config").json()["active_profiles"]
+    base = "/api/v3/imports"
+    auth = dict(model="local-api2", profile=profiles["local-api2"], format_ai=True, table_model="local-api")
+    manifest = dict(
+        batch=str(uuid4()), files=[dict(name="sample.pdf", size=12, sha256="0" * 64)], automatic=auth
+    )
+
+    def post():
+        return c.post(base + "/batches", json=manifest)
+
+    assert post().status_code == 422
+    auth["table_profile"] = profiles["local-api2"]
+    assert post().status_code == 409
+    auth["table_profile"] = profiles["local-api"]
+    auth["format_ai"] = False
+    assert post().status_code == 422
+    auth["format_ai"] = True
+    assert post().json()[0]["table_model"] == "local-api"
+    assert c.get(base + "/uploads").json()[0]["table_model"] == "local-api"
+    auth.pop("table_model")
+    auth.pop("table_profile")
+    assert post().status_code == 409
