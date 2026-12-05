@@ -1,7 +1,7 @@
 import { operationId } from "../lib/intake";
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { onlineManager, useQuery } from "@tanstack/react-query";
 import { api, post, refresh } from "../lib/api";
 import { resumeModel } from "../lib/modelDispatch";
 import { errorToast, toast } from "../lib/store";
@@ -432,7 +432,20 @@ function Events({ jid }: { jid: number }) {
     </ol>
   );
 }
+export function transientFailure(error: unknown) {
+  return (
+    error instanceof TypeError ||
+    (typeof error === "object" &&
+      error !== null &&
+      "status" in error &&
+      Number(error.status) >= 500)
+  );
+}
+const subscribeOnline = (notify: () => void) => onlineManager.subscribe(notify);
 export function ImportMonitor({ jid }: { jid: number }) {
+  const online = useSyncExternalStore(subscribeOnline, () =>
+    onlineManager.isOnline(),
+  );
   const task = Number(new URLSearchParams(location.search).get("task")) || null;
   const [open, toggle] = useState(!!task),
     [selected, select] = useState<number | null>(task),
@@ -442,7 +455,8 @@ export function ImportMonitor({ jid }: { jid: number }) {
     queryFn: () => api<Snapshot>(base + "/" + jid + "/stages"),
     refetchInterval: open ? 2200 : 9000,
   });
-  if (q.isError) return <ErrorState error={q.error} />;
+  if (q.isError && (!q.data || !transientFailure(q.error)))
+    return <ErrorState error={q.error} />;
   if (!q.data) return null;
   const { jobs, scopes, pages } = q.data;
   const active =
@@ -453,6 +467,17 @@ export function ImportMonitor({ jid }: { jid: number }) {
   const index = job ? Math.min(part ?? job.done, job.total - 1) : 0;
   return (
     <section className="panel import-monitor">
+      {(!online || q.isError || q.isPaused) && (
+        <p role="status">
+          暂时无法同步，以下为 {new Date(q.dataUpdatedAt).toLocaleTimeString()}{" "}
+          的进度。后台可能仍在运行，连接恢复后会自动更新。
+          {online && (
+            <Button variant="ghost" onClick={() => void q.refetch()}>
+              重新连接
+            </Button>
+          )}
+        </p>
+      )}
       {scopes
         .filter((s) => s.state !== "active")
         .map((s) => (
@@ -535,6 +560,11 @@ export function ImportMonitor({ jid }: { jid: number }) {
                     </p>
                   )}
                   {job.wait && <p role="status">{job.wait}</p>}
+                  {job.status === "running" && (
+                    <small>
+                      最近状态或心跳 · {new Date(job.updated).toLocaleString()}
+                    </small>
+                  )}
                   {job.error && (
                     <p role="status">
                       {job.error === "result_unknown"

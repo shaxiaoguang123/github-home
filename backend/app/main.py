@@ -140,6 +140,7 @@ for router in (
     taxonomy.router,
     files.router,
     formatting.router,
+    formatting.questions,
     imports.router,
     intake.router,
     imports.v3,

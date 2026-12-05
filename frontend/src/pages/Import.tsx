@@ -2,6 +2,7 @@ import { manifest, transfer, operationId } from "../lib/intake";
 import { PendingUploads } from "../components/PendingUploads";
 import { FormatReview } from "../components/FormatReview";
 import {
+  transientFailure,
   ImportIssues,
   ImportMonitor,
   ScopeControls,
@@ -1022,7 +1023,9 @@ export default function ImportPage() {
       </div>
     );
   if (job.isLoading) return <Loading />;
-  if (job.isError) return <ErrorState error={job.error} />;
+  if (job.isError && (!job.data || !transientFailure(job.error)))
+    return <ErrorState error={job.error} />;
+  if (!job.data) return <p role="status">等待连接以读取导入进度。</p>;
   const j = job.data,
     page = j.pages?.[pageIndex],
     pageNumber = page?.number || 1,

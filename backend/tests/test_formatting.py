@@ -448,3 +448,35 @@ def test_reclassify_requires_consent_and_current_revision_reuses_aliases(admin_c
         for k in ("title", "answer", "format_id", "question_block_ids", "answer_block_ids")
     )
     assert not db.scalar(select(Category).where(Category.name == "网络"))
+
+
+def test_existing_question_preview_private_and_versioned(admin_client, db):
+    c = admin_client
+    raw = "int* p = new int(10);\ndelete p;\ncout << *p;"
+    q = c.post(
+        "/api/content", json=dict(kind="question", title="Find the bug", body=raw, answer="ReadonlyArray<T>")
+    ).json()
+    qid = q["id"]
+    personal = c.post(f"/api/v3/answers/{qid}", json=dict(kind="personal", label="私人", body_md=raw))
+    personal.raise_for_status()
+    path = f"/api/v3/questions/{qid}/format"
+    before = c.get(path).json()
+    assert before["source"] == raw and before["draft"] == "```cpp\n" + raw + "\n```"
+    assert len(before["entries"]) == 1 and before["entries"][0]["kind"] == "source"
+    assert c.get(f"/api/content/{qid}").json()["version"] == before["version"]
+    body = dict(entry=0, expected=before["expected"])
+    assert c.post(path, json={**body, "expected": "0" * 64}).status_code == 409
+    c.post(path, json=body).raise_for_status()
+    assert c.get(path).json()["version"] == before["version"] + 1
+    history = c.get(f"/api/content/{qid}/revisions").json()["items"]
+    assert history[0]["reason"] == "format" and history[1]["snapshot"]["body"] == raw
+    eid = before["entries"][0]["id"]
+    answer = c.get(path, params={"entry": eid}).json()
+    assert answer["draft"] == "`ReadonlyArray<T>`"
+    c.post(path, json=dict(entry=eid, expected=answer["expected"])).raise_for_status()
+    rows = c.get(f"/api/answers/{qid}").json()["entries"]
+    private = next(r for r in rows if r["answer_type"] == "personal")
+    assert private["current"]["body_md"] == raw
+    assert c.get(path, params={"entry": private["id"]}).status_code == 404
+    assert next(r for r in rows if r["id"] == eid)["current_revision"] == 2
+    assert not db.scalar(select(AIJob))

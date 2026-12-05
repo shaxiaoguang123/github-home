@@ -68,8 +68,8 @@ def allowed_images(db, jid, draft=None):
     from .files import attachment_path
     from .models import Attachment
 
-    f = db.get(ImportJob, jid)
-    ids = set(f.options.get("embedded_images", []))
+    f = db.get(ImportJob, jid) if jid else None
+    ids = set(f.options.get("embedded_images", [])) if f else set()
     if draft is not None:
         ids.update(inline_ids(draft))
     urls = []
@@ -633,3 +633,87 @@ def adopt_generated(db, r, data):
     event(db, r.import_id, "format.passed", candidate=r.candidate, revision=new.id)
     db.commit()
     return dict(id=new.id)
+
+
+questions = APIRouter(prefix="/api/v3/questions", dependencies=[Depends(require_admin)])
+
+
+def existing_field(db, qid, entry):
+    from .answers import get_entry, require_content
+
+    q = require_content(db, qid, "question")
+    if not entry:
+        return q, None, None, dict(source=q.body, version=q.version, visibility=q.visibility, locked=False)
+    e, r = get_entry(db, qid, entry)
+    if e.answer_type not in ("source", "ai") or e.status == "archived":
+        raise HTTPException(404, "参考答案不存在")
+    return (
+        q,
+        e,
+        r,
+        dict(source=r.body_md, version=e.current_revision, visibility=e.visibility, locked=e.locked),
+    )
+
+
+@questions.get("/{qid}/format")
+def existing_preview(qid: int, entry: int = Query(0, ge=0), db: Session = Depends(get_db)):
+    from .answer_models import AnswerEntry
+
+    _, _, _, field = existing_field(db, qid, entry)
+    if len(field["source"]) > 500000:
+        raise HTTPException(422, "内容过长，请在编辑器分段整理")
+    draft = md.local(field["source"])
+    pair = dict(stem=draft, answer="")
+    issues = md.check_many([pair], allowed_images(db, None, pair))[0]
+    return dict(
+        **field,
+        draft=draft,
+        issues=issues,
+        blocked=any(i["code"] in md.HARD for i in issues),
+        expected=digest([qid, entry, field, draft]),
+        entries=[
+            dict(id=i, label=label, kind=kind)
+            for i, label, kind in db.execute(
+                select(AnswerEntry.id, AnswerEntry.label, AnswerEntry.answer_type)
+                .where(
+                    AnswerEntry.question_id == qid,
+                    AnswerEntry.answer_type.in_(["source", "ai"]),
+                    AnswerEntry.status != "archived",
+                )
+                .order_by(AnswerEntry.preferred.desc(), AnswerEntry.id.desc())
+            )
+        ],
+    )
+
+
+class ExistingAdopt(Strict):
+    entry: int = Field(ge=0)
+    expected: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+
+@questions.post("/{qid}/format")
+def existing_adopt(qid: int, data: ExistingAdopt, db: Session = Depends(get_db)):
+    from .answers import edit_revision
+    from .content import update_content
+    from .schemas import ContentPatch
+
+    preview = existing_preview(qid, data.entry, db)
+    if preview["blocked"] or preview["locked"] or preview["source"] == preview["draft"]:
+        raise HTTPException(409, "当前内容没有可直接采用的修改")
+    db.rollback()
+    lock(db)
+    q, e, r, field = existing_field(db, qid, data.entry)
+    if (
+        data.expected != preview["expected"]
+        or digest([qid, data.entry, field, preview["draft"]]) != data.expected
+    ):
+        raise HTTPException(409, "正文、答案版本或可见性已变化，请重新预览")
+    if e:
+        edit_revision(db, e, r, field["version"], dict(body_md=preview["draft"]))
+    else:
+        with db.no_autoflush:
+            update_content(
+                db, q, ContentPatch(body=preview["draft"], version=field["version"]), reason="format"
+            )
+    db.commit()
+    return {"saved": True}

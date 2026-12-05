@@ -187,3 +187,41 @@ test("two devices resume the same practice and stale work cannot overwrite the a
     await phone.close();
   }
 });
+
+test("existing question formatting is local, previewed and versioned", async ({
+  page,
+}, info) => {
+  await login(page);
+  const raw = "int* p = new int(10);\ndelete p;\ncout << *p;";
+  const q = await create(page, "question", {
+    body: raw,
+    answer: "ReadonlyArray<T>",
+  });
+  await page.goto("/workspace/questions/" + q.id);
+  await page.getByRole("button", { name: "整理排版" }).click();
+  const dialog = page.getByRole("dialog", { name: "整理已有题目" });
+  await expect(dialog).toContainText("仅依据现存正文");
+  await expect(dialog.locator("code").first()).toContainText("cout");
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    await page.emulateMedia({
+      colorScheme: width === 390 ? "dark" : "light",
+      reducedMotion: "reduce",
+    });
+    const columns = dialog.locator(".format-columns > div");
+    const left = await columns.first().boundingBox(),
+      right = await columns.last().boundingBox();
+    expect(
+      left && right && (width > 700 ? right.x > left.x : right.y > left.y),
+    ).toBeTruthy();
+    await page.screenshot({
+      path: info.outputPath("existing-" + width + ".png"),
+    });
+  }
+  page.once("dialog", (d) => d.accept());
+  await dialog.getByRole("button", { name: "采用排版并保存新版本" }).click();
+  await expect(dialog).toBeHidden();
+  const current = await (await page.request.get("/api/content/" + q.id)).json();
+  expect(current.body).toContain("```cpp\n" + raw);
+  expect(current.version).toBe(q.version + 1);
+});

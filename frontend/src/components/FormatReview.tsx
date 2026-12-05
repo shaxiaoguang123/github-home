@@ -7,6 +7,7 @@ import { errorToast, toast } from "../lib/store";
 import { Button, ErrorState, Loading, Modal } from "./ui";
 import { Markdown } from "./markdown/Deferred";
 import { changedLines } from "./RevisionChanges";
+import "./ImportMonitor.css";
 type Pair = { stem: string; answer: string };
 type Row = {
   generated: boolean;
@@ -560,5 +561,122 @@ export function FormatReview({ jid }: { jid: number }) {
         )}
       </Modal>
     </section>
+  );
+}
+
+type Existing = {
+  source: string;
+  draft: string;
+  version: number;
+  expected: string;
+  visibility: string;
+  locked: boolean;
+  blocked: boolean;
+  issues: Row["issues"];
+  entries: { id: number; label: string; kind: string }[];
+};
+export function ExistingFormat({ qid }: { qid: number }) {
+  const [open, toggle] = useState(false),
+    [entry, pick] = useState(0),
+    [busy, setBusy] = useState(false);
+  const path = "/v3/questions/" + qid + "/format";
+  const q = useQuery({
+    queryKey: ["existing-format", qid, entry],
+    queryFn: () => api<Existing>(path + "?entry=" + entry),
+    enabled: open,
+    staleTime: 0,
+  });
+  const v = q.data;
+  async function adopt() {
+    if (!v) return;
+    const warning =
+      v.visibility === "public"
+        ? entry
+          ? "保存后该答案将转为私有。"
+          : "公开题目将显示新正文。"
+        : "";
+    if (!window.confirm(warning + "确认采用此排版并保存新版本？")) return;
+    setBusy(true);
+    try {
+      await post(path, { entry, expected: v.expected });
+      await refresh("question", "content", "answer-library", "existing-format");
+      toast("已保存新版本");
+      toggle(false);
+    } catch (e) {
+      errorToast(e);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <>
+      <Button
+        variant="ghost"
+        onClick={() => {
+          pick(0);
+          toggle(true);
+        }}
+      >
+        整理排版
+      </Button>
+      <Modal wide open={open} onOpenChange={toggle} title="整理已有题目">
+        <p>
+          仅依据现存正文进行本地检查。未对照原始资料，不发送给模型。确认后保存新版本。
+        </p>
+        {q.isError ? (
+          <ErrorState error={q.error} />
+        ) : !v ? (
+          <Loading />
+        ) : (
+          <div className="format-check">
+            <label>
+              整理范围{" "}
+              <select
+                value={entry}
+                disabled={busy}
+                onChange={(e) => pick(+e.target.value)}
+              >
+                <option value={0}>题干正文</option>
+                {v.entries.map((e) => (
+                  <option key={e.id} value={e.id}>
+                    {e.kind === "ai" ? "AI" : "来源"} · {e.label} #{e.id}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div className="trace-grid format-columns">
+              <div>
+                <h4>当前源码 · 版本 {v.version}</h4>
+                <pre>{v.source || "空"}</pre>
+              </div>
+              <div>
+                <h4>整理预览</h4>
+                <Markdown content={v.draft || "空"} />
+                <details>
+                  <summary>整理后源码</summary>
+                  <pre>{v.draft}</pre>
+                </details>
+              </div>
+            </div>
+            {v.issues.map((i, k) => (
+              <p key={k}>
+                第 {i.line} 行 · {labels[i.code] || i.code}
+              </p>
+            ))}
+            {v.locked ? (
+              <p>此答案已锁定。</p>
+            ) : v.blocked ? (
+              <p>请在编辑器中核对异常内容。</p>
+            ) : v.source === v.draft ? (
+              <p>没有可自动整理的排版修改。</p>
+            ) : (
+              <Button busy={busy} onClick={() => void adopt()}>
+                采用排版并保存新版本
+              </Button>
+            )}
+          </div>
+        )}
+      </Modal>
+    </>
   );
 }

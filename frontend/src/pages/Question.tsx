@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { api, patch, refresh, download } from "../lib/api";
 import { errorToast, useUI } from "../lib/store";
 import { Button, Loading, ErrorState } from "../components/ui";
+import { ExistingFormat } from "../components/FormatReview";
 import { AnswerLibrary } from "../components/AnswerLibrary";
 import { Markdown } from "../components/markdown/Deferred";
 import type { Content } from "../lib/types";
@@ -87,6 +88,7 @@ export default function Question() {
         >
           导出 Markdown
         </Button>
+        <ExistingFormat key={"format-" + item.id} qid={item.id} />
         <Link to={"/workspace/editor/" + id}>编辑题目</Link>
         <Button variant="ghost" onClick={() => setFocus(!focus)}>
           {focus ? "退出全屏" : "全屏"}

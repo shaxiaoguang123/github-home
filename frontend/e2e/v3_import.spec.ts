@@ -146,6 +146,17 @@ test("one authorization imports a file, audits it, generates only missing answer
     await running.scrollIntoViewIfNeeded();
     await page.screenshot({ path: info.outputPath("processing.png") });
     await page.goto("/workspace/import/" + upload.id);
+    await expect(
+      page.getByRole("button", { name: "暂停文件", exact: true }),
+    ).toBeVisible();
+    await page.context().setOffline(true);
+    try {
+      await expect(page.getByText(/暂时无法同步/)).toBeVisible();
+      await expect(page.getByLabel("导入进度")).toBeVisible();
+    } finally {
+      await page.context().setOffline(false);
+    }
+    await expect(page.getByText(/暂时无法同步/)).toHaveCount(0);
     await page.getByRole("button", { name: "暂停文件", exact: true }).click();
     await expect(
       page.getByRole("button", { name: "继续文件安全部分" }),

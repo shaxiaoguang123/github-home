@@ -261,6 +261,11 @@ def stages(jid: int, db: Session = Depends(get_db)):
             max(0, (a.finished or cap.now) - a.started) for a in attempts if a.finished or a.state == "sent"
         )
         reason = ""
+        if j.status == "running" and last:
+            if last.state == "sent":
+                reason = f"等待模型返回，已用 {int(max(0, cap.now - last.started))} 秒"
+            elif last.state == "saved":
+                reason = "响应已保存，正在本地校验与提交"
         if j.status == "queued":
             parent = by_id.get(j.payload.get("parent"))
             if any(r["state"] != "active" for r in controls):
