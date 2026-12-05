@@ -220,9 +220,36 @@ def finish_extraction(db, job, results):
     review.ignored = ignored
     review.unassigned = sorted(unassigned, key=lambda bid: blocks[bid]["order"])
     db.flush()
+    if payload.get("request", {}).get("automatic"):
+        from .import_audit import retry_categories
+
+        if job.prompt_snapshot.get("category_repair") and retry_categories(job, review, ir):
+            return
+        finalize_automatic(db, job, review, ir)
+
+
+def finalize_automatic(db, job, review, ir):
+    from .auto_import import apply_safe
+
+    if job.payload["request"].get("audit_model"):
+        from .import_audit import schedule
+
+        try:
+            with db.begin_nested():
+                schedule(db, job, review, ir)
+        except (HTTPException, ValueError):
+            db.get(ImportJob, review.import_id).error = "独立复核未启动，草稿已保留，请手动校对"
+    else:
+        apply_safe(db, job, review)
 
 
 class Analyze(StrictModel):
+    audit_model: str | None = Field(None, max_length=80)
+    audit_profile: str | None = Field(None, max_length=64)
+    automatic: bool = False
+    generate_missing: bool = False
+    answer_model: str | None = Field(None, max_length=120)
+    token_limit: int | None = Field(None, ge=1000, le=20_000_000)
     mode: Literal["fast", "standard", "precise"] = "standard"
     model_id: str | None = None
     first_page: int | None = Field(None, ge=1)
@@ -244,6 +271,12 @@ def extraction_jobs(jid, version):
 
 @router.post("/{jid}/analyze")
 def analyze(jid: int, data: Analyze, db: Session = Depends(get_db)):
+    result = queue_extraction(db, jid, data)
+    db.commit()
+    return result
+
+
+def queue_extraction(db, jid, data):
     from .ai import enqueue
     from .ai_config import current
 
@@ -265,6 +298,10 @@ def analyze(jid: int, data: Analyze, db: Session = Depends(get_db)):
         "first_page": data.first_page or 1,
         "last_page": data.last_page or len(ir["pages"]),
     }
+    if data.generate_missing:
+        from .ai import profile_for
+
+        request["answer_profile"] = digest(profile_for(db, "answer", data.answer_model))
     active = db.scalar(
         extraction_jobs(jid, ir["document_version"])
         .where(AIJob.status.in_(["running", "queued", "paused", "interrupted"]))
@@ -280,16 +317,57 @@ def analyze(jid: int, data: Analyze, db: Session = Depends(get_db)):
     if review and review.document_version != ir["document_version"]:
         if data.first_page not in (None, 1) or data.last_page not in (None, len(ir["pages"])):
             raise HTTPException(409, "文档已经重新解析，请完整分析新版本")
+    if data.automatic and (
+        review or confirmed or request["first_page"] != 1 or request["last_page"] != len(ir["pages"])
+    ):
+        raise HTTPException(409, "自动入库只适用于首次完整分析，已有草稿请手动确认")
     registry = current(db)
+    if data.generate_missing and (
+        not data.automatic or not any(m.id == data.answer_model for m in registry.models)
+    ):
+        raise HTTPException(422, "请指定生成缺失答案的模型")
     model = next((m for m in registry.models if m.id == (data.model_id or registry.roles.get("text"))), None)
     units = chunk_units(
         ir,
-        [list(row) for row in db.execute(select(Category.id, Category.name).limit(150))],
+        [
+            list(row)
+            for row in db.execute(
+                select(Category.id, Category.name)
+                .order_by(Category.parent_id.is_not(None), Category.id)
+                .limit(150)
+            )
+        ],
         data.mode,
         data.first_page,
         data.last_page,
         (model.context_limit if model else None) or 32000,
     )
+    if data.automatic:
+        from . import ai_prompts
+        from .ai_models import PromptVersion
+        from .models import Tag
+
+        known = [[t.name, t.aliases[:5]] for t in db.scalars(select(Tag).order_by(Tag.id).limit(150))]
+        parents = (
+            dict(
+                db.execute(
+                    select(Category.id, Category.parent_id).where(
+                        Category.id.in_([c[0] for c in units[0]["categories"]])
+                    )
+                ).all()
+            )
+            if units
+            else {}
+        )
+        for unit in units:
+            fields = unit["output_schema"]["$defs"]["Assignment"]
+            fields["required"] = ["question", "category_id", "new_category", "tags", "rationale", "certainty"]
+            fields["properties"]["new_category"]["description"] = (
+                "复用已有 ID 时填空字符串。新增时必须填写规范的宽领域名。"
+            )
+            unit["known_tags"] = known
+            unit["category_parents"] = parents
+
     if review and review.document_version == ir["document_version"]:
         check_scope(review, {bid for u in units for bid in u["primary_block_ids"]}, confirmed)
     job = enqueue(
@@ -307,8 +385,18 @@ def analyze(jid: int, data: Analyze, db: Session = Depends(get_db)):
         },
         units=units,
         max_calls=len(units) * 2,
+        token_budget=data.token_limit,
     )
-    db.commit()
+    if data.automatic:
+        repair = ai_prompts.snapshot(db.get(PromptVersion, ai_prompts.active_ids(db)["import_repair"]))
+        job.prompt_snapshot = {
+            **ai_prompts.compose(db, job.prompt_snapshot, ai_prompts.IMPORT_PARTS),
+            "repair": repair,
+            "category_repair": ai_prompts.snapshot(
+                db.get(PromptVersion, ai_prompts.active_ids(db)["category_repair"])
+            ),
+            "automatic_protocol": 3,
+        }
     return {"job_id": job.id}
 
 
@@ -498,7 +586,7 @@ class Confirm(StrictModel):
     generate_answers: bool = False
 
 
-def confirm(db, jid, data):
+def confirm(db, jid, data, *, commit=True):
     # The second simultaneous confirmation must observe the first committed receipt.
     db.execute(update(ImportJob).where(ImportJob.id == jid).values(updated_at=ImportJob.updated_at))
     # The observed match is a precondition. Keep replay keys compatible with earlier receipts.
@@ -639,7 +727,8 @@ def confirm(db, jid, data):
         "job_ids": jobs,
     }
     db.add(ImportReceipt(import_id=jid, key=data.idempotency_key, fingerprint=fingerprint, result=result))
-    db.commit()
+    if commit:
+        db.commit()
     return result
 
 

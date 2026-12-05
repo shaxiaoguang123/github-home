@@ -64,7 +64,7 @@ def ensure_unused(db, a):
         )
 
 
-async def store_upload(db, upload):
+async def store_upload(db, upload, *, created_paths=None):
     name = Path((upload.filename or "upload").replace("\\", "/")).name
     if not name or len(name) > 255:
         raise HTTPException(422, "文件名无效")
@@ -138,6 +138,8 @@ async def store_upload(db, upload):
     key = f"{uuid.uuid4().hex}{suffix}"
     path = UPLOAD_DIR / key
     path.write_bytes(raw)
+    if created_paths is not None:
+        created_paths.append(path)
     a = Attachment(name=name, storage_key=key, mime_type=mime, size=size, sha256=digest, is_public=False)
     db.add(a)
     db.flush()

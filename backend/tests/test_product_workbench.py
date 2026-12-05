@@ -82,7 +82,8 @@ def test_interview_followup_is_scoped_repeatable_and_does_not_rate(admin_client,
     assert c.get(path).status_code == 401
 
 
-def test_research_from_difficult_review_uses_only_selected_self_assessment(admin_client):
+def test_research_from_difficult_review_uses_only_selected_self_assessment(admin_client,monkeypatch):
+    monkeypatch.setenv("MARGIN_LEGACY_RESEARCH","1")
     from uuid import uuid4
 
     c = admin_client

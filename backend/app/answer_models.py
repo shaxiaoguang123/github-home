@@ -29,6 +29,7 @@ class AnswerEntry(Base, Timestamp):
     origin_kind: Mapped[str] = mapped_column(String(64))
     source_fingerprint: Mapped[str | None] = mapped_column(String(120))
     current_revision: Mapped[int] = mapped_column(default=0)
+    stars: Mapped[int] = mapped_column(default=0, server_default="0")
     preferred: Mapped[bool] = mapped_column(default=False)
     locked: Mapped[bool] = mapped_column(default=False)
     visibility: Mapped[str] = mapped_column(String(12), default="private")
@@ -73,3 +74,11 @@ class QuestionReflection(Base):
     )
     body_md: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+
+
+class ExtraProject(Base):
+    __tablename__ = "answer_extra_projects"
+    entry_id: Mapped[int] = mapped_column(
+        ForeignKey("answer_entries.id", ondelete="CASCADE"), primary_key=True
+    )
+    project_id: Mapped[int] = mapped_column(ForeignKey("contents.id", ondelete="RESTRICT"), primary_key=True)

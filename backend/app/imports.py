@@ -25,6 +25,16 @@ from .models import Attachment, AttachmentReference, Category, Content, ImportJo
 router = APIRouter(prefix="/api/import", tags=["import"], dependencies=[Depends(require_admin)])
 
 
+v3 = APIRouter(prefix="/api/v3/imports", dependencies=[Depends(require_admin)])
+
+
+@v3.post("/{jid}/withdraw")
+def withdraw(jid: int, db: Session = Depends(get_db)):
+    from .auto_import import withdraw as retire
+
+    return retire(db, jid)
+
+
 class CorrectIn(BaseModel):
     corrected_text: str | None = Field(default=None, max_length=2_000_000)
     pages: list[dict] | None = Field(default=None, max_length=MAX_PDF_PAGES)
@@ -112,6 +122,79 @@ def job_out(job: ImportJob, db: Session, *, detail: bool = True) -> dict:
         "page_count": len(job.pages or []),
         "options": job.options,
     }
+    from .ai_models import AIJob
+    from .ingestion import extraction_jobs
+    from .v2_models import ImportReview
+
+    version = job.options.get("document_version")
+    latest = db.scalar(extraction_jobs(job.id, version).limit(1)) if version else None
+    if latest:
+        from sqlalchemy.orm import load_only
+
+        run = db.get(
+            AIJob,
+            latest,
+            options=[
+                load_only(
+                    AIJob.status, AIJob.progress_done, AIJob.progress_total, AIJob.payload, AIJob.error_code
+                )
+            ],
+        )
+        review = db.get(ImportReview, job.id)
+        automatic = run.payload.get("automatic_result", {})
+        stage = (
+            db.get(
+                AIJob,
+                run.payload["audit_job"],
+                options=[
+                    load_only(AIJob.status, AIJob.progress_done, AIJob.progress_total, AIJob.error_code)
+                ],
+            )
+            if run.payload.get("audit_job")
+            else run
+        )
+        answer_jobs = automatic.get("answer_jobs", [])
+        failed = list(automatic.get("answer_queue_failed", []))
+        waiting = completed = 0
+        if answer_jobs:
+            for status, qid in db.execute(
+                select(AIJob.status, AIJob.payload["question_id"].as_integer()).where(
+                    AIJob.id.in_(answer_jobs)
+                )
+            ):
+                if status == "completed":
+                    completed += 1
+                elif status in ("queued", "running"):
+                    waiting += 1
+                else:
+                    failed.append(qid)
+        result["extraction"] = dict(
+            id=stage.id,
+            stage="独立复核" if stage != run else "拆题",
+            status=stage.status,
+            done=stage.progress_done,
+            total=stage.progress_total,
+            error=stage.error_code,
+            pending=len(review.drafts) + len(review.unassigned) if review else 0,
+            automatic=len(automatic.get("created", [])),
+            failed_answers=failed,
+            waiting_answers=waiting,
+            completed_answers=completed,
+        )
+        if detail:
+            decisions = automatic.get("decisions", {})
+            category_ids = {d["category_id"] for d in decisions.values()}
+            names = (
+                dict(
+                    db.execute(select(Category.id, Category.name).where(Category.id.in_(category_ids))).all()
+                )
+                if category_ids
+                else {}
+            )
+            result["extraction"]["decisions"] = {
+                key: {**d, "category": names.get(d["category_id"]), "question_id": d.get("question_id")}
+                for key, d in decisions.items()
+            }
     if detail:
         result["retry_as_new"] = job.status == "imported" or has_confirmed_review(db, job.id)
         ids = job.result_ids or []
@@ -159,6 +242,50 @@ def _new_import(db, attachment_id, **options):
 @router.post("")
 @router.post("/")
 async def enqueue_import(file: UploadFile = File(...), db: Session = Depends(get_db)):
+    return await store_import(db, file, {})
+
+
+@v3.post("")
+async def automatic_upload(
+    file: UploadFile,
+    model: str = Query(max_length=80),
+    profile: str = Query(pattern="^[a-f0-9]{64}$"),
+    batch: str = Query(pattern="^[a-f0-9-]{36}$"),
+    budget: int = Query(500000, ge=1000, le=20000000),
+    reviewer: str | None = Query(None, max_length=80),
+    reviewer_profile: str | None = Query(None, max_length=64),
+    answer: str | None = Query(None, max_length=80),
+    answer_profile: str | None = Query(None, max_length=64),
+    db: Session = Depends(get_db),
+):
+    from .ai import profile_for
+    from .ai_config import digest
+
+    if reviewer and digest(profile_for(db, "review", reviewer)) != reviewer_profile:
+        raise HTTPException(409, "复核配置已变更")
+    if digest(profile_for(db, "text", model)) != profile or (
+        answer and digest(profile_for(db, "answer", answer)) != answer_profile
+    ):
+        raise HTTPException(409, "模型配置已变更，请刷新后重新授权")
+    return await store_import(
+        db,
+        file,
+        dict(
+            batch=batch,
+            automatic_request=dict(
+                reviewer=reviewer,
+                reviewer_profile=reviewer_profile,
+                model=model,
+                profile=profile,
+                budget=budget,
+                answer=answer,
+                answer_profile=answer_profile,
+            ),
+        ),
+    )
+
+
+async def store_import(db, file, options):
     from .files import store_upload
 
     attachment = await store_upload(db, file)
@@ -171,7 +298,7 @@ async def enqueue_import(file: UploadFile = File(...), db: Session = Depends(get
     if previous:
         db.commit()
         return {**job_out(previous, db), "duplicate": True}
-    job = _new_import(db, attachment.id)
+    job = _new_import(db, attachment.id, **options)
     db.commit()
     return {**job_out(job, db), "duplicate": False}
 
@@ -500,3 +627,54 @@ def retry_import(job_id: int, data: RetryIn | None = None, db: Session = Depends
     job.error = ""
     db.commit()
     return job_out(job, db)
+
+
+def batch_files(db, batch):
+    rows = list(
+        db.scalars(
+            select(ImportJob).where(ImportJob.options["batch"].as_string() == batch).order_by(ImportJob.id)
+        )
+    )
+    if not rows:
+        raise HTTPException(404, "批次不存在")
+    return rows
+
+
+@v3.get("/batches/{batch}")
+def batch_status(batch: str, db: Session = Depends(get_db)):
+    files = [job_out(j, db, detail=False) for j in batch_files(db, batch)]
+    active = any(
+        j["status"] in ("queued", "processing", "importing")
+        or j.get("extraction", {}).get("status") in ("queued", "running", "paused", "interrupted")
+        or j.get("extraction", {}).get("waiting_answers", 0) > 0
+        for j in files
+    )
+    pending = sum(j.get("extraction", {}).get("pending", 0) for j in files)
+    created = sum(j.get("extraction", {}).get("automatic", 0) for j in files)
+    state = (
+        "处理中"
+        if active
+        else "已完成"
+        if all(j["status"] == "imported" and not j.get("extraction", {}).get("failed_answers") for j in files)
+        else "部分完成"
+        if created
+        else "待处理"
+    )
+    return dict(files=files, active=active, pending=pending, created=created, state=state)
+
+
+@v3.post("/batches/{batch}/withdraw")
+def withdraw_batch(batch: str, db: Session = Depends(get_db)):
+    from .auto_import import withdraw
+
+    db.execute(
+        update(ImportJob)
+        .where(ImportJob.options["batch"].as_string() == batch)
+        .values(updated_at=ImportJob.updated_at)
+    )
+    summary = batch_status(batch, db)
+    if summary["active"]:
+        raise HTTPException(409, "请先完成或取消批次中的任务")
+    results = [withdraw(db, j["id"], commit=False) for j in summary["files"]]
+    db.commit()
+    return {key: sum(len(r[key]) for r in results) for key in ("removed", "protected")}

@@ -23,6 +23,9 @@ class Assignment(StrictModel):
     title_end: BlockId | None = None
     stem: list[Span] = Field(default_factory=list, max_length=200)
     answers: list[Span] = Field(default_factory=list, max_length=500)
+    new_category: str = Field("", max_length=80)
+    rationale: str = Field("", max_length=300)
+    certainty: Literal["high", "review"] = "review"
     category_id: int | None = None
     tags: list[Short] = Field(default_factory=list, max_length=12)
     chapter: str = Field("", max_length=300)
@@ -281,6 +284,11 @@ def assigned(unit, result, previous=None, earlier=()):
                 "question_block_ids": [*title, *stem],
                 "title_block_ids": title,
                 "answer_block_ids": answer,
+                **(
+                    {"new_category": q.new_category, "rationale": q.rationale, "certainty": q.certainty}
+                    if q.rationale or q.new_category
+                    else {}
+                ),
                 "category_id": q.category_id,
                 "tags": q.tags,
                 "flags": list(

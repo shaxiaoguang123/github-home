@@ -1,0 +1,261 @@
+"""Apply a first-pass extraction inside the worker's guarded completion transaction."""
+
+import unicodedata
+from collections import Counter, defaultdict
+from difflib import SequenceMatcher
+
+from fastapi import HTTPException
+from sqlalchemy import select
+
+from .imports import _normalized
+from .models import Category, Content, Tag
+
+
+def key(name):
+    normalized = " ".join(unicodedata.normalize("NFKC", name).casefold().split())
+    return {
+        "cpp": "c++",
+        "c plus plus": "c++",
+        "c++ 开发": "c++",
+        "c++开发": "c++",
+        "c++ 编程": "c++",
+        "c++编程": "c++",
+    }.get(normalized, normalized)
+
+
+def clean(name):
+    return "C++" if key(name) == "c++" else " ".join(name.split())
+
+
+def apply_safe(db, job, review):
+    from .ai_business import Generate, queue_answers
+    from .document_ir import read_ir
+    from .ingestion import Confirm, Decision, confirm, draft_blocks, mark_duplicates
+
+    jid = review.import_id
+    request = job.payload["request"]
+    rows = mark_duplicates(db, [dict(d) for d in review.drafts])
+    names = defaultdict(list)
+    valid = set()
+    for cid, name in db.execute(select(Category.id, Category.name)):
+        names[key(name)].append(cid)
+        valid.add(cid)
+    tags = defaultdict(set)
+    for tag in db.scalars(select(Tag)):
+        for alias in [tag.name, *tag.aliases]:
+            tags[key(alias)].add(tag.name)
+    titles = [_normalized(d["title"]) for d in rows]
+    counts = Counter(titles)
+    blocks = {b["id"]: b for b in read_ir(db, jid, review.document_version)["blocks"]}
+    uncertain = {blocks[b]["page"] for b in review.unassigned}
+    decisions = []
+    missing = []
+    reasons = {}
+    for d, title in zip(rows, titles, strict=True):
+        cid = d.get("category_id")
+        proposed = clean(d.get("new_category", ""))
+        choices = names[key(proposed)]
+        why = d.get("rationale", "").strip()
+        if (
+            not title
+            or counts[title] > 1
+            or d.get("flags")
+            or d.get("gap_suggestions")
+            or d.get("certainty") != "high"
+            or not why
+            or bool(cid) == bool(proposed)
+            or (cid and cid not in valid)
+            or len(choices) > 1
+            or len(decisions) >= 1000
+            or any(blocks[b]["page"] in uncertain for b in draft_blocks(d))
+            or any(len(tags[key(t)]) > 1 or not clean(t) for t in d["tags"])
+            or any(
+                other != title
+                and abs(len(other) - len(title)) <= max(len(title), 1) * 0.25
+                and SequenceMatcher(None, title, other).ratio() >= 0.9
+                for other in titles
+            )
+        ):
+            continue
+        if not cid:
+            if not choices:
+                category = Category(name=proposed)
+                db.add(category)
+                db.flush()
+                choices.append(category.id)
+            cid = choices[0]
+        d["category_id"] = cid
+        resolved = []
+        for tag in d["tags"]:
+            options = tags[key(tag)]
+            if not options:
+                options.add(clean(tag))
+            resolved.append(next(iter(options)))
+        d["tags"] = list(dict.fromkeys(resolved))
+        decisions.append(Decision(draft_id=d["id"], action="create_question", expected_duplicate_id=None))
+        reasons[d["id"]] = dict(category_id=cid, tags=d["tags"], reason=why)
+        missing.append(not d["answer_block_ids"])
+    if not decisions:
+        return
+    review.drafts = rows
+    db.flush()
+    receipt = confirm(
+        db,
+        jid,
+        Confirm(idempotency_key=f"auto-{job.id}", expected_draft_revision=review.version, items=decisions),
+        commit=False,
+    )
+    for decision, qid in zip(decisions, receipt["created_question_ids"], strict=True):
+        reasons[decision.draft_id]["question_id"] = qid
+    failed = []
+    jobs = []
+    if request.get("generate_missing"):
+        for qid, needed in zip(receipt["created_question_ids"], missing, strict=True):
+            if not needed:
+                continue
+            try:
+                with db.begin_nested():
+                    from .ai import profile_for
+                    from .ai_config import digest
+
+                    if (
+                        digest(profile_for(db, "answer", request["answer_model"]))
+                        != request["answer_profile"]
+                    ):
+                        raise ValueError("answer_profile_changed")
+                    queued = queue_answers(db, Generate(question_ids=[qid], model_id=request["answer_model"]))
+                jobs.extend(queued)
+            except (HTTPException, ValueError):
+                failed.append(qid)
+    job.payload = {
+        **job.payload,
+        "automatic_result": {
+            "decisions": reasons,
+            "created": receipt["created_question_ids"],
+            "versions": {
+                str(i): v
+                for i, v in db.execute(
+                    select(Content.id, Content.version).where(Content.id.in_(receipt["created_question_ids"]))
+                )
+            },
+            "answer_jobs": jobs,
+            "answer_queue_failed": failed,
+        },
+    }
+
+
+def withdraw(db, jid, *, commit=True):
+    """Only retire untouched automatic creations. Never erase sources, classifications or history."""
+    from sqlalchemy import update
+
+    from .ai_models import AIJob
+    from .answer_models import AnswerEntry, QuestionReflection
+    from .common import audit
+    from .content import index_content
+    from .models import (
+        Content,
+        ImportJob,
+        PersonalState,
+        Plan,
+        PracticeSession,
+        ReviewCard,
+        ReviewLog,
+        Task,
+        utcnow,
+    )
+    from .research_models import ContentReference, ResearchSource
+    from .v2_models import ImportReceipt, ProjectLink, QuestionDocumentSource
+
+    db.execute(update(ImportJob).where(ImportJob.id == jid).values(updated_at=ImportJob.updated_at))
+    job = db.get(ImportJob, jid)
+    if not job:
+        raise HTTPException(404, "资料不存在")
+    receipts = db.scalars(
+        select(ImportReceipt).where(ImportReceipt.import_id == jid, ImportReceipt.key.like("auto-%"))
+    )
+    versions = {}
+    created = set()
+    imported = set()
+    for receipt in receipts:
+        # Manual callers can supply receipt keys. Only trust a matching server-side extraction.
+        suffix = receipt.key.removeprefix("auto-")
+        if not suffix.isdecimal() or len(suffix) > 18:
+            continue
+        run = db.get(AIJob, int(suffix))
+        if not run or run.kind != "extract" or run.payload.get("import_id") != jid:
+            continue
+        created.update(
+            set(receipt.result["created_question_ids"])
+            & set(run.payload.get("automatic_result", {}).get("created", []))
+        )
+        versions.update(run.payload.get("automatic_result", {}).get("versions", {}))
+        imported.update(receipt.result["created_answer_ids"])
+    protected = set()
+    for extra in db.scalars(select(Content.extra).where(Content.deleted_at.is_(None))):
+        for field in ("related_ids", "related_question_ids", "related_content_ids"):
+            if isinstance(extra.get(field), list):
+                protected.update(x for x in extra[field] if isinstance(x, int))
+    for ids in db.scalars(select(PracticeSession.question_ids)):
+        protected.update(ids)
+    for extra in db.scalars(select(Plan.extra)):
+        for k in ("related_question_ids", "related_note_ids", "related_content_ids"):
+            if isinstance(extra.get(k), list):
+                protected.update(x for x in extra[k] if isinstance(x, int))
+    for column in (
+        ReviewLog.content_id,
+        ReviewCard.content_id,
+        Task.content_id,
+        ProjectLink.question_id,
+        QuestionReflection.question_id,
+        ContentReference.source_id,
+        ContentReference.target_id,
+        ResearchSource.content_id,
+    ):
+        protected.update(db.scalars(select(column).where(column.in_(created))))
+    protected.update(
+        db.scalars(
+            select(QuestionDocumentSource.question_id).where(
+                QuestionDocumentSource.import_id != jid, QuestionDocumentSource.question_id.in_(created)
+            )
+        )
+    )
+    protected.update(
+        db.scalars(
+            select(AIJob.payload["question_id"].as_integer()).where(
+                AIJob.payload["question_id"].as_integer().in_(created)
+            )
+        )
+    )
+    for entry in db.scalars(select(AnswerEntry).where(AnswerEntry.question_id.in_(created))):
+        if (
+            entry.id not in imported
+            or entry.current_revision != 1
+            or entry.locked
+            or entry.preferred
+            or entry.stars
+            or entry.visibility != "private"
+            or entry.status != "approved"
+        ):
+            protected.add(entry.question_id)
+    removed = []
+    kept = []
+    for cid in sorted(created):
+        c = db.get(Content, cid)
+        state = db.get(PersonalState, cid)
+        if not c or c.deleted_at:
+            continue
+        if (
+            cid in protected
+            or c.version != versions.get(str(cid))
+            or c.visibility != "private"
+            or (state and (state.favorite or state.notes or state.wrong or state.mastery))
+        ):
+            kept.append(cid)
+            continue
+        c.deleted_at = utcnow()
+        index_content(db, c)
+        removed.append(cid)
+    audit(db, "import.withdraw", "import", jid, {"removed": removed, "protected": kept})
+    if commit:
+        db.commit()
+    return dict(removed=removed, protected=kept)

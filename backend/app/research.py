@@ -38,7 +38,23 @@ from .research_sources import (
 )
 from .schemas import ContentIn
 
-router = APIRouter(prefix="/api/research", tags=["research"], dependencies=[Depends(require_admin)])
+
+def legacy_enabled():
+    return os.getenv("MARGIN_LEGACY_RESEARCH") == "1"
+
+
+def archive_only(request: Request):
+    if request.method in ("GET", "HEAD") or legacy_enabled():
+        return
+    suffix = request.url.path.removeprefix("/api/research/")
+    if suffix.startswith("links/") or (suffix.endswith("/save") and request.method == "POST"):
+        return
+    raise HTTPException(410, "研究工作台已归档")
+
+
+router = APIRouter(
+    prefix="/api/research", tags=["research"], dependencies=[Depends(require_admin), Depends(archive_only)]
+)
 Question = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=360)]
 MAX_SOURCES = 24
 
@@ -171,6 +187,7 @@ def runs(offset: int = Query(0, ge=0), db: Session = Depends(get_db)):
     )
     return {
         "items": [dict(row) for row in rows.mappings()],
+        "legacy_workspace": legacy_enabled(),
         "official_hosts": sorted(OFFICIAL_HOSTS),
         "web_search_available": bool(os.getenv("MARGIN_FIRECRAWL_API_KEY")),
     }
@@ -224,12 +241,24 @@ def create_brief(data: NewBrief, db: Session = Depends(get_db)):
     if data.review_log_id:
         review = db.get(ReviewLog, data.review_log_id)
         question = db.get(Content, review.content_id) if review and review.content_id else None
-        if not question or question.deleted_at or question.status == "archived" or question.kind != "question":
+        if (
+            not question
+            or question.deleted_at
+            or question.status == "archived"
+            or question.kind != "question"
+        ):
             raise HTTPException(404, "复习记录或题目已不可用")
         labels = {1: "完全忘记", 2: "回答困难", 3: "基本掌握", 4: "熟练掌握"}
-        store_source(db, r, kind="review", title=question.title, content_id=question.id,
-                     locator=f"review:{review.id}", version_label=f"人工自评 #{review.id}",
-                     body=f"题目：{question.title}\n复习时间：{review.created_at.isoformat()}\n本次人工自评：{labels[review.rating]}")
+        store_source(
+            db,
+            r,
+            kind="review",
+            title=question.title,
+            content_id=question.id,
+            locator=f"review:{review.id}",
+            version_label=f"人工自评 #{review.id}",
+            body=f"题目：{question.title}\n复习时间：{review.created_at.isoformat()}\n本次人工自评：{labels[review.rating]}",
+        )
     log_event(db, r.id, "plan.created", questions=len(r.plan))
     db.commit()
     return summary(*run_state(db, r.id))

@@ -8,7 +8,10 @@ import secrets
 import subprocess
 import sys
 import time
+from contextlib import contextmanager
+from datetime import timedelta
 from pathlib import Path
+from threading import Event, Thread
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -25,6 +28,7 @@ from .ai_models import AIJob, PromptVersion
 from .auth import require_admin
 from .config import DATA_DIR
 from .db import SessionLocal, get_db
+from .models import utcnow
 from .reasoning import effort_levels
 
 router = APIRouter(prefix="/api/ai", dependencies=[Depends(require_admin)], tags=["AI"])
@@ -478,6 +482,10 @@ def control(id: int, action: Literal["pause", "cancel", "resume", "retry"], db: 
     if j.kind == "probe" and action in ("retry", "resume") and len(j.runs) >= j.max_calls:
         raise HTTPException(409, "本次检测已用完调用次数，请重新检测")
     if j.kind == "research" and action in ("retry", "resume"):
+        from .research import legacy_enabled
+
+        if not legacy_enabled():
+            raise HTTPException(410, "研究工作台已归档")
         from .research_models import ResearchRun
 
         r = db.get(ResearchRun, j.payload["run_id"])
@@ -652,10 +660,54 @@ def research_event(db, job, kind, **details):
         job_event(db, job, kind, **details)
 
 
+@contextmanager
+def heartbeat(jid, attempt):
+    stop = Event()
+
+    def renew():
+        while not stop.wait(20):
+            with SessionLocal() as db:
+                alive = db.execute(
+                    update(AIJob)
+                    .where(AIJob.id == jid, AIJob.attempt == attempt, AIJob.status == "running")
+                    .values(updated_at=utcnow())
+                ).rowcount
+                db.commit()
+                if not alive:
+                    return
+
+    thread = Thread(target=renew, daemon=True)
+    thread.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        thread.join()
+
+
+def recover_expired(db):
+    # A request may already have been billed. Keep its reservation until explicit resume.
+    stale = utcnow() - timedelta(minutes=3)
+    ids = list(db.scalars(select(AIJob.id).where(AIJob.status == "running", AIJob.updated_at < stale)))
+    if ids:
+        db.execute(
+            update(AIJob)
+            .where(AIJob.id.in_(ids), AIJob.status == "running", AIJob.updated_at < stale)
+            .values(status="interrupted", attempt=AIJob.attempt + 1, error_code="lease_expired")
+        )
+        db.commit()
+
+
 def run_next():
     """Claim one unit, reserve its budget, then release DB before the external call."""
     with SessionLocal() as db:
-        j = db.scalar(select(AIJob).where(AIJob.status == "queued").order_by(AIJob.id).limit(1))
+        from .research import legacy_enabled
+
+        recover_expired(db)
+        pending = select(AIJob).where(AIJob.status == "queued")
+        if not legacy_enabled():
+            pending = pending.where(AIJob.kind != "research")
+        j = db.scalar(pending.order_by(AIJob.id).limit(1))
         if not j:
             return False
         attempt = db.scalar(
@@ -668,6 +720,13 @@ def run_next():
             return True
         idx = len(j.results)
         jid, profile, prompt, kind = j.id, j.model_snapshot, j.prompt_snapshot, j.kind
+        if kind == "extract" and prompt.get("repair"):
+            from .ai_business import rejected_assignment
+
+            if j.units[idx].get("classification_retry"):
+                prompt = prompt["category_repair"]
+            elif rejected_assignment(j, idx):
+                prompt = prompt["repair"]
         try:
             unit = business_input(db, j, idx)
             if not isinstance(unit, dict):
@@ -726,7 +785,10 @@ def run_next():
     start = time.monotonic()
     info = {}
     try:
-        result, info = ai_provider.generate(profile, prompt, unit, probe=mode, schema_mode=validated_schema)
+        with heartbeat(jid, attempt):
+            result, info = ai_provider.generate(
+                profile, prompt, unit, probe=mode, schema_mode=validated_schema
+            )
         with SessionLocal() as db:
             j = db.get(AIJob, jid)
             if not j:
@@ -805,6 +867,7 @@ def run_next():
                         in (
                             "timeout",
                             "rate_limited",
+                            "network_error",
                             "http_502",
                             "http_503",
                             "invalid_result",
@@ -816,6 +879,14 @@ def run_next():
                     and len(j.runs) < j.max_calls
                 )
                 j.status, j.error_code = ("queued" if retry else "failed"), code
+                if kind == "extract" and code in {
+                    "http_401",
+                    "http_403",
+                    "http_402",
+                    "quota_exhausted",
+                    "credential_unavailable",
+                }:
+                    j.status = "paused"
                 research_event(db, j, "model.failed", step=idx + 1, code=code, status=j.status)
                 if kind == "probe":
                     probe_record(
@@ -824,8 +895,8 @@ def run_next():
                         "unsupported" if code in ("invalid_output", "http_400", "http_422") else "unknown",
                     )
             db.commit()
-        if code == "rate_limited":
-            time.sleep(2)
+        if code in {"rate_limited", "network_error", "timeout", "http_502", "http_503"}:
+            time.sleep(min(30, 2 ** min(attempt, 5)))
     return True
 
 

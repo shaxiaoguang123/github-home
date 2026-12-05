@@ -19,12 +19,13 @@ from .models import (
     LearningEvent,
     PersonalState,
     PracticeAnswer,
+    PracticePreset,
     PracticeSession,
     ReviewCard,
     ReviewLog,
     utcnow,
 )
-from .schemas import AnswerIn, PracticeIn, PracticePatch, ReviewIn, ReviewPatch
+from .schemas import AnswerIn, PracticeIn, PracticePatch, PresetIn, ReviewIn, ReviewPatch
 
 router = APIRouter(prefix="/api", tags=["learning and review"], dependencies=[Depends(require_admin)])
 
@@ -252,6 +253,24 @@ def practice_view(db, session):
     return data
 
 
+@router.get("/v3/practice/presets")
+def presets(db: Session = Depends(get_db)):
+    return [serialize(p) for p in db.scalars(select(PracticePreset).order_by(PracticePreset.name))]
+
+
+@router.post("/v3/practice/presets")
+def save_preset(data: PresetIn, db: Session = Depends(get_db)):
+    name = data.name.strip()
+    if not name:
+        raise HTTPException(422, "请输入方案名称")
+    if db.scalar(select(PracticePreset.id).where(PracticePreset.name == name)):
+        raise HTTPException(409, "方案名称已存在")
+    row = PracticePreset(name=name, options=data.options.model_dump(mode="json"))
+    db.add(row)
+    db.commit()
+    return serialize(row)
+
+
 @router.post("/practice", status_code=201)
 def create_practice(payload: PracticeIn, db: Session = Depends(get_db)):
     stmt = (
@@ -295,12 +314,33 @@ def create_practice(payload: PracticeIn, db: Session = Depends(get_db)):
         stmt = stmt.where(ReviewCard.content_id.is_(None))
     if payload.due_only:
         stmt = stmt.where(ReviewCard.due <= utcnow(), ReviewCard.suspended.is_(False))
-    rows = db.scalars(stmt.order_by(Content.sort_order, Content.created_at)).all()
+    if payload.order == "weak":
+        stmt = stmt.order_by(func.coalesce(PersonalState.mastery, 0))
+    if payload.order == "due":
+        stmt = stmt.order_by(ReviewCard.due.asc().nulls_last())
+    rows = db.scalars(stmt.order_by(Content.sort_order, Content.created_at, Content.id)).all()
     if payload.tags:
         rows = [c for c in rows if set(payload.tags).intersection(c.tags)]
-    if payload.mode in ("random", "selftest"):
+    if payload.order == "random" or (payload.order == "default" and payload.mode in ("random", "selftest")):
         random.SystemRandom().shuffle(rows)
-    ids = [c.id for c in rows[: payload.limit]]
+    if payload.quotas:
+        if set(payload.quotas) != set(payload.category_ids):
+            raise HTTPException(422, "请为每个选中分类设置配额")
+        pools = {cid: descendants(db, Category, cid) for cid in payload.quotas}
+        selected = set()
+        shortages = []
+        for cid, pool in sorted(pools.items(), key=lambda pair: len(pair[1])):
+            wanted = payload.quotas[cid]
+            found = [c.id for c in rows if c.category_id in pool and c.id not in selected][:wanted]
+            selected.update(found)
+            if len(found) < wanted:
+                category = db.get(Category, cid)
+                shortages.append(f"{category.name if category else cid} 可用 {len(found)}/{wanted}")
+        if shortages and not payload.accept_shortfall:
+            raise HTTPException(409, "配额不足：" + "，".join(shortages))
+        ids = [c.id for c in rows if c.id in selected]
+    else:
+        ids = [c.id for c in (rows if payload.all_questions else rows[: payload.limit])]
     if not ids:
         raise HTTPException(422, "此范围没有可练习的题目")
     session = PracticeSession(mode=payload.mode, question_ids=ids, filters=payload.model_dump())
@@ -348,6 +388,12 @@ def patch_practice(id: int, payload: PracticePatch, db: Session = Depends(get_db
 
 @router.post("/practice/{id}/answer")
 def answer_practice(id: int, payload: AnswerIn, db: Session = Depends(get_db)):
+    if payload.expected_answer is not None:
+        db.execute(
+            update(PracticeSession)
+            .where(PracticeSession.id == id)
+            .values(updated_at=PracticeSession.updated_at)
+        )
     session = require_item(db, PracticeSession, id)
     if payload.content_id not in session.question_ids:
         raise HTTPException(422, "题目不属于本次练习")
@@ -355,7 +401,14 @@ def answer_practice(id: int, payload: AnswerIn, db: Session = Depends(get_db)):
     old = db.scalar(
         select(PracticeAnswer).where(PracticeAnswer.session_id == id, PracticeAnswer.content_id == c.id)
     )
+    if payload.expected_answer is not None and (old.answer if old else "") not in (
+        payload.expected_answer,
+        payload.answer,
+    ):
+        raise HTTPException(409, "其他设备已修改回答，请复制本地草稿并刷新后比较")
     if old and old.rating is not None:
+        if payload.expected_answer is not None and old.answer != payload.answer:
+            raise HTTPException(409, "这道题已在其他设备评分，请保留本地草稿并刷新")
         if payload.rating is not None and old.rating != payload.rating:
             raise HTTPException(409, "本轮自评已提交；如需重学请新建练习")
         return {
@@ -368,7 +421,7 @@ def answer_practice(id: int, payload: AnswerIn, db: Session = Depends(get_db)):
         old = PracticeAnswer(session_id=id, content_id=c.id)
         db.add(old)
     old.answer = payload.answer
-    old.duration_seconds = payload.duration_seconds
+    old.duration_seconds = max(old.duration_seconds or 0, payload.duration_seconds)
     review = None
     if payload.rating is not None:
         old.rating = payload.rating

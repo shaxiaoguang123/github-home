@@ -16,6 +16,11 @@ from app.research_sources import checksum, official_source
 from app.research_workflow import make_report, verify_batch
 
 
+@pytest.fixture(autouse=True)
+def legacy_research(monkeypatch):
+    monkeypatch.setenv("MARGIN_LEGACY_RESEARCH","1")
+
+
 def post(c, path, data):
     r = c.post("/api" + path, json=data)
     assert r.is_success, (path, r.status_code, r.text)

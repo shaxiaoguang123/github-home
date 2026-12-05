@@ -171,3 +171,18 @@ def public_analytics(db: Session = Depends(get_db)):
         "published_contents": len(rows),
         "by_kind": {k: sum(c.kind == k for c in rows) for k in KIND_MODULE},
     }
+
+
+@router.get("/articles/index")
+def article_index(db: Session = Depends(get_db)):
+    if not module_open(db, "article"):
+        raise HTTPException(404, "模块未公开")
+    stmt = (
+        content_statement(db, kind="article", public=True)
+        .with_only_columns(
+            Content.id, Content.title, Content.tags, Category.name.label("category"), Content.created_at
+        )
+        .outerjoin(Category, Category.id == Content.category_id)
+        .order_by(Content.created_at.desc())
+    )
+    return list(db.execute(stmt).mappings())

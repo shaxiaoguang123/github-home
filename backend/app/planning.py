@@ -24,7 +24,17 @@ from .common import (
     serialize,
 )
 from .db import get_db
-from .models import Category, Content, DailyReflection, LearningEvent, Plan, StudySession, Task, utcnow
+from .models import (
+    Category,
+    Content,
+    DailyReflection,
+    LearningEvent,
+    Plan,
+    PracticePreset,
+    StudySession,
+    Task,
+    utcnow,
+)
 from .schemas import BodyIn, OrderIn, PlanIn, PlanPatch, StudyIn, StudyPatch, TaskIn, TaskPatch
 
 router = APIRouter(prefix="/api", tags=["plans tasks and study"], dependencies=[Depends(require_admin)])
@@ -230,7 +240,12 @@ def task_view(db, t):
 
 
 def check_task_refs(db, values, id=None):
-    for field, model in [("plan_id", Plan), ("category_id", Category), ("content_id", Content)]:
+    for field, model in [
+        ("preset_id", PracticePreset),
+        ("plan_id", Plan),
+        ("category_id", Category),
+        ("content_id", Content),
+    ]:
         if field in values:
             ensure_foreign(db, model, values[field])
     if "parent_id" in values:
@@ -258,6 +273,7 @@ def complete_task(db, t):
                     "category_id",
                     "priority",
                     "estimated_minutes",
+                    "preset_id",
                     "recurrence",
                     "sort_order",
                 )

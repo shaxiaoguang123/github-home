@@ -209,6 +209,7 @@ class Plan(Base, Timestamp):
 
 
 class Task(Base, Timestamp):
+    preset_id: Mapped[int | None] = mapped_column(ForeignKey("practice_presets.id", ondelete="SET NULL"))
     __tablename__ = "tasks"
     id: Mapped[int] = mapped_column(primary_key=True)
     title: Mapped[str] = mapped_column(String(300))
@@ -343,3 +344,33 @@ class PublicFileReuse(Base):
     attachment_id: Mapped[int] = mapped_column(
         ForeignKey("attachments.id", ondelete="CASCADE"), primary_key=True
     )
+
+
+class NotebookFolder(Base):
+    trash_batch: Mapped[str | None] = mapped_column(String(36))
+    __tablename__ = "notebook_folders"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    parent_id: Mapped[int | None] = mapped_column(ForeignKey("notebook_folders.id", ondelete="SET NULL"))
+    name: Mapped[str] = mapped_column(String(120))
+    position: Mapped[int] = mapped_column(default=0)
+
+
+class NoteLocation(Base):
+    __tablename__ = "note_locations"
+    content_id: Mapped[int] = mapped_column(ForeignKey("contents.id", ondelete="CASCADE"), primary_key=True)
+    folder_id: Mapped[int | None] = mapped_column(ForeignKey("notebook_folders.id", ondelete="RESTRICT"))
+    position: Mapped[int] = mapped_column(default=0)
+
+
+class PracticePreset(Base):
+    __tablename__ = "practice_presets"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(100), unique=True)
+    options: Mapped[dict] = mapped_column(JSON)
+
+
+class BlogSnapshot(Base):
+    __tablename__ = "blog_snapshots"
+    note_id: Mapped[int] = mapped_column(ForeignKey("contents.id", ondelete="CASCADE"), primary_key=True)
+    article_id: Mapped[int] = mapped_column(ForeignKey("contents.id", ondelete="CASCADE"), unique=True)
+    note_version: Mapped[int] = mapped_column()

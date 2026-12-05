@@ -351,9 +351,15 @@ def generate(profile, prompt, unit, *, probe=None, schema_mode=False, timeout=TI
     except Exception as exc:
         status = getattr(exc, "status_code", getattr(exc, "code", None))
         if status == 429:
-            code = "rate_limited"
+            code = (
+                "quota_exhausted"
+                if getattr(exc, "code", None) in ("insufficient_quota", "billing_hard_limit_reached")
+                else "rate_limited"
+            )
         elif isinstance(exc, (TimeoutError, httpx.TimeoutException)) or "Timeout" in type(exc).__name__:
             code = "timeout"
+        elif isinstance(exc, httpx.NetworkError) or type(exc).__name__ == "APIConnectionError":
+            code = "network_error"
         elif isinstance(status, int):
             code = f"http_{status}"
         elif isinstance(exc, (ValueError, IndexError)):

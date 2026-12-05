@@ -7,11 +7,11 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
 from pydantic import Field
-from sqlalchemy import String, and_, cast, func, select, update
+from sqlalchemy import String, and_, cast, delete, func, select, update
 from sqlalchemy.orm import Session
 
 from .ai_models import AIJob
-from .answer_models import AnswerEntry, AnswerRevision, QuestionReflection
+from .answer_models import AnswerEntry, AnswerRevision, ExtraProject, QuestionReflection
 from .auth import require_admin
 from .common import audit, serialize
 from .db import get_db
@@ -21,6 +21,7 @@ from .schemas import StrictModel
 from .v2_models import QuestionDocumentSource
 
 router = APIRouter(prefix="/api/answers", tags=["answers"], dependencies=[Depends(require_admin)])
+v3 = APIRouter(prefix="/api/v3/answers", dependencies=[Depends(require_admin)])
 AnswerType = Literal["source", "ai", "project", "personal"]
 LABELS = {"source": "原始答案", "ai": "AI 参考答案", "project": "项目答案", "personal": "我的答案"}
 LEGACY = {
@@ -252,6 +253,8 @@ class Preference(StrictModel):
     expected_revision: int = Field(ge=1)
     visibility: Literal["private", "public"] | None = None
     status: Literal["draft", "approved", "archived"] | None = None
+    stars: int | None = Field(None, ge=0, le=5, strict=True)
+    project_ids: list[int] | None = Field(None, min_length=1, max_length=100)
     preferred: bool | None = None
     locked: bool | None = None
 
@@ -278,9 +281,24 @@ def revision_kwargs(rev):
 @router.get("/{question_id}")
 def library(question_id: int, db: Session = Depends(get_db)):
     require_content(db, question_id, "question")
+    links = {}
+    for eid, pid in db.execute(
+        select(ExtraProject.entry_id, ExtraProject.project_id)
+        .join(AnswerEntry)
+        .where(AnswerEntry.question_id == question_id)
+    ):
+        links.setdefault(eid, []).append(pid)
     entries = [
-        {**serialize(e), "current": serialize(r)}
-        for e, r in db.execute(entries_stmt(question_id).order_by(AnswerEntry.id))
+        {
+            **serialize(e),
+            "project_ids": ([e.project_id] + links.get(e.id, []) if e.project_id else []),
+            "current": serialize(r),
+        }
+        for e, r in db.execute(
+            entries_stmt(question_id).order_by(
+                AnswerEntry.stars.desc(), AnswerEntry.updated_at.desc(), AnswerEntry.id.desc()
+            )
+        )
     ]
     reflections = db.scalars(
         select(QuestionReflection)
@@ -370,6 +388,12 @@ def preferences(question_id: int, entry_id: int, data: Preference, db: Session =
         e.answer_type == "project" or (data.status or e.status) != "approved"
     ):
         raise HTTPException(422, "仅可公开已确认的非项目答案")
+    if data.stars is not None:
+        e.stars = data.stars
+    if data.project_ids is not None:
+        if e.answer_type != "project" or e.project_id not in data.project_ids:
+            raise HTTPException(422, "请保留原始关联项目")
+        update_projects(db, e.id, e.project_id, data.project_ids)
     if data.preferred:
         db.execute(update(AnswerEntry).where(AnswerEntry.question_id == question_id).values(preferred=False))
     if data.visibility == "public":
@@ -413,14 +437,16 @@ def add_reflection(question_id: int, data: ReflectionIn, db: Session = Depends(g
 @router.get("/{question_id}/export")
 def export(
     question_id: int,
-    answer_type: AnswerType | None = None,
+    answer_type: AnswerType | Literal["reference"] | None = None,
     format: Literal["json", "markdown"] = "json",
     include_evidence: bool = False,
     db: Session = Depends(get_db),
 ):
     require_content(db, question_id, "question")
     stmt = entries_stmt(question_id)
-    if answer_type:
+    if answer_type == "reference":
+        stmt = stmt.where(AnswerEntry.answer_type.in_(["source", "ai"]))
+    elif answer_type:
         stmt = stmt.where(AnswerEntry.answer_type == answer_type)
     rows, chunks = [], []
     for e, _ in db.execute(stmt):
@@ -560,3 +586,34 @@ def reject_suggestion(question_id: int, job_id: int, db: Session = Depends(get_d
         audit(db, "suggestion.reject", "ai_job", job_id)
         db.commit()
     return {"status": "rejected"}
+
+
+class ManualAnswer(NewPersonal):
+    kind: Literal["source", "personal", "project"]
+    project_ids: list[int] = Field(default_factory=list, max_length=100)
+
+
+def update_projects(db, eid, primary, ids):
+    extra = set(ids) - {primary}
+    for pid in extra:
+        require_content(db, pid, "project")
+    db.execute(delete(ExtraProject).where(ExtraProject.entry_id == eid))
+    db.add_all(ExtraProject(entry_id=eid, project_id=pid) for pid in extra)
+
+
+@v3.post("/{question_id}", status_code=201)
+def manual(question_id: int, data: ManualAnswer, db: Session = Depends(get_db)):
+    if (
+        (data.kind == "project") != bool(data.project_ids)
+        or not data.body_md.strip()
+        or not data.label.strip()
+    ):
+        raise HTTPException(422, "请填写答案、名称并为项目答案选择项目")
+    primary = data.project_ids[0] if data.project_ids else None
+    rev = save_answer(
+        db, question_id, data.kind, data.body_md, label=data.label, project_id=primary, status="approved"
+    )
+    if primary:
+        update_projects(db, rev.answer_entry_id, primary, data.project_ids)
+    db.commit()
+    return {"id": rev.answer_entry_id}

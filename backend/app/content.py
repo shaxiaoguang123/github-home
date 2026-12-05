@@ -5,7 +5,7 @@ import io
 import json
 import re
 import zipfile
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
@@ -31,6 +31,7 @@ from .models import (
     PersonalState,
     PublicFileReuse,
     ReviewCard,
+    ReviewLog,
     RevisionFile,
     SiteSetting,
     Tag,
@@ -516,6 +517,7 @@ def list_content_data(
     public=False,
     mastery=None,
     frequency=None,
+    question_state=None,
 ):
     stmt = content_statement(
         db,
@@ -533,6 +535,20 @@ def list_content_data(
         mastery=mastery,
         frequency=frequency,
     )
+    if question_state:
+        stmt = stmt.where(Content.kind == "question")
+        if question_state == "unpracticed":
+            stmt = stmt.where(~select(ReviewLog.id).where(ReviewLog.content_id == Content.id).exists())
+        else:
+            stmt = stmt.where(
+                ~select(AnswerEntry.id)
+                .where(
+                    AnswerEntry.question_id == Content.id,
+                    AnswerEntry.answer_type.in_(["source", "ai"]),
+                    AnswerEntry.status != "archived",
+                )
+                .exists()
+            )
     total = db.scalar(select(func.count()).select_from(stmt.subquery()))
     order = {
         "created_at": Content.created_at.desc(),
@@ -576,6 +592,7 @@ def list_contents(
     sort: str = "updated_at",
     mastery: int | None = Query(None, ge=0, le=3),
     frequency: int | None = Query(None, ge=1, le=5),
+    question_state: Literal["unpracticed", "missing"] | None = None,
     db: Session = Depends(get_db),
 ):
     return list_content_data(
@@ -595,6 +612,7 @@ def list_contents(
         sort,
         mastery=mastery,
         frequency=frequency,
+        question_state=question_state,
     )
 
 
@@ -707,8 +725,7 @@ def batch_contents(payload: BatchContent, db: Session = Depends(get_db)):
             retire_content_links(db, c.id)
             index_content(db, c)
         elif payload.action == "restore":
-            c.deleted_at = None
-            index_content(db, c)
+            restore_item(db, c)
         else:
             update_content(db, c, ContentPatch.model_validate(payload.changes), reason="batch")
     audit(db, "content.batch", "content", details={"action": payload.action, "ids": payload.ids})
@@ -776,11 +793,20 @@ def duplicate_content(id: int, db: Session = Depends(get_db)):
     return content_view(db, result)
 
 
+def restore_item(db, c):
+    from .models import NotebookFolder, NoteLocation
+
+    loc = db.get(NoteLocation, c.id)
+    if loc and loc.folder_id and db.get(NotebookFolder, loc.folder_id).trash_batch:
+        raise HTTPException(409, "请先在我的文档中恢复所属文件夹")
+    c.deleted_at = None
+    index_content(db, c)
+
+
 @router.post("/{id}/restore-trash")
 def restore_trash(id: int, db: Session = Depends(get_db)):
     c = require_item(db, Content, id)
-    c.deleted_at = None
-    index_content(db, c)
+    restore_item(db, c)
     audit(db, "content.restore-trash", c.kind, id)
     db.commit()
     return content_view(db, c)

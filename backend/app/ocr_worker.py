@@ -19,6 +19,7 @@ import time
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
+from fastapi import HTTPException
 from PIL import Image, ImageOps
 from sqlalchemy import select, update
 
@@ -169,6 +170,37 @@ def _checkpoint(
             .where(ImportJob.id == job_id, ImportJob.attempt == attempt, ImportJob.status == "processing")
             .values(**values)
         )
+        if changed.rowcount and done and values.get("options", {}).get("automatic_request"):
+            from .ai import profile_for
+            from .ai_config import digest
+            from .ingestion import Analyze, queue_extraction
+
+            options = dict(values["options"])
+            request = options.pop("automatic_request")
+            job = db.get(ImportJob, job_id)
+            job.options = options
+            try:
+                with db.begin_nested():
+                    if digest(profile_for(db, "text", request["model"])) != request["profile"] or (
+                        request["answer"]
+                        and digest(profile_for(db, "answer", request["answer"])) != request["answer_profile"]
+                    ):
+                        raise ValueError("profile_changed")
+                    queue_extraction(
+                        db,
+                        job_id,
+                        Analyze(
+                            automatic=True,
+                            audit_model=request.get("reviewer"),
+                            audit_profile=request.get("reviewer_profile"),
+                            model_id=request["model"],
+                            token_limit=request["budget"],
+                            generate_missing=bool(request["answer"]),
+                            answer_model=request["answer"],
+                        ),
+                    )
+            except (ValueError, HTTPException):
+                job.error = "自动拆题未启动，请核对模型配置、文档和预算后手动提交。原文已保留。"
         db.commit()
         return bool(changed.rowcount)
 

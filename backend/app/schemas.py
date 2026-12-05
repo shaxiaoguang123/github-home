@@ -140,6 +140,21 @@ class OrderIn(StrictModel):
 
 
 class PracticeIn(StrictModel):
+    quotas: dict[int, int] = Field(default_factory=dict, max_length=100)
+    order: Literal["default", "random", "sequential", "weak", "due"] = "default"
+    clock: Literal["none", "up", "total", "single"] = "none"
+    seconds: int = Field(1800, ge=1, le=28800)
+    response: Literal["write", "oral", "read"] = "write"
+    all_questions: bool = False
+    accept_shortfall: bool = False
+
+    @field_validator("quotas")
+    @classmethod
+    def valid_quotas(cls, v):
+        if any(k <= 0 or n <= 0 for k, n in v.items()) or sum(v.values()) > 200:
+            raise ValueError("分类配额须为正数，合计最多 200 题")
+        return v
+
     project_id: int | None = None
     project_answer: Literal["any", "approved", "missing", "weak"] = "any"
     question_ids: list[int] = Field(default_factory=list, max_length=200)
@@ -155,6 +170,11 @@ class PracticeIn(StrictModel):
     due_only: bool = False
 
 
+class PresetIn(StrictModel):
+    name: str = Field(min_length=1, max_length=100)
+    options: PracticeIn
+
+
 class PracticePatch(StrictModel):
     position: int | None = Field(default=None, ge=0)
     status: Literal["active", "completed", "paused"] | None = None
@@ -168,6 +188,7 @@ class ReviewIn(StrictModel):
 
 
 class AnswerIn(StrictModel):
+    expected_answer: str | None = Field(None, max_length=500_000)
     content_id: int
     answer: str = Field(default="", max_length=500_000)
     rating: int | None = Field(default=None, ge=1, le=4)
@@ -212,6 +233,7 @@ class PlanPatch(StrictModel):
 
 
 class TaskIn(StrictModel):
+    preset_id: int | None = Field(None, gt=0)
     title: str = Field(min_length=1, max_length=300)
     body: str = Field(default="", max_length=500_000)
     plan_id: int | None = None
@@ -227,6 +249,7 @@ class TaskIn(StrictModel):
 
 
 class TaskPatch(StrictModel):
+    preset_id: int | None = Field(None, gt=0)
     title: str | None = Field(default=None, min_length=1, max_length=300)
     body: str | None = Field(default=None, max_length=500_000)
     plan_id: int | None = None

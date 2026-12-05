@@ -398,7 +398,11 @@ def link(pid: int, data: LinkIn, db: Session = Depends(get_db)):
 
 @router.get("/{pid}/training")
 def training(pid: int, db: Session = Depends(get_db)):
-    from .answer_models import AnswerEntry, AnswerRevision
+    from .answer_models import AnswerEntry, AnswerRevision, ExtraProject
+
+    belongs = (AnswerEntry.project_id == pid) | AnswerEntry.id.in_(
+        select(ExtraProject.entry_id).where(ExtraProject.project_id == pid)
+    )
 
     checked_content(db, pid, "project")
     linked = db.execute(
@@ -414,17 +418,13 @@ def training(pid: int, db: Session = Depends(get_db)):
             (AnswerRevision.answer_entry_id == AnswerEntry.id)
             & (AnswerRevision.revision_number == AnswerEntry.current_revision),
         )
-        .where(AnswerEntry.project_id == pid, AnswerEntry.status == "approved")
+        .where(belongs, AnswerEntry.status == "approved")
     ).all()
     approved = {qid for qid, _ in approved_rows}
     targets = {association.question_id for association, _, _ in linked if association.target}
     confirmed = {association.question_id for association, _, _ in linked if association.confirmed}
     all_answers = set(
-        db.scalars(
-            select(AnswerEntry.question_id).where(
-                AnswerEntry.project_id == pid, AnswerEntry.status != "archived"
-            )
-        )
+        db.scalars(select(AnswerEntry.question_id).where(belongs, AnswerEntry.status != "archived"))
     )
     live_ids = set(db.scalars(evidence_query(pid).with_only_columns(Evidence.id)))
     cited_by_question = {qid: set() for qid, _ in approved_rows}

@@ -10,7 +10,7 @@ import sys
 import zipfile
 
 from fsrs import Card
-from sqlalchemy import create_engine
+from sqlalchemy import MetaData, Table, create_engine
 from sqlalchemy.orm import Session
 
 from app.backup import SCHEMA_VERSION, V1_TABLES, restore_backup, validate_backup
@@ -26,7 +26,6 @@ from app.models import (
     PracticeSession,
     ReviewCard,
     ReviewLog,
-    Task,
     utcnow,
 )
 
@@ -87,8 +86,22 @@ def old_archive(path):
                 ReviewLog(content_id=23, rating=3, due_after=utcnow(), answer="recall"),
                 PersonalState(content_id=23, mastery=2),
                 PracticeAnswer(session_id=11, content_id=23, answer="practice"),
-                Task(title="Study", plan_id=6, content_id=23),
             ]
+        )
+        tasks = Table("tasks", MetaData(), autoload_with=engine)
+        db.execute(
+            tasks.insert().values(
+                title="Study",
+                body="",
+                plan_id=6,
+                content_id=23,
+                status="todo",
+                priority="medium",
+                estimated_minutes=25,
+                sort_order=0,
+                created_at=utcnow(),
+                updated_at=utcnow(),
+            )
         )
         db.commit()
     engine.dispose()
@@ -116,6 +129,8 @@ def test_upgrade_and_restore_v1(tmp_path):
     path = tmp_path / "old.sqlite3"
     archive = old_archive(path)
     prior = snapshot(path)
+    # V3 appends one nullable FK. Assert every original field and its empty initial value.
+    prior["tasks"] = [(*row, None) for row in prior["tasks"]]
     assert validate_backup(archive)["schema_version"] == "0001_initial"
     migrate(path, "head")
     migrate(path, "head")
@@ -158,8 +173,9 @@ def test_backup_requires_private_import_snapshot(admin_client, db):
 
 
 def test_upgrade_backfills_only_surviving_source_references(tmp_path):
-    from app.answer_models import AnswerEntry, AnswerRevision
-    from app.models import ImportJob
+
+    from app.answer_models import AnswerRevision
+    from app.models import ImportJob, utcnow
 
     path = tmp_path / "before.sqlite3"
     migrate(path, "0006_research")
@@ -173,14 +189,24 @@ def test_upgrade_backfills_only_surviving_source_references(tmp_path):
         db.add_all([q, linked, a])
         db.flush()
         j = ImportJob(attachment_id=a.id, status="imported", result_ids=[q.id, linked.id])
-        entry = AnswerEntry(
-            question_id=q.id,
-            answer_type="source",
-            origin_kind="document",
-            label="imported",
-            current_revision=1,
-        )
-        db.add_all([j, entry])
+        # Build the historical fixture against its actual schema, independent of later ORM fields.
+        entries = Table("answer_entries", MetaData(), autoload_with=engine)
+        eid = db.execute(
+            entries.insert().values(
+                question_id=q.id,
+                answer_type="source",
+                origin_kind="document",
+                label="imported",
+                current_revision=1,
+                preferred=False,
+                locked=False,
+                status="draft",
+                visibility="private",
+                created_at=utcnow(),
+                updated_at=utcnow(),
+            )
+        ).inserted_primary_key[0]
+        db.add(j)
         db.flush()
         ref = {
             "document_id": j.id,
@@ -190,7 +216,7 @@ def test_upgrade_backfills_only_surviving_source_references(tmp_path):
         }
         db.add(
             AnswerRevision(
-                answer_entry_id=entry.id,
+                answer_entry_id=eid,
                 revision_number=1,
                 body_md="the answer",
                 created_by="import",

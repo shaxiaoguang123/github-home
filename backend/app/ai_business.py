@@ -149,6 +149,10 @@ def queue_answers(db, data):
             model_id=data.model_id,
             prompt_version_id=data.prompt_version_id,
         )
+        if data.kind == "ai":
+            from .ai_prompts import compose
+
+            j.prompt_snapshot = compose(db, j.prompt_snapshot, ["answer_writing"])
         ids.append(j.id)
     return ids
 
@@ -221,6 +225,8 @@ def prepare_unit(db, job, index):
 
         return prepare(db, job, index)
     unit = job.units[index]
+    if job.kind == "extract" and unit.get("classification_retry"):
+        return unit
     if job.kind == "extract":
         previous = open_question(job.results, job.units)
         line = next(
@@ -244,6 +250,14 @@ def prepare_unit(db, job, index):
 
 
 def apply_unit(db, job, index, result):
+    if job.kind == "extract" and job.units[index].get("classification_retry"):
+        from .import_audit import apply_categories
+
+        return apply_categories(db, job, index, result)
+    if job.kind == "import_audit":
+        from .import_audit import apply
+
+        return apply(db, job, index, result)
     if job.kind == "interview_followup":
         from .interview import verify
 

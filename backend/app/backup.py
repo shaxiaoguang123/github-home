@@ -435,6 +435,12 @@ def validate_backup(raw):
             (2, "0004_projects"),
             (2, "0005_integrity"),
             (2, "0006_research"),
+            (2, "0007_question_sources"),
+            (2, "0008_answers"),
+            (2, "0009_notebooks"),
+            (2, "0010_presets"),
+            (2, "0011_task_preset"),
+            (2, "0012_blog"),
             (FORMAT_VERSION, SCHEMA_VERSION),
         ):
             raise ValueError("不兼容的备份版本")
