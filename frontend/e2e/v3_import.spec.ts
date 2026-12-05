@@ -507,6 +507,8 @@ test("format review keeps intentionally broken C++ and exposes the rejected edit
       .getByLabel("整理稿 Markdown")
       .fill("```cpp\nint* p = new int(10);\ndelete p;\ncout << *p;\n```");
     page.once("dialog", (d) => d.accept());
+    await dialog.getByRole("button", { name: "本地格式检查" }).click();
+    await expect(dialog).toContainText("本地检查发现 0 项问题");
     await dialog.getByRole("button", { name: "核对并采用此版本" }).click();
     await expect(dialog.getByText(/人工 · markdown/)).toBeVisible();
     expect(

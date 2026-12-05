@@ -115,7 +115,7 @@ def fingerprint(row):
     )
 
 
-def queue(db, source, review, row, round_no=1):
+def queue(db, source, review, row, round_no=1, *, manual_profile=None):
     from .ai import enqueue, profile_for
 
     r = db.get(Revision, row["format_id"])
@@ -123,8 +123,9 @@ def queue(db, source, review, row, round_no=1):
         return
     if sum(map(len, r.draft.values())) > 60000:
         return
-    model = source.model_snapshot["id"]
-    if digest(profile_for(db, "text", model)) != digest(source.model_snapshot):
+    profile = manual_profile or source.model_snapshot
+    model = profile["id"]
+    if digest(profile_for(db, "text", model)) != digest(profile):
         raise HTTPException(409, "整理模型已变化")
     unit = dict(
         title=r.source["title"], fields=r.draft, issues=r.issues, output_schema=Verdict.model_json_schema()
@@ -139,7 +140,7 @@ def queue(db, source, review, row, round_no=1):
         payload=dict(
             import_id=review.import_id,
             document_version=review.document_version,
-            source=source.id,
+            source=source.id if source else None,
             candidate=row["id"],
             base=r.id,
             round=round_no,
@@ -187,7 +188,9 @@ def edit_fields(draft, edits):
             original = "\n".join(lines[e.start - 1 : e.end])
             if e.operation == "wrap_code":
                 replacement = md.wrap(original, e.language or "text")
-                if not md.CODE.search(original.split("\n")[0]):
+                if any(md.FENCE.match(line) for line in original.split("\n")) or not md.CODE.search(
+                    original.split("\n")[0]
+                ):
                     manual = True
             elif e.operation == "close_fence":
                 match = md.FENCE.match(lines[e.start - 1])
@@ -240,7 +243,10 @@ def apply(db, job, result):
     manual = manual or any(i["code"] in protected for i in prior.issues)
     if manual or verdict.decision == "review":
         issues.append(dict(field="both", code="manual_difference", line=1))
-    source = db.get(AIJob, p["source"])
+    source = db.get(AIJob, p["source"]) if p["source"] else None
+    if not source:
+        manual = True
+        issues.append(dict(field="both", code="requested_review", line=1))
     revise(db, review, row, prior.source, draft, issues, "model", "review" if issues else "passed", job.id)
     if issues and not manual and verdict.decision == "repair" and draft != prior.draft and p["round"] < 2:
         try:
@@ -250,7 +256,7 @@ def apply(db, job, result):
             pass
     review.drafts = rows
     db.flush()
-    if row["format_state"] == "passed":
+    if source and row["format_state"] == "passed":
         apply_safe(db, source, review, only=row["id"], receipt_suffix=str(job.id))
 
 
@@ -356,6 +362,11 @@ def detail(jid: int, rid: int, db: Session = Depends(get_db)):
             .order_by(Revision.id.desc())
         )
     )
+    reason = ""
+    if r.actor == "model" and r.job_id and not r.source.get("generated"):
+        task = db.get(AIJob, r.job_id)
+        if task and task.results:
+            reason = str(task.results[0].get("reason", ""))[:500]
     if r.source.get("generated"):
         from .models import Content
 
@@ -370,16 +381,66 @@ def detail(jid: int, rid: int, db: Session = Depends(get_db)):
     return {
         **encode(r, True),
         "history": history,
+        "reason": reason,
         "expected_revision": review.version if current else None,
         "current": current.get("format_id") if current else None,
     }
 
 
-class Adopt(Strict):
-    expected_revision: int
-    current: int
+class Fields(Strict):
     stem: str = Field(max_length=500000)
     answer: str = Field(max_length=500000)
+
+
+@router.post("/{jid}/format/{rid}/check")
+def check(jid: int, rid: int, data: Fields, db: Session = Depends(get_db)):
+    r = db.get(Revision, rid)
+    if not r or r.import_id != jid:
+        raise HTTPException(404, "整理版本不存在")
+    draft = data.model_dump()
+    return {"issues": md.check_many([draft], allowed_images(db, jid, draft))[0]}
+
+
+class Recheck(Strict):
+    expected_revision: int
+    profile: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+@router.post("/{jid}/format/{rid}/recheck")
+def recheck(jid: int, rid: int, data: Recheck, db: Session = Depends(get_db)):
+    from .ai import profile_for
+
+    lock(db)
+    review = db.get(ImportReview, jid)
+    f = db.get(ImportJob, jid)
+    if (
+        not review
+        or review.version != data.expected_revision
+        or f.status != "ready"
+        or f.options.get("document_version") != review.document_version
+    ):
+        raise HTTPException(409, "当前草稿已变化，请刷新")
+    rows = [dict(d) for d in review.drafts]
+    row = next((d for d in rows if d.get("format_id") == rid), None)
+    if not row:
+        raise HTTPException(409, "只能重新检查当前候选版本")
+    prior = db.get(AIJob, row["format_job"]) if row.get("format_job") else None
+    if prior and prior.status in ("queued", "running", "paused", "interrupted"):
+        raise HTTPException(409, "此题已有未结束的整理任务，请先处理")
+    profile = profile_for(db, "text")
+    if digest(profile) != data.profile:
+        raise HTTPException(409, "模型配置已变化，请重新确认")
+    task = queue(db, None, review, row, manual_profile=profile)
+    if not task:
+        raise HTTPException(422, "内容过长或存在不安全引用、渲染错误，请先在本地处理")
+    review.drafts = rows
+    db.commit()
+    return {"job": task}
+
+
+class Adopt(Fields):
+    expected_revision: int
+    current: int
     acknowledge: bool = False
 
 

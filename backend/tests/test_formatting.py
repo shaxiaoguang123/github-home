@@ -32,7 +32,7 @@ def test_shared_renderer_and_code_preservation():
         assert code in {e["code"] for e in row}
 
 
-def start(c, db, monkeypatch):
+def start(c, db, monkeypatch, *, python=False):
     ai_config.put_private(
         db,
         "ai_registry",
@@ -58,6 +58,8 @@ def start(c, db, monkeypatch):
         format_ai=True,
     )
     text = "Find the bug?\nint* p = new int(10);\n\ndelete p;\ncout << *p;\nInvalid access\nWhat is RAII?"
+    if python:
+        text = "What does f return?\ndef f():\n    if True:\n        return 1\nOne\nWhat is RAII?"
     jid = c.post(
         "/api/v3/imports", params=params, files={"file": ("x.md", text.encode(), "text/markdown")}
     ).json()["id"]
@@ -65,7 +67,7 @@ def start(c, db, monkeypatch):
 
     def extract(profile, prompt, unit, **kw):
         ids = unit["primary_block_ids"]
-        base = dict(new_category="cpp", certainty="high", rationale="C++")
+        base = dict(new_category="Python" if python else "cpp", certainty="high", rationale="language")
         return dict(
             questions=[
                 dict(
@@ -259,3 +261,54 @@ def test_edit_answer_preserves_adopted_stem_and_history(admin_client, db, monkey
     result = c.get(path + "/" + str(latest)).json()
     assert result["parent"] == parent and result["draft"] == dict(stem=stem, answer=draft["answer"])
     assert result["source"]["answer"] == "Invalid access"
+
+
+def test_owner_recheck_is_scoped_and_requires_adoption(admin_client, db, monkeypatch):
+    c = admin_client
+    jid = start(c, db, monkeypatch)
+    path = f"/api/v3/imports/{jid}/format"
+    rid = c.get(path + "?state=waiting").json()["items"][0]["id"]
+    url = path + "/" + str(rid)
+    assert (
+        c.post(url + "/check", json=dict(stem="~~~cpp", answer="")).json()["issues"][0]["code"]
+        == "open_fence"
+    )
+    monkeypatch.setattr(
+        ai.ai_provider, "generate", lambda *a, **k: (dict(decision="review", edits=[], reason="inspect"), {})
+    )
+    assert ai.run_next()
+    detail = c.get(url).json()
+    endpoint = path + "/" + str(detail["current"]) + "/recheck"
+    data = dict(
+        expected_revision=detail["expected_revision"],
+        profile=c.get("/api/ai/config").json()["active_profiles"]["m"],
+    )
+    assert c.post(endpoint, json={**data, "profile": "0" * 64}).status_code == 409
+    assert c.post(endpoint, json=data).is_success
+    assert c.post(endpoint, json=data).status_code == 409
+    assert ai.run_next()
+    latest = c.get(path + "?state=review").json()["items"][0]
+    assert any(i["code"] == "requested_review" for i in latest["issues"])
+    db.expire_all()
+    assert len(db.get(ImportJob, jid).result_ids) == 1
+
+
+def test_model_wrap_preserves_python_indentation_and_records_reason(admin_client, db, monkeypatch):
+    c = admin_client
+    jid = start(c, db, monkeypatch, python=True)
+    verdict = dict(
+        decision="repair",
+        reason="Python code needs a fence",
+        edits=[dict(field="stem", start=1, end=3, operation="wrap_code", language="python")],
+    )
+    monkeypatch.setattr(ai.ai_provider, "generate", lambda *a, **k: (verdict, {}))
+    assert ai.run_next()
+    db.expire_all()
+    ids = db.get(ImportJob, jid).result_ids
+    assert len(ids) == 2
+    expected = "def f():\n    if True:\n        return 1"
+    assert db.get(Content, ids[-1]).body == "```python\n" + expected + "\n```"
+    path = f"/api/v3/imports/{jid}/format"
+    rid = next(i["id"] for i in c.get(path).json()["items"] if i["actor"] == "model")
+    detail = c.get(path + "/" + str(rid)).json()
+    assert detail["source"]["stem"] == expected and detail["reason"] == verdict["reason"]

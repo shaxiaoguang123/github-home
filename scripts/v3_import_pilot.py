@@ -14,6 +14,12 @@ from collections import Counter
 from pathlib import Path
 
 CODE_SAMPLE = "int* p = new int(10);\ndelete p;\ncout << *p;"
+
+
+def python_sample(case):
+    return "def f():\n    if True:\n        return 1" if case == "repair" else "def f():\n    return 1"
+
+
 CASES = [
     ("Python 的生成器如何暂停执行？", "yield 保存执行位置。", "Python"),
     ("C++ 中 shared_ptr 如何共享所有权？", "通过控制块维护引用计数。", "C++"),
@@ -24,12 +30,12 @@ CASES = [
 
 def material(case):
     fixtures = Path(__file__).resolve().parents[1] / "tests/fixtures/generated"
-    if case == "markdown":
+    if case in ("markdown", "repair"):
         q = "下面的 C++ 程序最后一行有什么问题？"
         a = "访问了已经释放的对象。"
         q2 = "Python 中这个函数为什么返回 1？"
         a2 = "因为执行了 return 1。"
-        raw = f"1. {q}\n{CODE_SAMPLE}\n答：{a}\n\n2. {q2}\ndef f():\n    return 1\n答：{a2}"
+        raw = f"1. {q}\n{CODE_SAMPLE}\n答：{a}\n\n2. {q2}\n{python_sample(case)}\n答：{a2}"
         return "format.md", raw.encode(), [(q, a, "C++"), (q2, a2, "Python")]
     if case == "holdout":
         gold = [
@@ -118,7 +124,7 @@ def main():
     p.add_argument("--audit", action="store_true")
     p.add_argument(
         "--case",
-        choices=["basic", "scan", "spread", "columns", "code", "holdout", "markdown"],
+        choices=["basic", "scan", "spread", "columns", "code", "holdout", "markdown", "repair"],
         default="basic",
     )
     args = p.parse_args()
@@ -176,7 +182,7 @@ def main():
                 params=dict(
                     model=model["id"],
                     profile=profile,
-                    format_ai=args.case == "markdown",
+                    format_ai=args.case in ("markdown", "repair"),
                     batch=str(uuid4()),
                     **(dict(reviewer=model["id"], reviewer_profile=profile) if args.audit else {}),
                 ),
@@ -283,7 +289,7 @@ def main():
                     for q, a, k in results
                     if normalized(q) in categories and key(k) != categories[normalized(q)]
                 ]
-                if args.case == "markdown":
+                if args.case in ("markdown", "repair"):
                     bodies = {
                         normalized(q.title): q.body
                         for q in db.scalars(select(Content).where(Content.kind == "question"))
@@ -296,8 +302,15 @@ def main():
                             )
                         )
                         for (question, _, _), src in zip(
-                            gold, [CODE_SAMPLE, "def f():\n    return 1"], strict=True
+                            gold, [CODE_SAMPLE, python_sample(args.case)], strict=True
                         )
+                    )
+                    summary["wrap_edits"] = sum(
+                        e.get("operation") == "wrap_code"
+                        for j in db.scalars(select(AIJob))
+                        if j.kind == "format"
+                        for r in j.results
+                        for e in r.get("edits", [])
                     )
                     summary["format_jobs"] = sum(
                         j.kind == "format" and j.status == "completed" for j in db.scalars(select(AIJob))
@@ -305,9 +318,10 @@ def main():
                 print(json.dumps(summary, ensure_ascii=False))
                 if (
                     (
-                        args.case == "markdown"
+                        args.case in ("markdown", "repair")
                         and (summary["preserved_fenced"] != 2 or summary["format_jobs"] != 2)
                     )
+                    or (args.case == "repair" and not summary["wrap_edits"])
                     or job.status != "completed"
                     or correct != len(gold)
                     or matched != len(all_rows)

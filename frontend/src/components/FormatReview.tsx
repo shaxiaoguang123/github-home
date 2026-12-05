@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { DocumentPage, type DocumentIR } from "./DocumentPage";
@@ -19,6 +19,7 @@ type Row = {
   issues: { field: string; code: string; line: number }[];
 };
 type Detail = Row & {
+  reason?: string;
   source: Pair & { question_blocks: string[]; answer_blocks: string[] };
   draft: Pair;
   history: number[];
@@ -49,6 +50,7 @@ const labels: Record<string, string> = {
   math_boundary: "公式边界不完整",
   math_render: "公式无法渲染",
   table_width: "表格列数不一致",
+  requested_review: "单题复查完成，请对照后采用",
   manual_difference: "需人工核对内容变化",
   raw_html: "原始 HTML 需转义或置于代码块",
   image_source: "请核对图片来源",
@@ -143,6 +145,75 @@ function Check({
   select: (id: number) => void;
 }) {
   const [initial] = useState(snapshot);
+  const editor = useRef<HTMLTextAreaElement>(null);
+  const [checks, setChecks] = useState<{
+    draft: Pair;
+    issues: Detail["issues"];
+  } | null>(null);
+  const path = "/v3/imports/" + jid + "/format/" + initial.id;
+  function locate(issue: Detail["issues"][number]) {
+    const target =
+      issue.field === "answer"
+        ? "answer"
+        : issue.field === "stem"
+          ? "stem"
+          : field;
+    setField(target);
+    setMode("源码");
+    requestAnimationFrame(() => {
+      const el = editor.current;
+      if (!el) return;
+      const lines = draft[target].split("\n"),
+        n = Math.min(lines.length, Math.max(1, issue.line)) - 1;
+      const start = lines
+        .slice(0, n)
+        .reduce((sum, line) => sum + line.length + 1, 0);
+      el.focus();
+      el.setSelectionRange(start, start + lines[n].length);
+      el.scrollTop = Math.max(
+        0,
+        (n - 2) * (parseFloat(getComputedStyle(el).lineHeight) || 22),
+      );
+    });
+  }
+  async function recheck(model: boolean) {
+    setBusy(true);
+    try {
+      if (!model) {
+        setChecks({
+          draft,
+          ...(await post<{ issues: Detail["issues"] }>(path + "/check", draft)),
+        });
+        return;
+      }
+      const cfg = await api<{
+        roles: { text?: string };
+        models: { id: string; provider_id: string; model_id: string }[];
+        providers: { id: string; base_url: string }[];
+        active_profiles: Record<string, string>;
+      }>("/ai/config");
+      const m = cfg.models.find((m) => m.id === cfg.roles.text),
+        provider = cfg.providers.find((p) => p.id === m?.provider_id);
+      if (!m || !provider) throw new Error("请先绑定默认文本模型");
+      if (
+        !confirm(
+          `仅发送本题已保存的标题、题干、来源答案和检查结果至 ${provider.base_url} / ${m.model_id}。可能产生费用，结果需手动核对。继续？`,
+        )
+      )
+        return;
+      await post(path + "/recheck", {
+        expected_revision: initial.expected_revision,
+        profile: cfg.active_profiles[m.id],
+      });
+      select(0);
+      toast("已提交单题复查");
+      await refresh("format", "monitor", "import", "import-review");
+    } catch (e) {
+      errorToast(e);
+    } finally {
+      setBusy(false);
+    }
+  }
   const [field, setField] = useState<keyof Pair>(
       initial.generated ? "answer" : "stem",
     ),
@@ -219,12 +290,23 @@ function Check({
           </Link>
         )}
       </div>
-      {initial.issues.map((i, k) => (
-        <p key={k} className="form-error">
-          {i.field === "both" ? "内容" : i.field === "stem" ? "题干" : "答案"} ·
-          第 {i.line} 行 · {labels[i.code] || i.code}
+      {initial.reason && <p>模型判断 · {initial.reason}</p>}
+      {checks?.draft === draft && (
+        <p role="status">
+          本地检查发现 {checks.issues.length} 项问题，原版本的审查记录仍保留。
         </p>
-      ))}
+      )}
+      {(checks?.draft === draft ? checks.issues : initial.issues).map(
+        (i, k) => (
+          <p key={k} className="form-error">
+            {i.field === "both" ? "内容" : i.field === "stem" ? "题干" : "答案"}{" "}
+            ·
+            <button type="button" onClick={() => locate(i)}>
+              第 {i.line} 行 · {labels[i.code] || i.code}
+            </button>
+          </p>
+        ),
+      )}
       <div className="v3-controls">
         {(["stem", "answer"] as const).map((f) => (
           <Button
@@ -316,6 +398,7 @@ function Check({
                 </label>
               )}
               <textarea
+                ref={editor}
                 aria-label="整理稿 Markdown"
                 readOnly={!editable}
                 value={value}
@@ -339,6 +422,22 @@ function Check({
           )}
         </div>
       </div>
+      <Button
+        variant="secondary"
+        disabled={busy}
+        onClick={() => void recheck(false)}
+      >
+        本地格式检查
+      </Button>
+      {editable && !initial.generated && initial.current === initial.id && (
+        <Button
+          variant="secondary"
+          disabled={busy || draft !== initial.draft}
+          onClick={() => void recheck(true)}
+        >
+          AI 复查已保存版本
+        </Button>
+      )}
       {editable && (
         <Button busy={busy} onClick={() => void adopt()}>
           核对并采用此版本
