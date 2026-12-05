@@ -1250,5 +1250,482 @@
     "p95": 47.6,
     "unassigned": 0,
     "files_failed": 0
+  },
+  {
+    "run": "boundary30",
+    "revision": "development",
+    "strict_gate": true,
+    "expected": 3,
+    "extracted": 3,
+    "stored": 0,
+    "cases": [
+      {
+        "number": "7.44",
+        "anchors": 1,
+        "stem": true,
+        "answer": true
+      },
+      {
+        "number": "7.39",
+        "anchors": 1,
+        "stem": true,
+        "answer": true
+      },
+      {
+        "number": "7.40",
+        "anchors": 1,
+        "stem": true,
+        "answer": true
+      }
+    ],
+    "exact": 3,
+    "reference_leaks": 0,
+    "case": "public_boundaries",
+    "provider": "local-api2",
+    "model": "gpt-6-luna",
+    "audit": false,
+    "seconds": 33.57,
+    "calls": 4,
+    "tokens": 17596,
+    "unassigned": 9,
+    "states": {
+      "completed": 3
+    }
+  },
+  {
+    "run": "boundary31-1",
+    "revision": "development",
+    "strict_gate": false,
+    "expected": 3,
+    "extracted": 3,
+    "stored": 0,
+    "cases": [
+      {
+        "number": "7.44",
+        "anchors": 1,
+        "stem": true,
+        "answer": false
+      },
+      {
+        "number": "7.39",
+        "anchors": 1,
+        "stem": true,
+        "answer": true
+      },
+      {
+        "number": "7.40",
+        "anchors": 1,
+        "stem": true,
+        "answer": true
+      }
+    ],
+    "exact": 2,
+    "reference_leaks": 1,
+    "table_images": 4,
+    "stored_table_images": 0,
+    "case": "public_boundaries",
+    "provider": "local-api2",
+    "model": "gpt-6-luna",
+    "audit": false,
+    "seconds": 27.34,
+    "calls": 4,
+    "tokens": 17421,
+    "unassigned": 4,
+    "states": {
+      "completed": 3
+    }
+  },
+  {
+    "run": "boundary31-2",
+    "revision": "development",
+    "strict_gate": true,
+    "expected": 3,
+    "extracted": 3,
+    "stored": 0,
+    "cases": [
+      {
+        "number": "7.44",
+        "anchors": 1,
+        "stem": true,
+        "answer": true
+      },
+      {
+        "number": "7.39",
+        "anchors": 1,
+        "stem": true,
+        "answer": true
+      },
+      {
+        "number": "7.40",
+        "anchors": 1,
+        "stem": true,
+        "answer": true
+      }
+    ],
+    "exact": 3,
+    "reference_leaks": 0,
+    "table_images": 4,
+    "stored_table_images": 0,
+    "case": "public_boundaries",
+    "provider": "local-api2",
+    "model": "gpt-6-luna",
+    "audit": false,
+    "seconds": 30.74,
+    "calls": 4,
+    "tokens": 17557,
+    "unassigned": 7,
+    "states": {
+      "completed": 3
+    }
+  },
+  {
+    "run": "boundary31-3",
+    "revision": "development",
+    "strict_gate": true,
+    "expected": 3,
+    "extracted": 3,
+    "stored": 1,
+    "cases": [
+      {
+        "number": "7.44",
+        "anchors": 1,
+        "stem": true,
+        "answer": true
+      },
+      {
+        "number": "7.39",
+        "anchors": 1,
+        "stem": true,
+        "answer": true
+      },
+      {
+        "number": "7.40",
+        "anchors": 1,
+        "stem": true,
+        "answer": true
+      }
+    ],
+    "exact": 3,
+    "reference_leaks": 0,
+    "table_images": 4,
+    "stored_table_images": 2,
+    "case": "public_boundaries",
+    "provider": "local-api2",
+    "model": "gpt-6-luna",
+    "audit": false,
+    "seconds": 33.3,
+    "calls": 4,
+    "tokens": 17651,
+    "unassigned": 7,
+    "states": {
+      "completed": 3
+    }
+  },
+  {
+    "run": "boundary32-1",
+    "revision": "development",
+    "strict_gate": true,
+    "expected": 3,
+    "extracted": 3,
+    "stored": 1,
+    "cases": [
+      {
+        "number": "7.44",
+        "anchors": 1,
+        "stem": true,
+        "answer": true
+      },
+      {
+        "number": "7.39",
+        "anchors": 1,
+        "stem": true,
+        "answer": true
+      },
+      {
+        "number": "7.40",
+        "anchors": 1,
+        "stem": true,
+        "answer": true
+      }
+    ],
+    "exact": 3,
+    "reference_leaks": 0,
+    "table_images": 4,
+    "stored_table_images": 2,
+    "case": "public_boundaries",
+    "provider": "local-api2",
+    "model": "gpt-6-luna",
+    "audit": false,
+    "seconds": 33.35,
+    "calls": 4,
+    "tokens": 18048,
+    "unassigned": 7,
+    "states": {
+      "completed": 3
+    }
+  },
+  {
+    "run": "boundary32-2",
+    "revision": "development",
+    "strict_gate": true,
+    "expected": 3,
+    "extracted": 3,
+    "stored": 1,
+    "cases": [
+      {
+        "number": "7.44",
+        "anchors": 1,
+        "stem": true,
+        "answer": true
+      },
+      {
+        "number": "7.39",
+        "anchors": 1,
+        "stem": true,
+        "answer": true
+      },
+      {
+        "number": "7.40",
+        "anchors": 1,
+        "stem": true,
+        "answer": true
+      }
+    ],
+    "exact": 3,
+    "reference_leaks": 0,
+    "table_images": 4,
+    "stored_table_images": 2,
+    "case": "public_boundaries",
+    "provider": "local-api2",
+    "model": "gpt-6-luna",
+    "audit": false,
+    "seconds": 26.19,
+    "calls": 4,
+    "tokens": 17680,
+    "unassigned": 7,
+    "states": {
+      "completed": 3
+    }
+  },
+  {
+    "run": "boundary32-3",
+    "revision": "development",
+    "strict_gate": true,
+    "expected": 3,
+    "extracted": 3,
+    "stored": 1,
+    "cases": [
+      {
+        "number": "7.44",
+        "anchors": 1,
+        "stem": true,
+        "answer": true
+      },
+      {
+        "number": "7.39",
+        "anchors": 1,
+        "stem": true,
+        "answer": true
+      },
+      {
+        "number": "7.40",
+        "anchors": 1,
+        "stem": true,
+        "answer": true
+      }
+    ],
+    "exact": 3,
+    "reference_leaks": 0,
+    "table_images": 4,
+    "stored_table_images": 2,
+    "case": "public_boundaries",
+    "provider": "local-api2",
+    "model": "gpt-6-luna",
+    "audit": false,
+    "seconds": 26.66,
+    "calls": 4,
+    "tokens": 17604,
+    "unassigned": 7,
+    "states": {
+      "completed": 3
+    }
+  },
+  {
+    "run": "boundary33",
+    "revision": "7b43787",
+    "strict_gate": true,
+    "expected": 3,
+    "extracted": 3,
+    "stored": 0,
+    "cases": [
+      {
+        "number": "7.44",
+        "anchors": 1,
+        "stem": true,
+        "answer": true
+      },
+      {
+        "number": "7.39",
+        "anchors": 1,
+        "stem": true,
+        "answer": true
+      },
+      {
+        "number": "7.40",
+        "anchors": 1,
+        "stem": true,
+        "answer": true
+      }
+    ],
+    "exact": 3,
+    "reference_leaks": 0,
+    "table_images": 4,
+    "stored_table_images": 0,
+    "case": "public_boundaries",
+    "provider": "local-api2",
+    "model": "gpt-6-luna",
+    "audit": false,
+    "seconds": 34.02,
+    "calls": 4,
+    "tokens": 17796,
+    "unassigned": 9,
+    "states": {
+      "completed": 3
+    }
+  },
+  {
+    "run": "vision34",
+    "revision": "development before final version guard",
+    "strict_gate": true,
+    "expected": 3,
+    "extracted": 3,
+    "stored": 1,
+    "cases": [
+      {
+        "number": "7.44",
+        "anchors": 1,
+        "stem": true,
+        "answer": true
+      },
+      {
+        "number": "7.39",
+        "anchors": 1,
+        "stem": true,
+        "answer": true
+      },
+      {
+        "number": "7.40",
+        "anchors": 1,
+        "stem": true,
+        "answer": true
+      }
+    ],
+    "exact": 3,
+    "reference_leaks": 0,
+    "table_vision": true,
+    "image_jobs": 2,
+    "table_images": 4,
+    "stored_table_images": 2,
+    "case": "public_boundaries",
+    "provider": "local-api2",
+    "model": "gpt-6-luna",
+    "audit": false,
+    "seconds": 32.37,
+    "calls": 4,
+    "tokens": 18137,
+    "unassigned": 9,
+    "states": {
+      "completed": 3
+    }
+  },
+  {
+    "run": "vision34-2",
+    "revision": "a0714ec",
+    "strict_gate": true,
+    "expected": 3,
+    "extracted": 3,
+    "stored": 1,
+    "cases": [
+      {
+        "number": "7.44",
+        "anchors": 1,
+        "stem": true,
+        "answer": true
+      },
+      {
+        "number": "7.39",
+        "anchors": 1,
+        "stem": true,
+        "answer": true
+      },
+      {
+        "number": "7.40",
+        "anchors": 1,
+        "stem": true,
+        "answer": true
+      }
+    ],
+    "exact": 3,
+    "reference_leaks": 0,
+    "table_vision": true,
+    "image_jobs": 2,
+    "table_images": 4,
+    "stored_table_images": 2,
+    "case": "public_boundaries",
+    "provider": "local-api2",
+    "model": "gpt-6-luna",
+    "audit": false,
+    "seconds": 34.11,
+    "calls": 4,
+    "tokens": 18200,
+    "unassigned": 9,
+    "states": {
+      "completed": 3
+    }
+  },
+  {
+    "run": "vision34-3",
+    "revision": "a0714ec",
+    "strict_gate": true,
+    "expected": 3,
+    "extracted": 3,
+    "stored": 0,
+    "cases": [
+      {
+        "number": "7.44",
+        "anchors": 1,
+        "stem": true,
+        "answer": true
+      },
+      {
+        "number": "7.39",
+        "anchors": 1,
+        "stem": true,
+        "answer": true
+      },
+      {
+        "number": "7.40",
+        "anchors": 1,
+        "stem": true,
+        "answer": true
+      }
+    ],
+    "exact": 3,
+    "reference_leaks": 0,
+    "table_vision": true,
+    "image_jobs": 2,
+    "table_images": 4,
+    "stored_table_images": 0,
+    "case": "public_boundaries",
+    "provider": "local-api2",
+    "model": "gpt-6-luna",
+    "audit": false,
+    "seconds": 38.14,
+    "calls": 4,
+    "tokens": 18436,
+    "unassigned": 7,
+    "states": {
+      "completed": 3
+    }
   }
 ]
