@@ -395,3 +395,27 @@ def test_ignored_numbered_example_gets_one_retry_and_nonblank_evidence_stays_vis
     assert not verified_margin(blocks[0], "header")
     assert not verified_margin(blocks[1], "blank")
     assert verified_margin({"raw_text": "  "}, "blank")
+
+
+def test_only_complete_same_question_title_prefix_can_overlap():
+    from app.question_extraction import assigned
+
+    ids = [f"p001-b{i:03}" for i in range(1, 6)]
+    unit = {"primary_block_ids": ids, "categories": []}
+    q = dict(
+        question=ids[0],
+        title_end=ids[1],
+        stem=[dict(start=ids[0], end=ids[3])],
+        answers=[dict(start=ids[4], end=ids[4])],
+    )
+    rows, _, unknown = assigned(unit, dict(questions=[q]))
+    assert not unknown and rows[0]["question_block_ids"] == ids[:4] and rows[0]["answer_block_ids"] == ids[4:]
+    assert rows[0]["title_block_ids"] == ids[:2]
+    for bad in [
+        [{**q, "stem": [dict(start=ids[1], end=ids[3])]}],
+        [{**q, "answers": [dict(start=ids[3], end=ids[4])]}],
+        [q, dict(question=ids[3])],
+        [{**q, "stem": q["stem"] * 2}],
+    ]:
+        with pytest.raises(ValueError):
+            assigned(unit, dict(questions=bad))

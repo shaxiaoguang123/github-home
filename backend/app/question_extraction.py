@@ -278,7 +278,15 @@ def assigned(unit, result, previous=None, earlier=()):
             raise ValueError("invalid_reading_order")
         if not continuing:
             last = order
-        stem = [bid for r in q.stem for bid in span(r.start, r.end)]
+        stem = []
+        for i, r in enumerate(q.stem):
+            # Some providers include the full title at the beginning of the first
+            # stem range. Its ownership is unambiguous. Reject every other overlap.
+            if i == 0 and title and r.start == title[0] and positions.get(r.end, -1) >= positions[title[-1]]:
+                if r.end != title[-1]:
+                    stem.extend(span(ids[positions[title[-1]] + 1], r.end))
+            else:
+                stem.extend(span(r.start, r.end))
         if stem and (positions[stem[0]] <= order or sorted(stem, key=positions.get) != stem):
             raise ValueError("invalid_stem_order")
         answer = []

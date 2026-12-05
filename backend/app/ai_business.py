@@ -252,8 +252,8 @@ def prepare_unit(db, job, index):
         ):
             request["_contract"] += (
                 "上次输出未通过校验。重新核对题首、子问和脚注归属，只输出一个 JSON 对象。"
-                "每题只填 question、stem 和 answers。连续块合并为一个含 start、end 的区间。"
-                "每块只能使用一次，题首不要重复放入 stem。无法确认的块留空。"
+                "按 output_schema 保留每题的全部必填字段。连续块合并为一个含 start、end 的区间。"
+                "每块只能使用一次。stem 从 title_end 下一块开始，无 title_end 时从 question 下一块开始。无法确认的块留空。"
             )
         if unit.get("reference_contract") == "indexed_stems_v1":
             request["earlier_questions"] = earlier_questions(job.units[:index], job.results)

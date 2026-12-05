@@ -1,4 +1,4 @@
-"""Isolated opt-in api2 pilot. Only the fixed questions below leave this machine."""
+"""Isolated opt-in api2 pilot. Only fixed fixtures or hash-verified public textbook pages are submitted."""
 
 import argparse
 import io
@@ -116,6 +116,53 @@ def normalized(text):
     return re.sub(r"\s+", "", re.sub(r"^(?:\d+[.、]\s*|答[:：]\s*|answer:\s*)", "", text))
 
 
+def textbook(path):
+    import hashlib
+    from pypdf import PdfReader, PdfWriter
+
+    gold = json.loads(
+        (Path(__file__).resolve().parents[1] / "docs/testing/OPENINTRO_BOUNDARIES.json").read_text()
+    )
+    raw = path.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != gold["source_sha256"]:
+        raise ValueError("Only the pinned public textbook is allowed")
+    reader = PdfReader(io.BytesIO(raw))
+    writer = PdfWriter()
+    for page in gold["pages_pdf_1based"]:
+        writer.add_page(reader.pages[page - 1])
+    buf = io.BytesIO()
+    writer.write(buf)
+    return "public-boundaries.pdf", buf.getvalue(), gold
+
+
+def score_boundaries(gold, rows):
+    def ids(case, field):
+        span = case[field]
+        return [f"p{case['page']:03}-b{i:03}" for i in range(span[0], span[1] + 1)] if span else []
+
+    cases = []
+    for case in gold["cases"]:
+        stem, answer = ids(case, "stem"), ids(case, "answer")
+        matching = [r for r in rows if r[0][:1] == stem[:1]]
+        exact = len(matching) == 1
+        cases.append(
+            dict(
+                number=case["number"],
+                anchors=len(matching),
+                stem=exact and matching[0][0] == stem,
+                answer=exact and matching[0][1] == answer,
+            )
+        )
+    return dict(
+        expected=len(cases),
+        extracted=len(rows),
+        stored=sum(r[2] for r in rows),
+        cases=cases,
+        exact=sum(c["stem"] and c["answer"] for c in cases),
+        reference_leaks=sum(bool(set(q + a).intersection(gold["reference_only"])) for q, a, _ in rows),
+    )
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--live-api2", action="store_true", required=True)
@@ -130,7 +177,14 @@ def main():
         choices=["basic", "scan", "spread", "columns", "code", "holdout", "markdown", "repair"],
         default="basic",
     )
+    p.add_argument(
+        "--boundary-pdf",
+        type=Path,
+        help="Use only the two hash-verified OpenIntro pages in the frozen boundary fixture",
+    )
     args = p.parse_args()
+    if args.boundary_pdf and (args.replay_scan or args.case != "basic"):
+        p.error("Choose a single fixture")
     if args.replay_scan and (args.case != "scan" or not args.python_only):
         p.error("--replay-scan requires --case scan --python-only")
     with tempfile.TemporaryDirectory() as temp:
@@ -180,7 +234,7 @@ def main():
             if args.replay_scan:
                 c.put("/api/ai/config/roles", json={"roles": {"text": model["id"]}}).raise_for_status()
                 canonical = post("categories", name="计算机网络", aliases=["网络"])["id"]
-            filename, raw, gold = material(args.case)
+            filename, raw, gold = textbook(args.boundary_pdf) if args.boundary_pdf else material(args.case)
             start = time.monotonic()
             from uuid import uuid4
 
@@ -190,7 +244,7 @@ def main():
                 params=dict(
                     model=model["id"],
                     profile=profile,
-                    format_ai=args.case in ("markdown", "repair"),
+                    format_ai=bool(args.boundary_pdf) or args.case in ("markdown", "repair"),
                     batch=str(uuid4()),
                     **(dict(reviewer=model["id"], reviewer_profile=profile) if args.audit else {}),
                 ),
@@ -217,6 +271,45 @@ def main():
                         raise RuntimeError("Unexpected provider")
                 if not ai.run_next():
                     break
+            if args.boundary_pdf:
+                from app.v2_models import ImportReview, QuestionDocumentSource
+
+                with SessionLocal() as db:
+                    review = db.get(ImportReview, jid)
+                    rows = [
+                        (r.question_block_ids, r.answer_block_ids, True)
+                        for r in db.scalars(
+                            select(QuestionDocumentSource).where(QuestionDocumentSource.import_id == jid)
+                        )
+                    ]
+                    if review:
+                        rows.extend(
+                            (d["question_block_ids"], d["answer_block_ids"], False) for d in review.drafts
+                        )
+                    jobs = list(db.scalars(select(AIJob)))
+                    runs = [r for j in jobs if not j.payload.get("children") for r in j.runs]
+                    score = score_boundaries(gold, rows)
+                    score.update(
+                        case="public_boundaries",
+                        provider="local-api2",
+                        model=model["model_id"],
+                        audit=args.audit,
+                        seconds=round(time.monotonic() - start, 2),
+                        calls=len(runs),
+                        tokens=sum(r["tokens"] for r in runs)
+                        if all(r.get("tokens") is not None for r in runs)
+                        else None,
+                        unassigned=len(review.unassigned) if review else None,
+                        states=dict(Counter(j.status for j in jobs)),
+                    )
+                    print(json.dumps(score))
+                    if not (
+                        score["exact"] == score["expected"] == score["extracted"]
+                        and not score["reference_leaks"]
+                        and all(j.status == "completed" for j in jobs)
+                    ):
+                        raise SystemExit(1)
+                return
             if args.replay_scan:
 
                 def get(path):
