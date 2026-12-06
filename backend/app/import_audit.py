@@ -149,16 +149,35 @@ def retry_categories(job, review, ir):
     """Append one bounded repair pass for ambiguous classifications."""
     if (job.max_calls and len(job.runs) >= job.max_calls) or len(job.units) >= 1000:
         return False
+    from .parallel_import import LINKED
+    from .question_extraction import text_question_sections
+
     blocks = ir["blocks"]
     indexes = {b["id"]: i for i, b in enumerate(blocks)}
+    sections = None
     candidates = []
     remaining = 12000
     for d in review.drafts:
-        if d.get("flags") or d.get("gap_suggestions") or not d.get("rationale"):
-            continue
-        if d.get("certainty") == "high" and bool(d.get("category_id")) != bool(d.get("new_category")):
+        if d.get("flags") or d.get("gap_suggestions"):
             continue
         ids = d["question_block_ids"] + d["answer_block_ids"]
+        prior = (d.get("rationale") or "").strip()
+        if prior:
+            if d.get("certainty") == "high" and bool(d.get("category_id")) != bool(d.get("new_category")):
+                continue
+        else:
+            if sections is None:
+                sections = {}
+                if not ir.get("footnotes") and not any(LINKED.search(b["raw_text"]) for b in blocks):
+                    sections, _ = text_question_sections(blocks)
+            if (
+                d["question_block_ids"] != [d["id"]]
+                or not d["answer_block_ids"]
+                or blocks[indexes[d["id"]]].get("adoc_unverified")
+                or sections.get(d["id"]) != set(ids)
+                or ids != sorted(ids, key=indexes.get)
+            ):
+                continue
         lo = min(indexes[b] for b in ids)
         hi = max(indexes[b] for b in ids)
         context = [[b["id"], b["raw_text"]] for b in blocks[max(0, lo - 1) : hi + 2]]
@@ -171,7 +190,7 @@ def retry_categories(job, review, ir):
                 stem=d["question_block_ids"],
                 answer=d["answer_block_ids"],
                 blocks=context,
-                prior=d["rationale"],
+                prior=prior,
             )
         )
         remaining -= size

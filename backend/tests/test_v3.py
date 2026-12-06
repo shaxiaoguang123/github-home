@@ -10,6 +10,25 @@ from app.ocr_worker import process_job
 from app.v2_models import ImportReview
 
 
+def test_classification_retry_includes_only_complete_source_ranges_without_a_prior():
+    from app.document_ir import build_ir
+    from app.import_audit import retry_categories
+
+    source = "### What is a queue?\nFIFO.\n### How is it stored?\nIn memory.\nOn disk."
+    ir = build_ir(1, "0" * 32, "hash", [dict(number=1, method="text", text=source)], 1)
+    first, second, third, fourth, fifth = [b["id"] for b in ir["blocks"]]
+    drafts = [
+        dict(id=first, question_block_ids=[first], answer_block_ids=[second]),
+        dict(id=third, question_block_ids=[third], answer_block_ids=[fourth]),
+    ]
+    job = SimpleNamespace(max_calls=0, units=[dict(categories=[])], payload={})
+    assert retry_categories(job, SimpleNamespace(drafts=drafts, version=3), ir)
+    unit = job.units[-1]
+    assert [(d["id"], d["prior"]) for d in unit["candidates"]] == [(first, "")]
+    assert unit["candidates"][0]["answer"] == [second]
+    assert fifth not in {bid for bid, _ in unit["candidates"][0]["blocks"]}
+
+
 def test_private(client):
     assert client.get("/api/v3/overview").status_code == 401
 

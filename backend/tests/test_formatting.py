@@ -36,6 +36,16 @@ def test_shared_renderer_and_code_preservation():
         assert code in {e["code"] for e in row}
 
 
+def test_renderer_preserves_source_comments_and_holds_html():
+    drafts = [
+        dict(stem="", answer="A paragraph.\n\n<!-- Editorial note -->\n\nAnother paragraph."),
+        dict(stem="", answer="A paragraph.\n\n<!-- Note --><script>alert(1)</script>"),
+    ]
+    allowed, blocked = md.check_many(drafts)
+    assert not allowed
+    assert [i["code"] for i in blocked] == ["raw_html"]
+
+
 def test_renderer_reads_large_markdown_payloads_from_a_pipe():
     fence = chr(96) * 3
     snippet = fence + "python\n" + "print('example line')\n" * 72 + fence

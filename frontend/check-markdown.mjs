@@ -28,7 +28,8 @@ const results = docs.map((text) => {
           issues.push(["math_render", line]);
         }
       }
-      if (n.type === "html") issues.push(["raw_html", line]);
+      if (n.type === "html" && !/^<!--[^<>\r\n]*-->[ \t]*$/.test(n.value))
+        issues.push(["raw_html", line]);
       if (
         (n.type === "image" && !allowed.has(n.url)) ||
         n.type === "imageReference"
