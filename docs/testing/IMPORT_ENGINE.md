@@ -1,6 +1,15 @@
 # 智能题库导入 · 开发验收记录
 
-2026-12-06。实现分支 `codex/margin-import-engine`，当前功能基线 `7a73697`。下方保留各轮版本和未通过的样本。[设计和完整门槛](../iterations/MODEL_CONCURRENCY.md) · [真实调用逐轮汇总](import-engine-api2.json)
+2026-12-06。实现分支 `codex/margin-import-engine`，当前功能基线 `b0264e0`。下方保留各轮版本和未通过的样本。[设计和完整门槛](../iterations/MODEL_CONCURRENCY.md) · [真实调用逐轮汇总](import-engine-api2.json)
+
+## 重复题对照与新端口浏览器测试
+
+导入详情的同名题和疑似相似题可以打开对照。桌面并列展示候选题与题库题的题干、来源答案。手机纵向排列。题库题的来源展开后可以进入原文对应位置。关闭对照返回触发按钮，入库仍走已有的提交确认。
+
+- 在 b0264e0 完成前端 Lint、65 项单元测试、类型检查和生产构建。Chromium、WebKit 运行 `import_recovery.spec.ts product_review.spec.ts v3_import.spec.ts`，16 项通过。样式随来源组件加载后重跑对照和完整授权用例，4 项通过。两批有重复覆盖。
+- 从浏览器测试库生成 0019 备份，在隔离目录实际恢复。两条文献来源的全部原文块及文字一致。数据库完整性和外键检查通过。
+- 在隔离浏览器服务用新端口执行 `product_reading_live.spec.ts product_transcription_live.spec.ts product_vision_live.spec.ts`。3 项真实 api2 测试通过，覆盖原版段落建议、公开教材公式和二维表、单页图片复核。真实调用固定 local-api2。每套测试启动时新建隔离库。
+- 本地预览的原服务 ID、模型绑定及并发 8 得以保留。预览库在更新前通过备份校验，启动后迁移到 0019。检查了健康接口、私有来源匿名访问及数据库完整性。
 
 ## 高清表格复核与私有参考文献
 

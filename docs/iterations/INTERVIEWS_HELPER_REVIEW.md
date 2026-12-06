@@ -17,7 +17,7 @@
 
 - 三层数据分别有原始附件与可定位识别版本、候选题与格式修订，以及已入库题与多来源位置。题目和文献脚注之间可凭唯一的上标定位，入库后从「题目来源」打开原页。
 - 参考项目的正文快照按来源身份写回同一文件。单机 JSON 检查点适合采集过程。Margin 的文档版本、模型调用记录和题库事务需要分别保存，才能在用户改题或恢复任务时核对版本。
-- 参考项目的逐行抽题会重新分行，行号对应清洗后的文本。Margin 继续使用原文块 ID，定位题首、跨页题干和来源答案。近似题进入对照。完整性仍按验收样本判断。
+- 参考项目的逐行抽题会重新分行，行号对应清洗后的文本。Margin 继续使用原文块 ID，定位题首、跨页题干和来源答案。近似题和同名题可在导入详情中对照当前题干、参考答案与原文定位，再选择是否关联。完整性仍按验收样本判断。
 - 参考项目的静态报告嵌入原始正文，适用于本地检查。Margin 面向公开博客继续独立生成发布快照，私有导入材料在有会话的工作区查看。
 
 [架构](https://github.com/wh21hw/Interviews_Helper/blob/b4498158054277791a0ee429a060a85ba55d7927/ARCHITECTURE.md) · [检查点](https://github.com/wh21hw/Interviews_Helper/blob/b4498158054277791a0ee429a060a85ba55d7927/src/interviews_helper/storage/checkpoint.py) · [原始快照与索引](https://github.com/wh21hw/Interviews_Helper/blob/b4498158054277791a0ee429a060a85ba55d7927/src/interviews_helper/storage/repository.py) · [候选题生成](https://github.com/wh21hw/Interviews_Helper/blob/b4498158054277791a0ee429a060a85ba55d7927/src/interviews_helper/pipeline/questions.py) · [检索](https://github.com/wh21hw/Interviews_Helper/blob/b4498158054277791a0ee429a060a85ba55d7927/src/interviews_helper/retrieval.py)
