@@ -1,5 +1,6 @@
 from uuid import uuid4
 
+import pytest
 from sqlalchemy import select
 
 from app import ai, ai_config
@@ -266,7 +267,8 @@ def test_edit_answer_preserves_adopted_stem_and_history(admin_client, db, monkey
     assert result["source"]["answer"] == "Invalid access"
 
 
-def test_owner_recheck_is_scoped_and_requires_adoption(admin_client, db, monkeypatch):
+@pytest.mark.parametrize("field", [None, "answer"])
+def test_owner_recheck_is_scoped_and_requires_adoption(admin_client, db, monkeypatch, field):
     c = admin_client
     jid = start(c, db, monkeypatch)
     path = f"/api/v3/imports/{jid}/format"
@@ -285,13 +287,39 @@ def test_owner_recheck_is_scoped_and_requires_adoption(admin_client, db, monkeyp
     data = dict(
         expected_revision=detail["expected_revision"],
         profile=c.get("/api/ai/config").json()["active_profiles"]["m"],
+        field=field,
     )
     assert c.post(endpoint, json={**data, "profile": "0" * 64}).status_code == 409
-    assert c.post(endpoint, json=data).is_success
+    queued = c.post(endpoint, json=data)
+    queued.raise_for_status()
     assert c.post(endpoint, json=data).status_code == 409
+    if field:
+        task = db.get(AIJob, queued.json()["job"])
+        base = c.get(path + "/" + str(detail["current"])).json()
+        calls = []
+
+        def scoped(profile, prompt, unit, **kwargs):
+            calls.append(unit["fields"])
+            if len(calls) == 1:
+                return dict(
+                    decision="repair",
+                    reason="Out of scope",
+                    edits=[dict(field="stem", start=1, end=1, operation="suggest", replacement="changed")],
+                ), {}
+            return dict(decision="pass", edits=[], reason="Answer only"), {}
+
+        monkeypatch.setattr(ai.ai_provider, "generate", scoped)
+        assert ai.run_next()
+        db.refresh(task)
+        assert task.error_code == "invalid_result" and not task.results
+        assert task.units[0]["output_schema"]["$defs"]["Edit"]["properties"]["field"]["enum"] == [field]
+        assert c.get(path + "/" + str(base["id"])).json()["current"] == base["id"]
     assert ai.run_next()
     latest = c.get(path + "?state=review").json()["items"][0]
     assert any(i["code"] == "requested_review" for i in latest["issues"])
+    if field:
+        assert calls == [{field: base["draft"][field]}] * 2
+        assert c.get(path + "/" + str(latest["id"])).json()["draft"] == base["draft"]
     db.expire_all()
     assert len(db.get(ImportJob, jid).result_ids) == 1
 

@@ -306,6 +306,7 @@ def stages(jid: int, db: Session = Depends(get_db)):
                 id=j.id,
                 kind=j.kind,
                 send_tables=bool(j.payload.get("send_tables")),
+                format_field=j.payload.get("field") if j.kind == "format" else None,
                 **activity(j),
                 joining=bool(j.payload.get("joining")),
                 parent=j.payload.get("parent"),

@@ -17,6 +17,7 @@ export type Scope = {
 };
 type Work = {
   send_tables: boolean;
+  format_field: "stem" | "answer" | null;
   id: number;
   kind: string;
   joining: boolean;
@@ -675,6 +676,8 @@ export function ImportMonitor({ jid }: { jid: number }) {
                 <>
                   <h3>
                     {kinds[job.kind] || job.kind}
+                    {job.format_field &&
+                      (job.format_field === "stem" ? " · 题干" : " · 来源答案")}
                     {job.send_tables && "（含本题表格裁图）"} · {job.done}/
                     {job.total}
                   </h3>

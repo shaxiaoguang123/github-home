@@ -670,6 +670,7 @@ test("format review keeps intentionally broken C++ and exposes the rejected edit
   baseURL,
   browserName,
 }, info) => {
+  const fieldChecks: Record<string, string>[] = [];
   const server = createServer(async (req, res) => {
     const chunks: Buffer[] = [];
     for await (const chunk of req) chunks.push(chunk);
@@ -678,6 +679,8 @@ test("format review keeps intentionally broken C++ and exposes the rejected edit
         .text,
     );
     const ids = input.primary_block_ids;
+    const scoped = input.fields && Object.keys(input.fields).length === 1;
+    if (scoped) fieldChecks.push(input.fields);
     const output = ids
       ? {
           questions: [
@@ -693,19 +696,25 @@ test("format review keeps intentionally broken C++ and exposes the rejected edit
             },
           ],
         }
-      : {
-          decision: "repair",
-          reason: "模拟错误改写",
-          edits: [
-            {
-              field: "stem",
-              start: 4,
-              end: 4,
-              operation: "suggest",
-              replacement: "return 0;",
-            },
-          ],
-        };
+      : scoped
+        ? {
+            decision: "pass",
+            reason: "Only the source answer was reviewed",
+            edits: [],
+          }
+        : {
+            decision: "repair",
+            reason: "模拟错误改写",
+            edits: [
+              {
+                field: "stem",
+                start: 4,
+                end: 4,
+                operation: "suggest",
+                replacement: "return 0;",
+              },
+            ],
+          };
     res.setHeader("Content-Type", "application/json");
     res.end(
       JSON.stringify({
@@ -856,6 +865,23 @@ test("format review keeps intentionally broken C++ and exposes the rejected edit
     expect(
       (await (await page.request.get("/api/import/" + jid)).json()).result_ids,
     ).toEqual([]);
+    await dialog.getByRole("button", { name: "来源答案", exact: true }).click();
+    let grant = "";
+    page.once("dialog", async (d) => {
+      grant = d.message();
+      await d.accept();
+    });
+    const check = page.waitForResponse((r) => r.url().endsWith("/recheck"));
+    await dialog.getByRole("button", { name: "AI 复查来源答案" }).click();
+    expect((await check).ok()).toBeTruthy();
+    expect(grant).toContain("题名、来源答案和对应检查结果");
+    await expect
+      .poll(() => fieldChecks)
+      .toEqual([{ answer: "访问已释放对象" }]);
+    await expect(page.locator(".format-item").first()).toContainText("需核对");
+    await page.locator(".format-item").first().click();
+    await expect(dialog).toContainText("Only the source answer was reviewed");
+    await expect(dialog).toContainText("delete p;");
   } finally {
     await mutate(page, "/ai/config/roles", "PUT", { roles: original.roles });
     server.closeAllConnections();

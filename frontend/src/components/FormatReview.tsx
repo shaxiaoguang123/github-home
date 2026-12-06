@@ -177,10 +177,10 @@ function Check({
       );
     });
   }
-  async function recheck(model: boolean) {
+  async function recheck(target: "local" | "all" | keyof Pair) {
     setBusy(true);
     try {
-      if (!model) {
+      if (target === "local") {
         setChecks({
           draft,
           ...(await post<{ issues: Detail["issues"] }>(path + "/check", draft)),
@@ -196,15 +196,22 @@ function Check({
       const m = cfg.models.find((m) => m.id === cfg.roles.text),
         provider = cfg.providers.find((p) => p.id === m?.provider_id);
       if (!m || !provider) throw new Error("请先绑定默认文本模型");
+      const scope =
+        target === "all"
+          ? "题干、来源答案"
+          : target === "stem"
+            ? "题干"
+            : "来源答案";
       if (
         !confirm(
-          `仅发送本题已保存的标题、题干、来源答案和检查结果至 ${provider.base_url} / ${m.model_id}。可能产生费用，结果需手动核对。继续？`,
+          `发送本题已保存的题名、${scope}和对应检查结果至 ${provider.base_url} / ${m.model_id}。可能产生费用，结果需手动核对。继续？`,
         )
       )
         return;
       await post(path + "/recheck", {
         expected_revision: initial.expected_revision,
         profile: cfg.active_profiles[m.id],
+        field: target === "all" ? undefined : target,
       });
       select(0);
       toast("已提交单题复查");
@@ -423,27 +430,40 @@ function Check({
           )}
         </div>
       </div>
-      <Button
-        variant="secondary"
-        disabled={busy}
-        onClick={() => void recheck(false)}
-      >
-        本地格式检查
-      </Button>
-      {editable && !initial.generated && initial.current === initial.id && (
+      <div className="trace-actions">
         <Button
           variant="secondary"
-          disabled={busy || draft !== initial.draft}
-          onClick={() => void recheck(true)}
+          disabled={busy}
+          onClick={() => void recheck("local")}
         >
-          AI 复查已保存版本
+          本地格式检查
         </Button>
-      )}
-      {editable && (
-        <Button busy={busy} onClick={() => void adopt()}>
-          核对并采用此版本
-        </Button>
-      )}
+        {editable && !initial.generated && initial.current === initial.id && (
+          <>
+            <Button
+              variant="secondary"
+              disabled={
+                busy || draft !== initial.draft || !initial.draft[field].trim()
+              }
+              onClick={() => void recheck(field)}
+            >
+              {field === "stem" ? "AI 复查题干" : "AI 复查来源答案"}
+            </Button>
+            <Button
+              variant="secondary"
+              disabled={busy || draft !== initial.draft}
+              onClick={() => void recheck("all")}
+            >
+              AI 复查已保存版本
+            </Button>
+          </>
+        )}
+        {editable && (
+          <Button busy={busy} onClick={() => void adopt()}>
+            核对并采用此版本
+          </Button>
+        )}
+      </div>
     </div>
   );
 }
