@@ -165,6 +165,52 @@ def test_markdown_question_sections_keep_nested_fences_intact():
     }
 
 
+def test_author_question_boundaries_outrank_conflicting_layout_markers():
+    from app.document_ir import build_ir
+    from app.question_extraction import chunk_units
+
+    lines = [
+        "What is a cursor?",
+        "-----------------",
+        "A position in a result set.",
+        "What is a queue?",
+        "----------------",
+        "A first-in, first-out collection.",
+    ]
+    ir = build_ir(1, "0" * 32, "hash", [dict(number=1, method="text", text="\n".join(lines))], 1)
+    (unit,) = chunk_units(ir, [], "standard")
+    first, rule, answer, second, second_rule, second_answer = unit["primary_block_ids"]
+    assert unit["source_question_ids"] == [first, second]
+    valid = dict(
+        questions=[
+            dict(question=first, title_end=rule, answers=[dict(start=rule, end=answer)]),
+            dict(question=second, answers=[dict(start=second_answer, end=second_answer)]),
+        ],
+        ignored=[dict(start=rule, end=rule, reason="blank")],
+    )
+    rows, ignored, remaining = assigned(unit, valid)
+    assert [r["answer_block_ids"] for r in rows] == [[answer], [second_answer]]
+    assert ignored == [dict(id=ident, reason="source_layout") for ident in (rule, second_rule)]
+    assert not remaining
+    for start in (answer, second_answer):
+        with pytest.raises(ValueError, match="crosses_source_question"):
+            assigned(
+                unit, dict(questions=[dict(question=first, answers=[dict(start=start, end=second_answer)])])
+            )
+    with pytest.raises(ValueError, match="crosses_source_question"):
+        previous = "p000-b003"
+        assigned(
+            unit,
+            dict(questions=[dict(question=previous, answers=[dict(start=answer, end=answer)])]),
+            previous,
+        )
+    with pytest.raises(ValueError, match="ignored_source_question"):
+        assigned(unit, dict(questions=[], ignored=[dict(start=second, end=second, reason="header")]))
+    old = {k: v for k, v in unit.items() if k != "source_question_ids"}
+    with pytest.raises(ValueError, match="duplicate_block"):
+        assigned(old, valid)
+
+
 @pytest.mark.parametrize(
     "starts",
     [

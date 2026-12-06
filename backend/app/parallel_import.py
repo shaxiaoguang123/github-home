@@ -85,6 +85,8 @@ def smaller_unit(unit, ir):
             part["layout"] = [b for b in unit["layout"] if b[0] in ids]
         if "source_layout_ids" in unit:
             part["source_layout_ids"] = [bid for bid in unit["source_layout_ids"] if bid in ids]
+        if "source_question_ids" in unit:
+            part["source_question_ids"] = [bid for bid in unit["source_question_ids"] if bid in ids]
         parts.append(part)
     return parts
 

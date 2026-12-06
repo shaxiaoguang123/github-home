@@ -116,7 +116,7 @@ def worked_example_title(frame, blocks):
 def chunk_units(
     ir, categories, mode, first_page=None, last_page=None, context_limit=32000, *, align_questions=False
 ):
-    from .parallel_import import HEAD
+    from .parallel_import import HEAD, LINKED
 
     # This bound reserves room for both JSON instructions and structured output.
     size = min({"fast": 6500, "standard": 4400, "precise": 2800}[mode], max(500, context_limit // 3))
@@ -128,7 +128,8 @@ def chunk_units(
     chunks = []
     current = []
     chars = 0
-    _, layout_only = text_question_sections(blocks)
+    sections, layout_only = text_question_sections(blocks)
+    bounded = sections and not ir.get("footnotes") and not any(LINKED.search(b["raw_text"]) for b in blocks)
 
     def finish():
         units = [(b["id"], b["raw_text"]) for b in current]
@@ -157,6 +158,15 @@ def chunk_units(
                 "source_layout_ids 是已确认的文字排版标记，包括题名下划线或独立锚点。"
                 "不得当作题名、题干或答案。"
             )
+        if bounded:
+            heads = [bid for bid, _ in units if bid in sections]
+            chunks[-1]["source_question_ids"] = heads
+            if heads:
+                chunks[-1]["_contract"] += (
+                    "source_question_ids 来自原作者独立写下的疑问式标题。逐个判断其下内容。"
+                    "某一题的题干、答案及续答都必须在下一个这样的标题之前结束。"
+                    "标题归属不明时保留未分配，不得作为上一题内容或忽略。"
+                )
         notes = [
             n for n in ir.get("footnotes", []) if n["reference"] in authorized or n["label"] in authorized
         ]
@@ -288,7 +298,7 @@ def chunk_units(
 
 
 def starts_request(unit, previous_title):
-    return {
+    request = {
         "document_version": unit["document_version"],
         "chunk_id": unit["chunk_id"],
         "previous_open_title": previous_title,
@@ -303,6 +313,13 @@ def starts_request(unit, previous_title):
             "无问号的题名也要识别，答案内部序号不拆题。遇到独立答案表、选项或题中代码，不能用该简式可靠关联的段标 U。不可输出原文或原始块ID。"
         ),
     }
+    if unit.get("source_question_ids"):
+        heads = set(unit["source_question_ids"])
+        request["source_question_lines"] = [i for i, (bid, _) in enumerate(unit["blocks"], 1) if bid in heads]
+        request["_contract"] += (
+            "source_question_lines 是作者写下的疑问式标题。逐个标 Q 或 U，答案不得越过这些行。"
+        )
+    return request
 
 
 def expand_starts(unit, raw, previous):
@@ -363,12 +380,16 @@ def assigned(unit, result, previous=None, earlier=()):
     ids = unit["primary_block_ids"]
     layout = set(unit.get("source_layout_ids", []))
     positions = {b: i for i, b in enumerate(ids)}
+    headings = set(unit.get("source_question_ids", []))
+    boundaries = [positions[b] for b in ids if b in headings]
     used = set()
 
     def span(start, end):
         if start not in positions or end not in positions or positions[start] > positions[end]:
             raise ValueError("invalid_block_range")
         values = ids[positions[start] : positions[end] + 1]
+        if "source_question_ids" in unit:
+            values = [b for b in values if b not in layout]
         if used.intersection(values):
             raise ValueError("duplicate_block")
         used.update(values)
@@ -406,6 +427,9 @@ def assigned(unit, result, previous=None, earlier=()):
             answer += span(r.start, r.end)
         if answer and (positions[answer[0]] <= order or sorted(answer, key=positions.get) != answer):
             raise ValueError("invalid_answer_order")
+        stop = next((boundary for boundary in boundaries if boundary > order), len(ids))
+        if any(positions[b] >= stop for b in title + stem + answer):
+            raise ValueError("crosses_source_question")
         if q.category_id is not None and q.category_id not in {c[0] for c in unit["categories"]}:
             raise ValueError("invalid_category")
         rows.append(
@@ -432,6 +456,8 @@ def assigned(unit, result, previous=None, earlier=()):
     ignored = [
         {"id": b, "reason": r.reason} for r in output.ignored for b in span(r.start, r.end) if b not in layout
     ]
+    if any(item["id"] in headings for item in ignored):
+        raise ValueError("ignored_source_question")
     ignored.extend({"id": b, "reason": "source_layout"} for b in ids if b in layout)
     return rows, ignored, [b for b in ids if b not in used and b not in layout]
 

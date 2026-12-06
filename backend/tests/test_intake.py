@@ -117,6 +117,10 @@ def test_complete_text_sections_are_independent_of_other_unknown_blocks(
     def extract(profile, prompt, unit, **kwargs):
         first, rule1, answer1, skipped, rule2, gap, last, rule3, answer3, *_ = unit["primary_block_ids"]
         assert unit["source_layout_ids"] == [rule1, rule2, rule3]
+        if linked_answers:
+            assert "source_question_ids" not in unit
+        else:
+            assert unit["source_question_ids"] == [first, skipped, last]
         return dict(
             questions=[
                 dict(

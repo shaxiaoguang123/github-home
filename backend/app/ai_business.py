@@ -268,6 +268,11 @@ def prepare_unit(db, job, index):
                 "按 output_schema 保留每题的全部必填字段。连续块合并为一个含 start、end 的区间。"
                 "每块只能使用一次。stem 从 title_end 下一块开始，无 title_end 时从 question 下一块开始。无法确认的块留空。"
             )
+        elif unit.get("source_question_ids") and rejected_assignment(job, index):
+            request["_contract"] += (
+                "上次结果未通过校验。优先核对每个 source_question_ids。"
+                "只在第一个作者标题之前接续上题。每个题干、答案和忽略区间互不重叠。"
+            )
         if unit.get("reference_contract") == "indexed_stems_v1":
             request["earlier_questions"] = earlier_questions(job.units[:index], job.results)
         return request
