@@ -341,8 +341,9 @@ def _checkpoint(
         if not job or job.attempt != attempt or job.status != "processing":
             return False
         pause = held(db, job) and not done
+        failed_pages = [p["number"] for p in pages if p.get("method") == "failed"]
         values = {
-            "options": {**job.options, "saved_pages": len(pages)},
+            "options": {**job.options, "saved_pages": len(pages), "failed_pages": failed_pages},
             "pages": pages,
             "raw_text": "\n\n".join(page["text"] for page in pages),
             "corrected_text": "\n\n".join(page.get("corrected_text", page["text"]) for page in pages),
@@ -356,10 +357,14 @@ def _checkpoint(
         if elapsed_seconds is not None:
             values["options"].update(elapsed_seconds=elapsed_seconds, engine="RapidOCR/ONNX Runtime CPU")
         if done:
-            values["status"] = "ready"
+            values["status"] = "failed" if failed_pages and len(failed_pages) == len(pages) else "ready"
             values["error"] = (
                 "" if any(p["text"].strip() for p in pages) else "未识别到文字，可手动校对或选择页面重试。"
             )
+            if failed_pages:
+                values["error"] = f"{len(failed_pages)} 页识别失败。请重试失败页。"
+                if len(failed_pages) < len(pages):
+                    values["error"] = f"{len(failed_pages)} 页识别失败，其余页已保留。请重试失败页。"
         if pause:
             values["status"] = "queued"
         changed = db.execute(
@@ -367,7 +372,7 @@ def _checkpoint(
             .where(ImportJob.id == job_id, ImportJob.attempt == attempt, ImportJob.status == "processing")
             .values(**values)
         )
-        if changed.rowcount and done and values.get("options", {}).get("automatic_request"):
+        if changed.rowcount and done and not failed_pages and values["options"].get("automatic_request"):
             from .ai import profile_for
             from .ai_config import digest
             from .ingestion import Analyze, queue_extraction
@@ -403,7 +408,10 @@ def _checkpoint(
             except (ValueError, HTTPException):
                 job.error = "自动拆题未启动，请核对模型配置和文档后手动提交。原文已保留。"
         if changed.rowcount:
-            event(db, job_id, "ocr.done" if done else "ocr.page", pages=len(pages))
+            if not done and failed_pages and pages[-1]["number"] in failed_pages:
+                event(db, job_id, "ocr.page_failed", page=pages[-1]["number"])
+            else:
+                event(db, job_id, "ocr.done" if done else "ocr.page", pages=len(pages), failed=len(failed_pages))
         db.commit()
         return bool(changed.rowcount) and not pause
 
@@ -475,6 +483,93 @@ def keep_table_images(job_id, attempt, number, image, blocks):
         if aid := keep_page_image(job_id, attempt, f"table-{number}-{indexes[0] + 1}.png", crop):
             for i in indexes:
                 blocks[i]["table_image"] = aid
+
+
+def read_page(source, pdf, renderer, number, job_id, attempt, *, forced=False, previous=None):
+    from cv2 import error as CvError
+    from pypdf.errors import PdfReadError
+    from pypdfium2 import PdfiumError
+
+    image = None
+    blocks = []
+    confidence = None
+    geometry = {}
+    rotation = 0
+    source_error = None
+    failure = ""
+    try:
+        if pdf is None:
+            with Image.open(source) as opened:
+                opened.load()
+                image = ImageOps.exif_transpose(opened).convert("RGB")
+            image.thumbnail((2200, 2200), Image.Resampling.LANCZOS)
+        else:
+            index = number - 1
+            try:
+                native_text = (pdf.pages[index].extract_text() or "").strip()
+            except (PdfReadError, ValueError) as exc:
+                source_error = exc
+                native_text = ""
+            page = renderer[index]
+            try:
+                width, height = page.get_size()
+                scale = render_scale(width, height)
+                image = page.render(scale=scale).to_pil().convert("RGB")
+                geometry = {
+                    "media_box": page.get_mediabox(),
+                    "crop_box": page.get_cropbox(),
+                    "pdf_rotation_deg": page.get_rotation(),
+                    "render_scale": scale,
+                }
+                if not forced and reliable_text(native_text):
+                    blocks = pdf_lines(page, image.size)
+                    if reliable_text("\n".join(b["text"] for b in blocks)):
+                        blocks, confidence, scan_overlay = supplement_pdf_page(
+                            page, image, blocks, job_id, attempt, number
+                        )
+                        if scan_overlay:
+                            geometry["scan_overlay"] = True
+                    else:
+                        blocks = []
+            finally:
+                page.close()
+
+        if blocks:
+            method = "hybrid-pdf" if confidence is not None else "native-pdf"
+            if method == "native-pdf" and any(b.get("kind") == "image" for b in blocks):
+                method = "native-pdf-artwork"
+        else:
+            if source_error is not None and image.getextrema() == ((255, 255),) * 3:
+                raise source_error
+            image, rotation = orient_page(image)
+            text, blocks, confidence = recognize_image(image)
+            if source_error is not None and not reliable_text(text):
+                raise source_error
+            method = "rapidocr-cpu"
+            if forced:
+                retained = retained_page_images(previous or {}, image.size, rotation)
+                if retained:
+                    blocks = sorted(blocks + retained, key=lambda b: (bounds(b["box"])[1], bounds(b["box"])[0]))
+    except (PdfReadError, PdfiumError, CvError, ValueError, IndexError, ZeroDivisionError) as exc:
+        if pdf is None:
+            raise
+        failure = type(exc).__name__
+        log.warning("Import job %s page %s could not be recognized: %s", job_id, number, failure)
+        method, blocks, confidence = "failed", [], None
+    text = "\n".join(b["text"] for b in blocks)
+    return {
+        "number": number,
+        "text": text,
+        "corrected_text": text,
+        "method": method,
+        "confidence": confidence,
+        "blocks": blocks,
+        **geometry,
+        "rotation": rotation,
+        "preview_url": None,
+        **({"recognition_error": failure} if failure else {}),
+        "low_confidence": any(b.get("confidence", 1) < 0.75 for b in blocks),
+    }, image
 
 
 def process_job(job_id: int, attempt: int | None = None) -> None:
@@ -619,78 +714,22 @@ def process_job(job_id: int, attempt: int | None = None) -> None:
                         return
                     continue
 
-                native_blocks = []
-                confidence = None
-                geometry = {}
-                if pdf is not None:
-                    native_text = (pdf.pages[index].extract_text() or "").strip()
-                    page = pdf_renderer[index]
-                    width, height = page.get_size()
-                    scale = render_scale(width, height)
-                    image = page.render(scale=scale).to_pil().convert("RGB")
-                    geometry = {
-                        "media_box": page.get_mediabox(),
-                        "crop_box": page.get_cropbox(),
-                        "pdf_rotation_deg": page.get_rotation(),
-                        "render_scale": scale,
-                    }
-                    if number not in force_pages and reliable_text(native_text):
-                        native_blocks = pdf_lines(page, image.size)
-                        if reliable_text("\n".join(b["text"] for b in native_blocks)):
-                            native_blocks, confidence, scan_overlay = supplement_pdf_page(
-                                page, image, native_blocks, job_id, attempt, number
-                            )
-                            if scan_overlay:
-                                geometry["scan_overlay"] = True
-                        else:
-                            native_blocks = []
-                    page.close()
-                else:
-                    with Image.open(source) as opened:
-                        opened.load()
-                        image = ImageOps.exif_transpose(opened).convert("RGB")
-                    image.thumbnail((2200, 2200), Image.Resampling.LANCZOS)
-                rotation = 0
-                if not native_blocks:
-                    image, rotation = orient_page(image)
-                preview = io.BytesIO()
-                image.save(preview, format="PNG")
-                preview_bytes += preview.tell()
-                if preview_bytes > MAX_PREVIEW_BYTES:
-                    raise ValueError("文档预览超过 128 MB，请拆分文档后导入")
-                digest = save_preview(output_dir, preview.getvalue())
-                if native_blocks:
-                    blocks = native_blocks
-                    text = "\n".join(b["text"] for b in blocks)
-                    method = "hybrid-pdf" if confidence is not None else "native-pdf"
-                    if method == "native-pdf" and any(b.get("kind") == "image" for b in blocks):
-                        method = "native-pdf-artwork"
-                    keep_table_images(job_id, attempt, number, image, blocks)
-                else:
-                    text, blocks, confidence = recognize_image(image)
-                    method = "rapidocr-cpu"
-                    if number in force_pages:
-                        retained = retained_page_images(previous.get(number, {}), image.size, rotation)
-                        if retained:
-                            blocks = sorted(
-                                blocks + retained, key=lambda b: (bounds(b["box"])[1], bounds(b["box"])[0])
-                            )
-                            text = "\n".join(b["text"] for b in blocks)
-                result = {
-                    "number": number,
-                    "text": text,
-                    "corrected_text": text,
-                    "method": method,
-                    "confidence": confidence,
-                    "blocks": blocks,
-                    "preview_sha256": digest,
-                    **geometry,
-                    "width": image.width,
-                    "height": image.height,
-                    "rotation": rotation,
-                    "preview_url": f"/api/import/{job_id}/pages/{number}",
-                    "low_confidence": any(b.get("confidence", 1) < 0.75 for b in blocks),
-                }
+                result, image = read_page(
+                    source, pdf, pdf_renderer, number, job_id, attempt,
+                    forced=number in force_pages, previous=previous.get(number),
+                )
+                if image is not None:
+                    preview = io.BytesIO()
+                    image.save(preview, format="PNG")
+                    preview_bytes += preview.tell()
+                    if preview_bytes > MAX_PREVIEW_BYTES:
+                        raise ValueError("文档预览超过 128 MB，请拆分文档后导入")
+                    result.update(
+                        preview_sha256=save_preview(output_dir, preview.getvalue()),
+                        width=image.width, height=image.height, preview_url=f"/api/import/{job_id}/pages/{number}",
+                    )
+                    if result["method"].startswith(("native-pdf", "hybrid-pdf")):
+                        keep_table_images(job_id, attempt, number, image, result["blocks"])
                 pages.append(result)
                 if not _checkpoint(job_id, pages, int(number / total * 99), attempt=attempt):
                     return

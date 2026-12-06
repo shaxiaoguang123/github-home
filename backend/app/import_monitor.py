@@ -4,7 +4,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import Field
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, load_only
 
 from .ai_config import Strict, digest
@@ -101,22 +101,41 @@ class Command(Strict):
     preview_hash: str = ""
 
 
+def page_retry_targets(db, rows):
+    from .imports import needs_copy
+
+    targets, protected = [], 0
+    for f in rows:
+        pages = f.options.get("failed_pages", [])
+        if not pages or f.status not in ("failed", "ready", "imported") or f.options.get("retry_job_id"):
+            continue
+        if needs_copy(db, f):
+            protected += len(pages)
+        else:
+            targets.append((f, pages))
+    return targets, protected
+
+
 def preview(db, key):
     rows = files(db, key)
     work = jobs(db, [j.id for j in rows])
     current = scope(db, key)
     states = [(j.id, j.attempt, j.status, j.error_code, j.progress_done) for j in work]
+    page_targets, protected = page_retry_targets(db, rows)
+    retries = [(f.id, pages) for f, pages in page_targets]
     return dict(
         **current,
         files=len(rows),
-        saved_pages=sum(len(j.pages) for j in rows),
+        saved_pages=sum(len(f.pages) - len(f.options.get("failed_pages", [])) for f in rows),
+        retry_pages=sum(len(pages) for _, pages in retries),
+        protected_pages=protected,
         stored=sum(len(j.result_ids) for j in rows),
         failed=[j.id for j in work if j.status == "failed" and j.error_code not in SPLIT_ERRORS],
         resize=[j.id for j in work if j.status == "failed" and j.error_code in SPLIT_ERRORS],
         unknown=[j.id for j in work if j.error_code == "result_unknown"],
         paused_jobs=sum(j.status == "paused" for j in work),
         active=sum(j.status == "running" for j in work),
-        preview_hash=digest([current, states, [(j.id, j.status, j.attempt, j.progress) for j in rows]]),
+        preview_hash=digest([current, states, [(j.id, j.status, j.attempt, j.progress) for j in rows], retries, protected]),
     )
 
 
@@ -174,11 +193,15 @@ def command(data: Command, db: Session = Depends(get_db)):
                 f.attempt += 1
                 f.status = "queued"
     elif data.action == "retry_failed":
+        from .imports import retry_recognition
+
         for j in work:
             if j.status == "failed" and j.error_code not in SPLIT_ERRORS:
                 j.status, j.error_code = "queued", ""
+        for f, pages in page_retry_targets(db, rows)[0]:
+            retry_recognition(db, f, pages)
         for f in rows:
-            if f.status == "failed":
+            if f.status == "failed" and not f.options.get("failed_pages"):
                 f.status, f.error = "queued", ""
     else:
         r.state = "active"
@@ -329,6 +352,7 @@ def stages(jid: int, db: Session = Depends(get_db)):
             dict(
                 page=p["number"],
                 method=p.get("method"),
+                failed=p.get("method") == "failed",
                 preview=bool(p.get("preview_sha256")),
                 text=p.get("text", "")[:240],
             )
@@ -484,8 +508,25 @@ def issues(db: Session = Depends(get_db)):
         if len(group["items"]) < 100:
             group["items"].append(dict(file=jid, **details))
 
-    for f in db.scalars(select(ImportJob).where(ImportJob.status == "failed")):
-        add("parse_failed", f.id)
+    for f in db.scalars(
+        select(ImportJob)
+        .where(
+            ImportJob.status.in_(("failed", "ready", "imported")),
+            or_(
+                ImportJob.status == "failed",
+                ImportJob.options["failed_pages"][0].as_integer().is_not(None),
+            ),
+        )
+        .options(load_only(ImportJob.options, ImportJob.status))
+    ):
+        if f.options.get("retry_job_id"):
+            continue
+        failed_pages = f.options.get("failed_pages", [])
+        if failed_pages:
+            for page in failed_pages:
+                add("recognition_failed", f.id, page=page)
+        else:
+            add("parse_failed", f.id)
     for j in db.scalars(
         select(AIJob).where(AIJob.status.in_(["failed", "interrupted", "paused", "budget_exceeded"]))
     ):

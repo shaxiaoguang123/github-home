@@ -45,7 +45,13 @@ type Work = {
 };
 type Snapshot = {
   scopes: Scope[];
-  pages: { page: number; method: string; preview: boolean; text: string }[];
+  pages: {
+    page: number;
+    method: string;
+    failed?: boolean;
+    preview: boolean;
+    text: string;
+  }[];
   jobs: Work[];
 };
 type Unit = {
@@ -109,7 +115,14 @@ type Activity = {
   id: number;
   time: string;
   action: string;
-  details: { job?: number; unit?: number; reason?: string; pages?: number };
+  details: {
+    job?: number;
+    unit?: number;
+    reason?: string;
+    pages?: number;
+    page?: number;
+    failed?: number;
+  };
 };
 const base = "/v3/imports";
 const states: Record<string, string> = {
@@ -149,6 +162,7 @@ const verbs: Record<string, string> = {
   "unit.needs_review": "拆题结果未通过校验，原文待处理",
   "upload.received": "已接收文件",
   "ocr.page": "已保存页面",
+  "ocr.page_failed": "页面识别失败",
   "ocr.done": "原文识别完成",
   "model.queued": "模型任务已排队",
   "model.sent": "请求已发送",
@@ -181,6 +195,8 @@ export function ScopeControls({ scope: s }: { scope: Scope }) {
         revision: number;
         preview_hash: string;
         saved_pages: number;
+        retry_pages: number;
+        protected_pages: number;
         stored: number;
         unknown: number[];
         failed: number[];
@@ -207,7 +223,14 @@ export function ScopeControls({ scope: s }: { scope: Scope }) {
             : action === "retry_failed"
               ? "重试 " +
                 pre.failed.length +
-                " 项模型任务和识别失败的文件。可能产生费用。" +
+                " 项模型任务、" +
+                pre.retry_pages +
+                " 个失败页及整份解析失败的资料。可能产生费用。" +
+                (pre.protected_pages
+                  ? " 有校对记录的 " +
+                    pre.protected_pages +
+                    " 页请从文件详情另建识别任务。"
+                  : "") +
                 (pre.resize.length
                   ? " 另有 " +
                     pre.resize.length +
@@ -579,9 +602,14 @@ function Events({ jid }: { jid: number }) {
       {[...(q.data?.items || [])].reverse().map((e) => (
         <li key={e.id}>
           <time>{new Date(e.time).toLocaleTimeString()}</time>{" "}
-          {verbs[e.action] || e.action} {e.details.job && "#" + e.details.job}{" "}
+          {e.action === "ocr.done" && e.details.failed
+            ? "页面识别结束"
+            : verbs[e.action] || e.action}{" "}
+          {e.details.job && "#" + e.details.job}{" "}
           {e.details.unit && "· 第 " + e.details.unit + " 段"}{" "}
+          {e.details.page && "· 第 " + e.details.page + " 页"}{" "}
           {e.details.pages && "· " + e.details.pages + " 页"}{" "}
+          {e.action === "ocr.done" && !!e.details.failed && "· " + e.details.failed + " 页失败"}{" "}
           {e.details.reason && (problems[e.details.reason] || e.details.reason)}
         </li>
       ))}
@@ -927,7 +955,17 @@ export function ImportMonitor({ jid }: { jid: number }) {
               ) : (
                 <div className="trace-parts">
                   {pages.map((p) =>
-                    p.preview ? (
+                    p.failed ? (
+                      <Link
+                        key={p.page}
+                        to={`/workspace/import/${jid}?ocrPage=${p.page}`}
+                        data-state="failed"
+                        aria-label={`第 ${p.page} 页识别失败`}
+                      >
+                        <CircleAlert size={14} aria-hidden />
+                        {p.page}
+                      </Link>
+                    ) : p.preview ? (
                       <a
                         key={p.page}
                         href={"/api/import/" + jid + "/pages/" + p.page}
@@ -977,6 +1015,7 @@ const problems: Record<string, string> = {
   duplicate_candidate: "疑似重复题目",
   unassigned: "有未归属的原文",
   parse_failed: "文档解析失败",
+  recognition_failed: "页面识别失败",
   local_commit_failed: "本地保存失败，可复用响应",
   invalid_result: "返回结果未通过校验",
   source_deferred: "原文已转人工",
@@ -998,6 +1037,7 @@ export function ImportIssues() {
             title?: string;
             reasons?: string[];
             pages?: number[];
+            page?: number;
             blocks?: number;
           }[];
         }[]
@@ -1026,11 +1066,14 @@ export function ImportIssues() {
                     ? "?task=" + r.job + (r.unit ? "&unit=" + r.unit : "")
                     : r.candidate
                       ? "?candidate=" + encodeURIComponent(r.candidate)
-                      : "")
+                      : r.page
+                        ? "?ocrPage=" + r.page
+                        : "")
                 }
               >
                 文件 #{r.file} {r.provider}{" "}
                 {r.job && "任务 #" + r.job + " · 第 " + r.unit + " 段"}{" "}
+                {r.page && "第 " + r.page + " 页"}{" "}
                 {r.title || r.candidate} {r.blocks && r.blocks + " 个原文块"} →
               </Link>
               {!!r.reasons?.length && (

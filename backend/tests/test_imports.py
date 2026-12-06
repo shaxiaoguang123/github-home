@@ -14,6 +14,8 @@ import pytest
 from PIL import Image
 from sqlalchemy import func, select
 
+from app.ai_config import put_private
+from app.ai_models import AIJob
 from app.config import DATA_DIR
 from app.db import engine
 from app.imports import split_document
@@ -36,6 +38,22 @@ def upload(client, materials, filename, mime="application/pdf"):
     )
     assert response.status_code == 200, response.text
     return response.json()
+
+
+@pytest.fixture
+def text_model(admin_client, db):
+    put_private(
+        db,
+        "ai_registry",
+        dict(
+            providers=[dict(id="p", name="Test provider", protocol="openai_responses",
+                            base_url="http://localhost:9183", credential_ref="none")],
+            models=[dict(id="m", provider_id="p", model_id="m")],
+            roles={"text": "m"},
+        ),
+    )
+    db.commit()
+    return admin_client.get("/api/ai/config").json()["active_profiles"]["m"]
 
 
 @pytest.mark.parametrize(
@@ -180,8 +198,8 @@ def test_damaged_pdf_retry_preserves_source_and_allows_manual_recovery(admin_cli
     job = upload(admin_client, materials, "damaged-content.pdf")
     process_job(job["id"])
     failed = admin_client.get(f"/api/import/{job['id']}").json()
-    assert failed["status"] == "failed" and failed["pages"] == []
-    assert "PdfStreamError" in failed["error"]
+    assert failed["status"] == "failed" and failed["failed_pages"] == [1]
+    assert failed["pages"][0]["recognition_error"] == "PdfStreamError"
     assert admin_client.get(f"/api/files/{job['attachment_id']}/download").status_code == 200
     retry = admin_client.post(f"/api/import/{job['id']}/retry", json={}).json()
     assert retry["status"] == "queued" and retry["options"]["retry_count"] == 1
@@ -196,6 +214,135 @@ def test_damaged_pdf_retry_preserves_source_and_allows_manual_recovery(admin_cli
     content = admin_client.get(f"/api/content/{result['result_ids'][0]}").json()
     assert content["kind"] == "note" and content["body"] == corrected
     assert content["visibility"] == "private" and content["attachment_ids"] == [job["attachment_id"]]
+
+
+def test_corrupt_middle_page_preserves_neighbors_and_blocks_analysis_across_gap(
+    admin_client, materials, db, text_model,
+):
+    c = admin_client
+    jid = upload(c, materials, "failed-middle.pdf")["id"]
+    process_job(jid)
+    path = f"/api/import/{jid}"
+    before = c.get(path).json()
+    assert before["status"] == "ready" and before["failed_pages"] == [2]
+    first, failed, last = before["pages"]
+    assert "RAII" in first["text"] and "mutex" in last["text"]
+    assert failed["recognition_error"] == "PdfStreamError" and not failed["text"]
+    assert c.get(failed["preview_url"]).status_code == 200
+    ir = c.get(path + "/ir").json()
+    assert [page["page"] for page in ir["pages"] if page.get("recognition_failed")] == [2]
+    assert {b["page"] for b in ir["blocks"]} == {1, 3}
+
+    issues = c.get("/api/v3/imports/issues").json()
+    assert next(g for g in issues if g["code"] == "recognition_failed")["items"] == [
+        {"file": jid, "page": 2}
+    ]
+    analyze = f"/api/v2/import/{jid}/analyze"
+    assert c.post(analyze, json={}).status_code == 409
+    c.post(analyze, json={"first_page": 3, "last_page": 3}).raise_for_status()
+    extract = db.scalar(select(AIJob))
+    assert all(block.startswith("p003-") for u in extract.units for block in u["primary_block_ids"])
+    recovered = c.post(path + "/retry", json={})
+    recovered.raise_for_status()
+    child = recovered.json()
+    assert child["id"] != jid and child["options"]["force_pages"] == [2]
+    process_job(child["id"])
+    after = c.get(f"/api/import/{child['id']}").json()
+    assert after["failed_pages"] == [2]
+    assert [p["text"] for p in after["pages"]] == [p["text"] for p in before["pages"]]
+    assert [p["preview_sha256"] for p in after["pages"]] == [p["preview_sha256"] for p in before["pages"]]
+    assert c.get(path + "/ir").json() == ir
+    db.expire_all()
+    assert db.get(AIJob, extract.id).status == "queued"
+
+
+@pytest.mark.ocr
+def test_ocr_restart_and_batch_retry_resume_only_failed_page(admin_client, materials, db, monkeypatch, text_model):
+    from cv2 import error as CvError
+    from pypdf import PdfReader, PdfWriter
+
+    from app import ocr_worker
+
+    c = admin_client
+    merged = PdfWriter()
+    for p in PdfReader(materials / "multi-page.pdf").pages:
+        merged.add_page(p)
+    merged.add_page(PdfReader(materials / "native.pdf").pages[0])
+    source = io.BytesIO()
+    merged.write(source)
+    batch = str(uuid4())
+    uploaded = c.post(
+        "/api/v3/imports",
+        params=dict(batch=batch, model="m", profile=text_model),
+        files={"file": ("restart.pdf", source.getvalue(), "application/pdf")},
+    )
+    uploaded.raise_for_status()
+    jid = uploaded.json()["id"]
+    path = f"/api/import/{jid}"
+
+    def fail_page(_image):
+        raise CvError("Test-only page decoder interruption")
+
+    checkpoint = ocr_worker._checkpoint
+
+    def exit_after_second(*args, **kwargs):
+        accepted = checkpoint(*args, **kwargs)
+        if len(args[1]) == 2:
+            raise SystemExit(17)
+        return accepted
+
+    with monkeypatch.context() as fault:
+        fault.setattr(ocr_worker, "orient_page", fail_page)
+        fault.setattr(ocr_worker, "_checkpoint", exit_after_second)
+        with pytest.raises(SystemExit, match="17"):
+            process_job(jid)
+    partial = c.get(path).json()
+    assert partial["status"] == "processing" and partial["failed_pages"] == [2]
+    restarted = subprocess.run(
+        [sys.executable, "-m", "app.ocr_worker", "--once"],
+        cwd=Path(__file__).resolve().parents[1],
+        env={**os.environ, "WORKSPACE_DATA_DIR": str(DATA_DIR), "DATABASE_URL": str(engine.url)},
+        capture_output=True, text=True, timeout=40, check=False,
+    )
+    assert restarted.returncode == 0, restarted.stderr
+    complete = c.get(path).json()
+    assert complete["pages"][:2] == partial["pages"]
+    assert complete["status"] == "ready" and complete["failed_pages"] == [2]
+    assert "RAII" in complete["pages"][2]["text"]
+    assert complete["options"]["automatic_request"]["model"] == "m"
+    assert db.scalar(select(AIJob)) is None
+    key = f"batch:{batch}"
+    control = "/api/v3/imports/control"
+    preview = c.get(control + "/preview", params={"key": key}).json()
+    assert (preview["saved_pages"], preview["retry_pages"], preview["protected_pages"]) == (2, 1, 0)
+    cmd = dict(key=key, action="retry_failed", expected_revision=preview["revision"],
+               preview_hash=preview["preview_hash"], idempotency_key=str(uuid4()))
+    first = c.post(control, json=cmd)
+    first.raise_for_status()
+    assert c.post(control, json=cmd).json() == first.json()
+    queued = c.get(path).json()
+    assert queued["status"] == "queued" and queued["options"]["force_pages"] == [2]
+    assert queued["options"]["retry_count"] == 1
+    called = []
+    read = ocr_worker.read_page
+
+    def trace(source, pdf, renderer, number, *args, **kwargs):
+        called.append(number)
+        return read(source, pdf, renderer, number, *args, **kwargs)
+
+    monkeypatch.setattr(ocr_worker, "read_page", trace)
+    process_job(jid)
+    after = c.get(path).json()
+    assert called == [2] and after["failed_pages"] == []
+    assert after["pages"][0] == complete["pages"][0] and after["pages"][2] == complete["pages"][2]
+    assert "TCP" in after["pages"][1]["text"]
+    assert after["options"]["document_version"] != complete["options"]["document_version"]
+    assert c.post(
+        path + "/retry", json={"failed_version": complete["options"]["document_version"]},
+    ).status_code == 409
+    db.expire_all()
+    run, = db.scalars(select(AIJob)).all()
+    assert run.status == "queued" and run.payload["request"]["automatic"]
 
 
 def test_technical_language_titles_are_not_false_duplicates(admin_client):

@@ -1,6 +1,65 @@
 import { expect, test, type Page } from "@playwright/test";
+import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { csrf, login, mutate, unique } from "./helpers";
+
+test("a corrupt PDF page stays local while later pages and targeted recovery remain available", async ({
+  page,
+}, info) => {
+  await login(page);
+  const pdf = await readFile("../tests/fixtures/generated/failed-middle.pdf");
+  const response = await page.request.post("/api/import", {
+    headers: { "X-CSRF-Token": await csrf(page) },
+    multipart: {
+      file: {
+        name: "failed-middle.pdf",
+        mimeType: "application/pdf",
+        buffer: Buffer.concat([pdf, Buffer.from("\n% " + unique(info.project.name) + "\n")]),
+      },
+    },
+  });
+  expect(response.ok()).toBeTruthy();
+  const { id } = await response.json();
+  const read = async () => (await page.request.get("/api/import/" + id)).json();
+  await expect.poll(async () => (await read()).status).toBe("ready");
+  const before = await read();
+  expect(before.failed_pages).toEqual([2]);
+  expect(before.pages[2].text).toContain("mutex");
+  await page.goto("/workspace/import");
+  await page.getByText(/^需要处理 · /).click();
+  await page.getByText(/^页面识别失败 · /).click();
+  await page.getByRole("link", { name: new RegExp("文件 #" + id + ".*第 2 页") }).click();
+  await expect(page).toHaveURL(/ocrPage=2/);
+  await expect(page.getByText("部分页面待重识别", { exact: true })).toBeVisible();
+  await expect(page.getByText("2/3 页 · 1 页失败", { exact: true })).toBeVisible();
+  await expect(page.getByLabel("原始资料页码")).toHaveValue("1");
+  await expect(page.getByText("第 2 页识别失败，可从资料详情重试。")).toBeVisible();
+  await expect(page.getByAltText("原始资料第 2 页")).toBeVisible();
+  await page.getByRole("button", { name: /展开分片与执行记录/ }).click();
+  await expect(page.getByRole("link", { name: "第 2 页识别失败" })).toBeVisible();
+  await expect(page.getByText(/页面识别结束.*1 页失败/)).toBeVisible();
+  await page.getByRole("button", { name: /收起分片与执行记录/ }).click();
+  for (const [width, height] of [[1440, 900], [390, 844]]) {
+    await page.setViewportSize({ width, height });
+    for (const theme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" });
+      await expect(page.getByRole("button", { name: "重试失败页", exact: true })).toBeVisible();
+      await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+        .toBeLessThanOrEqual(width);
+      await page.screenshot({ path: info.outputPath(`partial-ocr-${width}-${theme}.png`) });
+    }
+  }
+  await page.getByRole("button", { name: "重试失败页", exact: true }).click();
+  await expect.poll(async () => {
+    const job = await read();
+    return job.status === "ready" && job.options.document_version !== before.options.document_version;
+  }).toBe(true);
+  const after = await read();
+  expect(after.options.retry_count).toBe(1);
+  expect(after.failed_pages).toEqual([2]);
+  expect(after.pages[0]).toEqual(before.pages[0]);
+  expect(after.pages[2]).toEqual(before.pages[2]);
+});
 
 async function prepare(page: Page, titles: string[], answer?: string) {
   const upload = await page.request.post("/api/import", {

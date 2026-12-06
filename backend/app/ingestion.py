@@ -344,6 +344,11 @@ def queue_extraction(db, jid, data):
         "first_page": data.first_page or 1,
         "last_page": data.last_page or len(ir["pages"]),
     }
+    if any(
+        page.get("recognition_failed") and request["first_page"] <= page["page"] <= request["last_page"]
+        for page in ir["pages"]
+    ):
+        raise HTTPException(409, "所选范围含识别失败的页面，请先重试失败页或选择完整的识别范围")
     if data.generate_missing:
         from .ai import profile_for
 
@@ -651,7 +656,10 @@ def revise(jid: int, data: ReviewEdits, db: Session = Depends(get_db)):
     prepare_manual(db, row, rows, blocks)
     row.drafts = snapshot_matches(db, rows)
     row.unassigned = sorted(pending, key=lambda b: blocks[b]["order"])
-    if not row.drafts and not row.unassigned and has_confirmed_review(db, jid):
+    if (
+        not row.drafts and not row.unassigned
+        and not job.options.get("failed_pages") and has_confirmed_review(db, jid)
+    ):
         job.status = "imported"
     db.commit()
     return get_review(jid, db)
@@ -817,7 +825,7 @@ def confirm(db, jid, data, *, commit=True, automatic=False):
     pending = [d for d in row.drafts if d["id"] not in processed]
     row.drafts = snapshot_matches(db, pending, matches)
     original.result_ids = list(dict.fromkeys([*(original.result_ids or []), *linked]))
-    if not row.drafts and not row.unassigned:
+    if not row.drafts and not row.unassigned and not original.options.get("failed_pages"):
         original.status = "imported"
     jobs = []
     if data.generate_answers and linked:

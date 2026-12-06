@@ -9,6 +9,7 @@ export const scanLayoutLabels = {
 
 export interface IRPage {
   page: number;
+  recognition_failed?: boolean;
   width_px: number | null;
   height_px: number | null;
   preview_id: string | null;
@@ -61,6 +62,9 @@ export function DocumentPage({
   const active = local.find((b) => b.id === ids[0]) || local.find((b) => ids.includes(b.id));
   return (
     <div className="document-reader">
+      {page.recognition_failed && (
+        <p className="form-hint">第 {page.page} 页识别失败，可从资料详情重试。</p>
+      )}
       <div className="import-image-scroll">
         {page.preview_url && page.width_px && page.height_px ? (
           <div className="document-sheet" style={{ width: zoom + "%" }}>

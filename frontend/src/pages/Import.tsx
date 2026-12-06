@@ -19,7 +19,7 @@ import { readDraft, clearDraft, writeDraft } from "../lib/privateDrafts";
 import { invalidateContent } from "../lib/contentApi";
 import { PageImageReview } from "../components/PageImageReview";
 import { ImportReview } from "../components/ImportReview";
-import { useState, useRef, useEffect } from "react";
+import { Fragment, useState, useRef, useEffect } from "react";
 import {
   useNavigate,
   useParams,
@@ -71,6 +71,7 @@ interface ImportEdits {
   manual?: string;
 }
 function extractionLabel(method?: string) {
+  if (method === "failed") return "识别失败";
   if (method === "hybrid-pdf") return "原生文本 + OCR";
   if (method === "native-pdf-artwork") return "原生文本 + 图像";
   return method === "rapidocr-cpu" ? "OCR" : "原生文本";
@@ -83,6 +84,7 @@ export default function ImportPage() {
   const [citation, setCitation] = useSearchParams();
   const citationVersion = citation.get("version");
   const requestedCandidate = citation.get("candidate");
+  const requestedOcrPage = Number(citation.get("ocrPage"));
   const [parallel, setParallel] = useState(true);
   const [tableModel, setTableModel] = useState("");
   const [formatAI, setFormatAI] = useState(true);
@@ -283,6 +285,14 @@ export default function ImportPage() {
     setPageIndex(0);
     loaded.current = signature;
   }, [job.data, id, cacheKey, requestedCandidate]);
+  const requestedPageIndex = job.data?.pages?.findIndex(
+    (p: { number: number }) => p.number === requestedOcrPage,
+  );
+  useEffect(() => {
+    if (requestedPageIndex == null || requestedPageIndex < 0) return;
+    setStep("correct");
+    setPageIndex(requestedPageIndex);
+  }, [id, requestedPageIndex, requestedOcrPage, job.data?.options?.document_version]);
   const [receipt, setReceipt] = useState<{
     added: { id: number; name: string }[];
     reused: { id: number; name: string }[];
@@ -1087,6 +1097,7 @@ export default function ImportPage() {
     pageNumber = page?.number || 1,
     pageImages = page?.blocks?.filter((block: { kind?: string }) => block.kind === "image").length || 0,
     editable = ["ready", "failed", "cancelled"].includes(j.status);
+  const failedPages: number[] = j.failed_pages || [];
   const unassignedSources = j.extraction?.unassigned || 0;
   const pendingQuestions = Math.max(
     0,
@@ -1245,10 +1256,14 @@ export default function ImportPage() {
               <Button
                 variant="secondary"
                 disabled={busy}
-                onClick={() => void action("retry", {})}
+                onClick={() => void action("retry", failedPages.length ? { failed_version: version } : {})}
               >
                 <RotateCcw size={15} />
-                {j.retry_as_new ? "新建识别任务" : "重新识别"}
+                {failedPages.length
+                  ? "重试失败页"
+                  : j.retry_as_new
+                    ? "新建识别任务"
+                    : "重新识别"}
               </Button>
             )}
           </>
@@ -1294,6 +1309,18 @@ export default function ImportPage() {
         </Link>
       )}
       {j.error && <div className="inline-error">{j.error}</div>}
+      {!!failedPages.length && (
+        <p>
+          {failedPages.map((number, index) => (
+            <Fragment key={number}>
+              {index > 0 && "、"}
+              <Link className="text-link" to={`/workspace/import/${id}?ocrPage=${number}`}>
+                第 {number} 页待重识别
+              </Link>
+            </Fragment>
+          ))}
+        </p>
+      )}
       {oldEdits && (
         <details className="panel">
           <summary>有其他识别版本的本机校对记录</summary>
@@ -1482,7 +1509,7 @@ export default function ImportPage() {
         <section className="panel">
           <Empty
             icon={<Check size={25} />}
-            title="这份资料已经整理入库"
+            title={failedPages.length ? "已保存本次确认的内容" : "这份资料已经整理入库"}
             description={`共 ${j.result_ids.length} 条内容，原始文件与导入记录已保留。`}
             action={
               <Button asChild>

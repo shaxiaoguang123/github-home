@@ -6,6 +6,7 @@ export type ImportJobProgress = {
   status: string;
   progress: number;
   page_count: number;
+  failed_pages?: number[];
   result_ids: number[];
   error?: string;
   options?: { automatic_request?: { reviewer?: string; answer?: string } };
@@ -43,19 +44,21 @@ export function ImportProgress({ job: j }: { job: ImportJobProgress }) {
     request = j.options?.automatic_request;
   const parsing = ["queued", "processing"].includes(j.status),
     stored = j.result_ids?.length || 0;
+  const failedPages = j.failed_pages?.length || 0;
   const stages: { name: string; state: State; detail: string }[] = [];
   const add = (name: string, state: State, detail = "") =>
     stages.push({ name, state, detail });
   const interrupted = labels[j.status];
   add(
     "解析原文",
-    interrupted ? "attention" : parsing ? "active" : "done",
-    interrupted ||
-      (j.status === "queued"
-        ? "排队中"
-        : parsing
-          ? j.progress + "%"
-          : j.page_count + " 页"),
+    interrupted ? "attention" : parsing ? "active" : failedPages ? "attention" : "done",
+    j.status === "queued"
+      ? "排队中"
+      : parsing
+        ? j.progress + "%"
+        : failedPages
+          ? j.page_count - failedPages + "/" + j.page_count + " 页 · " + failedPages + " 页失败"
+          : interrupted || j.page_count + " 页",
   );
   const audit = x?.stage === "独立复核";
   const state: State = !x
@@ -84,9 +87,11 @@ export function ImportProgress({ job: j }: { job: ImportJobProgress }) {
         ]
           .filter(Boolean)
           .join(" · ")
-      : j.status === "ready"
-        ? "等待校对"
-        : "",
+      : failedPages && request
+        ? "等待补齐原文"
+        : j.status === "ready"
+          ? "等待校对"
+          : "",
   );
   if (audit || x?.audit_requested || request?.reviewer)
     add(
@@ -155,6 +160,7 @@ export function ImportProgress({ job: j }: { job: ImportJobProgress }) {
     if (x?.formatting) return "正在审查 Markdown";
     if (waiting) return "生成答案中";
     if (failed) return "答案待处理";
+    if (failedPages) return "部分页面待重识别";
     if (j.error) return "需要检查";
     if (unassigned || pending)
       return [

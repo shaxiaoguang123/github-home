@@ -273,6 +273,7 @@ def build_ir(job_id, version, file_hash, pages, attachment_id):
                 "preview_sha256": digest,
                 "coordinate_space": SPACE,
                 "preview_url": f"/api/import/{job_id}/ir/{version}/pages/{n}" if digest else None,
+                **({"recognition_failed": True} if page["method"] == "failed" else {}),
                 **{
                     k: page[k]
                     for k in ("media_box", "crop_box", "pdf_rotation_deg", "render_scale", "scan_overlay")
@@ -457,7 +458,11 @@ def fork_source(db, original, *, key):
     tmp = folder / f"{version}.part"
     tmp.write_text(json.dumps(ir, ensure_ascii=False), encoding="utf-8")
     tmp.replace(folder / f"{version}.json")
-    child.options = {**child.options, "document_version": version}
+    child.options = {
+        **child.options,
+        "document_version": version,
+        "failed_pages": original.options.get("failed_pages", []),
+    }
     child.pages = list(pages.values())
     child.raw_text = original.raw_text
     child.corrected_text = original.corrected_text

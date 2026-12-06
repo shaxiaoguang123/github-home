@@ -77,6 +77,11 @@ def generate(destination: Path):
     multi.showPage()
     multi.drawImage(ImageReader(mixed), 0, 0, 750, 425)
     multi.save()
+    partial = PdfWriter()
+    for name in ("native.pdf", "damaged-content.pdf", "multi-page.pdf"):
+        partial.add_page(PdfReader(destination / name).pages[0])
+    with (destination / 'failed-middle.pdf').open('wb') as output:
+        partial.write(output)
     hybrid = canvas.Canvas(str(destination / 'hybrid-page.pdf'), pagesize=(650, 600), invariant=1)
     hybrid.setFont('Helvetica', 24)
     hybrid.drawString(80, 536, 'Q: What keeps a critical section exclusive?')

@@ -91,6 +91,7 @@ class ConfirmIn(BaseModel):
 
 class RetryIn(BaseModel):
     pages: list[int] = Field(default_factory=list, max_length=MAX_PDF_PAGES)
+    failed_version: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
 
 
 def _job(db: Session, job_id: int) -> ImportJob:
@@ -124,14 +125,17 @@ def _duplicates(db: Session, *, questions_only=False) -> dict[str, int]:
 
 
 def needs_copy(db, job):
+    from .ingestion import extraction_jobs
     from .v2_models import ImportReview
 
+    version = job.options.get("document_version")
     return bool(
         job.status == "imported"
         or job.drafts
         or job.options.get("correction_history")
         or db.get(ImportReview, job.id)
         or has_confirmed_review(db, job.id)
+        or (version and db.scalar(extraction_jobs(job.id, version).limit(1)) is not None)
     )
 
 
@@ -151,6 +155,7 @@ def job_out(job: ImportJob, db: Session, *, detail: bool = True) -> dict:
         "updated_at": job.updated_at,
         "result_ids": job.result_ids,
         "page_count": len(job.pages or []),
+        "failed_pages": job.options.get("failed_pages", []),
         "options": job.options,
     }
     from .ai_models import AIJob
@@ -561,6 +566,11 @@ def split_document(
 def split_import(job_id: int, data: SplitIn, db: Session = Depends(get_db)):
     job = _job(db, job_id)
     _editable(job)
+    if job.options.get("failed_pages") and (
+        data.mode not in ("manual", "note")
+        or (data.text is None and not job.options.get("correction_history"))
+    ):
+        raise HTTPException(409, "部分页面识别失败。请重试失败页，或手动录入已核对的文字")
     text = data.text if data.text is not None else job.corrected_text or job.raw_text
     try:
         drafts = split_document(text, data.mode, data.pattern, job.pages)
@@ -731,26 +741,35 @@ def retry_import(job_id: int, data: RetryIn | None = None, db: Session = Depends
     job = _job(db, job_id)
     if job.status != "imported":
         _editable(job)
-    pages = sorted(set(data.pages)) if data else []
+    if data and data.failed_version and (
+        job.options.get("document_version") != data.failed_version or not job.options.get("failed_pages")
+    ):
+        raise HTTPException(409, "失败页已变化，请刷新后重试")
+    pages = sorted(set(data.pages)) if data and data.pages else job.options.get("failed_pages", [])
     if any(page < 1 or page > MAX_PDF_PAGES for page in pages):
         raise HTTPException(422, "页码超出允许范围")
     if pages and job.pages and any(page > len(job.pages) for page in pages):
         raise HTTPException(422, "该页不存在")
+    target = retry_recognition(db, job, pages)
+    db.commit()
+    return job_out(target, db)
+
+
+def retry_recognition(db, job, pages):
     if job.options.get("retry_job_id"):
         if job.options.get("retry_pages", []) != pages:
             raise HTTPException(409, "已创建其他范围的识别任务，请在新任务中选择页面")
-        return job_out(_job(db, job.options["retry_job_id"]), db)
+        return _job(db, job.options["retry_job_id"])
     if needs_copy(db, job):
         child = _new_import(
             db,
             job.attachment_id,
-            retry_source_id=job_id,
+            retry_source_id=job.id,
             force_pages=pages,
             embedded_images=job.options.get("embedded_images", []) if pages else [],
         )
         job.options = {**job.options, "retry_job_id": child.id, "retry_pages": pages}
-        db.commit()
-        return job_out(child, db)
+        return child
     job.options = {
         **job.options,
         "force_pages": pages,
@@ -760,8 +779,7 @@ def retry_import(job_id: int, data: RetryIn | None = None, db: Session = Depends
     job.status = "queued"
     job.progress = 0
     job.error = ""
-    db.commit()
-    return job_out(job, db)
+    return job
 
 
 def batch_files(db, batch):
@@ -786,7 +804,7 @@ def batch_status(batch: str, db: Session = Depends(get_db)):
         for j in files
         if not any(s["state"] == "cancelled" for s in j["scopes"])
     )
-    pending = sum(j.get("extraction", {}).get("pending", 0) for j in files)
+    pending = sum(j.get("extraction", {}).get("pending", 0) + len(j["failed_pages"]) for j in files)
     created = sum(j.get("extraction", {}).get("automatic", 0) for j in files)
     holds = [s["state"] for f in files for s in f["scopes"] if s["state"] != "active"]
     state = (
