@@ -191,14 +191,14 @@ def main():
     )
     p.add_argument("--boundary-profile", choices=["tables", "examples"], default="tables")
     p.add_argument("--table-vision", action="store_true")
-    p.add_argument("--public-faq", nargs=2, metavar=("FIXTURE", "SOURCE"), help="Frozen go, python or git FAQ")
+    p.add_argument("--public-faq", nargs=2, metavar=("FIXTURE", "SOURCE"), help="Frozen Go, Python, Git or SQLite FAQ")
     args = p.parse_args()
     if (args.table_vision or args.boundary_profile != "tables") and not args.boundary_pdf:
         p.error("Boundary options require --boundary-pdf")
     if (args.boundary_pdf or args.public_faq) and (args.replay_scan or args.case != "basic"):
         p.error("Choose a single fixture")
-    if args.public_faq and (args.boundary_pdf or args.public_faq[0] not in ("go", "python", "git")):
-        p.error("Choose one public FAQ fixture: go, python or git")
+    if args.public_faq and (args.boundary_pdf or args.public_faq[0] not in ("go", "python", "git", "sqlite")):
+        p.error("Choose one public FAQ fixture: go, python, git or sqlite")
     if args.replay_scan and (args.case != "scan" or not args.python_only):
         p.error("--replay-scan requires --case scan --python-only")
     if args.public_faq:
@@ -285,9 +285,11 @@ def main():
                     "file": (
                         filename,
                         raw,
-                        {".pdf": "application/pdf", ".txt": "text/plain"}.get(
-                            Path(filename).suffix, "text/markdown"
-                        ),
+                        {
+                            ".pdf": "application/pdf",
+                            ".txt": "text/plain",
+                            ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                        }.get(Path(filename).suffix, "text/markdown"),
                     )
                 },
             )

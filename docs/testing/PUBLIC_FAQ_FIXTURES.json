@@ -126,5 +126,50 @@
       {"id": "always-modified-files-case", "stem": [456, 456], "answer": [457, 486]},
       {"id": "recommended-storage-settings", "stem": [489, 489], "answer": [490, 538]}
     ]
+  },
+  "sqlite": {
+    "url": "https://www.sqlite.org/faq.html",
+    "source": "https://www.sqlite.org/faq.html",
+    "license": "https://www.sqlite.org/copyright.html",
+    "source_sha256": "5dbc959ac5cb4fbaf1b999546d8866647902e8adc495bc8156d35831c024755c",
+    "import_sha256": "cd77260fb774acad10ec7dc59d6c9e9de6d40b7afc69b5e3e3281fd3ae821b8f",
+    "word_text_sha256": "05c5294e39408fde3d304f129077135f783b0c965cac05c937c73094c303c88d",
+    "first": 1,
+    "last": 110,
+    "category": "SQLite",
+    "filename": "sqlite-faq.docx",
+    "excluded_lines": [
+      1
+    ],
+    "cases": [
+      {"id": "q1", "stem": [2, 2], "answer": [3, 11]},
+      {"id": "q2", "stem": [12, 12], "answer": [13, 13]},
+      {"id": "q3", "stem": [14, 14], "answer": [15, 16]},
+      {"id": "q4", "stem": [17, 17], "answer": [18, 19]},
+      {"id": "q5", "stem": [20, 20], "answer": [21, 25]},
+      {"id": "q6", "stem": [26, 26], "answer": [27, 30]},
+      {"id": "q7", "stem": [31, 31], "answer": [32, 40]},
+      {"id": "q8", "stem": [41, 41], "answer": [42, 42]},
+      {"id": "q9", "stem": [43, 43], "answer": [44, 44]},
+      {"id": "q10", "stem": [45, 45], "answer": [46, 46]},
+      {"id": "q11", "stem": [47, 47], "answer": [48, 49]},
+      {"id": "q12", "stem": [50, 50], "answer": [51, 53]},
+      {"id": "q13", "stem": [54, 54], "answer": [55, 55]},
+      {"id": "q14", "stem": [56, 56], "answer": [57, 58]},
+      {"id": "q15", "stem": [59, 59], "answer": [60, 61]},
+      {"id": "q17", "stem": [62, 62], "answer": [63, 66]},
+      {"id": "q18", "stem": [67, 67], "answer": [68, 69]},
+      {"id": "q19", "stem": [70, 70], "answer": [71, 75]},
+      {"id": "q20", "stem": [76, 76], "answer": [77, 78]},
+      {"id": "q21", "stem": [79, 79], "answer": [80, 85]},
+      {"id": "q22", "stem": [86, 86], "answer": [87, 87]},
+      {"id": "q23", "stem": [88, 88], "answer": [89, 90]},
+      {"id": "q24", "stem": [91, 91], "answer": [92, 93]},
+      {"id": "q25", "stem": [94, 94], "answer": [95, 96]},
+      {"id": "q26", "stem": [97, 97], "answer": [98, 103]},
+      {"id": "q27", "stem": [104, 104], "answer": [105, 106]},
+      {"id": "q28", "stem": [107, 107], "answer": [108, 108]},
+      {"id": "q29", "stem": [109, 109], "answer": [110, 110]}
+    ]
   }
 }

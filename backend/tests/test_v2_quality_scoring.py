@@ -171,6 +171,28 @@ def test_public_faq_uses_fixed_source_and_penalizes_duplicate_or_unsafe_rows(tmp
         faq.load_fixture("go", path)
 
 
+    # The imported Word parser must agree with the independently saved paragraph text.
+    from zipfile import ZipFile
+
+    word = tmp_path / "source.docx"
+    main_xml = b"<document>FAQ paragraphs</document>"
+    with ZipFile(word, "w") as archive:
+        archive.writestr("word/document.xml", main_xml)
+    labels = {
+        **fixture,
+        "filename": "sample.docx",
+        "import_sha256": hashlib.sha256(main_xml).hexdigest(),
+        "word_text_sha256": faq.text_digest(enumerate(lines[1:], 1)),
+    }
+    manifest.write_text(json.dumps({"word": labels}))
+    _, raw_word, labels = faq.load_fixture("word", word)
+    paragraphs = [dict(id=b["id"], paragraph=b["line"], raw_text=b["raw_text"]) for b in blocks]
+    assert faq.bind_reference(labels, raw_word, paragraphs)["cases"] == gold["cases"]
+    paragraphs[2]["raw_text"] = "A changed answer"
+    with pytest.raises(ValueError, match="Word paragraphs"):
+        faq.bind_reference(labels, raw_word, paragraphs)
+
+
 def test_importing_the_pilot_does_not_initialize_an_app_database(tmp_path):
     import os
     import subprocess

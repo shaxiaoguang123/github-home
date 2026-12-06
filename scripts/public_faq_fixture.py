@@ -3,14 +3,28 @@
 import hashlib
 import json
 from collections import defaultdict
+from io import BytesIO
 from pathlib import Path
+from zipfile import ZipFile
 
 MANIFEST = Path(__file__).resolve().parents[1] / "docs/testing/PUBLIC_FAQ_FIXTURES.json"
+
+
+def text_digest(located_text):
+    return hashlib.sha256(
+        json.dumps(list(located_text), ensure_ascii=False, separators=(",", ":")).encode()
+    ).hexdigest()
 
 
 def load_fixture(name, path):
     fixture = json.loads(MANIFEST.read_text())[name]
     raw = path.read_bytes()
+    if fixture.get("word_text_sha256"):
+        with ZipFile(BytesIO(raw)) as archive:
+            main = archive.getinfo("word/document.xml")
+            if main.file_size > 8_000_000 or hashlib.sha256(archive.read(main)).hexdigest() != fixture["import_sha256"]:
+                raise ValueError("Only the frozen Word FAQ body is allowed")
+        return fixture["filename"], raw, fixture
     if hashlib.sha256(raw).hexdigest() != fixture["source_sha256"]:
         raise ValueError("Only the frozen upstream FAQ source is allowed")
     lines = raw.decode("utf-8").splitlines()
@@ -21,11 +35,18 @@ def load_fixture(name, path):
 
 
 def bind_reference(fixture, raw, blocks):
-    original = [(line, text) for line, text in enumerate(raw.decode().splitlines(), 1) if text.strip()]
-    if original != [(b["line"], b["raw_text"]) for b in blocks]:
-        raise ValueError("The import parser did not preserve the frozen FAQ text and line positions")
+    word_text = fixture.get("word_text_sha256")
+    location = "paragraph" if word_text else "line"
+    located = [(b[location], b["raw_text"]) for b in blocks]
+    if word_text:
+        if text_digest(located) != word_text:
+            raise ValueError("The import parser did not preserve the frozen Word paragraphs")
+    else:
+        original = [(line, text) for line, text in enumerate(raw.decode().splitlines(), 1) if text.strip()]
+        if original != located:
+            raise ValueError("The import parser did not preserve the frozen FAQ text and line positions")
     excluded = set(fixture["excluded_lines"])
-    by_line = {b["line"] + fixture["first"] - 1: b["id"] for b in blocks}
+    by_line = {b[location] + fixture["first"] - 1: b["id"] for b in blocks}
     refs = [bid for line, bid in by_line.items() if line in excluded]
 
     def range_ids(span):
