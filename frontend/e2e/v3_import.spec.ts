@@ -59,6 +59,48 @@ test("a hybrid PDF shows the screenshot text in its original location", async ({
   );
 });
 
+test("PDF artwork renders as a private source image in Markdown", async ({ page }, info) => {
+  await page.addInitScript(() => localStorage.setItem("margin-theme", "system"));
+  await login(page);
+  const uploaded = await page.request.post("/api/import", {
+    headers: { "X-CSRF-Token": await csrf(page) },
+    multipart: {
+      file: {
+        name: "illustrated-answer.pdf",
+        mimeType: "application/pdf",
+        buffer: await readFile("../tests/fixtures/generated/illustrated-answer.pdf"),
+      },
+    },
+  });
+  expect(uploaded.ok()).toBeTruthy();
+  const { id } = await uploaded.json();
+  await expect
+    .poll(
+      async () => (await (await page.request.get("/api/import/" + id)).json()).status,
+    )
+    .toBe("ready");
+  await page.goto("/workspace/import/" + id);
+  await page.getByRole("button", { name: "文字校对", exact: true }).click();
+  const pages = page.getByLabel("原始资料页码");
+  await pages.selectOption("1");
+  await expect(pages.locator("option").nth(1)).toHaveText("第 2 页 · 原生文本 + 图像");
+  await expect(page.getByText(/2 个图像块/)).toBeVisible();
+  await page.getByRole("button", { name: "预览模式", exact: true }).click();
+  const art = page.getByRole("img", { name: "第 2 页图像 1", exact: true });
+  await art.scrollIntoViewIfNeeded();
+  await expect(art).toBeVisible();
+  await art.evaluate((element) => (element as HTMLImageElement).decode());
+  for (const theme of ["light", "dark"] as const) {
+    await page.setViewportSize(
+      theme === "light" ? { width: 1440, height: 900 } : { width: 390, height: 844 },
+    );
+    await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" });
+    await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+    await art.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: info.outputPath("artwork-" + theme + ".png") });
+  }
+});
+
 // Only the vendor boundary is synthetic. Files, model requests, jobs, and storage use the application.
 test("one authorization imports a file, audits it, generates only missing answers and protects references", async ({
   page,

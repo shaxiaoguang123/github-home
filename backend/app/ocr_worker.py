@@ -35,7 +35,7 @@ from .document_ir import (
     save_preview,
 )
 from .models import Attachment, ImportJob
-from .pdf_examples import bounds
+from .pdf_examples import bounds, contains
 
 log = logging.getLogger(__name__)
 _ocr = None
@@ -137,38 +137,124 @@ def reliable_text(text: str) -> bool:
     )
 
 
-def supplement_raster_text(page, image, native):
-    mask = None
-    for box in pdf_raster_regions(page, image.size):
-        if mask is None:
-            mask = Image.new("RGB", image.size, "white")
-        mask.paste(image.crop(box), box)
-    if mask is None:
-        return native, None
+def artwork_regions(image, raster, lines):
+    import numpy as np
 
-    _, recognized, _ = recognize_image(mask)
+    boxes = [tuple(round(v) for v in bounds(b["box"])) for b in lines if b.get("box")]
+    ink = np.asarray(image.convert("L")) < 180
+    for x0, y0, x1, y1 in boxes:
+        pad = max(3, (y1 - y0) // 8)
+        ink[max(0, y0 - pad):max(0, y1 + pad), max(0, x0 - pad):max(0, x1 + pad)] = False
+    seeds = [
+        (y0, y1)
+        for x0, y0, x1, y1 in raster
+        if np.count_nonzero(ink[y0:y1, x0:x1]) >= max(30, (x1 - x0) * (y1 - y0) * 0.013)
+    ]
+    # Keep the vectors around a raster element, including grid lines and graph edges.
+    rows = np.flatnonzero(np.count_nonzero(ink, axis=1) >= 3)
+    gap = max(8, image.height // 120)
+    for segment in np.split(rows, np.flatnonzero(np.diff(rows) > gap) + 1):
+        if not len(segment):
+            continue
+        top, bottom = int(segment[0]), int(segment[-1] + 1)
+        if bottom - top < 32:
+            continue
+        columns = np.flatnonzero(np.any(ink[top:bottom], axis=0))
+        left, right = int(columns[0]), int(columns[-1] + 1)
+        if right - left < 72:
+            continue
+        if not any(min(y1, bottom) - max(y0, top) >= min(12, (y1 - y0) / 3) for y0, y1 in seeds):
+            panel = ink[top:bottom, left:right]
+            # A blank vector grid has rules in both directions and no contained text.
+            rules = [np.mean(panel, axis=axis) > 0.65 for axis in (0, 1)]
+            if any(int(r[0]) + np.count_nonzero(r[1:] & ~r[:-1]) < 4 for r in rules) or any(
+                contains((left, top, right, bottom), box) for box in boxes
+            ):
+                continue
+        label_gap = max(16, image.width // 30)
+        labels = [
+            (x0, y0, x1, y1)
+            for x0, y0, x1, y1 in boxes
+            if left - label_gap < (x0 + x1) / 2 < right + label_gap
+            and top - label_gap < (y0 + y1) / 2 < bottom + label_gap
+        ]
+        if labels:
+            left = min(left, min(box[0] for box in labels))
+            top = min(top, min(box[1] for box in labels))
+            right = max(right, max(box[2] for box in labels))
+            bottom = max(bottom, max(box[3] for box in labels))
+        yield max(0, left - 12), max(0, top - 12), min(image.width, right + 12), min(image.height, bottom + 12)
+
+
+def pdf_insertion_index(rect, anchors, width, native_count, *, figure=False):
+    left, top, right, bottom = rect
+    if figure:
+        side = [(i, r) for i, r in anchors if top <= (r[1] + r[3]) / 2 <= bottom]
+        right_column = [i for i, r in side if 0 <= r[0] - right <= width // 9]
+        left_column = [i for i, r in side if 0 <= left - r[2] <= width // 9]
+        if len(right_column) >= 3:
+            return min(right_column)
+        if len(left_column) >= 3:
+            return max(left_column) + 1
+    aligned = [(i, r) for i, r in anchors if min(r[2], right) > max(r[0], left)]
+    if aligned:
+        earlier = [(i, r) for i, r in aligned if (r[1] + r[3]) / 2 < top]
+        if earlier:
+            return max(earlier, key=lambda pair: pair[1][3])[0] + 1
+        return min(aligned, key=lambda pair: pair[1][1])[0]
+    if anchors:
+        index, anchor = min(anchors, key=lambda pair: abs(pair[1][0] + pair[1][2] - left - right))
+        return index + (anchor[0] + anchor[2] < left + right)
+    return native_count
+
+
+def supplement_pdf_page(page, image, native, job_id, attempt, number):
+    raster = list(pdf_raster_regions(page, image.size))
+    recognized = []
+    if raster:
+        mask = Image.new("RGB", image.size, "white")
+        for box in raster:
+            mask.paste(image.crop(box), box)
+        _, recognized, _ = recognize_image(mask)
+    artwork = []
+    text = native + [b for b in recognized if b["confidence"] >= 0.75]
+    for index, box in enumerate(artwork_regions(image, raster, text), 1):
+        aid = keep_page_image(job_id, attempt, f"figure-{number}-{index}.png", image.crop(box))
+        if aid:
+            artwork.append((box, aid))
+    figures = [
+        {
+            "box": [[left, top], [right, top], [right, bottom], [left, bottom]],
+            "text": f"![第 {number} 页图像 {index}](/api/files/{aid}/download)",
+            "kind": "image",
+            "method": "native-pdf",
+        }
+        for index, ((left, top, right, bottom), aid) in enumerate(artwork, 1)
+    ]
     anchors = [(i, bounds(block["box"])) for i, block in enumerate(native) if block["box"]]
     additions = {}
     confidences = []
-    for block in recognized:
+    for block in sorted(recognized + figures, key=lambda b: (b["box"][0][1], b["box"][0][0])):
         left, top, right, bottom = bounds(block["box"])
-        aligned = [(i, r) for i, r in anchors if min(r[2], right) > max(r[0], left)]
-        if any(
-            min(r[2], right) - max(r[0], left) >= 0.75 * (right - left)
-            and min(r[3], bottom) - max(r[1], top) >= 0.6 * min(r[3] - r[1], bottom - top)
-            for _, r in aligned
-        ):
-            continue
-        if aligned:
-            index, anchor = min(aligned, key=lambda pair: abs(pair[1][1] + pair[1][3] - top - bottom))
-            position = index + (anchor[1] + anchor[3] < top + bottom)
-        elif anchors:
-            index, anchor = min(anchors, key=lambda pair: abs(pair[1][0] + pair[1][2] - left - right))
-            position = index + (anchor[0] + anchor[2] < left + right)
-        else:
-            position = len(native)
-        additions.setdefault(position, []).append({**block, "method": "rapidocr-cpu"})
-        confidences.append(block["confidence"])
+        if "confidence" in block:
+            if any(
+                min(r[2], right) - max(r[0], left) >= 0.75 * (right - left)
+                and min(r[3], bottom) - max(r[1], top) >= 0.6 * min(r[3] - r[1], bottom - top)
+                for _, r in anchors
+            ) or (
+                block["confidence"] < 0.75
+                and any(
+                    contains((x0 - 2, y0 - 2, x1 + 2, y1 + 2), (left, top, right, bottom))
+                    for (x0, y0, x1, y1), _ in artwork
+                )
+            ):
+                continue
+            block["method"] = "rapidocr-cpu"
+            confidences.append(block["confidence"])
+        position = pdf_insertion_index(
+            (left, top, right, bottom), anchors, image.width, len(native), figure=block.get("kind") == "image"
+        )
+        additions.setdefault(position, []).append(block)
     if not additions:
         return native, None
 
@@ -187,7 +273,17 @@ def supplement_raster_text(page, image, native):
                 block["worked_example"] = [positions[start - 1], positions[end - 1]]
             else:
                 del block["worked_example"]
-    return merged, sum(confidences) / len(confidences)
+    return merged, sum(confidences) / len(confidences) if confidences else None
+
+
+def retained_page_images(previous, size, rotation):
+    width, height = size
+    if (previous.get("width"), previous.get("height")) != size:
+        return []
+    images = [b for b in previous.get("blocks", []) if b.get("kind") == "image"]
+    if rotation == previous.get("rotation", 0):
+        return images
+    return [{**b, "box": [[width - x, height - y] for x, y in b["box"]]} for b in images]
 
 
 def _checkpoint(
@@ -290,10 +386,32 @@ def _cancelled(job_id: int, attempt: int) -> bool:
         return not job or job.status != "processing" or job.attempt != attempt or _stopping
 
 
-def keep_table_images(job_id, attempt, number, image, blocks):
-    from .document_ir import numeric_tables
+def keep_page_image(job_id, attempt, name, image):
     from .files import store_bytes
     from .scheduling import lock
+
+    buf = io.BytesIO()
+    image.save(buf, format="PNG")
+    if buf.tell() > 4 * 1024 * 1024:
+        return None
+    with SessionLocal.begin() as db:
+        lock(db)
+        job = db.get(ImportJob, job_id)
+        if not job or job.attempt != attempt or job.status != "processing":
+            return None
+        embedded = set(job.options.get("embedded_images", []))
+        if len(embedded) >= 500:
+            return None
+        attachment = store_bytes(db, name, buf.getvalue())
+        if attachment.mime_type != "image/png":
+            return None
+        embedded.add(attachment.id)
+        job.options = {**job.options, "embedded_images": sorted(embedded)}
+        return attachment.id
+
+
+def keep_table_images(job_id, attempt, number, image, blocks):
+    from .document_ir import numeric_tables
 
     for table_number, (indexes, box) in enumerate(numeric_tables(blocks)):
         for i in indexes:
@@ -315,6 +433,7 @@ def keep_table_images(job_id, attempt, number, image, blocks):
         # Do not include neighbouring text or silently attach a partial table.
         if any(
             i not in indexes
+            and b.get("kind") != "image"
             and b.get("box")
             and b["box"][0][0] < right
             and b["box"][2][0] > left
@@ -323,26 +442,11 @@ def keep_table_images(job_id, attempt, number, image, blocks):
             for i, b in enumerate(blocks)
         ):
             continue
-        buf = io.BytesIO()
         crop = image.crop((left, top, right, bottom))
-        ImageOps.expand(crop, border=max(12, crop.width // 24), fill="white").save(buf, format="PNG")
-        if buf.tell() > 4 * 1024 * 1024:
-            continue
-        with SessionLocal.begin() as db:
-            lock(db)
-            job = db.get(ImportJob, job_id)
-            if not job or job.attempt != attempt or job.status != "processing":
-                return
-            embedded = set(job.options.get("embedded_images", []))
-            if len(embedded) >= 500:
-                return
-            a = store_bytes(db, f"table-{number}-{indexes[0] + 1}.png", buf.getvalue())
-            if a.mime_type != "image/png":
-                continue
-            embedded.add(a.id)
-            job.options = {**job.options, "embedded_images": sorted(embedded)}
+        crop = ImageOps.expand(crop, border=max(12, crop.width // 24), fill="white")
+        if aid := keep_page_image(job_id, attempt, f"table-{number}-{indexes[0] + 1}.png", crop):
             for i in indexes:
-                blocks[i]["table_image"] = a.id
+                blocks[i]["table_image"] = aid
 
 
 def process_job(job_id: int, attempt: int | None = None) -> None:
@@ -505,7 +609,9 @@ def process_job(job_id: int, attempt: int | None = None) -> None:
                     if number not in force_pages and reliable_text(native_text):
                         native_blocks = pdf_lines(page, image.size)
                         if reliable_text("\n".join(b["text"] for b in native_blocks)):
-                            native_blocks, confidence = supplement_raster_text(page, image, native_blocks)
+                            native_blocks, confidence = supplement_pdf_page(
+                                page, image, native_blocks, job_id, attempt, number
+                            )
                         else:
                             native_blocks = []
                     page.close()
@@ -527,10 +633,19 @@ def process_job(job_id: int, attempt: int | None = None) -> None:
                     blocks = native_blocks
                     text = "\n".join(b["text"] for b in blocks)
                     method = "hybrid-pdf" if confidence is not None else "native-pdf"
+                    if method == "native-pdf" and any(b.get("kind") == "image" for b in blocks):
+                        method = "native-pdf-artwork"
                     keep_table_images(job_id, attempt, number, image, blocks)
                 else:
                     text, blocks, confidence = recognize_image(image)
                     method = "rapidocr-cpu"
+                    if number in force_pages:
+                        retained = retained_page_images(previous.get(number, {}), image.size, rotation)
+                        if retained:
+                            blocks = sorted(
+                                blocks + retained, key=lambda b: (bounds(b["box"])[1], bounds(b["box"])[0])
+                            )
+                            text = "\n".join(b["text"] for b in blocks)
                 result = {
                     "number": number,
                     "text": text,

@@ -206,6 +206,14 @@ def chunk_units(
         )
 
         authorized = set(chunks[-1]["primary_block_ids"])
+        images = [b["id"] for b in current if b.get("kind") == "image"]
+        if images:
+            chunks[-1]["source_image_ids"] = images
+            chunks[-1]["_contract"] += (
+                " source_image_ids 指向原文图像块。根据原文图题关系将它们纳入题干或答案；"
+                "答案可以只有图像。无法确认归属的图像保留待核对。图像标签不能充当题名，"
+                "不能凭图像标签补写图中内容。"
+            )
         markers = [bid for bid, _ in units if bid in layout_only]
         if markers:
             chunks[-1]["source_layout_ids"] = markers
@@ -509,6 +517,7 @@ def assigned(unit, result, previous=None, earlier=()):
         previous, earlier = None, ()
     ids = unit["primary_block_ids"]
     layout = set(unit.get("source_layout_ids", []))
+    images = set(unit.get("source_image_ids", []))
     positions = {b: i for i, b in enumerate(ids)}
     headings = set(unit.get("source_question_ids", []))
     boundaries = [positions[b] for b in ids if b in headings]
@@ -537,6 +546,8 @@ def assigned(unit, result, previous=None, earlier=()):
         anchors.add(q.question)
         continuing = q.question == previous or q.question in earlier
         title = [] if continuing else span(q.question, q.title_end or q.question)
+        if images.intersection(title):
+            raise ValueError("source_image_as_title")
         order = -1 if continuing else positions[q.question]
         if (not continuing and order <= last) or (continuing and q.title_end):
             raise ValueError("invalid_reading_order")
@@ -592,6 +603,8 @@ def assigned(unit, result, previous=None, earlier=()):
     ]
     if any(item["id"] in headings for item in ignored):
         raise ValueError("ignored_source_question")
+    used.difference_update(item["id"] for item in ignored if item["id"] in images)
+    ignored = [item for item in ignored if item["id"] not in images]
     ignored.extend({"id": b, "reason": "source_layout"} for b in ids if b in layout)
     return rows, ignored, [b for b in ids if b not in used and b not in layout]
 

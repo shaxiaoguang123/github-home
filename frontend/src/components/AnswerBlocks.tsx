@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { MapPin, Undo2, X } from "lucide-react";
 import type { IRBlock } from "./DocumentPage";
+import { Markdown } from "./markdown/Renderer";
 import { Button } from "./ui";
 
 export function AnswerBlocks({
@@ -73,7 +74,11 @@ export function AnswerBlocks({
                   {restore ? "撤销移出" : "移出答案"}
                 </Button>
               </div>
-              <p>{b.raw_text}</p>
+              {b.kind === "image" ? (
+                <Markdown content={b.raw_text} />
+              ) : (
+                <p>{b.raw_text}</p>
+              )}
             </li>
           );
         })}

@@ -36,7 +36,10 @@ def join_blocks(ids, blocks, display=False):
             continue
         b = blocks[bid]
         if prev:
-            gap = 2 if display and b.get("extraction_method") == "docx" else 1
+            gap = 2 if (
+                "image" in (b.get("kind"), prev.get("kind"))
+                or (display and b.get("extraction_method") == "docx")
+            ) else 1
             if (
                 b.get("extraction_method") == "text"
                 and prev.get("line")

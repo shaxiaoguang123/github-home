@@ -111,6 +111,32 @@ def generate(destination: Path):
     )
     hybrid.drawImage(ImageReader(continuation), 0, 0, 650, 600)
     hybrid.save()
+    illustrated = canvas.Canvas(str(destination / 'illustrated-answer.pdf'), pagesize=(650, 650), invariant=1)
+    illustrated.setFont('Helvetica', 18)
+    illustrated.drawString(48, 574, 'Which two silhouettes match the encoded grids?')
+    illustrated.drawString(48, 535, 'Decode both grids before checking the pictorial answer.')
+    for line in range(8):
+        illustrated.line(112, 320 + 18 * line, 238, 320 + 18 * line)
+        illustrated.line(112 + 18 * line, 320, 112 + 18 * line, 446)
+    for i, values in enumerate(('2, 3, 2', '1, 5, 1', '0, 7', '2, 3, 2')):
+        illustrated.drawString(286, 430 - 25 * i, values)
+    illustrated.showPage()
+    illustrated.setFont('Helvetica', 14)
+    illustrated.drawString(48, 35, 'Illustrated practice sheet')
+    illustrated.setFont('Helvetica', 18)
+    illustrated.drawString(48, 574, 'Answer to the encoded grids')
+    for i, y in enumerate((385, 182)):
+        for line in range(8):
+            illustrated.line(112, y + 18 * line, 238, y + 18 * line)
+            illustrated.line(112 + 18 * line, y, 112 + 18 * line, y + 126)
+        mark = Image.new('RGB', (160, 160), 'white')
+        draw = ImageDraw.Draw(mark)
+        if i == 0:
+            draw.ellipse((12, 12, 148, 148), fill='black')
+        else:
+            draw.polygon([(12, 138), (80, 18), (148, 138)], fill='black')
+        illustrated.drawImage(ImageReader(mark), 366, y + 19, 86, 86)
+    illustrated.save()
     (destination / 'corrupt.pdf').write_bytes(b'%PDF-1.7\nThis is deliberately not a PDF object graph.\n')
     (destination / 'numbered.md').write_text('# Synthetic import fixture\n\n1. 什么是 RAII？\n答：资源获取即初始化。\n\n2. TCP 如何保证可靠传输？\n答：使用序号、确认和重传。\n', encoding='utf-8')
     return destination

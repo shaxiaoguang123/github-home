@@ -291,7 +291,7 @@ def build_ir(job_id, version, file_hash, pages, attachment_id):
             kind = item.get("kind", "paragraph")
             docx_code = page["method"] == "docx" and kind == "code"
             fence = not docx_code and raw.lstrip().startswith(("```", "~~~"))
-            if docx_code or fence or code_fence:
+            if kind != "image" and (docx_code or fence or code_fence):
                 kind = "code"
                 if fence:
                     code_fence = not code_fence

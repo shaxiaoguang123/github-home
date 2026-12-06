@@ -1,13 +1,17 @@
 """Real document import tests; none of these tests mocks OCR output."""
 
 import importlib.util
+import io
 import os
 import re
 import subprocess
 import sys
+import zipfile
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
+from PIL import Image
 from sqlalchemy import func, select
 
 from app.config import DATA_DIR
@@ -283,6 +287,108 @@ def test_hybrid_page_keeps_raster_and_searchable_lines_in_source_order(admin_cli
     assert admin_client.post(f"/api/import/{job_id}/retry", json={"pages": [2]}).status_code == 200
     process_job(job_id)
     assert admin_client.get(f"/api/import/{job_id}").json()["pages"][0] == ready["pages"][0]
+
+
+@pytest.mark.ocr
+def test_illustrated_answer_keeps_private_original_graphics(admin_client, materials, db, monkeypatch):
+    from fastapi.testclient import TestClient
+    from test_dispatch import install
+
+    from app import ai
+    from app.answer_models import AnswerRevision
+    from app.question_extraction import assigned
+    from app.v2_models import QuestionDocumentSource
+
+    install(db)
+    client = admin_client
+    profile = client.get("/api/ai/config").json()["active_profiles"]["local-api2"]
+    uploaded = client.post(
+        "/api/v3/imports",
+        params=dict(model="local-api2", profile=profile, batch=str(uuid4())),
+        files={"file": ("figures.pdf", (materials / "illustrated-answer.pdf").read_bytes(), "application/pdf")},
+    )
+    uploaded.raise_for_status()
+    job = uploaded.json()["id"]
+    process_job(job)
+    document = client.get(f"/api/import/{job}/ir").json()
+    page = document["pages"][1]
+    (stem_grid,) = [b for b in document["blocks"] if b["page"] == 1 and b["kind"] == "image"]
+    first_row = next(b for b in document["blocks"] if b["raw_text"].startswith("2, 3, 2"))
+    assert stem_grid["order"] + 1 == first_row["order"]
+    last_stem = [b["id"] for b in document["blocks"] if b["page"] == 1][-1]
+    graphics = [b for b in document["blocks"] if b["page"] == 2 and b["kind"] == "image"]
+    assert len(graphics) == 2
+    ids = [b["id"] for b in graphics]
+    caption = next(b for b in document["blocks"] if b["raw_text"].startswith("Answer to"))
+    assert caption["order"] < graphics[0]["order"] < graphics[1]["order"]
+    preview = Image.open(io.BytesIO(client.get(page["preview_url"]).content)).convert("RGB")
+    anonymous = TestClient(client.app)
+    for b in graphics:
+        url = b["raw_text"].split("](", 1)[1][:-1]
+        assert anonymous.get(url).status_code == 404
+        crop = Image.open(io.BytesIO(client.get(url).content)).convert("RGB")
+        polygon = b["regions"][0]["polygon"]
+        left, top = polygon[0]
+        right, bottom = polygon[2]
+        assert left < 0.2 and right > 0.65
+        expected = preview.crop(
+            (round(left * preview.width), round(top * preview.height),
+             round(right * preview.width), round(bottom * preview.height))
+        )
+        assert crop.size == expected.size and crop.tobytes() == expected.tobytes()
+
+    def generate(profile, prompt, unit, **kwargs):
+        assert profile["provider"]["id"] == "local-api2"
+        assert set(unit["source_image_ids"]) == {stem_grid["id"], *ids}
+        assert "image_jpeg" not in unit
+        ignored_image = dict(start=ids[0], end=ids[-1], reason="chapter")
+        assert set(ids) <= set(assigned(unit, {"questions": [], "ignored": [ignored_image]})[2])
+        return {
+            "questions": [
+                dict(
+                    question="p001-b001",
+                    stem=[dict(start="p001-b002", end=last_stem)],
+                    answers=[dict(start=ids[0], end=ids[-1])],
+                    new_category="Encodings",
+                    certainty="high",
+                    rationale="The two decoded pictures answer the encoding exercise.",
+                ),
+            ],
+            "ignored": [
+                dict(start=b["id"], end=b["id"], reason="chapter")
+                for b in document["blocks"]
+                if b["page"] == 2 and b["id"] not in ids
+            ],
+        }, {"tokens": 4}
+
+    monkeypatch.setattr(ai.ai_provider, "generate", generate)
+    assert ai.run_next()
+    db.expire_all()
+    link = db.scalar(select(QuestionDocumentSource).where(QuestionDocumentSource.import_id == job))
+    assert link is not None and link.answer_block_ids == ids
+    assert link.question_block_ids[-1] == last_stem
+    assert stem_grid["id"] in link.question_block_ids
+    assert stem_grid["raw_text"] in db.get(Content, link.question_id).body
+    answer = db.scalar(select(AnswerRevision))
+    assert answer.body_md == "\n\n".join(b["raw_text"] for b in graphics)
+    export = client.get(f"/api/v3/questions/{link.question_id}/export")
+    export.raise_for_status()
+    with zipfile.ZipFile(io.BytesIO(export.content)) as archive:
+        (name,) = [n for n in archive.namelist() if n.endswith(".md")]
+        markdown = archive.read(name).decode()
+        assets = re.findall(r"\((assets/\d+\.png)\)", markdown)
+        assert len(assets) == 3
+        assert set(assets) == {n for n in archive.namelist() if n.startswith("assets/")}
+    fork = client.post(f"/api/import/{job}/retry", json={"pages": [2]})
+    fork.raise_for_status()
+    copied = fork.json()["id"]
+    assert copied != job
+    process_job(copied)
+    new_document = client.get(f"/api/import/{copied}/ir").json()
+    retained = [b for b in new_document["blocks"] if b["page"] == 2 and b["kind"] == "image"]
+    assert [(b["raw_text"], b["regions"][0]["polygon"]) for b in retained] == [
+        (b["raw_text"], b["regions"][0]["polygon"]) for b in graphics
+    ]
 
 
 @pytest.mark.ocr

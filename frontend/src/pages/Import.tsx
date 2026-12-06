@@ -72,6 +72,7 @@ interface ImportEdits {
 }
 function extractionLabel(method?: string) {
   if (method === "hybrid-pdf") return "原生文本 + OCR";
+  if (method === "native-pdf-artwork") return "原生文本 + 图像";
   return method === "rapidocr-cpu" ? "OCR" : "原生文本";
 }
 
@@ -1084,6 +1085,7 @@ export default function ImportPage() {
   const j = job.data,
     page = j.pages?.[pageIndex],
     pageNumber = page?.number || 1,
+    pageImages = page?.blocks?.filter((block: { kind?: string }) => block.kind === "image").length || 0,
     editable = ["ready", "failed", "cancelled"].includes(j.status);
   if (citationVersion) {
     if (ir.isError) return <ErrorState error={ir.error} />;
@@ -1590,11 +1592,12 @@ export default function ImportPage() {
                     {page?.confidence !== undefined && page?.confidence !== null
                       ? `平均置信度 ${Math.round(page.confidence * 100)}%`
                       : "原生文本提取"}{" "}
-                    · {page?.blocks?.length || 0} 个文字块
+                    · {(page?.blocks?.length || 0) - pageImages} 个文字块
+                    {pageImages > 0 && " · " + pageImages + " 个图像块"}
                   </div>
                   {page?.blocks?.length > 0 && (
                     <details className="ocr-page-details">
-                      <summary>查看文字块位置与置信度</summary>
+                      <summary>查看原文块位置与置信度</summary>
                       <div className="ocr-block-list">
                         {page.blocks.map((b: any, i: number) => (
                           <div key={i}>

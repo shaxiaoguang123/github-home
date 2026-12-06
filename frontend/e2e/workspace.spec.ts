@@ -345,7 +345,7 @@ test("D2 @ocr · real image/scan cancellation, retry, page results and failed-fi
     await expect(
       page.locator(".import-original").getByRole("img", { name: "原始资料第 1 页", exact: true }),
     ).toBeVisible({ timeout: 90_000 });
-    await page.locator(".import-original summary").filter({ hasText: /^查看文字块位置与置信度$/ }).click();
+    await page.locator(".import-original summary").filter({ hasText: /^查看原文块位置与置信度$/ }).click();
     await expect(page.locator(".ocr-block-list")).toBeVisible();
     await page.getByRole("button", { name: "放大原图", exact: true }).click();
     await expect(page.locator(".import-preview-toolbar").getByText("120%", { exact: true })).toBeVisible();

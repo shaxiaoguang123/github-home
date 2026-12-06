@@ -31,6 +31,7 @@ structure and recognized content rather than identical binary hashes.
 | `scan.pdf` | An original Chinese/English question image embedded in a PDF; real OCR is necessary. |
 | `multi-page.pdf` | Native first page plus scanned second page; page-specific extraction and retry. |
 | `hybrid-page.pdf` | Native text, a screenshot nested in a translated PDF form, a partial search layer, and a scanned answer on the next page. |
+| `illustrated-answer.pdf` | A blank vector grid beside encoded text and two mixed vector-raster pictures on the answer page. |
 | `mixed-questions.png` | Numbered Chinese/English/C++ questions, saved as a real PNG. |
 | `mixed-questions.webp` | The same original image encoded as WebP, validating actual format support. |
 | `chinese.png` | Chinese-only question and answer. |

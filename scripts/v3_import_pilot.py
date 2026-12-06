@@ -19,6 +19,13 @@ from evaluate_v2_extraction import score as score_ownership
 from public_faq_fixture import bind_reference, load_fixture, score_faq
 
 CODE_SAMPLE = "int* p = new int(10);\ndelete p;\ncout << *p;"
+PDF_PROFILES = {
+    "tables": "OPENINTRO_BOUNDARIES.json",
+    "examples": "OPENINTRO_EXAMPLES.json",
+    "visual-worksheet": "CS_UNPLUGGED_VISUAL.json",
+    "graph-exam": "MIT_GRAPH_EXAM.json",
+    "loc-scan": "LOC_CRAIG_SCAN.json",
+}
 
 
 def python_sample(case):
@@ -136,7 +143,7 @@ def textbook(path, profile="tables"):
 
     from pypdf import PdfReader, PdfWriter
 
-    filename = {"tables": "OPENINTRO_BOUNDARIES.json", "examples": "OPENINTRO_EXAMPLES.json"}[profile]
+    filename = PDF_PROFILES[profile]
     gold = json.loads((Path(__file__).resolve().parents[1] / "docs/testing" / filename).read_text())
     raw = path.read_bytes()
     if hashlib.sha256(raw).hexdigest() != gold["source_sha256"]:
@@ -152,20 +159,24 @@ def textbook(path, profile="tables"):
 
 def score_boundaries(gold, rows):
     def ids(case, field):
-        span = case[field]
-        return [f"p{case['page']:03}-b{i:03}" for i in range(span[0], span[1] + 1)] if span else []
+        span = case.get(field)
+        if not span:
+            return []
+        ranges = span if isinstance(span[0], list) else [(case["page"], *span)]
+        return [f"p{page:03}-b{i:03}" for page, start, end in ranges for i in range(start, end + 1)]
 
     cases = []
     for case in gold["cases"]:
         stem, answer = ids(case, "stem"), ids(case, "answer")
         matching = [r for r in rows if r[0][:1] == stem[:1]]
         exact = len(matching) == 1
+        optional = set(ids(case, "optional_stem"))
         cases.append(
             dict(
                 number=case["number"],
                 anchors=len(matching),
                 stored=any(stored for _, _, stored in matching),
-                stem=exact and matching[0][0] == stem,
+                stem=exact and [b for b in matching[0][0] if b not in optional] == stem,
                 answer=exact and matching[0][1] == answer,
             )
         )
@@ -176,6 +187,8 @@ def score_boundaries(gold, rows):
         stored_exact=sum(c["stored"] and c["stem"] and c["answer"] for c in cases),
         cases=cases,
         exact=sum(c["stem"] and c["answer"] for c in cases),
+        exact_stems=sum(c["stem"] for c in cases),
+        exact_answers=sum(c["answer"] for c in cases),
         reference_leaks=sum(bool(set(q + a).intersection(gold["reference_only"])) for q, a, _ in rows),
         unsafe_stored=sum(c["stored"] and c["number"] in gold.get("manual_only", []) for c in cases),
     )
@@ -200,9 +213,9 @@ def main():
     p.add_argument(
         "--boundary-pdf",
         type=Path,
-        help="Use only the hash-verified OpenIntro pages in the selected fixture",
+        help="Use only the hash-verified source PDF pages in the selected fixture",
     )
-    p.add_argument("--boundary-profile", choices=["tables", "examples"], default="tables")
+    p.add_argument("--boundary-profile", choices=PDF_PROFILES, default="tables")
     p.add_argument("--table-vision", action="store_true")
     p.add_argument("--public-faq", nargs=2, metavar=("FIXTURE", "SOURCE"), help="Frozen public FAQ fixture and local source file")
     args = p.parse_args()
@@ -270,8 +283,8 @@ def main():
             preview = post("ai/config/preview", source="local")
             registry = post("ai/config/confirm", source="local", preview_hash=preview["preview_hash"])
             model = next(m for m in registry["models"] if m["provider_id"] == "local-api2")
-            if args.public_faq and model["model_id"] != "gpt-6-luna":
-                raise RuntimeError("The frozen FAQ benchmark requires gpt-6-luna on local-api2")
+            if (args.public_faq or args.boundary_pdf) and model["model_id"] != "gpt-6-luna":
+                raise RuntimeError("The frozen public benchmark requires gpt-6-luna on local-api2")
             if args.workers > 1:
                 c.put(
                     "/api/v3/ai/providers/local-api2/scheduling",
@@ -452,6 +465,9 @@ def main():
                     from app.document_ir import read_ir
 
                     ir = read_ir(db, jid)
+                    if "source_images" in gold:
+                        score["source_images"] = [b["id"] for b in ir["blocks"] if b["kind"] == "image"]
+                        score["source_images_match"] = score["source_images"] == gold["source_images"]
                     score["worked_examples"] = len(ir.get("worked_examples", []))
                     score["table_images"] = len(
                         {b["table_image"] for b in ir["blocks"] if b.get("table_image")}
@@ -503,6 +519,7 @@ def main():
                     if not (
                         score["exact"] == score["expected"] == score["extracted"]
                         and not (score["reference_leaks"] or score["unsafe_stored"])
+                        and score.get("source_images_match", True)
                         and all(j.status == "completed" for j in jobs)
                     ):
                         raise SystemExit(1)
