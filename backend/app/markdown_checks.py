@@ -15,6 +15,7 @@ CODE = re.compile(
     re.I,
 )
 COMPLEX = re.compile(r"[`~$|<>\\*\[\]]|^\s*(?:#|[-+] |\d+\. |    |\t)", re.M)
+LITERAL_INTRO = re.compile(r"^(?![#>]|\.\.|[-*+]\s|\d+[.)]\s)(?!\s).*?(?<!:)::[ \t]*$")
 HARD = {
     "unsafe_link",
     "image_source",
@@ -124,11 +125,37 @@ def wrap(text, lang):
     return fence + lang + "\n" + text + "\n" + fence
 
 
+def wrap_literals(lines):
+    """Preserve source bytes inside explicitly introduced, indented literal blocks."""
+    parts = []
+    copied = 0
+    for i, line in enumerate(lines[:-2]):
+        if i < copied or not LITERAL_INTRO.fullmatch(line) or lines[i + 1].strip():
+            continue
+        start = i + 2
+        while start < len(lines) and not lines[start].strip():
+            start += 1
+        end = start
+        while end < len(lines) and (not lines[end].strip() or lines[end].startswith(("  ", "\t"))):
+            end += 1
+        if end == start or (end < len(lines) and lines[end - 1].strip()):
+            continue
+        while not lines[end - 1].strip():
+            end -= 1
+        literal = "\n".join(lines[start:end])
+        parts.extend(lines[copied:start])
+        parts.append(wrap(literal, language(literal)))
+        copied = end
+    return "\n".join(parts + lines[copied:]) if parts else None
+
+
 def local(text):
     """Wrap only a self-contained run with strong evidence and no following prose."""
     lines = text.split("\n")
     if any(FENCE.match(line) for line in lines):
         return text
+    if literals := wrap_literals(lines):
+        return literals
     # A standalone type expression such as ReadonlyArray<T> otherwise loses <T>
     # in the HTML sanitizer. Only quote complete, unambiguous generic type names.
     generic = re.compile(

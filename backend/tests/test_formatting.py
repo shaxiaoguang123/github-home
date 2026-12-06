@@ -43,6 +43,24 @@ def test_renderer_reads_large_markdown_payloads_from_a_pipe():
     assert md.check_many(drafts) == [[] for _ in drafts]
 
 
+def test_explicit_literal_blocks_keep_every_code_line_and_return_to_prose():
+    example = "   def f():\n       return 1 / 0"
+    output = "   ZeroDivisionError: division by zero"
+    raw = f"For example::\n\n{example}\n\nOutput::\n\n{output}\n\nThe error is intentional."
+    display = md.local(raw)
+    assert display == (
+        f"For example::\n\n{md.wrap(example, 'python')}\n\n"
+        f"Output::\n\n{md.wrap(output, 'text')}\n\nThe error is intentional."
+    )
+    assert md.check_many([dict(stem="", answer=display)]) == [[]]
+
+    ambiguous = "For example::\n\n   x = 1\nProse follows immediately."
+    directive = ".. note::\n\n   This is prose."
+    blockquote = "> for example::\n\n   This is prose."
+    for unchanged in (ambiguous, directive, blockquote, md.wrap(raw, "rst")):
+        assert md.local(unchanged) == unchanged
+
+
 def start(c, db, monkeypatch, *, python=False):
     ai_config.put_private(
         db,

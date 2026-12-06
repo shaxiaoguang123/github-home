@@ -188,3 +188,38 @@ def test_importing_the_pilot_does_not_initialize_an_app_database(tmp_path):
         check=True,
     )
     assert not app_data.exists()
+
+
+def test_retained_pilot_workspace_is_separate_even_when_startup_fails(tmp_path):
+    import os
+    import subprocess
+    import sys
+
+    target = tmp_path / "runs"
+    target.mkdir()
+    existing = target / "test.sqlite3"
+    existing.write_bytes(b"sentinel")
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(module.with_name("v3_import_pilot.py")),
+            "--live-api2",
+            "--api-file",
+            str(tmp_path / "missing.api"),
+            "--evidence-dir",
+            str(target),
+        ],
+        env={
+            **os.environ,
+            "WORKSPACE_DATA_DIR": str(target),
+            "DATABASE_URL": f"sqlite:///{existing}",
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode != 0 and "missing.api" in result.stderr
+    (run,) = target.glob("margin-pilot-*")
+    assert run.is_dir() and run.stat().st_mode & 0o077 == 0
+    assert str(run) in result.stderr
+    assert existing.read_bytes() == b"sentinel"

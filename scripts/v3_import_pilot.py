@@ -173,6 +173,7 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--live-api2", action="store_true", required=True)
     p.add_argument("--api-file", type=Path, required=True)
+    p.add_argument("--evidence-dir", type=Path, help="Keep a fresh isolated run under this directory")
     p.add_argument("--python-only", action="store_true")
     p.add_argument("--audit", action="store_true")
     p.add_argument(
@@ -206,7 +207,13 @@ def main():
         filename, raw, gold = textbook(args.boundary_pdf, args.boundary_profile)
     else:
         filename, raw, gold = material(args.case)
-    with tempfile.TemporaryDirectory() as temp:
+    if args.evidence_dir:
+        args.evidence_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(
+        prefix="margin-pilot-", dir=args.evidence_dir, delete=args.evidence_dir is None
+    ) as temp:
+        if args.evidence_dir:
+            print(f"Retained pilot workspace {temp}", file=sys.stderr)
         os.environ.update(
             WORKSPACE_DATA_DIR=temp,
             DATABASE_URL=f"sqlite:///{temp}/test.sqlite3",
