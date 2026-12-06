@@ -206,6 +206,8 @@ def queue_needed(db, source, review):
             if r.source.get("asciidoc") and r.source.get("answer_follows_stem"):
                 continue
             fields = [f for f in ("stem", "answer") if r.source[f] != r.draft[f]]
+            if not fields and r.source.get("declared_answer_boundary") and r.source.get("answer_follows_stem"):
+                continue
             # A proven literal block already retains the source exactly inside its added fence.
             if (
                 fields

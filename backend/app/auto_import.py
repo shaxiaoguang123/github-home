@@ -23,6 +23,30 @@ OTHER_QUESTION = re.compile(
 )
 
 
+def code_stimulus(draft, blocks):
+    """Compare code, alongside title similarity, for complete authored questions."""
+    from .markdown_checks import FENCE
+
+    if not draft.get("declared_answer_boundary"):
+        return set()
+    snippets = [
+        blocks[bid]["raw_text"].strip()
+        for bid in draft["question_block_ids"][1:]
+        if blocks[bid]["kind"] == "code"
+    ]
+    if not any(FENCE.fullmatch(line) for line in snippets):
+        return set()
+    code = re.sub(
+        r"\s+",
+        "",
+        "\n".join(
+            line
+            for line in snippets
+            if not FENCE.fullmatch(line) and not line.startswith(("//", "/*", "*/", "* ", "# "))
+        ),
+    )
+    return {code[i : i + 4] for i in range(len(code) - 3)}
+
 def clean(name):
     return "C++" if key(name) == "c++" else " ".join(name.split())
 
@@ -111,6 +135,11 @@ def apply_safe(db, job, review, *, only=None, receipt_suffix=""):
 
     ir = read_ir(db, jid, review.document_version)
     blocks = {b["id"]: b for b in ir["blocks"]}
+    stimuli = {
+        title: code
+        for d, title in zip(rows, titles, strict=True)
+        if counts[title] == 1 and (code := code_stimulus(d, blocks))
+    }
     uncertain = uncertain_pages(rows, blocks, ir.get("footnotes", []), review.unassigned)
     asciidoc = any(b.get("adoc_title") for b in blocks.values())
     bounded = {}
@@ -142,7 +171,7 @@ def apply_safe(db, job, review, *, only=None, receipt_suffix=""):
         )
         if (
             affected
-            and closed_section
+            and (closed_section or d.get("declared_answer_boundary"))
             and not any(
                 EXTERNAL_MATERIAL.search(blocks[b]["raw_text"])
                 or OTHER_QUESTION.search(blocks[b]["raw_text"])
@@ -186,6 +215,12 @@ def apply_safe(db, job, review, *, only=None, receipt_suffix=""):
             and abs(len(other) - len(title)) <= max(len(title), 1) * 0.25
             and (matcher := SequenceMatcher(None, title, other)).quick_ratio() >= 0.9
             and matcher.ratio() >= 0.9
+            and (
+                title not in stimuli
+                or other not in stimuli
+                # Containment keeps refactors and extra comments eligible for review.
+                or len(stimuli[title] & stimuli[other]) >= 0.8 * min(len(stimuli[title]), len(stimuli[other]))
+            )
             for other in counts
         ):
             holds.append("same_batch_similar")

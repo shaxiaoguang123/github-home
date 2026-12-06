@@ -265,6 +265,8 @@ def prepare_unit(db, job, index):
     if job.kind == "extract" and unit.get("classification_retry"):
         return unit
     if job.kind in ("extract", "extract_part"):
+        if unit.get("source_answer_frames"):
+            return {key: value for key, value in unit.items() if key != "source_answer_frames"}
         closed = unit.get("source_descriptions_closed")
         previous = None if closed else open_question(job.results, job.units)
         line = next(

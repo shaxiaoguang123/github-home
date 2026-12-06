@@ -32,7 +32,11 @@ def ranges(units, ir):
     fence = None
     for unit in units:
         first = blocks[unit["primary_block_ids"][0]]
-        if not groups or (not fence and first["kind"] != "code" and HEAD.match(first["raw_text"])):
+        if not groups or (
+            not fence
+            and first["kind"] != "code"
+            and (unit.get("source_answer_frames") or HEAD.match(first["raw_text"]))
+        ):
             groups.append([])
         groups[-1].append(unit)
         for line in (line for _, raw in unit["blocks"] for line in raw.splitlines()):
@@ -46,29 +50,33 @@ def ranges(units, ir):
 
 
 def smaller_unit(unit, ir):
-    # shortcut: only split explicitly ordered questions; linked layouts need their own range validation.
-    if unit.get("boundary_contract") != "starts_v1" or unit.get("worked_examples"):
+    # shortcut: linked layouts need a different recovery path.
+    declared = unit.get("source_answer_frames", [])
+    if not declared and (unit.get("boundary_contract") != "starts_v1" or unit.get("worked_examples")):
         return None
     lines = unit["blocks"]
     if [bid for bid, _ in lines] != unit["primary_block_ids"]:
         return None
-    starts = []
-    for i, (_, line) in enumerate(lines):
-        if HEAD.fullmatch(line) and (match := ORDINAL.match(line)):
-            starts.append((i, int(match[1])))
-    if len(starts) < 2 or starts[0][0] != 0 or any(n + 1 != m for (_, n), (_, m) in zip(starts, starts[1:])):
-        return None
-    segments = []
-    for (i, _), (j, _) in zip(starts, [*starts[1:], (len(lines), 0)], strict=True):
-        part = lines[i:j]
-        segments.append(dict(blocks=part, primary_block_ids=[bid for bid, _ in part]))
     sources = {b["id"]: b for b in ir["blocks"]}
     if any(bid not in sources or sources[bid]["raw_text"] != raw for bid, raw in lines):
         return None
-    groups = ranges(segments, ir)
-    if len(groups) < 2:
+    if declared:
+        boundaries = {f["stem"][0] for f in declared[1:]}
+    else:
+        starts = []
+        for i, (_, line) in enumerate(lines):
+            if HEAD.fullmatch(line) and (match := ORDINAL.match(line)):
+                starts.append((i, int(match[1])))
+        if len(starts) < 2 or starts[0][0] != 0 or any(n + 1 != m for (_, n), (_, m) in zip(starts, starts[1:])):
+            return None
+        segments = []
+        for (i, _), (j, _) in zip(starts, [*starts[1:], (len(lines), 0)], strict=True):
+            part = lines[i:j]
+            segments.append(dict(blocks=part, primary_block_ids=[bid for bid, _ in part]))
+        groups = ranges(segments, ir)
+        boundaries = {group[0]["primary_block_ids"][0] for group in groups[1:]}
+    if not boundaries:
         return None
-    boundaries = {group[0]["primary_block_ids"][0] for group in groups[1:]}
     half = sum(len(raw) for _, raw in lines) / 2
     weights = {}
     weight = 0
@@ -80,6 +88,8 @@ def smaller_unit(unit, ir):
     parts = []
     for source, context in ((lines[:cut], unit["context"]), (lines[cut:], lines[max(cut - 3, 0) : cut])):
         ids = [bid for bid, _ in source]
+        if declared:
+            context = []
         part = dict(
             unit,
             blocks=source,
@@ -94,6 +104,8 @@ def smaller_unit(unit, ir):
             part["source_layout_ids"] = [bid for bid in unit["source_layout_ids"] if bid in ids]
         if "source_question_ids" in unit:
             part["source_question_ids"] = [bid for bid in unit["source_question_ids"] if bid in ids]
+        if declared:
+            part["source_answer_frames"] = [f for f in declared if f["stem"][0] in ids]
         parts.append(part)
     return parts
 

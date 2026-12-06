@@ -219,6 +219,44 @@ def test_code_following_an_author_heading_requires_evidence_for_the_stem(admin_c
     assert held["auto_hold"]["reasons"] == ["uncertain_boundary"]
 
 
+def test_collapsible_answers_keep_code_and_hold_only_repeated_stimuli(admin_client, db, monkeypatch):
+    fence = chr(96) * 3
+    literal = '<p onclick="show()">Hi</p>'
+    source = "\n---\n".join(
+        f"###### {i}. What is the output?\n\n{fence}\n{code}\n{fence}\n"
+        "<details><summary><b>答案</b></summary>\n<p>\n"
+        f"#### 答案：{key}\nThe example is deliberate.\n</p>\n</details>\n"
+        for i, (code, key) in enumerate(
+            [(literal, "A"), ("function concat(a, b) { return a + b; }", "B"), ("// comment\n" + literal, "A")], 1
+        )
+    )
+    jid = import_example(admin_client, db, source)
+
+    def classify(profile, prompt, unit, **kwargs):
+        assert unit["boundary_contract"] == "authored_answers_v1"
+        assert "source_answer_frames" not in unit
+        return dict(questions=[
+            dict(question=bid, new_category="JavaScript", certainty="high", rationale="Authored practice")
+            for bid in unit["source_question_ids"]
+        ]), {}
+
+    monkeypatch.setattr(ai.ai_provider, "generate", classify)
+    assert ai.run_next() and not ai.run_next()
+    job = db.get(ImportJob, jid, populate_existing=True)
+    assert [db.get(Content, ident).title for ident in job.result_ids] == ["###### 2. What is the output?"]
+    review = admin_client.get(f"/api/v2/import/{jid}/review").json()
+    assert len(review["drafts"]) == 2 and not review["unassigned"]
+    assert all(d["auto_hold"]["reasons"] == ["same_batch_similar"] for d in review["drafts"])
+    assert all(d["answer"].startswith("#### 答案：A") and "</details>" not in d["answer"] for d in review["drafts"])
+    from app.document_ir import read_ir
+    from app.markdown_checks import source_of
+
+    ir = read_ir(db, jid)
+    blocks = {b["id"]: b for b in ir["blocks"]}
+    assert source_of(review["drafts"][0], blocks)["stem"] == f"{fence}\n{literal}\n{fence}"
+    assert sum(r["reason"] == "source_layout" for r in review["ignored"]) == 14
+
+
 def test_approved_format_and_partial_receipts(admin_client, db, monkeypatch):
     c = admin_client
     from sqlalchemy import text

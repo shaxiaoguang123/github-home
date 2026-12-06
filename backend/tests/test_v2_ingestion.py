@@ -165,6 +165,31 @@ def test_markdown_question_sections_keep_nested_fences_intact():
     }
 
 
+def test_declared_answer_segments_can_resume_between_complete_questions():
+    from app.document_ir import build_ir
+    from app.markdown_answers import answer_details
+    from app.parallel_import import smaller_unit
+    from app.question_extraction import chunk_units
+
+    source = "\n".join(
+        f"### {i}. Which code runs?\n{chr(96) * 3}html\n<details><summary>Answer</summary>\n"
+        f"</details>\n{chr(96) * 3}\n<details>\n<summary>Answer</summary>\nChoice {i}.\n</details>\n---"
+        for i in (1, 2)
+    )
+    ir = build_ir(1, "0" * 32, "hash", [dict(number=1, method="text", text=source)], 1)
+    frames = answer_details(ir["blocks"])
+    assert len(frames) == 2
+    assert all(len(f["stem"]) == 5 and len(f["answer"]) == 1 for f in frames)
+    (unit,) = chunk_units(ir, [], "standard")
+    first, second = smaller_unit(unit, ir)
+    assert [p["source_answer_frames"] for p in (first, second)] == [[frames[0]], [frames[1]]]
+    assert first["blocks"] + second["blocks"] == unit["blocks"]
+    assert not second["context"]
+    unsafe = source.replace("<details>\n<summary>Answer", '<details onclick="alert(1)">\n<summary>Answer')
+    untrusted = build_ir(1, "0" * 32, "hash", [dict(number=1, method="text", text=unsafe)], 1)
+    assert answer_details(untrusted["blocks"]) == []
+
+
 def test_chapter_titles_stay_out_of_authored_question_ranges():
     from app.document_ir import build_ir
     from app.question_extraction import chunk_units

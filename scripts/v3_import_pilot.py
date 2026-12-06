@@ -8,9 +8,11 @@ import re
 import secrets
 import sys
 import tempfile
+import threading
 import time
 import unicodedata
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from evaluate_v2_extraction import score as score_ownership
@@ -175,6 +177,7 @@ def main():
     p.add_argument("--api-file", type=Path, required=True)
     p.add_argument("--evidence-dir", type=Path, help="Keep a fresh isolated run under this directory")
     p.add_argument("--python-only", action="store_true")
+    p.add_argument("--workers", type=int, choices=(1, 2, 4, 8), default=1)
     p.add_argument("--audit", action="store_true")
     p.add_argument(
         "--replay-scan", action="store_true", help="Separate controlled alias and page replay check"
@@ -191,14 +194,16 @@ def main():
     )
     p.add_argument("--boundary-profile", choices=["tables", "examples"], default="tables")
     p.add_argument("--table-vision", action="store_true")
-    p.add_argument("--public-faq", nargs=2, metavar=("FIXTURE", "SOURCE"), help="Frozen Go, Python, Git or SQLite FAQ")
+    p.add_argument("--public-faq", nargs=2, metavar=("FIXTURE", "SOURCE"), help="Frozen public FAQ fixture and local source file")
     args = p.parse_args()
     if (args.table_vision or args.boundary_profile != "tables") and not args.boundary_pdf:
         p.error("Boundary options require --boundary-pdf")
     if (args.boundary_pdf or args.public_faq) and (args.replay_scan or args.case != "basic"):
         p.error("Choose a single fixture")
-    if args.public_faq and (args.boundary_pdf or args.public_faq[0] not in ("go", "python", "git", "sqlite")):
-        p.error("Choose one public FAQ fixture: go, python, git or sqlite")
+    if args.public_faq and (
+        args.boundary_pdf or args.public_faq[0] not in ("go", "python", "git", "sqlite", "js-zh-first-24", "js-zh")
+    ):
+        p.error("Choose one fixture from docs/testing/PUBLIC_FAQ_FIXTURES.json")
     if args.replay_scan and (args.case != "scan" or not args.python_only):
         p.error("--replay-scan requires --case scan --python-only")
     if args.public_faq:
@@ -256,6 +261,11 @@ def main():
             model = next(m for m in registry["models"] if m["provider_id"] == "local-api2")
             if args.public_faq and model["model_id"] != "gpt-6-luna":
                 raise RuntimeError("The frozen FAQ benchmark requires gpt-6-luna on local-api2")
+            if args.workers > 1:
+                c.put(
+                    "/api/v3/ai/providers/local-api2/scheduling",
+                    json=dict(expected_revision=0, limit=args.workers),
+                ).raise_for_status()
             if args.python_only:
                 from sqlalchemy import delete
 
@@ -305,21 +315,47 @@ def main():
 
                     gold = bind_reference(gold, raw, read_ir(db, jid)["blocks"])
 
+            active = peak = 0
+            lock = threading.Lock()
+            generate = ai.ai_provider.generate
+
+            def measured(snapshot, *args, **kwargs):
+                nonlocal active, peak
+                if snapshot["provider"]["id"] != "local-api2" or snapshot["model_id"] != model["model_id"]:
+                    raise RuntimeError("Unexpected provider or model")
+                with lock:
+                    active += 1
+                    peak = max(peak, active)
+                try:
+                    return generate(snapshot, *args, **kwargs)
+                finally:
+                    with lock:
+                        active -= 1
+
+            ai.ai_provider.generate = measured
+
+            def lane(_):
+                progressed = False
+                while ai.run_next():
+                    progressed = True
+                return progressed
+
             def drain():
                 idle_since = time.monotonic()
-                while True:
-                    with SessionLocal() as db:
-                        jobs = list(db.scalars(select(AIJob)))
-                        if any(j.model_snapshot["provider"]["id"] != "local-api2" for j in jobs):
-                            raise RuntimeError("Unexpected provider")
-                        pending = any(j.status == "queued" for j in jobs)
-                    if ai.run_next():
-                        idle_since = time.monotonic()
-                    elif pending and time.monotonic() - idle_since < 180:
-                        # A retry deadline or provider cooldown can leave the queue temporarily idle.
-                        time.sleep(1)
-                    else:
-                        return
+                with ThreadPoolExecutor(max_workers=args.workers) as pool:
+                    while True:
+                        with SessionLocal() as db:
+                            jobs = list(db.scalars(select(AIJob)))
+                            if any(j.model_snapshot["provider"]["id"] != "local-api2" for j in jobs):
+                                raise RuntimeError("Unexpected provider")
+                            pending = any(j.status == "queued" for j in jobs)
+                        if any(list(pool.map(lane, range(args.workers)))):
+                            idle_since = time.monotonic()
+                        elif pending and time.monotonic() - idle_since < 180:
+                            # A persisted retry or cooldown can briefly leave all lanes idle.
+                            time.sleep(1)
+                        else:
+                            return
 
             drain()
             if args.boundary_pdf or args.public_faq:
@@ -363,6 +399,8 @@ def main():
                             audit=args.audit,
                             python_only=args.python_only,
                             seconds=round(time.monotonic() - start, 2),
+                            workers=args.workers,
+                            peak_in_flight=peak,
                             calls=len(runs),
                             reported_tokens=sum(r.get("tokens") or 0 for r in runs),
                             calls_with_usage=sum(r.get("tokens") is not None for r in runs),

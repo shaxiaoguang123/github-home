@@ -212,6 +212,7 @@ def finish_extraction(db, job, results):
         row["source_answer_status"] = "present" if row["answer_block_ids"] else "missing"
         if (
             row["id"] in source_heads
+            and not row.get("declared_answer_boundary")
             and row["source_title_ids"] == [row["id"]]
             and any(blocks[bid]["kind"] == "code" for bid in row["question_block_ids"][1:])
             and row["answer_block_ids"]
