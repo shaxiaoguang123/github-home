@@ -1,6 +1,6 @@
 # 公开 FAQ 导入验收
 
-四份输入来自作者已编写并公开的问答。Go 取 Types 到 Concurrency 的连续五节，共 36 题。Python 取 3.13.5 的完整 Design and History FAQ，共 28 题。Git 取 v2.51.0 的 Configuration 到 Cross-Platform Issues，共 22 题，独立覆盖 AsciiDoc 定义列表、锚点和例程。Python 与 Git 保持各自原始行并以纯文本上传。SQLite 取官方 FAQ 全部 28 道题，将可见正文转成原生 Word 标题、段落和预格式化示例。每份资料的版本、原始及导入 SHA-256、题干与答案的行号或段落号预先写入 [固定参考](PUBLIC_FAQ_FIXTURES.json)。
+基础四份输入来自作者已编写并公开的问答。Go 取 Types 到 Concurrency 的连续五节，共 36 题。Python 取 3.13.5 的完整 Design and History FAQ，共 28 题。Git 取 v2.51.0 的 Configuration 到 Cross-Platform Issues，共 22 题，独立覆盖 AsciiDoc 定义列表、锚点和例程。Python 与 Git 保持各自原始行并以纯文本上传。SQLite 取官方 FAQ 全部 28 道题，将可见正文转成原生 Word 标题、段落和预格式化示例。每份资料的版本、原始及导入 SHA-256、题干与答案的行号或段落号预先写入 [固定参考](PUBLIC_FAQ_FIXTURES.json)。
 
 - Go FAQ 内容许可为 CC BY 4.0，代码许可见原站说明。选用 Go 官方网站源码修订。 [Go FAQ](https://go.dev/doc/faq) · [源码](https://github.com/golang/website/blob/4442517f30af4a467ed3ae6477f428523546470c/_content/doc/faq.md#L507-L1405) · [Go 许可](https://go.dev/doc/copyright)
 - Python FAQ 来自 CPython 3.13.5 开发者文档。文档许可与代码示例附加许可见 Python 官方说明。 [版本化源码](https://github.com/python/cpython/blob/6cb20a219a860eaf687b2d968b41c480c7461909/Doc/faq/design.rst) · [Python 许可](https://docs.python.org/3.13/license.html)
@@ -32,9 +32,23 @@ uv run python scripts/v3_import_pilot.py --live-api2 --api-file "$PRIVATE_API" \
   --python-only --public-faq sqlite tmp/public-faq/sqlite-faq.docx
 ~~~
 
-114 道题来自四个独立来源。重复运行同一文档用于测量稳定性。SQLite 是用网页原文构造的 DOCX 输入，验收范围是标题、段落与示例样式。扫描、复杂 Word 排版、双栏、跨页定位、带图和无答案样本需要分别计量。公开原文、生成的 Word 文件和完整模型回执留在本地，仓库保留可复核的位置和无正文的统计。
+基础 114 道题来自四个独立来源。重复运行同一文档用于测量稳定性。SQLite 是用网页原文构造的 DOCX 输入，验收范围是标题、段落与示例样式。扫描、复杂 Word 排版、双栏、跨页定位、带图和无答案样本需要分别计量。公开原文、生成的 Word 文件和完整模型回执留在本地，仓库保留可复核的位置和无正文的统计。
 
 需要保存回执时可加 `--evidence-dir tmp/public-faq/runs`。每次在指定目录下新建权限受限的评测工作区，退出后保留上传、数据库和模型检查点，便于只读复检。
+
+### 中文 JavaScript 和题后答案样本
+
+- Lydia Hallie 的中文 JavaScript 问答固定原始 Markdown 和作者题号，共 155 题。作者把参考答案放入折叠区。记录题干与代码、选项、答案标题及完整解说，把折叠标签和分隔线标为版式。前 24 道是开发对照，完整文档实测时不重复计数。 [固定中文原文](https://github.com/lydiahallie/javascript-questions/blob/a8b427b9f7f94f1a2965144ba544b475c5f65829/zh-CN/README-zh_CN.md) · [MIT 许可](https://github.com/lydiahallie/javascript-questions/blob/a8b427b9f7f94f1a2965144ba544b475c5f65829/LICENSE)
+- Exercism 的 32 道 Python 练习有作者分别维护的题面和示例答案。把原始题面集中在文档前半部分，参考答案按逆序收在后半部分，通过明确题号关联。逐文件校验摘要，完整保留示例源码。样本已冻结并验证行号和映射，实测结论另计。 [固定题目与示例](https://github.com/exercism/python/tree/9cdb9ea4b19ab2124a3b78b473eb356173d2a3d9/exercises/practice) · [MIT 许可](https://github.com/exercism/python/blob/9cdb9ea4b19ab2124a3b78b473eb356173d2a3d9/LICENSE)
+
+本地用与固定版本一致的源码重新生成题后答案测试件。库、原始资料和回执都留在 Git 忽略目录。
+
+~~~bash
+uv run python scripts/exercism_answer_key.py tmp/public-faq/exercism-python-source \
+  tmp/public-faq/exercism-answer-key.md
+uv run python scripts/v3_import_pilot.py --live-api2 --api-file "$PRIVATE_API" \
+  --python-only --public-faq exercism-key tmp/public-faq/exercism-answer-key.md
+~~~
 
 ### 实测结果
 
@@ -83,7 +97,23 @@ uv run python scripts/v3_import_pilot.py --live-api2 --api-file "$PRIVATE_API" \
 
 题干精确率、召回率、答案匹配率的阈值为 95%，普通资料正确自动处理率的目标为 90%。Git 全量复测分别为 100%、100%、100%、90.9%，通过本样本门槛。Python 全量复跑分别为 96.4%、96.4%、96.4%、82.1%，配对回执对照中自动入库率为 92.9%。Go 含人为中断范围，正确自动入库率为 72.2%。整体发布门槛仍待验收。
 
+| 中文 JavaScript 前 24 题基线 | 24/24 | 24/24 | 0/24 | 0/24 | 24 |
+| 中文 JavaScript 完整文档，串行拆题 | 155/155 | 155/155 | 155/155 | 143/155 | 0 |
+| 中文 JavaScript 完整文档，实际峰值四路 | 155/155 | 155/155 | 155/155 | 144/155 | 0 |
+
 [逐题结果与用量](PUBLIC_FAQ_API2.json)
+
+### 中文折叠答案和题目内代码
+
+前 24 题的原始试跑保留了全部题干，却把折叠标签写进候选答案，并遗漏每道题的一块答案原文。5 次真实调用耗时 81.77 秒，24 道题均留审。19 道题还收到相似标题提示。原文与模型回执都保留在隔离库。
+
+c941854 按作者题号和带答案标签的完整折叠区划分题干和答案。正文、代码及选项使用原文，供应商只提供分类和标签。只排除结构明确的标签和题间分隔线，代码内的 HTML 示例原样留存。已闭合的题可分派给独立分片，断点重拆沿用完整题界。相似标题下差异明显的源码可以作为独立题目，代码高度重合时保留人工确认。静态核对的 155 组原文块范围全部匹配。完整模型复测的入库表现按实测记录。
+
+串行完整运行提取 155 道题，题干、来源答案和主分类全部匹配，正确自动入库 143 道，自动入库率 92.3%。42 次请求耗时 609.64 秒，报告 279,592 Token。峰值在途为 1。用 SQLite 验证 143 道题的题干正文和答案均与原文按块拼接结果一致，154 段代码完整保留。12 道待处理题包含原始 HTML、图片、近似题或模型低可信标记，错配入库、重复入库及原文布局误入均为 0。
+
+同一份固定中文 Markdown 显式启用长文并行后，实测峰值为 4，耗时 157.99 秒。仍为 42 次请求，报告 279,299 Token，题干、答案、主分类均为 155/155。144 道正确自动入库，自动入库率 92.9%，其题干正文和答案均与原文拼接一致，155 段代码块原样入库。两轮观察到的单次请求 P50 分别为 14.17 和 14.39 秒，P95 分别为 18.62 和 17.42 秒。分片数量、原文和任务模型一致，端到端时间观测减少约 74%。这组长文数据每档执行一次。
+
+在实际验收库副本打开「事件冒泡」题。在 Chromium 1440×900 亮色与 WebKit 390×844 暗色下，原始 HTML 作为高亮代码显示，点击属性没有生成活动页面节点，页面宽度与视口一致。
 
 ### Word 标题、原文引用和代码归属
 
@@ -111,3 +141,4 @@ uv run python scripts/v3_import_pilot.py --live-api2 --api-file "$PRIVATE_API" \
 - d7abe97 的冻结版运行 `E2E_WEBKIT=1 pnpm exec playwright test import_recovery.spec.ts v3_import.spec.ts next_stream_probe.spec.ts`，19 项通过。2fcc596 执行 `bash scripts/test.sh --ocr`，360 项非 OCR、11 项真实 CPU OCR、65 项前端单元测试、静态检查及生产构建通过，冻结版导入及恢复相关的 8 项 Chromium 和 WebKit 回归通过。
 - 用 Git 全量复测的隔离库副本实际打开已入库题目的参考答案。Chromium 1440×900 亮色与 WebKit 360×800 暗色都能识别代码块和首列的 Shell 提示符，截图已复核，页面横向宽度符合视口。
 - bc7e395 执行 `bash scripts/test.sh --ocr`，367 项非 OCR、11 项真实 CPU OCR、65 项前端单元、Ruff、类型检查、ESLint 和生产构建通过。d631e17 分别执行 `OCR_WORKER_ENABLED=0 uv run pytest -q backend/tests -m 'not ocr'` 和 `OCR_WORKER_ENABLED=0 uv run pytest -q backend/tests -m ocr`，368 项及 11 项通过。以 d631e17 启动实际后端和 SQLite，`E2E_WEBKIT=1 pnpm exec playwright test import_recovery.spec.ts v3_import.spec.ts next_stream_probe.spec.ts` 在 Chromium 与 WebKit 合计通过 19 项。
+- 折叠答案实现 c941854 执行 Bash 测试脚本，370 项非 OCR、11 项真实 CPU OCR、65 项前端单元、Ruff、类型检查、ESLint 和生产构建通过。用真实后端和 SQLite 在 Chromium 与 WebKit 运行导入、恢复与流式探测 19 项通过。
