@@ -1727,5 +1727,230 @@
     "states": {
       "completed": 3
     }
+  },
+  {
+    "run": "pre-port-probe",
+    "revision": "development preceding 7a73697",
+    "expected": 3,
+    "extracted": 0,
+    "stored": 0,
+    "cases": [
+      {
+        "number": "7.44",
+        "anchors": 0,
+        "stem": false,
+        "answer": false
+      },
+      {
+        "number": "7.39",
+        "anchors": 0,
+        "stem": false,
+        "answer": false
+      },
+      {
+        "number": "7.40",
+        "anchors": 0,
+        "stem": false,
+        "answer": false
+      }
+    ],
+    "exact": 0,
+    "reference_leaks": 0,
+    "table_vision": true,
+    "image_jobs": 0,
+    "table_images": 4,
+    "stored_table_images": 0,
+    "case": "public_boundaries",
+    "provider": "local-api2",
+    "model": "gpt-6-luna",
+    "audit": false,
+    "seconds": 9.06,
+    "calls": 3,
+    "tokens": null,
+    "unassigned": null,
+    "states": {
+      "failed": 1
+    },
+    "errors": {
+      "connect_failed": 3
+    },
+    "stored_exact": 0,
+    "strict_gate": false
+  },
+  {
+    "run": "port-52011-boundary-1",
+    "revision": "development preceding 7a73697",
+    "expected": 3,
+    "extracted": 3,
+    "stored": 2,
+    "cases": [
+      {
+        "number": "7.44",
+        "anchors": 1,
+        "stem": true,
+        "answer": true
+      },
+      {
+        "number": "7.39",
+        "anchors": 1,
+        "stem": true,
+        "answer": true
+      },
+      {
+        "number": "7.40",
+        "anchors": 1,
+        "stem": true,
+        "answer": true
+      }
+    ],
+    "exact": 3,
+    "reference_leaks": 0,
+    "table_vision": true,
+    "image_jobs": 2,
+    "table_images": 4,
+    "stored_table_images": 4,
+    "case": "public_boundaries",
+    "provider": "local-api2",
+    "model": "gpt-6-luna",
+    "audit": false,
+    "seconds": 53.82,
+    "calls": 4,
+    "tokens": 18755,
+    "unassigned": 7,
+    "states": {
+      "completed": 3
+    },
+    "errors": {},
+    "stored_exact": 2,
+    "strict_gate": true
+  },
+  {
+    "run": "port-52011-boundary-2",
+    "revision": "development preceding 7a73697",
+    "expected": 3,
+    "extracted": 3,
+    "stored": 2,
+    "cases": [
+      {
+        "number": "7.44",
+        "anchors": 1,
+        "stem": true,
+        "answer": false
+      },
+      {
+        "number": "7.39",
+        "anchors": 1,
+        "stem": true,
+        "answer": true
+      },
+      {
+        "number": "7.40",
+        "anchors": 1,
+        "stem": true,
+        "answer": true
+      }
+    ],
+    "exact": 2,
+    "reference_leaks": 0,
+    "table_vision": true,
+    "image_jobs": 2,
+    "table_images": 4,
+    "stored_table_images": 4,
+    "case": "public_boundaries",
+    "provider": "local-api2",
+    "model": "gpt-6-luna",
+    "audit": false,
+    "seconds": 36.58,
+    "calls": 4,
+    "tokens": 18521,
+    "unassigned": 14,
+    "states": {
+      "completed": 3
+    },
+    "errors": {},
+    "stored_exact": 2,
+    "strict_gate": false
+  },
+  {
+    "run": "port-52011-boundary-3",
+    "revision": "development preceding 7a73697",
+    "expected": 3,
+    "extracted": 3,
+    "stored": 0,
+    "cases": [
+      {
+        "number": "7.44",
+        "anchors": 1,
+        "stem": true,
+        "answer": true
+      },
+      {
+        "number": "7.39",
+        "anchors": 1,
+        "stem": true,
+        "answer": true
+      },
+      {
+        "number": "7.40",
+        "anchors": 1,
+        "stem": true,
+        "answer": true
+      }
+    ],
+    "exact": 3,
+    "reference_leaks": 0,
+    "table_vision": true,
+    "image_jobs": 2,
+    "table_images": 4,
+    "stored_table_images": 0,
+    "case": "public_boundaries",
+    "provider": "local-api2",
+    "model": "gpt-6-luna",
+    "audit": false,
+    "seconds": 51.56,
+    "calls": 6,
+    "tokens": null,
+    "unassigned": 7,
+    "states": {
+      "completed": 3
+    },
+    "errors": {
+      "connect_failed": 2
+    },
+    "stored_exact": 0,
+    "strict_gate": true
+  },
+  {
+    "run": "port-52011-speed-8",
+    "revision": "7a73697",
+    "provider": "local-api2",
+    "model": "gpt-6-luna",
+    "case": "speed",
+    "sha256": "af7244fe7b92f2e1a628e78b40d6f7ae2d80e109980af45143b6146e01867587",
+    "round": 1,
+    "limit": 8,
+    "files": 8,
+    "peak": 8,
+    "seconds": 73.83,
+    "expected": 32,
+    "extracted": 32,
+    "matched": 32,
+    "with_answer": 24,
+    "paired": 24,
+    "empty_preserved": 8,
+    "category": 32,
+    "correct_automatic": 32,
+    "stored": 32,
+    "calls": 8,
+    "errors": {},
+    "states": {
+      "completed": 8
+    },
+    "tokens": 33697,
+    "p50": 73.33,
+    "p95": 73.39,
+    "unassigned": 0,
+    "files_failed": 0,
+    "strict_gate": true
   }
 ]
