@@ -12,7 +12,7 @@ import threading
 import time
 import unicodedata
 from collections import Counter
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 
 from evaluate_v2_extraction import score as score_ownership
@@ -195,6 +195,25 @@ def score_boundaries(gold, rows):
     )
 
 
+def drain_queue(run_next, has_queued, workers):
+    idle_since = time.monotonic()
+    active = set()
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        while True:
+            if has_queued():
+                active.update(pool.submit(run_next) for _ in range(workers - len(active)))
+            if not active:
+                return
+            completed, active = wait(active, return_when=FIRST_COMPLETED)
+            progressed = [task.result() for task in completed]
+            if any(progressed):
+                idle_since = time.monotonic()
+            elif not active and time.monotonic() - idle_since >= 180:
+                return
+            else:
+                time.sleep(0.35)
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--live-api2", action="store_true", required=True)
@@ -360,28 +379,15 @@ def main():
 
             ai.ai_provider.generate = measured
 
-            def lane(_):
-                progressed = False
-                while ai.run_next():
-                    progressed = True
-                return progressed
+            def has_queued():
+                with SessionLocal() as db:
+                    jobs = db.execute(select(AIJob.status, AIJob.model_snapshot)).all()
+                    if any(snapshot["provider"]["id"] != "local-api2" for _, snapshot in jobs):
+                        raise RuntimeError("Unexpected provider")
+                    return any(status == "queued" for status, _ in jobs)
 
             def drain():
-                idle_since = time.monotonic()
-                with ThreadPoolExecutor(max_workers=args.workers) as pool:
-                    while True:
-                        with SessionLocal() as db:
-                            jobs = list(db.scalars(select(AIJob)))
-                            if any(j.model_snapshot["provider"]["id"] != "local-api2" for j in jobs):
-                                raise RuntimeError("Unexpected provider")
-                            pending = any(j.status == "queued" for j in jobs)
-                        if any(list(pool.map(lane, range(args.workers)))):
-                            idle_since = time.monotonic()
-                        elif pending and time.monotonic() - idle_since < 180:
-                            # A persisted retry or cooldown can briefly leave all lanes idle.
-                            time.sleep(1)
-                        else:
-                            return
+                drain_queue(ai.run_next, has_queued, args.workers)
 
             drain()
             if args.boundary_pdf or args.public_faq:

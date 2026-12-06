@@ -33,6 +33,44 @@ def test_public_faq_suite_keeps_missing_questions_in_the_denominator(tmp_path, m
     assert not totals["strict_gate"]
 
 
+def test_import_pilot_reuses_idle_workers_for_new_format_jobs(monkeypatch):
+    from collections import deque
+    from threading import Barrier, Event, Lock
+
+    monkeypatch.syspath_prepend(str(module.parent))
+    from v3_import_pilot import drain_queue
+
+    jobs = deque(["extract"])
+    producer = Event()
+    format_calls = Barrier(4)
+    lock = Lock()
+    initial_idle = 0
+
+    def has_queued():
+        with lock:
+            return bool(jobs)
+
+    def run_next():
+        nonlocal initial_idle
+        with lock:
+            if not jobs:
+                initial_idle += 1
+                if initial_idle == 3:
+                    producer.set()
+                return False
+            job = jobs.popleft()
+        if job == "extract":
+            assert producer.wait(timeout=5)
+            with lock:
+                jobs.extend(["format"] * 4)
+        else:
+            format_calls.wait(timeout=5)
+        return True
+
+    drain_queue(run_next, has_queued, workers=4)
+    assert not jobs
+
+
 def test_duplicate_questions_and_wrong_source_blocks_are_penalized():
     blocks = [
         {"id": str(i), "page": 1 if i < 2 else 2, "raw_text": raw}
