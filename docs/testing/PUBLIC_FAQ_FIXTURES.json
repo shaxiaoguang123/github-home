@@ -90,5 +90,41 @@
       {"id": "q27", "stem": [729, 729], "answer": [731, 750]},
       {"id": "q28", "stem": [751, 751], "answer": [753, 785]}
     ]
+  },
+  "git": {
+    "url": "https://git-scm.com/docs/gitfaq",
+    "source": "https://raw.githubusercontent.com/git/git/c44beea485f0f2feaf460e2ac87fdd5608d63cf0/Documentation/gitfaq.adoc",
+    "license": "https://github.com/git/git/blob/c44beea485f0f2feaf460e2ac87fdd5608d63cf0/COPYING",
+    "source_sha256": "b64e9f7ee76f6514f9c165dc009b95173ecc43a082d9fdce00f9c46dd38fd32f",
+    "import_sha256": "4ef04ba095921d9e97250f037b512d9e8940cf823808bbfde10a646a6dbebd01",
+    "first": 19,
+    "last": 538,
+    "category": "Git",
+    "filename": "git-faq.txt",
+    "excluded_lines": [19, 20, 22, 32, 54, 86, 87, 89, 110, 125, 138, 151, 188, 189, 191, 240, 241, 243, 252, 261, 278, 288, 296, 332, 333, 335, 364, 385, 386, 388, 408, 409, 411, 439, 455, 488],
+    "cases": [
+      {"id": "user-name", "stem": [23, 23], "answer": [24, 30]},
+      {"id": "http-postbuffer", "stem": [33, 33], "answer": [34, 52]},
+      {"id": "configure-editor", "stem": [55, 55], "answer": [56, 84]},
+      {"id": "http-credentials", "stem": [90, 90], "answer": [91, 108]},
+      {"id": "http-credentials-environment", "stem": [111, 111], "answer": [112, 123]},
+      {"id": "http-reset-credentials", "stem": [126, 126], "answer": [127, 136]},
+      {"id": "multiple-accounts-http", "stem": [139, 139], "answer": [140, 149]},
+      {"id": "multiple-accounts-ssh", "stem": [152, 152], "answer": [153, 186]},
+      {"id": "sync-working-tree", "stem": [192, 192], "answer": [193, 238]},
+      {"id": "last-commit-amend", "stem": [244, 244], "answer": [245, 250]},
+      {"id": "undo-previous-change", "stem": [253, 253], "answer": [254, 259]},
+      {"id": "ignore-tracked-files", "stem": [262, 262], "answer": [263, 276]},
+      {"id": "files-in-gitignore-are-tracked", "stem": [279, 279], "answer": [280, 286]},
+      {"id": "fetching-and-pulling", "stem": [289, 289], "answer": [290, 294]},
+      {"id": "proxy", "stem": [297, 297], "answer": [298, 330]},
+      {"id": "long-running-squash-merge", "stem": [336, 336], "answer": [337, 362]},
+      {"id": "merge-two-revert-one", "stem": [365, 365], "answer": [366, 383]},
+      {"id": "restrict-with-hooks", "stem": [389, 389], "answer": [390, 406]},
+      {"id": "windows-text-binary", "stem": [412, 412], "answer": [413, 437]},
+      {"id": "windows-diff-control-m", "stem": [440, 440], "answer": [441, 453]},
+      {"id": "always-modified-files-case", "stem": [456, 456], "answer": [457, 486]},
+      {"id": "recommended-storage-settings", "stem": [489, 489], "answer": [490, 538]}
+    ]
   }
 }
