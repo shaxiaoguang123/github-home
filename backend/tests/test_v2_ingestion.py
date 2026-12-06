@@ -190,6 +190,27 @@ def test_declared_answer_segments_can_resume_between_complete_questions():
     assert answer_details(untrusted["blocks"]) == []
 
 
+def test_numbered_answer_key_cannot_guess_when_numbers_or_titles_conflict():
+    from app.document_ir import build_ir
+    from app.markdown_answers import numbered_answer_key
+
+    original = (
+        "## Exercises\n### 1. Sort\nFind the correct order.\n### 2. Count\nCount the rows.\n"
+        "## Answer key\n### 2. Count\nSee the final row.\n### 1. Sort\nUse ascending order."
+    )
+    cases = (
+        (original, 2),
+        (original.replace("### 2. Count\nSee", "### 1. Count\nSee"), 0),
+        (original.replace("### 2. Count\nSee", "### 2. Another exercise\nSee"), 0),
+    )
+    for source, expected in cases:
+        ir = build_ir(1, "0" * 32, "hash", [dict(number=1, method="text", text=source)], 1)
+        frames = numbered_answer_key(ir["blocks"])
+        assert len(frames) == expected
+        if frames:
+            assert frames[0]["answer"] == [ir["blocks"][-1]["id"]]
+
+
 def test_chapter_titles_stay_out_of_authored_question_ranges():
     from app.document_ir import build_ir
     from app.question_extraction import chunk_units

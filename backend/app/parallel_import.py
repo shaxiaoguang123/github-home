@@ -17,7 +17,9 @@ LINKED = re.compile(
 ORDINAL = re.compile(r"^\s*(?:(?:Q(?:uestion)?|题目|第)\s*)?(\d{1,5})\s*[.)、：:题]", re.I)
 
 
-QUESTION_ASIDE = re.compile(r"(?<=[.!?])\s+\((?:see|refer to|compare) (?:the )?previous question[.!]?\)", re.I)
+QUESTION_ASIDE = re.compile(
+    r"(?<=[.!?])\s+\((?:see|refer to|compare) (?:the )?previous question[.!]?\)", re.I
+)
 
 
 def has_separate_answers(blocks):
@@ -25,7 +27,10 @@ def has_separate_answers(blocks):
 
 
 def ranges(units, ir):
-    if ir.get("footnotes") or any(LINKED.search(b["raw_text"]) for b in ir["blocks"]):
+    if ir.get("footnotes") or (
+        not all(u.get("source_answer_frames") for u in units)
+        and any(LINKED.search(b["raw_text"]) for b in ir["blocks"])
+    ):
         return [units]
     blocks = {b["id"]: b for b in ir["blocks"]}
     groups = []
@@ -67,7 +72,11 @@ def smaller_unit(unit, ir):
         for i, (_, line) in enumerate(lines):
             if HEAD.fullmatch(line) and (match := ORDINAL.match(line)):
                 starts.append((i, int(match[1])))
-        if len(starts) < 2 or starts[0][0] != 0 or any(n + 1 != m for (_, n), (_, m) in zip(starts, starts[1:])):
+        if (
+            len(starts) < 2
+            or starts[0][0] != 0
+            or any(n + 1 != m for (_, n), (_, m) in zip(starts, starts[1:]))
+        ):
             return None
         segments = []
         for (i, _), (j, _) in zip(starts, [*starts[1:], (len(lines), 0)], strict=True):

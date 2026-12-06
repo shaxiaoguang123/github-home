@@ -134,7 +134,7 @@ def worked_example_title(frame, blocks):
 def chunk_units(
     ir, categories, mode, first_page=None, last_page=None, context_limit=32000, *, align_questions=False
 ):
-    from .markdown_answers import answer_details
+    from .markdown_answers import answer_details, numbered_answer_key
     from .markdown_checks import FENCE
     from .parallel_import import HEAD, has_separate_answers
 
@@ -148,20 +148,30 @@ def chunk_units(
     chunks = []
     current = []
     chars = 0
-    sections, layout_only = text_question_sections(blocks)
-    folded = answer_details(blocks)
-    folded_owner = {}
-    for frame in folded:
+    keyed = numbered_answer_key(blocks)
+    sections, layout_only = ({}, set()) if keyed else text_question_sections(blocks)
+    authored = keyed or answer_details(blocks)
+    authored_owner = {}
+    for frame in authored:
         head = frame["stem"][0]
         claims = set(frame["stem"] + frame["answer"])
         sections[head] = claims
         layout_only.difference_update(claims)
         layout_only.update(frame["layout"])
-        folded_owner.update((bid, head) for bid in claims.union(frame["layout"]))
+        authored_owner.update((bid, head) for bid in claims.union(frame["layout"]))
+    if keyed:
+        by_id = {b["id"]: b for b in blocks}
+        first_order = by_id[keyed[0]["stem"][0]]["order"]
+        remaining = [b for b in blocks if b["id"] not in authored_owner]
+        blocks = [
+            *(b for b in remaining if b["order"] < first_order),
+            *(by_id[bid] for f in keyed for bid in f["stem"] + f["layout"] + f["answer"]),
+            *(b for b in remaining if b["order"] > first_order),
+        ]
     bounded = sections and not ir.get("footnotes") and not has_separate_answers(blocks)
     adoc_heads = {b["id"] for b in blocks if b.get("adoc_title") and not b.get("adoc_unverified")}
     source_owner = {bid: head for head in adoc_heads for bid in sections.get(head, ())} if bounded else {}
-    source_owner.update(folded_owner)
+    source_owner.update(authored_owner)
     fence = None
     if not any(b.get("adoc_title") for b in blocks):
         for i, block in enumerate(blocks):
@@ -229,10 +239,10 @@ def chunk_units(
                 if authorized - layout_only == set().union(*(sections[d["question"]] for d in descriptions)):
                     chunks[-1].update(source_descriptions_closed=True, context_block_ids=[], context=[])
                     chunks[-1]["_contract"] += "这些完整问答覆盖本分片，不引用其他分片的题首。"
-        if folded and authorized <= folded_owner.keys():
+        if authored and authorized <= authored_owner.keys():
             complete = [
                 f
-                for f in folded
+                for f in authored
                 if f["stem"][0] in authorized and set(f["stem"] + f["answer"] + f["layout"]) <= authorized
             ]
             if authorized == {bid for f in complete for bid in f["stem"] + f["answer"] + f["layout"]}:
@@ -244,7 +254,7 @@ def chunk_units(
                     context_block_ids=[],
                     context=[],
                     _contract=(
-                        "原作者用题号标题和折叠答案明确标出了全部题干与答案，范围由服务端负责。"
+                        "原作者用题号和明确的答案区标出了全部题干与答案，范围由服务端负责。"
                         "按 source_question_ids 每题返回一条 questions 记录，只给 question、分类、标签、certainty 和 rationale。"
                         "分类依据每道题的内容，优先复用匹配的已有分类。只用已有分类编号或新的规范名称二者之一。"
                         "本段无合适已有类时新建宽泛学科，如 JavaScript。禁止因为已有分类可选就把不相关题放入该类别。"
@@ -363,7 +373,8 @@ def chunk_units(
             parts = []
             for _, group in groupby(page, key=lambda b: source_owner.get(b["id"], b["id"])):
                 item = list(group)
-                if len(item) > 100 or sum(len(b["raw_text"]) + overhead for b in item) > size:
+                limit, count_limit = (page_limit, 200) if item[0]["id"] in authored_owner else (size, 100)
+                if len(item) > count_limit or sum(len(b["raw_text"]) + overhead for b in item) > limit:
                     parts.extend([b] for b in item)
                 else:
                     parts.append(item)
@@ -377,7 +388,9 @@ def chunk_units(
                 and (chars >= size * 0.55 or len(current) >= 50)
                 and HEAD.match(part[0]["raw_text"])
             )
-            layout_change = current and (part[0]["id"] in folded_owner) != (current[0]["id"] in folded_owner)
+            layout_change = current and (part[0]["id"] in authored_owner) != (
+                current[0]["id"] in authored_owner
+            )
             if current and (aligned or layout_change or chars + n > size or len(current) + len(part) > 100):
                 finish()
                 current = []
