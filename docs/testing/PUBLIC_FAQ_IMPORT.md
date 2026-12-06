@@ -39,7 +39,7 @@ uv run python scripts/v3_import_pilot.py --live-api2 --api-file "$PRIVATE_API" \
 ### 中文 JavaScript 和题后答案样本
 
 - Lydia Hallie 的中文 JavaScript 问答固定原始 Markdown 和作者题号，共 155 题。作者把参考答案放入折叠区。记录题干与代码、选项、答案标题及完整解说，把折叠标签和分隔线标为版式。前 24 道是开发对照，完整文档实测时不重复计数。 [固定中文原文](https://github.com/lydiahallie/javascript-questions/blob/a8b427b9f7f94f1a2965144ba544b475c5f65829/zh-CN/README-zh_CN.md) · [MIT 许可](https://github.com/lydiahallie/javascript-questions/blob/a8b427b9f7f94f1a2965144ba544b475c5f65829/LICENSE)
-- Exercism 的 32 道 Python 练习有作者分别维护的题面和示例答案。把原始题面集中在文档前半部分，参考答案按逆序收在后半部分，通过明确题号关联。逐文件校验摘要，完整保留示例源码。样本已冻结并验证行号和映射，实测结论另计。 [固定题目与示例](https://github.com/exercism/python/tree/9cdb9ea4b19ab2124a3b78b473eb356173d2a3d9/exercises/practice) · [MIT 许可](https://github.com/exercism/python/blob/9cdb9ea4b19ab2124a3b78b473eb356173d2a3d9/LICENSE)
+- Exercism 的 32 道 Python 练习有作者分别维护的题面和示例答案。把原始题面集中在文档前半部分，参考答案按逆序收在后半部分，通过明确题号关联。逐文件校验摘要，完整保留示例源码。样本已冻结并验证行号和映射。 [固定题目与示例](https://github.com/exercism/python/tree/9cdb9ea4b19ab2124a3b78b473eb356173d2a3d9/exercises/practice) · [MIT 许可](https://github.com/exercism/python/blob/9cdb9ea4b19ab2124a3b78b473eb356173d2a3d9/LICENSE)
 
 本地用与固定版本一致的源码重新生成题后答案测试件。库、原始资料和回执都留在 Git 忽略目录。
 
@@ -100,6 +100,8 @@ uv run python scripts/v3_import_pilot.py --live-api2 --api-file "$PRIVATE_API" \
 | 中文 JavaScript 前 24 题基线 | 24/24 | 24/24 | 0/24 | 0/24 | 24 |
 | 中文 JavaScript 完整文档，串行拆题 | 155/155 | 155/155 | 155/155 | 143/155 | 0 |
 | 中文 JavaScript 完整文档，实际峰值四路 | 155/155 | 155/155 | 155/155 | 144/155 | 0 |
+| Exercism 题后统一答案，串行基线 | 32/32 | 18/32 | 0/32 | 0/32 | 25 |
+| Exercism 题后统一答案，按原文编号和标题匹配 | 32/32 | 32/32 | 32/32 | 32/32 | 0 |
 
 [逐题结果与用量](PUBLIC_FAQ_API2.json)
 
@@ -114,6 +116,14 @@ c941854 按作者题号和带答案标签的完整折叠区划分题干和答案
 同一份固定中文 Markdown 显式启用长文并行后，实测峰值为 4，耗时 157.99 秒。仍为 42 次请求，报告 279,299 Token，题干、答案、主分类均为 155/155。144 道正确自动入库，自动入库率 92.9%，其题干正文和答案均与原文拼接一致，155 段代码块原样入库。两轮观察到的单次请求 P50 分别为 14.17 和 14.39 秒，P95 分别为 18.62 和 17.42 秒。分片数量、原文和任务模型一致，端到端时间观测减少约 74%。这组长文数据每档执行一次。
 
 在实际验收库副本打开「事件冒泡」题。在 Chromium 1440×900 亮色与 WebKit 390×844 暗色下，原始 HTML 作为高亮代码显示，点击属性没有生成活动页面节点，页面宽度与视口一致。
+
+### 文末统一答案的对应关系
+
+Exercism 资料先放 32 道题，再倒序放 32 份示例答案。两部分有相同的编号和题名。基线出现 55 个候选，题干精确 18 道，答案精确 0 道。25 个候选误用作者版式，所有候选保留在审查区。69 次模型请求耗时 368.76 秒。
+
+67e4942 用编号和题名匹配集中答案区，源文的题干和答案分别保留。重复编号或不匹配的题名不会进入确定性配对。四路完整复测正确提取和写入 32/32 道题，32 份题干及答案逐字保全。31 道主类归为标准 Python，1 道环形缓冲区归为 Computer Science。模型请求降到 19 次，峰值 4 路，耗时 45.35 秒。请求量与耗时同时受范围确定和分片并行影响。
+
+沿用修复前的 42 份中文真实回执复验，新代码仍得到 155 组精确题干和答案范围。此复验没有外发请求。 Chromium 1440×900 亮色与 WebKit 390×844 暗色分别打开实际入库的 Accumulate 题，检查代码、页面宽度，并由题目点进文末的答案原文。定位选择显示对应原文块。
 
 ### Word 标题、原文引用和代码归属
 
@@ -142,3 +152,5 @@ c941854 按作者题号和带答案标签的完整折叠区划分题干和答案
 - 用 Git 全量复测的隔离库副本实际打开已入库题目的参考答案。Chromium 1440×900 亮色与 WebKit 360×800 暗色都能识别代码块和首列的 Shell 提示符，截图已复核，页面横向宽度符合视口。
 - bc7e395 执行 `bash scripts/test.sh --ocr`，367 项非 OCR、11 项真实 CPU OCR、65 项前端单元、Ruff、类型检查、ESLint 和生产构建通过。d631e17 分别执行 `OCR_WORKER_ENABLED=0 uv run pytest -q backend/tests -m 'not ocr'` 和 `OCR_WORKER_ENABLED=0 uv run pytest -q backend/tests -m ocr`，368 项及 11 项通过。以 d631e17 启动实际后端和 SQLite，`E2E_WEBKIT=1 pnpm exec playwright test import_recovery.spec.ts v3_import.spec.ts next_stream_probe.spec.ts` 在 Chromium 与 WebKit 合计通过 19 项。
 - 折叠答案实现 c941854 执行 Bash 测试脚本，370 项非 OCR、11 项真实 CPU OCR、65 项前端单元、Ruff、类型检查、ESLint 和生产构建通过。用真实后端和 SQLite 在 Chromium 与 WebKit 运行导入、恢复与流式探测 19 项通过。
+
+- 67e4942 执行 `bash scripts/test.sh --ocr`，372 项非 OCR、11 项真实 CPU OCR、65 项前端单元及 Ruff、类型检查、ESLint 和生产构建通过。同一源码的 Chromium 和 WebKit 导入、恢复与流式探测回归共 19 项通过。
