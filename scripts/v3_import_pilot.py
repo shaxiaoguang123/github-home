@@ -149,7 +149,7 @@ def score_boundaries(gold, rows):
             dict(
                 number=case["number"],
                 anchors=len(matching),
-                stored=exact and matching[0][2],
+                stored=any(stored for _, _, stored in matching),
                 stem=exact and matching[0][0] == stem,
                 answer=exact and matching[0][1] == answer,
             )
