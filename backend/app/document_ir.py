@@ -26,6 +26,7 @@ from .markdown_checks import language, wrap
 from .models import ImportJob
 from .pdf_examples import bounds, worked_examples
 from .pdf_footnotes import page_footnotes, raised_markers
+from .pdf_scan_layout import mark_scan_folios
 
 router = APIRouter(prefix="/api/import", tags=["document"], dependencies=[Depends(require_admin)])
 DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
@@ -170,11 +171,14 @@ def pdf_lines(page, image_size):
     lines = []
     textpage = page.get_textpage()
     chars, rects, indices = [], [], []
+    hyphens = set()
 
     def flush():
         raw = "".join(chars)
         if raw.strip():
             item = {"text": raw, "box": [], **raised_markers(textpage, raw, indices)}
+            if hyphens:
+                item["pdf_text"] = "".join("-" if i in hyphens else char for i, char in enumerate(chars))
             if rects:
                 # Wide gaps between glyphs survive even when PDF text extraction collapses spaces.
                 em = pdfium.FPDFText_GetFontSize(textpage, indices[len(raw) - len(raw.lstrip())])
@@ -191,6 +195,7 @@ def pdf_lines(page, image_size):
         chars.clear()
         rects.clear()
         indices.clear()
+        hyphens.clear()
 
     try:
         count = textpage.count_chars()
@@ -204,6 +209,8 @@ def pdf_lines(page, image_size):
             if not code:
                 continue
             char = chr(code) if code <= 0x10FFFF and not 0xD800 <= code <= 0xDFFF else "�"
+            if code == 2 and pdfium.FPDFText_IsHyphen(textpage, i) == 1:
+                hyphens.add(len(chars))
             chars.append(char)
             indices.append(i)
             if char.strip():
@@ -268,7 +275,7 @@ def build_ir(job_id, version, file_hash, pages, attachment_id):
                 "preview_url": f"/api/import/{job_id}/ir/{version}/pages/{n}" if digest else None,
                 **{
                     k: page[k]
-                    for k in ("media_box", "crop_box", "pdf_rotation_deg", "render_scale")
+                    for k in ("media_box", "crop_box", "pdf_rotation_deg", "render_scale", "scan_overlay")
                     if k in page
                 },
             }
@@ -320,9 +327,15 @@ def build_ir(job_id, version, file_hash, pages, attachment_id):
                             "table_image",
                             "table_start",
                             "table_end",
+                            "scan_layout",
                         )
                         if k in item
                     },
+                    **(
+                        {"pdf_text": item["pdf_text"]}
+                        if page.get("scan_overlay") and kind == "paragraph" and "pdf_text" in item
+                        else {}
+                    ),
                     **({"confidence": item["confidence"]} if "confidence" in item else {}),
                     "raw_text": raw,
                     "chapter_path": list(chapter),
@@ -336,6 +349,8 @@ def build_ir(job_id, version, file_hash, pages, attachment_id):
             )
     from .asciidoc import annotate
 
+    if any(p.get("scan_overlay") for p in meta):
+        mark_scan_folios(meta, blocks)
     annotate(blocks)
     return {
         "schema_version": 1,

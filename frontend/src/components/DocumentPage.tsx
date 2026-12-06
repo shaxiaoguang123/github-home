@@ -1,6 +1,12 @@
 import { useState } from "react";
 import "./DocumentPage.css";
 
+export const scanLayoutLabels = {
+  transcription_noise: "扫描文字层杂点",
+  duplicate_transcription: "重复识别",
+  printed_folio: "印刷页码或页眉",
+};
+
 export interface IRPage {
   page: number;
   width_px: number | null;
@@ -14,6 +20,7 @@ export interface IRBlock {
   order: number;
   kind: string;
   raw_text: string;
+  scan_layout?: keyof typeof scanLayoutLabels;
   chapter_path: string[];
   regions: { page: number; preview_id: string; polygon: [number, number][] }[];
 }
@@ -126,6 +133,14 @@ export function DocumentPage({
       {active && (
         <p className="document-selection" aria-live="polite">
           {active.raw_text}
+          {active.scan_layout && (
+            <>
+              <br />
+              <small className="muted">
+                {scanLayoutLabels[active.scan_layout]}
+              </small>
+            </>
+          )}
         </p>
       )}
     </div>

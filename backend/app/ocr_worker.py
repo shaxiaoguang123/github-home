@@ -36,6 +36,7 @@ from .document_ir import (
 )
 from .models import Attachment, ImportJob
 from .pdf_examples import bounds, contains
+from .pdf_scan_layout import has_scan_overlay, mark_duplicate_transcriptions, mark_hidden_fragments
 
 log = logging.getLogger(__name__)
 _ocr = None
@@ -210,12 +211,15 @@ def pdf_insertion_index(rect, anchors, width, native_count, *, figure=False):
 
 def supplement_pdf_page(page, image, native, job_id, attempt, number):
     raster = list(pdf_raster_regions(page, image.size))
+    scan_overlay = has_scan_overlay(page, raster, image.size)
     recognized = []
     if raster:
         mask = Image.new("RGB", image.size, "white")
         for box in raster:
             mask.paste(image.crop(box), box)
         _, recognized, _ = recognize_image(mask)
+    if scan_overlay:
+        mark_hidden_fragments(native, recognized)
     artwork = []
     text = native + [b for b in recognized if b["confidence"] >= 0.75]
     for index, box in enumerate(artwork_regions(image, raster, text), 1):
@@ -249,6 +253,8 @@ def supplement_pdf_page(page, image, native, job_id, attempt, number):
                 )
             ):
                 continue
+            if scan_overlay:
+                mark_duplicate_transcriptions(native, block, (left, top, right, bottom), anchors)
             block["method"] = "rapidocr-cpu"
             confidences.append(block["confidence"])
         position = pdf_insertion_index(
@@ -256,7 +262,7 @@ def supplement_pdf_page(page, image, native, job_id, attempt, number):
         )
         additions.setdefault(position, []).append(block)
     if not additions:
-        return native, None
+        return native, None, scan_overlay
 
     merged = []
     positions = []
@@ -273,7 +279,7 @@ def supplement_pdf_page(page, image, native, job_id, attempt, number):
                 block["worked_example"] = [positions[start - 1], positions[end - 1]]
             else:
                 del block["worked_example"]
-    return merged, sum(confidences) / len(confidences) if confidences else None
+    return merged, sum(confidences) / len(confidences) if confidences else None, scan_overlay
 
 
 def retained_page_images(previous, size, rotation):
@@ -609,9 +615,11 @@ def process_job(job_id: int, attempt: int | None = None) -> None:
                     if number not in force_pages and reliable_text(native_text):
                         native_blocks = pdf_lines(page, image.size)
                         if reliable_text("\n".join(b["text"] for b in native_blocks)):
-                            native_blocks, confidence = supplement_pdf_page(
+                            native_blocks, confidence, scan_overlay = supplement_pdf_page(
                                 page, image, native_blocks, job_id, attempt, number
                             )
+                            if scan_overlay:
+                                geometry["scan_overlay"] = True
                         else:
                             native_blocks = []
                     page.close()

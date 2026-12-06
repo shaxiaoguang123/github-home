@@ -1094,8 +1094,10 @@ export default function ImportPage() {
     const fromQuestion = Number(citation.get("question"));
     const selected = ir.data.blocks.find((b) => b.id === anchor);
     if (anchor && !selected) return <Empty title="此版本中没有对应文字块" />;
+    const originalPage = selected?.page ?? Number(citation.get("page"));
     const sourcePage =
-      ir.data.pages.find((p) => p.page === selected?.page) || ir.data.pages[0];
+      ir.data.pages.find((p) => p.page === originalPage) || ir.data.pages[0];
+    if (!sourcePage) return <Empty title="此版本没有可查看的原文页" />;
     return (
       <>
         <PageHead
@@ -1114,6 +1116,25 @@ export default function ImportPage() {
           }
         />
         <section className="panel">
+          {ir.data.pages.length > 1 && (
+            <Field label="原始资料页码">
+              <select
+                value={sourcePage.page}
+                onChange={(e) => {
+                  const next = new URLSearchParams(citation);
+                  next.delete("block");
+                  next.set("page", e.target.value);
+                  setCitation(next, { replace: true });
+                }}
+              >
+                {ir.data.pages.map((p) => (
+                  <option key={p.page} value={p.page}>
+                    第 {p.page} 页
+                  </option>
+                ))}
+              </select>
+            </Field>
+          )}
           <DocumentPage
             page={sourcePage}
             blocks={ir.data.blocks}
@@ -1192,6 +1213,15 @@ export default function ImportPage() {
             <Button asChild variant="secondary">
               <Link to="/workspace/import">返回导入中心</Link>
             </Button>
+            {j.status === "imported" && version && (
+              <Button asChild variant="secondary">
+                <Link
+                  to={`/workspace/import/${id}?version=${encodeURIComponent(version)}`}
+                >
+                  查看原文
+                </Link>
+              </Button>
+            )}
             {["queued", "processing"].includes(j.status) ? (
               <Button
                 variant="secondary"

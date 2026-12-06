@@ -150,6 +150,8 @@ def chunk_units(
     chars = 0
     keyed = numbered_answer_key(blocks)
     sections, layout_only = ({}, set()) if keyed else text_question_sections(blocks)
+    scan_layout = {b["id"] for b in blocks if b.get("scan_layout")}
+    layout_only.update(scan_layout)
     authored = keyed or answer_details(blocks)
     authored_owner = {}
     for frame in authored:
@@ -221,6 +223,12 @@ def chunk_units(
                 "source_layout_ids 是已确认的文字排版标记，包括题名下划线或独立锚点。"
                 "不得当作题名、题干或答案。"
             )
+            verified_scan = [bid for bid in markers if bid in scan_layout]
+            if verified_scan:
+                chunks[-1]["source_scan_layout_ids"] = verified_scan
+                chunks[-1]["_contract"] += (
+                    "其中包含扫描层杂点、重复识别和印刷页码。跨页题的答案应连续，已标记的块由服务端排除。"
+                )
         if bounded:
             heads = [bid for bid, _ in units if bid in sections]
             chunks[-1]["source_question_ids"] = heads
@@ -434,6 +442,10 @@ def starts_request(unit, previous_title):
         request["_contract"] += (
             "source_question_lines 是作者写下的疑问式标题。逐个标 Q 或 U，答案不得越过这些行。"
         )
+    if unit.get("source_layout_ids"):
+        layout = set(unit["source_layout_ids"])
+        request["source_layout_lines"] = [i for i, (bid, _) in enumerate(unit["blocks"], 1) if bid in layout]
+        request["_contract"] += "source_layout_lines 由服务端保留作排版证据，不能作为题首。"
     return request
 
 
@@ -485,12 +497,18 @@ def expand_starts(unit, raw, previous):
 
 
 def assigned(unit, result, previous=None, earlier=()):
+    ids = unit["primary_block_ids"]
+    layout = set(unit.get("source_layout_ids", []))
+    bounded = "source_question_ids" in unit
+    excluded = layout if bounded else set(unit.get("source_scan_layout_ids", []))
     if (
         result.get("validation") == UNASSIGNED_OUTPUT
         and result.get("questions") == []
         and result.get("ignored") == []
     ):
-        return [], [], list(unit["primary_block_ids"])
+        return [], [{"id": b, "reason": "source_layout"} for b in ids if b in excluded], [
+            b for b in ids if b not in excluded
+        ]
     output = Extraction.model_validate(result)
     declared = unit.get("source_answer_frames", [])
     if declared:
@@ -515,21 +533,16 @@ def assigned(unit, result, previous=None, earlier=()):
         output = Extraction(questions=questions)
     if unit.get("source_descriptions_closed"):
         previous, earlier = None, ()
-    ids = unit["primary_block_ids"]
-    layout = set(unit.get("source_layout_ids", []))
     images = set(unit.get("source_image_ids", []))
     positions = {b: i for i, b in enumerate(ids)}
     headings = set(unit.get("source_question_ids", []))
     boundaries = [positions[b] for b in ids if b in headings]
-    bounded = "source_question_ids" in unit
     used = set()
 
     def span(start, end):
         if start not in positions or end not in positions or positions[start] > positions[end]:
             raise ValueError("invalid_block_range")
-        values = ids[positions[start] : positions[end] + 1]
-        if bounded:
-            values = [b for b in values if b not in layout]
+        values = [b for b in ids[positions[start] : positions[end] + 1] if b not in excluded]
         if used.intersection(values):
             raise ValueError("duplicate_block")
         used.update(values)

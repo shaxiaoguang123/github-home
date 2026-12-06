@@ -22,7 +22,7 @@ import { ReviewGaps } from "./ReviewGaps";
 import { DelimitedInput } from "./DelimitedInput";
 import { MarkdownEditor } from "./markdown/Editor";
 import { Markdown } from "./markdown/Renderer";
-import { DocumentPage, type DocumentIR } from "./DocumentPage";
+import { DocumentPage, scanLayoutLabels, type DocumentIR } from "./DocumentPage";
 import { QuestionComparison } from "./QuestionComparison";
 import "./ImportReview.css";
 
@@ -950,18 +950,21 @@ function Workbench({
                 <details>
                   <summary>未纳入题目的原文 · {ignoredRows.length} 块</summary>
                   <div className="sr-scroll">
-                    {ignoredRows.map((v) => (
-                      <button key={v.id} onClick={() => jump(v.id)}>
-                        {v.id} ·{" "}
-                        {v.reason === "outside_replay"
-                          ? "本次重拆范围之外"
-                          : v.reason === "citation"
-                            ? "参考文献 · 随题入库"
-                            : v.reason === "source_layout"
-                              ? "原文排版标记"
-                              : v.reason}
-                      </button>
-                    ))}
+                    {ignoredRows.map((v) => {
+                      const scanLayout = blocks.get(v.id)?.scan_layout;
+                      return (
+                        <button key={v.id} onClick={() => jump(v.id)}>
+                          {v.id} ·{" "}
+                          {v.reason === "outside_replay"
+                            ? "本次重拆范围之外"
+                            : v.reason === "citation"
+                              ? "参考文献 · 随题入库"
+                              : v.reason === "source_layout"
+                                ? (scanLayout ? scanLayoutLabels[scanLayout] : "原文排版标记")
+                                : v.reason}
+                        </button>
+                      );
+                    })}
                   </div>
                 </details>
               )}

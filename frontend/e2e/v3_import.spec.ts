@@ -590,6 +590,12 @@ assert b"Measured data" not in z.read(md)
     await expect(page.locator(".document-selection")).toContainText(
       "Measured data",
     );
+    await page.goto("/workspace/import/" + file);
+    await page.getByRole("link", { name: "查看原文", exact: true }).click();
+    await expect(page.getByText("原文引用 · 第 1 页")).toBeVisible();
+    await expect(page.getByRole("img", { name: "原始资料第 1 页" })).toBeVisible();
+    await page.getByRole("link", { name: "返回导入记录" }).click();
+    await expect(page.getByText("这份资料已经整理入库")).toBeVisible();
   } finally {
     release();
     await mutate(page, "/ai/config/roles", "PUT", { roles: original.roles });

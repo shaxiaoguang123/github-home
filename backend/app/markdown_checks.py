@@ -90,13 +90,13 @@ def join_blocks(ids, blocks, display=False):
                     parts.append("[表格原图或行不完整，请核对原页]\n")
                 parts.append(b["raw_text"])
         else:
-            parts.append(b.get("markdown", b["raw_text"]) if display else b["raw_text"])
+            parts.append(b.get("markdown", b.get("pdf_text", b["raw_text"])) if display else b["raw_text"])
         prev = b
     return "".join(parts)
 
 
 def source_title(block):
-    return block.get("adoc_title") or block["raw_text"].strip()
+    return block.get("adoc_title") or block.get("pdf_text", block["raw_text"]).strip()
 
 
 def source_of(row, blocks, display=False):
