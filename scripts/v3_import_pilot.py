@@ -469,6 +469,15 @@ def main():
                     if "source_images" in gold:
                         score["source_images"] = [b["id"] for b in ir["blocks"] if b["kind"] == "image"]
                         score["source_images_match"] = score["source_images"] == gold["source_images"]
+                    if "verified_scan_spaces" in gold:
+                        observed = {(b["id"], i) for b in ir["blocks"] for i in b.get("scan_spaces", ())}
+                        expected = {(bid, i) for bid, offsets in gold["verified_scan_spaces"].items() for i in offsets}
+                        score.update(
+                            verified_spaces=len(observed & expected),
+                            expected_spaces=len(expected),
+                            unverified_insertions=len(observed - expected),
+                            scan_spacing_match=observed == expected,
+                        )
                     score["worked_examples"] = len(ir.get("worked_examples", []))
                     score["table_images"] = len(
                         {b["table_image"] for b in ir["blocks"] if b.get("table_image")}
@@ -521,6 +530,7 @@ def main():
                         score["exact"] == score["expected"] == score["extracted"]
                         and not (score["reference_leaks"] or score["unsafe_stored"])
                         and score.get("source_images_match", True)
+                        and score.get("scan_spacing_match", True)
                         and all(j.status == "completed" for j in jobs)
                     ):
                         raise SystemExit(1)

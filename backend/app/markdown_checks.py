@@ -27,6 +27,12 @@ HARD = {
 }
 
 
+def display_text(block):
+    text = block.get("pdf_text", block["raw_text"])
+    positions = set(block.get("scan_spaces", ()))
+    return "".join((" " if i in positions else "") + ch for i, ch in enumerate(text)) if positions else text
+
+
 def join_blocks(ids, blocks, display=False):
     parts = []
     prev = None
@@ -90,13 +96,13 @@ def join_blocks(ids, blocks, display=False):
                     parts.append("[表格原图或行不完整，请核对原页]\n")
                 parts.append(b["raw_text"])
         else:
-            parts.append(b.get("markdown", b.get("pdf_text", b["raw_text"])) if display else b["raw_text"])
+            parts.append(b.get("markdown", display_text(b)) if display else b["raw_text"])
         prev = b
     return "".join(parts)
 
 
 def source_title(block):
-    return block.get("adoc_title") or block.get("pdf_text", block["raw_text"]).strip()
+    return block.get("adoc_title") or display_text(block).strip()
 
 
 def source_of(row, blocks, display=False):
@@ -114,10 +120,12 @@ def source_of(row, blocks, display=False):
         title_ids = []
     stem = ids[len(title_ids) :] if ids[: len(title_ids)] == title_ids else ids
     answer = row["answer_block_ids"]
+    scan_spaces = sum(len(blocks[i].get("scan_spaces", ())) for i in ids + answer)
     return dict(
         title=row["title"],
         stem=join_blocks(stem, blocks, display),
         answer=join_blocks(answer, blocks, display),
+        **({"scan_spaces": scan_spaces} if scan_spaces else {}),
         table_crops=[
             dict(
                 page=blocks[i]["page"],

@@ -21,7 +21,11 @@ type Row = {
 };
 type Detail = Row & {
   reason?: string;
-  source: Pair & { question_blocks: string[]; answer_blocks: string[] };
+  source: Pair & {
+    question_blocks: string[];
+    answer_blocks: string[];
+    scan_spaces?: number;
+  };
   draft: Pair;
   history: number[];
   version: string;
@@ -333,6 +337,11 @@ function Check({
       <div className="trace-grid format-columns">
         <div>
           <h4>{initial.generated ? "模型原始回答" : "原始提取文本"}</h4>
+          {!!initial.source.scan_spaces && (
+            <p className="muted">
+              本题按原图恢复了 {initial.source.scan_spaces} 处空格
+            </p>
+          )}
           {block && (
             <a
               target="_blank"

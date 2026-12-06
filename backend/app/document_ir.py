@@ -332,6 +332,12 @@ def build_ir(job_id, version, file_hash, pages, attachment_id):
                         if k in item
                     },
                     **(
+                        {"scan_spaces": item["scan_spaces"]}
+                        if page.get("scan_overlay") and kind == "paragraph" and not item.get("table_start")
+                        and item.get("scan_spaces")
+                        else {}
+                    ),
+                    **(
                         {"pdf_text": item["pdf_text"]}
                         if page.get("scan_overlay") and kind == "paragraph" and "pdf_text" in item
                         else {}

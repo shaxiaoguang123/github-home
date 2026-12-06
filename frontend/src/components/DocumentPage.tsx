@@ -21,6 +21,7 @@ export interface IRBlock {
   kind: string;
   raw_text: string;
   scan_layout?: keyof typeof scanLayoutLabels;
+  scan_spaces?: number[];
   chapter_path: string[];
   regions: { page: number; preview_id: string; polygon: [number, number][] }[];
 }
@@ -138,6 +139,14 @@ export function DocumentPage({
               <br />
               <small className="muted">
                 {scanLayoutLabels[active.scan_layout]}
+              </small>
+            </>
+          )}
+          {!!active.scan_spaces?.length && (
+            <>
+              <br />
+              <small className="muted">
+                Markdown 已按原图恢复 {active.scan_spaces.length} 处空格
               </small>
             </>
           )}

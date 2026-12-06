@@ -42,6 +42,7 @@ from .pdf_scan_layout import (
     mark_hidden_fragments,
     mark_overlaid_words,
 )
+from .pdf_scan_spacing import printable_prose, verify_scan_spaces
 
 log = logging.getLogger(__name__)
 _ocr = None
@@ -89,8 +90,9 @@ def get_ocr():
     return _ocr
 
 
-def recognize_image(image: Image.Image) -> tuple[str, list[dict], float | None]:
+def recognize_image(image: Image.Image, *, with_glyphs=False) -> tuple[str, list[dict], float | None]:
     """Return actual OCR output, including low-confidence lines, never canned text."""
+    import cv2
     import numpy as np
 
     image = ImageOps.exif_transpose(image).convert("RGB")
@@ -98,14 +100,22 @@ def recognize_image(image: Image.Image) -> tuple[str, list[dict], float | None]:
         image.thumbnail((2400, 2400), Image.Resampling.LANCZOS)
     # Retain the preprocessed coordinate system in the displayed preview.
     image = ImageOps.autocontrast(image, cutoff=0.2)
-    results, _elapsed = get_ocr()(np.asarray(image), use_cls=True, text_score=0.0)
+    engine, pixels = get_ocr(), np.asarray(image)
+    try:
+        results, _elapsed = engine(pixels, use_cls=True, text_score=0.0, return_word_box=with_glyphs)
+    except (cv2.error, ValueError, IndexError, ZeroDivisionError):
+        if not with_glyphs:
+            raise
+        log.warning("Scan glyph positions unavailable, retrying line OCR")
+        results, _elapsed = engine(pixels, use_cls=True, text_score=0.0)
     blocks = []
-    for box, text, confidence in results or []:
+    for box, text, confidence, *glyphs in results or []:
         blocks.append(
             {
                 "box": [[round(float(x), 2), round(float(y), 2)] for x, y in box],
                 "text": str(text),
                 "confidence": round(float(confidence), 5),
+                **({"_glyphs": glyphs} if len(glyphs) == 3 else {}),
             }
         )
     text = "\n".join(block["text"] for block in blocks)
@@ -222,10 +232,16 @@ def supplement_pdf_page(page, image, native, job_id, attempt, number):
         mask = Image.new("RGB", image.size, "white")
         for box in raster:
             mask.paste(image.crop(box), box)
-        _, recognized, _ = recognize_image(mask)
+        if scan_overlay and any(printable_prose(block) for block in native):
+            _, recognized, _ = recognize_image(mask, with_glyphs=True)
+        else:
+            _, recognized, _ = recognize_image(mask)
     if scan_overlay:
         mark_hidden_fragments(native, recognized)
         mark_overlaid_words(native, recognized, image)
+        verify_scan_spaces(native, recognized, image)
+        for line in recognized:
+            line.pop("_glyphs", None)
     artwork = []
     text = native + [b for b in recognized if b["confidence"] >= 0.75]
     for index, box in enumerate(artwork_regions(image, raster, text), 1):
