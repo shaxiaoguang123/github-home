@@ -2496,5 +2496,35 @@
     "calls": 1,
     "reported_tokens": 0,
     "strict_gate": true
+  },
+  {
+    "run": "answer-only-recheck-mixed-workers",
+    "revision": "c43343d",
+    "provider": "local-api2",
+    "model": "gpt-6-luna",
+    "case": "answer_only_recheck",
+    "sample_calls": 2,
+    "status": "interrupted",
+    "error": "result_unknown",
+    "reused_request": false,
+    "note": "isolated run used startup worker and manual dispatch",
+    "strict_gate": false
+  },
+  {
+    "run": "answer-only-recheck-single-worker",
+    "revision": "c43343d",
+    "provider": "local-api2",
+    "model": "gpt-6-luna",
+    "case": "answer_only_recheck",
+    "calls": 1,
+    "seconds": 5.11,
+    "tokens": 1202,
+    "status": "completed",
+    "dispatch": "applied",
+    "stem_preserved": true,
+    "source_answer_preserved": true,
+    "manual_review": true,
+    "new_revision": true,
+    "strict_gate": true
   }
 ]
