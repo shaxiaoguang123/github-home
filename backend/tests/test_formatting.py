@@ -36,6 +36,13 @@ def test_shared_renderer_and_code_preservation():
         assert code in {e["code"] for e in row}
 
 
+def test_renderer_reads_large_markdown_payloads_from_a_pipe():
+    fence = chr(96) * 3
+    snippet = fence + "python\n" + "print('example line')\n" * 72 + fence
+    drafts = [dict(stem=f"Example {n}\n\n{snippet}", answer="") for n in range(36)]
+    assert md.check_many(drafts) == [[] for _ in drafts]
+
+
 def start(c, db, monkeypatch, *, python=False):
     ai_config.put_private(
         db,

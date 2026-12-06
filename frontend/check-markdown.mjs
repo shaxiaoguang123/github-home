@@ -7,8 +7,8 @@ import {
   remarkPlugins,
   rehypePlugins,
 } from "./src/components/markdown/pipeline.mjs";
-import { readFileSync } from "node:fs";
-const docs = JSON.parse(readFileSync(0, "utf8"));
+import { json } from "node:stream/consumers";
+const docs = await json(process.stdin);
 const results = docs.map((text) => {
   const issues = [];
   const allowed = new Set(text.allowed || []);
