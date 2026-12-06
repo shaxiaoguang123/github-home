@@ -165,6 +165,29 @@ def test_markdown_question_sections_keep_nested_fences_intact():
     }
 
 
+def test_closed_markdown_code_moves_as_a_whole_to_the_next_chunk():
+    from app.document_ir import build_ir
+    from app.question_extraction import chunk_units
+
+    ticks = chr(96)
+    lines = [
+        "### How is a sample delimited?",
+        "Explanation " + "words " * 60,
+        ticks * 4 + "markdown",
+        ticks * 3,
+        "Example inside a larger listing. " * 4,
+        ticks * 3,
+        ticks * 4,
+        "### What follows the source?",
+        "Ordinary prose.",
+    ]
+    ir = build_ir(1, "0" * 32, "hash", [dict(number=1, method="text", text="\n".join(lines))], 1)
+    units = chunk_units(ir, [], "standard", context_limit=1500)
+    assert [line for u in units for _, line in u["blocks"]] == lines
+    (owner,) = [u for u in units if lines[2] in dict(u["blocks"]).values()]
+    assert [line for _, line in owner["blocks"]][:5] == lines[2:7]
+
+
 def test_markdown_examples_do_not_identify_a_document_as_asciidoc():
     from app.document_ir import build_ir
 

@@ -130,6 +130,7 @@ def worked_example_title(frame, blocks):
 def chunk_units(
     ir, categories, mode, first_page=None, last_page=None, context_limit=32000, *, align_questions=False
 ):
+    from .markdown_checks import FENCE
     from .parallel_import import HEAD, has_separate_answers
 
     # This bound reserves room for both JSON instructions and structured output.
@@ -145,7 +146,19 @@ def chunk_units(
     sections, layout_only = text_question_sections(blocks)
     bounded = sections and not ir.get("footnotes") and not has_separate_answers(blocks)
     adoc_heads = {b["id"] for b in blocks if b.get("adoc_title") and not b.get("adoc_unverified")}
-    adoc_owner = {bid: head for head in adoc_heads for bid in sections.get(head, ())} if bounded else {}
+    source_owner = {bid: head for head in adoc_heads for bid in sections.get(head, ())} if bounded else {}
+    fence = None
+    if not any(b.get("adoc_title") for b in blocks):
+        for i, block in enumerate(blocks):
+            if block.get("extraction_method") != "text" or not (match := FENCE.fullmatch(block["raw_text"])):
+                continue
+            mark, info = match.groups()
+            if fence is None:
+                fence = (i, mark)
+            elif mark[0] == fence[1][0] and len(mark) >= len(fence[1]) and not info.strip():
+                start = fence[0]
+                source_owner.update((b["id"], blocks[start]["id"]) for b in blocks[start : i + 1])
+                fence = None
 
     def finish():
         units = [(b["id"], b["raw_text"]) for b in current]
@@ -309,7 +322,7 @@ def chunk_units(
         parts = [page]
         if not linked:
             parts = []
-            for _, group in groupby(page, key=lambda b: adoc_owner.get(b["id"], b["id"])):
+            for _, group in groupby(page, key=lambda b: source_owner.get(b["id"], b["id"])):
                 item = list(group)
                 if len(item) > 100 or sum(len(b["raw_text"]) + overhead for b in item) > size:
                     parts.extend([b] for b in item)
