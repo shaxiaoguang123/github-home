@@ -1096,5 +1096,3005 @@
       {"id": "always-modified-files-case", "anchors": 1, "stem": true, "answer": true, "category": true, "stored_exact": 1},
       {"id": "recommended-storage-settings", "anchors": 1, "stem": true, "answer": true, "category": true, "stored_exact": 1}
     ]
+  },
+  {
+    "answer_accuracy": 1.0,
+    "answer_exact": 36,
+    "audit": false,
+    "automatic_rate": 0.8611111111111112,
+    "calls": 40,
+    "calls_with_usage": 39,
+    "case": "public_faq",
+    "cases": [
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "Is_Go_an_object-oriented_language",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "How_do_I_get_dynamic_dispatch_of_methods",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "inheritance",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "methods_on_basics",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "overloading",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "implements_interface",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "guarantee_satisfies_interface",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "t_and_equal_interface",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "convert_slice_of_interface",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "convert_slice_with_same_underlying_type",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "nil_error",
+        "stem": true,
+        "stored_exact": 0
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": false,
+        "id": "zero_size_types",
+        "stem": true,
+        "stored_exact": 0
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": false,
+        "id": "unions",
+        "stem": true,
+        "stored_exact": 0
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": false,
+        "id": "variant_types",
+        "stem": true,
+        "stored_exact": 0
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "covariant_types",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "conversions",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "constants",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "builtin_maps",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "map_keys",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "references",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "How_are_libraries_documented",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "Is_there_a_Go_programming_style_guide",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "How_do_I_submit_patches_to_the_Go_libraries",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "git_https",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "get_version",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "pass_by_value",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "pointer_to_interface",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "methods_on_values_or_pointers",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "new_and_make",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q_int_sizes",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "stack_or_heap",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "Why_does_my_Go_process_use_so_much_virtual_memory",
+        "stem": true,
+        "stored_exact": 0
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "What_operations_are_atomic_What_about_mutexes",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "parallel_slow",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "number_cpus",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "no_goroutine_id",
+        "stem": true,
+        "stored_exact": 1
+      }
+    ],
+    "category_exact": 33,
+    "classification_calls": 0,
+    "detected": 36,
+    "errors": {
+      "invalid_output": 1
+    },
+    "expected": 36,
+    "extract_calls": 13,
+    "extracted": 36,
+    "fixture": "go",
+    "format_calls": 27,
+    "held": 5,
+    "held_reasons": {
+      "category_unclear": 3,
+      "code_truncated": 1,
+      "format_review": 2,
+      "low_confidence": 3
+    },
+    "model": "gpt-6-luna",
+    "ownership": {
+      "answer_block_insertions_or_deletions": 0,
+      "answer_exact": 36,
+      "answer_f1": 1.0,
+      "answer_fn": 0,
+      "answer_fp": 0,
+      "answer_scored": 36,
+      "answer_tp": 672,
+      "blocks_assigned_to_a_different_scored_answer": 0,
+      "code_assigned_correctly": 117,
+      "code_gold": 117,
+      "correct_titles": 36,
+      "cross_complete": 0,
+      "cross_gold": 0,
+      "gold_titles": 36,
+      "omissions": {},
+      "title_insertions_or_deletions": 0,
+      "titles": 36
+    },
+    "precision": 1.0,
+    "provider": "local-api2",
+    "python_only": true,
+    "recall": 1.0,
+    "reference_leaks": 0,
+    "reported_tokens": 109770,
+    "revision": "392bb5f",
+    "run": "go-full-baseline",
+    "seconds": 223.69,
+    "sha256": "0cdbd75cdfd900b5265be9801c3c85d7a105add2f9c751a5094317f168c98e43",
+    "states": {
+      "completed": 28
+    },
+    "status": "ready",
+    "stem_exact": 36,
+    "stored": 31,
+    "stored_duplicates": 0,
+    "stored_exact": 31,
+    "stored_inexact": 0,
+    "strict_gate": false,
+    "unassigned": 0
+  },
+  {
+    "answer_accuracy": 0.9722222222222222,
+    "answer_exact": 35,
+    "audit": false,
+    "automatic_rate": 0.8611111111111112,
+    "calls": 40,
+    "calls_with_usage": 40,
+    "case": "public_faq",
+    "cases": [
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "Is_Go_an_object-oriented_language",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "How_do_I_get_dynamic_dispatch_of_methods",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "inheritance",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "methods_on_basics",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "overloading",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "implements_interface",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "guarantee_satisfies_interface",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "t_and_equal_interface",
+        "stem": true,
+        "stored_exact": 0
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "convert_slice_of_interface",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "convert_slice_with_same_underlying_type",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "nil_error",
+        "stem": true,
+        "stored_exact": 0
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "zero_size_types",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "unions",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "variant_types",
+        "stem": true,
+        "stored_exact": 0
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "covariant_types",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "conversions",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "constants",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "builtin_maps",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "map_keys",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "references",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "How_are_libraries_documented",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "Is_there_a_Go_programming_style_guide",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "How_do_I_submit_patches_to_the_Go_libraries",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "git_https",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "get_version",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "pass_by_value",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "pointer_to_interface",
+        "stem": true,
+        "stored_exact": 0
+      },
+      {
+        "anchors": 1,
+        "answer": false,
+        "category": false,
+        "id": "methods_on_values_or_pointers",
+        "stem": false,
+        "stored_exact": 0
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "new_and_make",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q_int_sizes",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "stack_or_heap",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "Why_does_my_Go_process_use_so_much_virtual_memory",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "What_operations_are_atomic_What_about_mutexes",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "parallel_slow",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "number_cpus",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "no_goroutine_id",
+        "stem": true,
+        "stored_exact": 1
+      }
+    ],
+    "category_exact": 35,
+    "classification_calls": 0,
+    "detected": 36,
+    "errors": {},
+    "expected": 36,
+    "extract_calls": 12,
+    "extracted": 36,
+    "fixture": "go",
+    "format_calls": 28,
+    "held": 4,
+    "held_reasons": {
+      "code_truncated": 1,
+      "format_review": 2,
+      "low_confidence": 2,
+      "uncertain_boundary": 2
+    },
+    "model": "gpt-6-luna",
+    "ownership": {
+      "answer_block_insertions_or_deletions": 4,
+      "answer_exact": 35,
+      "answer_f1": 0.9970149253731343,
+      "answer_fn": 4,
+      "answer_fp": 0,
+      "answer_scored": 36,
+      "answer_tp": 668,
+      "blocks_assigned_to_a_different_scored_answer": 0,
+      "code_assigned_correctly": 113,
+      "code_gold": 117,
+      "correct_titles": 36,
+      "cross_complete": 0,
+      "cross_gold": 0,
+      "gold_titles": 36,
+      "omissions": {
+        "code": 4
+      },
+      "title_insertions_or_deletions": 0,
+      "titles": 36
+    },
+    "precision": 0.9722222222222222,
+    "provider": "local-api2",
+    "python_only": true,
+    "recall": 0.9722222222222222,
+    "reference_leaks": 0,
+    "reported_tokens": 116636,
+    "revision": "cfa346f",
+    "run": "go-classification-and-comments",
+    "seconds": 234.08,
+    "sha256": "0cdbd75cdfd900b5265be9801c3c85d7a105add2f9c751a5094317f168c98e43",
+    "states": {
+      "completed": 29
+    },
+    "status": "ready",
+    "stem_exact": 35,
+    "stored": 32,
+    "stored_duplicates": 0,
+    "stored_exact": 31,
+    "stored_inexact": 1,
+    "strict_gate": false,
+    "unassigned": 0
+  },
+  {
+    "answer_accuracy": 0.9642857142857143,
+    "answer_exact": 27,
+    "audit": false,
+    "automatic_rate": 0.0,
+    "calls": 10,
+    "calls_with_usage": 10,
+    "case": "public_faq",
+    "cases": [
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q1",
+        "stem": true,
+        "stored_exact": 0
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q2",
+        "stem": true,
+        "stored_exact": 0
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q3",
+        "stem": true,
+        "stored_exact": 0
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q4",
+        "stem": true,
+        "stored_exact": 0
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q5",
+        "stem": true,
+        "stored_exact": 0
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q6",
+        "stem": true,
+        "stored_exact": 0
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q7",
+        "stem": true,
+        "stored_exact": 0
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q8",
+        "stem": true,
+        "stored_exact": 0
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q9",
+        "stem": true,
+        "stored_exact": 0
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q10",
+        "stem": true,
+        "stored_exact": 0
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q11",
+        "stem": true,
+        "stored_exact": 0
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q12",
+        "stem": true,
+        "stored_exact": 0
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q13",
+        "stem": true,
+        "stored_exact": 0
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q14",
+        "stem": true,
+        "stored_exact": 0
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q15",
+        "stem": true,
+        "stored_exact": 0
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q17",
+        "stem": true,
+        "stored_exact": 0
+      },
+      {
+        "anchors": 1,
+        "answer": false,
+        "category": true,
+        "id": "q18",
+        "stem": true,
+        "stored_exact": 0
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q19",
+        "stem": true,
+        "stored_exact": 0
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q20",
+        "stem": true,
+        "stored_exact": 0
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q21",
+        "stem": true,
+        "stored_exact": 0
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q22",
+        "stem": true,
+        "stored_exact": 0
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q23",
+        "stem": true,
+        "stored_exact": 0
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q24",
+        "stem": true,
+        "stored_exact": 0
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q25",
+        "stem": true,
+        "stored_exact": 0
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q26",
+        "stem": true,
+        "stored_exact": 0
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q27",
+        "stem": true,
+        "stored_exact": 0
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q28",
+        "stem": true,
+        "stored_exact": 0
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q29",
+        "stem": true,
+        "stored_exact": 0
+      }
+    ],
+    "category_exact": 28,
+    "classification_calls": 0,
+    "detected": 28,
+    "errors": {},
+    "expected": 28,
+    "extract_calls": 7,
+    "extracted": 28,
+    "fixture": "sqlite",
+    "format_calls": 3,
+    "held": 28,
+    "held_reasons": {
+      "format_review": 1,
+      "page_unassigned": 28,
+      "source_gap": 1
+    },
+    "model": "gpt-6-luna",
+    "ownership": {
+      "answer_block_insertions_or_deletions": 1,
+      "answer_exact": 27,
+      "answer_f1": 0.9937888198757764,
+      "answer_fn": 1,
+      "answer_fp": 0,
+      "answer_scored": 28,
+      "answer_tp": 80,
+      "blocks_assigned_to_a_different_scored_answer": 0,
+      "code_assigned_correctly": 1,
+      "code_gold": 1,
+      "correct_titles": 28,
+      "cross_complete": 0,
+      "cross_gold": 0,
+      "gold_titles": 28,
+      "omissions": {
+        "text": 1
+      },
+      "title_insertions_or_deletions": 0,
+      "titles": 28
+    },
+    "precision": 1.0,
+    "provider": "local-api2",
+    "python_only": true,
+    "recall": 1.0,
+    "reference_leaks": 0,
+    "reported_tokens": 43949,
+    "revision": "cfa346f",
+    "run": "sqlite-word-baseline",
+    "seconds": 102.79,
+    "sha256": "cd77260fb774acad10ec7dc59d6c9e9de6d40b7afc69b5e3e3281fd3ae821b8f",
+    "states": {
+      "completed": 4
+    },
+    "status": "ready",
+    "stem_exact": 28,
+    "stored": 0,
+    "stored_duplicates": 0,
+    "stored_exact": 0,
+    "stored_inexact": 0,
+    "strict_gate": false,
+    "unassigned": 1
+  },
+  {
+    "answer_accuracy": 0.9642857142857143,
+    "answer_exact": 27,
+    "audit": false,
+    "automatic_rate": 0.0,
+    "calls": 10,
+    "calls_with_usage": 10,
+    "case": "public_faq",
+    "cases": [
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q1",
+        "stem": true,
+        "stored_exact": 0
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q2",
+        "stem": true,
+        "stored_exact": 0
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q3",
+        "stem": true,
+        "stored_exact": 0
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q4",
+        "stem": true,
+        "stored_exact": 0
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q5",
+        "stem": true,
+        "stored_exact": 0
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q6",
+        "stem": true,
+        "stored_exact": 0
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q7",
+        "stem": true,
+        "stored_exact": 0
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q8",
+        "stem": true,
+        "stored_exact": 0
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q9",
+        "stem": true,
+        "stored_exact": 0
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q10",
+        "stem": true,
+        "stored_exact": 0
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q11",
+        "stem": true,
+        "stored_exact": 0
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q12",
+        "stem": true,
+        "stored_exact": 0
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q13",
+        "stem": true,
+        "stored_exact": 0
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q14",
+        "stem": true,
+        "stored_exact": 0
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q15",
+        "stem": true,
+        "stored_exact": 0
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q17",
+        "stem": true,
+        "stored_exact": 0
+      },
+      {
+        "anchors": 1,
+        "answer": false,
+        "category": true,
+        "id": "q18",
+        "stem": true,
+        "stored_exact": 0
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q19",
+        "stem": true,
+        "stored_exact": 0
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q20",
+        "stem": true,
+        "stored_exact": 0
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q21",
+        "stem": true,
+        "stored_exact": 0
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q22",
+        "stem": true,
+        "stored_exact": 0
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q23",
+        "stem": true,
+        "stored_exact": 0
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q24",
+        "stem": true,
+        "stored_exact": 0
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q25",
+        "stem": true,
+        "stored_exact": 0
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q26",
+        "stem": true,
+        "stored_exact": 0
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q27",
+        "stem": true,
+        "stored_exact": 0
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q28",
+        "stem": true,
+        "stored_exact": 0
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q29",
+        "stem": true,
+        "stored_exact": 0
+      }
+    ],
+    "category_exact": 28,
+    "classification_calls": 0,
+    "detected": 28,
+    "errors": {},
+    "expected": 28,
+    "extract_calls": 7,
+    "extracted": 28,
+    "fixture": "sqlite",
+    "format_calls": 3,
+    "held": 28,
+    "held_reasons": {
+      "page_unassigned": 28,
+      "source_gap": 1
+    },
+    "model": "gpt-6-luna",
+    "ownership": {
+      "answer_block_insertions_or_deletions": 1,
+      "answer_exact": 27,
+      "answer_f1": 0.9937888198757764,
+      "answer_fn": 1,
+      "answer_fp": 0,
+      "answer_scored": 28,
+      "answer_tp": 80,
+      "blocks_assigned_to_a_different_scored_answer": 0,
+      "code_assigned_correctly": 7,
+      "code_gold": 7,
+      "correct_titles": 28,
+      "cross_complete": 0,
+      "cross_gold": 0,
+      "gold_titles": 28,
+      "omissions": {
+        "text": 1
+      },
+      "title_insertions_or_deletions": 0,
+      "titles": 28
+    },
+    "precision": 1.0,
+    "provider": "local-api2",
+    "python_only": true,
+    "recall": 1.0,
+    "reference_leaks": 0,
+    "reported_tokens": 43197,
+    "revision": "711e1ce",
+    "run": "sqlite-native-styles",
+    "seconds": 88.44,
+    "sha256": "cd77260fb774acad10ec7dc59d6c9e9de6d40b7afc69b5e3e3281fd3ae821b8f",
+    "states": {
+      "completed": 4
+    },
+    "status": "ready",
+    "stem_exact": 28,
+    "stored": 0,
+    "stored_duplicates": 0,
+    "stored_exact": 0,
+    "stored_inexact": 0,
+    "strict_gate": false,
+    "unassigned": 1
+  },
+  {
+    "answer_accuracy": 0.9722222222222222,
+    "answer_exact": 35,
+    "audit": false,
+    "automatic_rate": 0.9166666666666666,
+    "calls": 41,
+    "calls_with_usage": 41,
+    "case": "public_faq",
+    "cases": [
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "Is_Go_an_object-oriented_language",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "How_do_I_get_dynamic_dispatch_of_methods",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "inheritance",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "methods_on_basics",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "overloading",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "implements_interface",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "guarantee_satisfies_interface",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": false,
+        "category": false,
+        "id": "t_and_equal_interface",
+        "stem": false,
+        "stored_exact": 0
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "convert_slice_of_interface",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "convert_slice_with_same_underlying_type",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "nil_error",
+        "stem": true,
+        "stored_exact": 0
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "zero_size_types",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "unions",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "variant_types",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "covariant_types",
+        "stem": true,
+        "stored_exact": 0
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "conversions",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "constants",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "builtin_maps",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "map_keys",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "references",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "How_are_libraries_documented",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "Is_there_a_Go_programming_style_guide",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "How_do_I_submit_patches_to_the_Go_libraries",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "git_https",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "get_version",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "pass_by_value",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "pointer_to_interface",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "methods_on_values_or_pointers",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "new_and_make",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q_int_sizes",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "stack_or_heap",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "Why_does_my_Go_process_use_so_much_virtual_memory",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "What_operations_are_atomic_What_about_mutexes",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "parallel_slow",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "number_cpus",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "no_goroutine_id",
+        "stem": true,
+        "stored_exact": 1
+      }
+    ],
+    "category_exact": 35,
+    "classification_calls": 1,
+    "detected": 36,
+    "errors": {},
+    "expected": 36,
+    "extract_calls": 12,
+    "extracted": 36,
+    "fixture": "go",
+    "format_calls": 28,
+    "held": 2,
+    "held_reasons": {
+      "code_truncated": 1,
+      "duplicate_candidate": 1,
+      "format_review": 1
+    },
+    "model": "gpt-6-luna",
+    "ownership": {
+      "answer_block_insertions_or_deletions": 12,
+      "answer_exact": 35,
+      "answer_f1": 0.990990990990991,
+      "answer_fn": 12,
+      "answer_fp": 0,
+      "answer_scored": 36,
+      "answer_tp": 660,
+      "blocks_assigned_to_a_different_scored_answer": 0,
+      "code_assigned_correctly": 108,
+      "code_gold": 117,
+      "correct_titles": 36,
+      "cross_complete": 0,
+      "cross_gold": 0,
+      "gold_titles": 36,
+      "omissions": {
+        "code": 9,
+        "text": 3
+      },
+      "title_insertions_or_deletions": 0,
+      "titles": 36
+    },
+    "precision": 0.9722222222222222,
+    "provider": "local-api2",
+    "python_only": true,
+    "recall": 0.9722222222222222,
+    "reference_leaks": 0,
+    "reported_tokens": 119996,
+    "revision": "8be0ba8",
+    "run": "go-scoped-word-and-code-check",
+    "seconds": 266.49,
+    "sha256": "0cdbd75cdfd900b5265be9801c3c85d7a105add2f9c751a5094317f168c98e43",
+    "states": {
+      "completed": 29
+    },
+    "status": "ready",
+    "stem_exact": 35,
+    "stored": 34,
+    "stored_duplicates": 0,
+    "stored_exact": 33,
+    "stored_inexact": 1,
+    "strict_gate": false,
+    "unassigned": 0
+  },
+  {
+    "answer_accuracy": 1.0,
+    "answer_exact": 28,
+    "audit": false,
+    "automatic_rate": 1.0,
+    "calls": 12,
+    "calls_with_usage": 12,
+    "case": "public_faq",
+    "cases": [
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q1",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q2",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q3",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q4",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q5",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q6",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q7",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q8",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q9",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q10",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q11",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q12",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q13",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q14",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q15",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q17",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q18",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q19",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q20",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q21",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q22",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q23",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q24",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q25",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q26",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q27",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q28",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q29",
+        "stem": true,
+        "stored_exact": 1
+      }
+    ],
+    "category_exact": 28,
+    "classification_calls": 1,
+    "detected": 28,
+    "errors": {
+      "invalid_result": 1
+    },
+    "expected": 28,
+    "extract_calls": 8,
+    "extracted": 28,
+    "fixture": "sqlite",
+    "format_calls": 3,
+    "held": 0,
+    "held_reasons": {},
+    "model": "gpt-6-luna",
+    "ownership": {
+      "answer_block_insertions_or_deletions": 0,
+      "answer_exact": 28,
+      "answer_f1": 1.0,
+      "answer_fn": 0,
+      "answer_fp": 0,
+      "answer_scored": 28,
+      "answer_tp": 81,
+      "blocks_assigned_to_a_different_scored_answer": 0,
+      "code_assigned_correctly": 7,
+      "code_gold": 7,
+      "correct_titles": 28,
+      "cross_complete": 0,
+      "cross_gold": 0,
+      "gold_titles": 28,
+      "omissions": {},
+      "title_insertions_or_deletions": 0,
+      "titles": 28
+    },
+    "precision": 1.0,
+    "provider": "local-api2",
+    "python_only": true,
+    "recall": 1.0,
+    "reference_leaks": 0,
+    "reported_tokens": 48702,
+    "revision": "8be0ba8",
+    "run": "sqlite-word-scoped-reference",
+    "saved_code_blocks_exact": 7,
+    "seconds": 103.59,
+    "sha256": "cd77260fb774acad10ec7dc59d6c9e9de6d40b7afc69b5e3e3281fd3ae821b8f",
+    "states": {
+      "completed": 4
+    },
+    "status": "imported",
+    "stem_exact": 28,
+    "stored": 28,
+    "stored_duplicates": 0,
+    "stored_exact": 28,
+    "stored_inexact": 0,
+    "strict_gate": true,
+    "unassigned": 0
+  },
+  {
+    "answer_accuracy": 1.0,
+    "answer_exact": 36,
+    "assessment": "one_live_classification_reply_applied_to_a_copy_with_a_new_receipt",
+    "automatic_rate": 0.9166666666666666,
+    "case": "public_faq",
+    "cases": [
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "Is_Go_an_object-oriented_language",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "How_do_I_get_dynamic_dispatch_of_methods",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "inheritance",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "methods_on_basics",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "overloading",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "implements_interface",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "guarantee_satisfies_interface",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "t_and_equal_interface",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "convert_slice_of_interface",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "convert_slice_with_same_underlying_type",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "nil_error",
+        "stem": true,
+        "stored_exact": 0
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "zero_size_types",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "unions",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": false,
+        "id": "variant_types",
+        "stem": true,
+        "stored_exact": 0
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "covariant_types",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "conversions",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "constants",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "builtin_maps",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "map_keys",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "references",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "How_are_libraries_documented",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "Is_there_a_Go_programming_style_guide",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "How_do_I_submit_patches_to_the_Go_libraries",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "git_https",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "get_version",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "pass_by_value",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "pointer_to_interface",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "methods_on_values_or_pointers",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "new_and_make",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q_int_sizes",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "stack_or_heap",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "Why_does_my_Go_process_use_so_much_virtual_memory",
+        "stem": true,
+        "stored_exact": 0
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "What_operations_are_atomic_What_about_mutexes",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "parallel_slow",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "number_cpus",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "no_goroutine_id",
+        "stem": true,
+        "stored_exact": 1
+      }
+    ],
+    "category_exact": 35,
+    "detected": 36,
+    "expected": 36,
+    "external_calls": 1,
+    "external_reported_tokens": 1931,
+    "extracted": 36,
+    "fixture": "go",
+    "held": 3,
+    "model": "gpt-6-luna",
+    "newly_stored": [
+      "unions",
+      "zero_size_types"
+    ],
+    "paired_gate": true,
+    "precision": 1.0,
+    "provider": "local-api2",
+    "recall": 1.0,
+    "reference_leaks": 0,
+    "revision": "5e91076",
+    "run": "go-paired-classification",
+    "sha256": "0cdbd75cdfd900b5265be9801c3c85d7a105add2f9c751a5094317f168c98e43",
+    "stem_exact": 36,
+    "stored": 33,
+    "stored_duplicates": 0,
+    "stored_exact": 33,
+    "stored_inexact": 0,
+    "unassigned": 0
+  },
+  {
+    "answer_accuracy": 1.0,
+    "answer_exact": 36,
+    "audit": false,
+    "automatic_rate": 0.8611111111111112,
+    "calls": 40,
+    "calls_with_usage": 40,
+    "case": "public_faq",
+    "cases": [
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "Is_Go_an_object-oriented_language",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "How_do_I_get_dynamic_dispatch_of_methods",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "inheritance",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "methods_on_basics",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "overloading",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "implements_interface",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "guarantee_satisfies_interface",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "t_and_equal_interface",
+        "stem": true,
+        "stored_exact": 0
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "convert_slice_of_interface",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "convert_slice_with_same_underlying_type",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "nil_error",
+        "stem": true,
+        "stored_exact": 0
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "zero_size_types",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "unions",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "variant_types",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "covariant_types",
+        "stem": true,
+        "stored_exact": 0
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "conversions",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "constants",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "builtin_maps",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "map_keys",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "references",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "How_are_libraries_documented",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "Is_there_a_Go_programming_style_guide",
+        "stem": true,
+        "stored_exact": 0
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "How_do_I_submit_patches_to_the_Go_libraries",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "git_https",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "get_version",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "pass_by_value",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "pointer_to_interface",
+        "stem": true,
+        "stored_exact": 0
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "methods_on_values_or_pointers",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "new_and_make",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q_int_sizes",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "stack_or_heap",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "Why_does_my_Go_process_use_so_much_virtual_memory",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "What_operations_are_atomic_What_about_mutexes",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "parallel_slow",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "number_cpus",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "no_goroutine_id",
+        "stem": true,
+        "stored_exact": 1
+      }
+    ],
+    "category_exact": 36,
+    "classification_calls": 0,
+    "detected": 36,
+    "errors": {},
+    "expected": 36,
+    "extract_calls": 12,
+    "extracted": 36,
+    "fixture": "go",
+    "format_calls": 28,
+    "held": 5,
+    "held_reasons": {
+      "code_truncated": 1,
+      "duplicate_candidate": 1,
+      "format_review": 2,
+      "low_confidence": 2,
+      "uncertain_boundary": 2
+    },
+    "model": "gpt-6-luna",
+    "ownership": {
+      "answer_block_insertions_or_deletions": 0,
+      "answer_exact": 36,
+      "answer_f1": 1.0,
+      "answer_fn": 0,
+      "answer_fp": 0,
+      "answer_scored": 36,
+      "answer_tp": 672,
+      "blocks_assigned_to_a_different_scored_answer": 0,
+      "code_assigned_correctly": 117,
+      "code_gold": 117,
+      "correct_titles": 36,
+      "cross_complete": 0,
+      "cross_gold": 0,
+      "gold_titles": 36,
+      "omissions": {},
+      "title_insertions_or_deletions": 0,
+      "titles": 36
+    },
+    "precision": 1.0,
+    "provider": "local-api2",
+    "python_only": true,
+    "recall": 1.0,
+    "reference_leaks": 0,
+    "reported_tokens": 116998,
+    "revision": "5e91076",
+    "run": "go-unlabelled-code-review",
+    "seconds": 238.54,
+    "sha256": "0cdbd75cdfd900b5265be9801c3c85d7a105add2f9c751a5094317f168c98e43",
+    "states": {
+      "completed": 29
+    },
+    "status": "ready",
+    "stem_exact": 36,
+    "stored": 31,
+    "stored_duplicates": 0,
+    "stored_exact": 31,
+    "stored_inexact": 0,
+    "strict_gate": false,
+    "unassigned": 0
+  },
+  {
+    "answer_accuracy": 0.9444444444444444,
+    "answer_exact": 34,
+    "audit": false,
+    "automatic_rate": 0.8888888888888888,
+    "calls": 43,
+    "calls_with_usage": 43,
+    "case": "public_faq",
+    "cases": [
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": false,
+        "id": "Is_Go_an_object-oriented_language",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": false,
+        "id": "How_do_I_get_dynamic_dispatch_of_methods",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": false,
+        "id": "inheritance",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": false,
+        "id": "methods_on_basics",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": false,
+        "id": "overloading",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "implements_interface",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "guarantee_satisfies_interface",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "t_and_equal_interface",
+        "stem": true,
+        "stored_exact": 0
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "convert_slice_of_interface",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "convert_slice_with_same_underlying_type",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "nil_error",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "zero_size_types",
+        "stem": true,
+        "stored_exact": 0
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "unions",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "variant_types",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": false,
+        "category": false,
+        "id": "covariant_types",
+        "stem": true,
+        "stored_exact": 0
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "conversions",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "constants",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "builtin_maps",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "map_keys",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "references",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "How_are_libraries_documented",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "Is_there_a_Go_programming_style_guide",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "How_do_I_submit_patches_to_the_Go_libraries",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "git_https",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "get_version",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "pass_by_value",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "pointer_to_interface",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": false,
+        "category": false,
+        "id": "methods_on_values_or_pointers",
+        "stem": false,
+        "stored_exact": 0
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "new_and_make",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "q_int_sizes",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "stack_or_heap",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "Why_does_my_Go_process_use_so_much_virtual_memory",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "What_operations_are_atomic_What_about_mutexes",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "parallel_slow",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "number_cpus",
+        "stem": true,
+        "stored_exact": 1
+      },
+      {
+        "anchors": 1,
+        "answer": true,
+        "category": true,
+        "id": "no_goroutine_id",
+        "stem": true,
+        "stored_exact": 1
+      }
+    ],
+    "category_exact": 29,
+    "classification_calls": 1,
+    "detected": 36,
+    "errors": {
+      "invalid_result": 2
+    },
+    "expected": 36,
+    "extract_calls": 13,
+    "extracted": 36,
+    "fixture": "go",
+    "format_calls": 29,
+    "held": 4,
+    "held_reasons": {
+      "category_unclear": 1,
+      "code_truncated": 1,
+      "duplicate_candidate": 1,
+      "format_review": 2,
+      "low_confidence": 2,
+      "uncertain_boundary": 1
+    },
+    "model": "gpt-6-luna",
+    "ownership": {
+      "answer_block_insertions_or_deletions": 5,
+      "answer_exact": 34,
+      "answer_f1": 0.9962714392244594,
+      "answer_fn": 4,
+      "answer_fp": 1,
+      "answer_scored": 36,
+      "answer_tp": 668,
+      "blocks_assigned_to_a_different_scored_answer": 0,
+      "code_assigned_correctly": 113,
+      "code_gold": 117,
+      "correct_titles": 36,
+      "cross_complete": 0,
+      "cross_gold": 0,
+      "gold_titles": 36,
+      "omissions": {
+        "code": 4
+      },
+      "title_insertions_or_deletions": 0,
+      "titles": 36
+    },
+    "paired_chapter_replay": {
+      "case": "covariant_types",
+      "exact_answer": true,
+      "exact_stem": true,
+      "external_calls": 0,
+      "foreign_layout_removed": 1,
+      "revision": "d631e17"
+    },
+    "precision": 0.9722222222222222,
+    "provider": "local-api2",
+    "python_only": true,
+    "recall": 0.9722222222222222,
+    "reference_leaks": 1,
+    "reported_tokens": 121611,
+    "revision": "bc7e395",
+    "run": "go-whole-code-fences",
+    "seconds": 244.46,
+    "sha256": "0cdbd75cdfd900b5265be9801c3c85d7a105add2f9c751a5094317f168c98e43",
+    "states": {
+      "completed": 29
+    },
+    "status": "ready",
+    "stem_exact": 35,
+    "stored": 32,
+    "stored_duplicates": 0,
+    "stored_exact": 32,
+    "stored_inexact": 0,
+    "strict_gate": false,
+    "unassigned": 0
   }
 ]

@@ -1,10 +1,12 @@
 # 公开 FAQ 导入验收
 
-三份输入来自作者已编写并公开的问答。Go 取 Types 到 Concurrency 的连续五节，共 36 题。Python 取 3.13.5 的完整 Design and History FAQ，共 28 题。Git 取 v2.51.0 的 Configuration 到 Cross-Platform Issues，共 22 题，独立覆盖 AsciiDoc 定义列表、锚点和例程。Python 与 Git 保持各自原始行并以纯文本上传。每份资料的版本、取样起止、原始及导入 SHA-256、题干与答案起止行预先写入 [固定参考](PUBLIC_FAQ_FIXTURES.json)。
+四份输入来自作者已编写并公开的问答。Go 取 Types 到 Concurrency 的连续五节，共 36 题。Python 取 3.13.5 的完整 Design and History FAQ，共 28 题。Git 取 v2.51.0 的 Configuration 到 Cross-Platform Issues，共 22 题，独立覆盖 AsciiDoc 定义列表、锚点和例程。Python 与 Git 保持各自原始行并以纯文本上传。SQLite 取官方 FAQ 全部 28 道题，将可见正文转成原生 Word 标题、段落和预格式化示例。每份资料的版本、原始及导入 SHA-256、题干与答案的行号或段落号预先写入 [固定参考](PUBLIC_FAQ_FIXTURES.json)。
 
 - Go FAQ 内容许可为 CC BY 4.0，代码许可见原站说明。选用 Go 官方网站源码修订。 [Go FAQ](https://go.dev/doc/faq) · [源码](https://github.com/golang/website/blob/4442517f30af4a467ed3ae6477f428523546470c/_content/doc/faq.md#L507-L1405) · [Go 许可](https://go.dev/doc/copyright)
 - Python FAQ 来自 CPython 3.13.5 开发者文档。文档许可与代码示例附加许可见 Python 官方说明。 [版本化源码](https://github.com/python/cpython/blob/6cb20a219a860eaf687b2d968b41c480c7461909/Doc/faq/design.rst) · [Python 许可](https://docs.python.org/3.13/license.html)
 - Git FAQ 定位到 v2.51.0 对应的固定源码提交。章标题、下划线和作者锚点独立计分，答案范围保留原来的示例块和续排标记。 [Git FAQ](https://git-scm.com/docs/gitfaq) · [固定源码](https://github.com/git/git/blob/c44beea485f0f2feaf460e2ac87fdd5608d63cf0/Documentation/gitfaq.adoc#L19-L538) · [仓库许可](https://github.com/git/git/blob/c44beea485f0f2feaf460e2ac87fdd5608d63cf0/COPYING)
+
+- SQLite FAQ 固定 2024 年 11 月 26 日更新的网页字节。网页的题号跳过 16。Word 测试件保留题号、可见文字及 7 段预格式化示例，内联链接只保留可见文字。导入摘要核对 Word 主文档 XML，另核对全部 110 段的文字与顺序。 [SQLite FAQ](https://www.sqlite.org/faq.html) · [SQLite 许可](https://www.sqlite.org/copyright.html)
 
 题目按首块一对一计分。题干和答案都比较完整的有序来源块序列。每个正确题干最多贡献一个命中，重复提取增加预测分母。漏题计入答案准确率的分母。自动入库以题干和答案都匹配的入库结果计数。主分类按来源技术域统计，等价别名和标签需要另行人工复核。入库错配、重复入库和版式块误入任一题都会使本项验收失败。
 
@@ -21,7 +23,16 @@ uv run python scripts/v3_import_pilot.py --live-api2 --api-file "$PRIVATE_API" \
   --python-only --public-faq git tmp/public-faq/git-faq.c44beea.adoc
 ~~~
 
-本项考察三种文本输入。扫描、双栏、跨页面、带图与无答案样本由其他档案计量。这 86 道题来自三个上游文档，重复运行同一来源只计稳定性。公开原文和完整模型回执留在本地，保留可复核的行号和无正文的统计。
+SQLite 先由有 python-docx 的工具环境生成 Word 输入，再走同一个导入接口。
+
+~~~bash
+"$DOCX_PYTHON" scripts/sqlite_faq_docx.py tmp/public-faq/sqlite-faq.upstream.html \
+  tmp/public-faq/sqlite-faq.docx
+uv run python scripts/v3_import_pilot.py --live-api2 --api-file "$PRIVATE_API" \
+  --python-only --public-faq sqlite tmp/public-faq/sqlite-faq.docx
+~~~
+
+114 道题来自四个独立来源。重复运行同一文档用于测量稳定性。SQLite 是用网页原文构造的 DOCX 输入，验收范围是标题、段落与示例样式。扫描、复杂 Word 排版、双栏、跨页定位、带图和无答案样本需要分别计量。公开原文、生成的 Word 文件和完整模型回执留在本地，仓库保留可复核的位置和无正文的统计。
 
 需要保存回执时可加 `--evidence-dir tmp/public-faq/runs`。每次在指定目录下新建权限受限的评测工作区，退出后保留上传、数据库和模型检查点，便于只读复检。
 
@@ -43,6 +54,15 @@ uv run python scripts/v3_import_pilot.py --live-api2 --api-file "$PRIVATE_API" \
 | Git AsciiDoc 纯文本全量首测 | 22/22 | 22/22 | 14/22 | 0/22 | 6 |
 | Git 识别作者问答结构与代码段后全量复测 | 19/22 | 19/22 | 19/22 | 18/22 | 0 |
 | Git 封闭问答分片与已声明占位符处理后全量复测 | 22/22 | 22/22 | 22/22 | 20/22 | 0 |
+| Go 全量运行，原有试用版 | 36/36 | 36/36 | 36/36 | 31/36 | 0 |
+| Go 加入缺失分类复核后全量复跑 | 36/36 | 35/36 | 35/36 | 31/36 | 0 |
+| SQLite 原生 Word 首测 | 28/28 | 28/28 | 27/28 | 0/28 | 0 |
+| SQLite 保留标题层级和代码样式后复跑 | 28/28 | 28/28 | 27/28 | 0/28 | 0 |
+| SQLite 局部处理题目内引用后全量复跑 | 28/28 | 28/28 | 28/28 | 28/28 | 0 |
+| Go 首轮代码边界保护后全量复跑 | 36/36 | 35/36 | 35/36 | 33/36 | 0 |
+| Go 复用首轮回执，只复核两道缺分类题 | 36/36 | 36/36 | 36/36 | 33/36 | 0 |
+| Go 补充题干代码范围保护后全量复跑 | 36/36 | 36/36 | 36/36 | 31/36 | 0 |
+| Go 按完整代码调整分片后全量复跑 | 36/36 | 35/36 | 34/36 | 32/36 | 1 道留审 |
 
 - 早期评测脚本导入评分模块时提前载入了应用配置，Go 运行连到了同一开发工作树刚创建的评测库。该库只有本次公开文件和评测账号，个人预览库在另一工作树，健康检查通过。停止该进程时已有 10 段可靠结果，另有 1 个在途请求。Python 同批首次启动在数据库初始化阶段锁定，未发送模型请求。修正评分模块的导入顺序，并在评测初始化前硬校验临时库和上传目录。随后 Python 单库初始化和完整评测均完成。
 - Go 在隔离副本中恢复。验证结果未知的请求保持单条调度记录，前 10 段回执逐段复用。用受鉴权的转人工路线保留 60 个原文块，其中 4 道金标准题与该范围有交叠。继续完成其余拆题，拆题阶段供应商报告 65,805 Token，共 12 个调度记录，含 1 个未知调用。中断组的全量分母仍为 36，拆题质量不能等同一次全量运行。
@@ -65,6 +85,22 @@ uv run python scripts/v3_import_pilot.py --live-api2 --api-file "$PRIVATE_API" \
 
 [逐题结果与用量](PUBLIC_FAQ_API2.json)
 
+### Word 标题、原文引用和代码归属
+
+- Go 全量首测耗时 223.69 秒，40 次请求中包括 13 次拆题与 27 次格式复核。全部 36 份题干和答案完整匹配，31 道入库。剩余候选有缺分类、疑似重复、代码边界待查等情况。
+- 两次后续全量评测各有一处同题内的题干和答案划分与标签不一致。第一次把紧跟作者标题的代码示例记为题干，第二次把说明文字和紧随的示例一同记为题干。两次各有 1 道入库结果不匹配，仅发生在隔离验收库。5e91076 增加两类回归，保留原文并把存在答题边界疑点的候选送审。
+- Go 复用全量首测的原文和已有回执，在隔离副本发起一次真实分类请求，报告 1,931 Token。原自动入库回执拦截了再次使用同一批次键，已保存响应随后用新的复验回执应用。原有 31 道保留，2 道新增入库，1 道疑似重复保持留审。本次配对验收复用了原拆题与格式结果。
+- SQLite 前两轮各有 1 段来源未归属，普通答复中出现的“参见上一题”让整份 Word 留审。8be0ba8 让有完整标题范围的题独立核验，保留真正的集中答案区约束。全量复测 12 次请求、103.59 秒、48,702 Token，1 次结构校验失败后恢复。题干、答案、主分类和自动入库均为 28/28，错配、重复、未归属块及版式块误入均为 0。
+- 检查 SQLite 入库后的来源答案，7 段原生 Word 示例均以 Markdown 代码块保存，逐段匹配原文字节，保留制表符、换行和缩进。Chromium 1440×900 亮色及 WebKit 360×800 暗色中均打开实际题目，核对了 SQL 高亮、代码布局和页面横向宽度。
+
+### 分片内的完整代码
+
+5e91076 全量复测的 36 道题干、答案和主分类均匹配。31 道正确入库，5 道留审，错配、重复、未归属块及版式块误入均为 0。40 次请求耗时 238.54 秒，报告 116,998 Token。自动入库率为 86.1%。
+
+其中一道题的完整程序跨越两个原文分片。前一分片返回代码截断标记，后续已完整续接，格式审查仍将题目留审。bc7e395 查找原文中成对的围栏，在分片容量内完整保留代码。用相同 Go 文档和设置静态计算，分片数维持 12，切在代码内部的次数由 1 次降到 0 次。
+
+完整分片的真实复测耗时 244.46 秒，43 次请求，报告 121,611 Token。先前因代码分片留审的题已正确入库。该轮 32/36 正确入库，1 个章节标题误入留审候选，无错配或重复入库。d631e17 在明确的题目标题层级之外保留章节边界。复用真实回执单独核对这道题，章节 Values 已停留在原文结构内，题干和答案均与标注一致。该次配对核对没有新模型请求，最新全量结果见上表。
+
 ### 程序回归
 
 - adf66d1 的结构修正通过 347 项非 OCR、11 项真实 CPU OCR、65 项前端单元、静态检查和生产构建。固定源码副本的 Chromium 与 WebKit 导入回归 17 项通过。
@@ -74,3 +110,4 @@ uv run python scripts/v3_import_pilot.py --live-api2 --api-file "$PRIVATE_API" \
 - c6a8970 执行 `bash scripts/test.sh --ocr` 成功，355 项非 OCR、11 项真实 CPU OCR、65 项前端单元测试、类型检查、Lint 和生产构建通过。冻结版运行截断续跑、准确定位失败段、完整导入和代码格式留审，Chromium 与 WebKit 共 8 项通过。
 - d7abe97 的冻结版运行 `E2E_WEBKIT=1 pnpm exec playwright test import_recovery.spec.ts v3_import.spec.ts next_stream_probe.spec.ts`，19 项通过。2fcc596 执行 `bash scripts/test.sh --ocr`，360 项非 OCR、11 项真实 CPU OCR、65 项前端单元测试、静态检查及生产构建通过，冻结版导入及恢复相关的 8 项 Chromium 和 WebKit 回归通过。
 - 用 Git 全量复测的隔离库副本实际打开已入库题目的参考答案。Chromium 1440×900 亮色与 WebKit 360×800 暗色都能识别代码块和首列的 Shell 提示符，截图已复核，页面横向宽度符合视口。
+- bc7e395 执行 `bash scripts/test.sh --ocr`，367 项非 OCR、11 项真实 CPU OCR、65 项前端单元、Ruff、类型检查、ESLint 和生产构建通过。d631e17 分别执行 `OCR_WORKER_ENABLED=0 uv run pytest -q backend/tests -m 'not ocr'` 和 `OCR_WORKER_ENABLED=0 uv run pytest -q backend/tests -m ocr`，368 项及 11 项通过。以 d631e17 启动实际后端和 SQLite，`E2E_WEBKIT=1 pnpm exec playwright test import_recovery.spec.ts v3_import.spec.ts next_stream_probe.spec.ts` 在 Chromium 与 WebKit 合计通过 19 项。
