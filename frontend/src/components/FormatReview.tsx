@@ -58,7 +58,7 @@ const labels: Record<string, string> = {
   requested_review: "单题复查完成，请对照后采用",
   manual_difference: "需人工核对内容变化",
   raw_html: "原始 HTML 需转义或置于代码块",
-  image_source: "请核对图片来源",
+  image_source: "图片引用需要站内附件",
   unsafe_link: "不安全链接",
   diagram_review: "请核对图表",
   render_unavailable: "本地渲染器不可用",
@@ -67,6 +67,8 @@ const labels: Record<string, string> = {
   too_large: "片段过长",
 };
 const visible = (v: string) => v.replaceAll(" ", "·").replaceAll("\t", "→   ");
+const imageReference =
+  /^(?:<img(?=[\s/>])[^<>\r\n]*>|!\[([^\]\r\n]*)\]\([^\r\n()]*\))$/i;
 function Evidence({
   jid,
   version,
@@ -236,11 +238,44 @@ function Check({
     value = draft[field],
     delta = changedLines(source, value);
   const editable = !!initial.current;
+  const issues = checks?.draft === draft ? checks.issues : initial.issues;
   const block = (
     field === "stem"
       ? initial.source.question_blocks
       : initial.source.answer_blocks
   )[0];
+  async function addImage(file: File) {
+    const start = editor.current?.selectionStart ?? 0;
+    const end = editor.current?.selectionEnd ?? start;
+    const selected = value.slice(start, end);
+    const reference = selected.trim();
+    const match = imageReference.exec(reference);
+    if (reference && !match) {
+      toast("请完整选中一处图片引用，或取消选择后追加图片。", true);
+      return;
+    }
+    setBusy(true);
+    try {
+      const image = await upload(file);
+      if (!["image/png", "image/jpeg", "image/webp"].includes(image.mime_type))
+        throw new Error("请选择 PNG、JPEG 或 WebP 图片");
+      const markdown = `![${match?.[1] || "图片"}](/api/files/${image.id}/download)`;
+      dirty(true);
+      setDraft((old) => ({
+        ...old,
+        [field]: match
+          ? value.slice(0, start) +
+            selected.replace(reference, () => markdown) +
+            value.slice(end)
+          : value + "\n\n" + markdown + "\n",
+      }));
+      toast(match ? "图片引用已替换" : "图片已追加");
+    } catch (error) {
+      errorToast(error);
+    } finally {
+      setBusy(false);
+    }
+  }
   async function adopt() {
     if (
       !confirm(
@@ -308,17 +343,14 @@ function Check({
           本地检查发现 {checks.issues.length} 项问题，原版本的审查记录仍保留。
         </p>
       )}
-      {(checks?.draft === draft ? checks.issues : initial.issues).map(
-        (i, k) => (
-          <p key={k} className="form-error">
-            {i.field === "both" ? "内容" : i.field === "stem" ? "题干" : "答案"}{" "}
-            ·
-            <button type="button" onClick={() => locate(i)}>
-              第 {i.line} 行 · {labels[i.code] || i.code}
-            </button>
-          </p>
-        ),
-      )}
+      {issues.map((i, k) => (
+        <p key={k} className="form-error">
+          {i.field === "both" ? "内容" : i.field === "stem" ? "题干" : "答案"} ·
+          <button type="button" onClick={() => locate(i)}>
+            第 {i.line} 行 · {labels[i.code] || i.code}
+          </button>
+        </p>
+      ))}
       <div className="v3-controls">
         {(["stem", "answer"] as const).map((f) => (
           <Button
@@ -383,41 +415,33 @@ function Check({
           ) : mode === "源码" ? (
             <>
               {editable && (
-                <label>
-                  追加私有图片
-                  <input
-                    type="file"
-                    disabled={busy}
-                    accept="image/png,image/jpeg,image/webp"
-                    onChange={async (e) => {
-                      const file = e.target.files?.[0];
-                      e.target.value = "";
-                      if (!file) return;
-                      setBusy(true);
-                      try {
-                        const image = await upload(file);
-                        dirty(true);
-                        setDraft((old) => ({
-                          ...old,
-                          [field]:
-                            old[field] +
-                            "\n\n![图片](/api/files/" +
-                            image.id +
-                            "/download)\n",
-                        }));
-                      } catch (error) {
-                        errorToast(error);
-                      } finally {
-                        setBusy(false);
-                      }
-                    }}
-                  />
-                </label>
+                <div>
+                  {issues.some(
+                    (i) => i.code === "image_source" && i.field === field,
+                  ) && (
+                    <p className="muted">
+                      完整选中一处图片引用，再上传本地图片替换。
+                    </p>
+                  )}
+                  <label>
+                    上传私有图片
+                    <input
+                      type="file"
+                      disabled={busy}
+                      accept="image/png,image/jpeg,image/webp"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        e.target.value = "";
+                        if (file) void addImage(file);
+                      }}
+                    />
+                  </label>
+                </div>
               )}
               <textarea
                 ref={editor}
                 aria-label="整理稿 Markdown"
-                readOnly={!editable}
+                readOnly={!editable || busy}
                 value={value}
                 rows={15}
                 onChange={(e) => {

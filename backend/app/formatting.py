@@ -88,17 +88,22 @@ def allowed_images(db, jid, draft=None, *, used=None):
 
 def prepare(db, review, rows, blocks):
     sources = [md.source_of(row, blocks) for row in rows]
-    drafts = [
+    local_drafts = [
         {k: md.local(src[k]) for k in ("stem", "answer")}
         for src in (md.source_of(row, blocks, display=True) for row in rows)
     ]
-    for row, source, draft, issues in zip(
+    drafts, checks = md.normalize_and_check(local_drafts, allowed_images(db, review.import_id, used=local_drafts))
+    for row, source, local, draft, issues in zip(
         rows,
         sources,
+        local_drafts,
         drafts,
-        md.check_many(drafts, allowed_images(db, review.import_id, used=drafts)),
+        checks,
         strict=True,
     ):
+        emphasis = [f for f in ("stem", "answer") if local[f] == source[f] and local[f] != draft[f]]
+        if emphasis:
+            source["verified_emphasis"] = emphasis
         if "code_truncated" in row.get("flags", []) and not any(i["code"] == "open_fence" for i in issues):
             issues.append(dict(field="answer", code="source_truncated", line=1))
         revise(db, review, row, source, draft, issues, "local", "review" if issues else "passed")
@@ -217,12 +222,13 @@ def queue_needed(db, source, review, *, candidate_ids=None):
             fields = [f for f in ("stem", "answer") if r.source[f] != r.draft[f]]
             if not fields and r.source.get("declared_answer_boundary") and r.source.get("answer_follows_stem"):
                 continue
-            # A proven literal block already retains the source exactly inside its added fence.
+            emphasis = r.source.get("verified_emphasis", []) if r.actor == "local" else []
+            # Proven local conversions preserve the source content without model edits.
             if (
                 fields
                 and r.source.get("answer_follows_stem")
                 and not r.source.get("table_crops")
-                and all(md.wrap_literals(r.source[f].split("\n")) == r.draft[f] for f in fields)
+                and all(f in emphasis or md.wrap_literals(r.source[f].split("\n")) == r.draft[f] for f in fields)
             ):
                 continue
         try:

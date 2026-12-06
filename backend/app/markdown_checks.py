@@ -297,7 +297,7 @@ def render(texts):
             raise ValueError
         return result
     except (OSError, ValueError, subprocess.SubprocessError):
-        return [[("render_unavailable", 1)] for _ in texts]
+        return [dict(value=t["value"], issues=[("render_unavailable", 1)]) for t in texts]
 
 
 class RenderPending(Exception):
@@ -311,14 +311,29 @@ render_cache: ContextVar[dict | None] = ContextVar("render_cache", default=None)
 
 
 def render_groups(key):
-    texts, allowed = key
+    targets, allowed = key
     results = []
-    for start in range(0, len(texts), 32):
-        results.extend(render([dict(value=t, allowed=allowed) for t in texts[start : start + 32]]))
+    for start in range(0, len(targets), 32):
+        results.extend(
+            render(
+                [
+                    dict(value=text, allowed=allowed, normalize=normalize)
+                    for text, normalize in targets[start : start + 32]
+                ]
+            )
+        )
     return results
 
 
 def check_many(drafts, allowed=()):
+    return _check_many(drafts, allowed, normalize=False)[1]
+
+
+def normalize_and_check(drafts, allowed=()):
+    return _check_many([d.copy() for d in drafts], allowed, normalize=True)
+
+
+def _check_many(drafts, allowed, *, normalize):
     issues = [[] for _ in drafts]
     targets = []
     for i, draft in enumerate(drafts):
@@ -327,17 +342,20 @@ def check_many(drafts, allowed=()):
             if len(text) > 500000:
                 issues[i].append(dict(field=field, code="too_large", line=1))
                 continue
-            issues[i].extend(dict(field=field, code=c, line=n) for c, n in inspect(text))
+            local_issues = inspect(text)
+            issues[i].extend(dict(field=field, code=c, line=n) for c, n in local_issues)
             if COMPLEX.search(text):
-                targets.append((i, field, text))
+                targets.append((i, field, text, normalize and not local_issues))
     if targets:
-        key = (tuple(t[2] for t in targets), tuple(sorted(allowed)))
+        key = (tuple((text, fix) for _, _, text, fix in targets), tuple(sorted(allowed)))
         cache = render_cache.get()
         if cache is not None and key not in cache:
             if len(cache) >= 4:
                 raise RuntimeError("render inputs repeatedly changed")
             raise RenderPending(key)
         results = render_groups(key) if cache is None else cache[key]
-        for (i, field, _), errs in zip(targets, results, strict=True):
-            issues[i].extend(dict(field=field, code=c, line=n) for c, n in errs)
-    return issues
+        for (i, field, _, fix), result in zip(targets, results, strict=True):
+            if fix:
+                drafts[i][field] = result["value"]
+            issues[i].extend(dict(field=field, code=c, line=n) for c, n in result["issues"])
+    return drafts, issues

@@ -101,7 +101,7 @@ class FormatRevision(Base, Timestamp):
     source: Mapped[dict] = mapped_column(JSON)
     draft: Mapped[dict] = mapped_column(JSON)
     issues: Mapped[list] = mapped_column(JSON)
-    rules: Mapped[str] = mapped_column(String(24), default="markdown-1")
+    rules: Mapped[str] = mapped_column(String(24), default="markdown-2")
 
 
 class IntakeFile(Base, Timestamp):

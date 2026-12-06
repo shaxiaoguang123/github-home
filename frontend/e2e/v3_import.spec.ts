@@ -768,6 +768,115 @@ test("interrupted upload resumes at the verified byte offset", async ({
   expect(offsets).toEqual(["0", "1048576", "1048576"]);
 });
 
+test("format review replaces a selected external image with a private attachment", async ({
+  page,
+  browser,
+}, info) => {
+  await page.addInitScript(() =>
+    localStorage.setItem("margin-theme", "system"),
+  );
+  await login(page);
+  const title = unique("外链图片核对");
+  const remote = "https://example.invalid/diagram.png";
+  const markup = `<img src="${remote}" width="200">`;
+  const answer = `图示之前的说明。\n\n${markup}\n\n图示之后的说明。`;
+  const externalRequests: string[] = [];
+  page.on("request", (r) => {
+    if (r.url().startsWith(remote)) externalRequests.push(r.url());
+  });
+  const uploaded = await page.request.post("/api/import", {
+    headers: { "X-CSRF-Token": await csrf(page) },
+    multipart: {
+      file: {
+        name: "image-review.md",
+        mimeType: "text/markdown",
+        buffer: Buffer.from(`${title}\n\n${answer}`),
+      },
+    },
+  });
+  expect(uploaded.ok()).toBeTruthy();
+  const { id } = await uploaded.json();
+  const api = `/api/import/${id}`;
+  await expect
+    .poll(async () => (await (await page.request.get(api)).json()).status)
+    .toBe("ready");
+  const ir = await (await page.request.get(api + "/ir")).json();
+  const reviewPath = `/v2/import/${id}/review`;
+  const review = await (
+    await mutate(page, reviewPath, "POST", {
+      document_version: ir.document_version,
+    })
+  ).json();
+  await mutate(page, reviewPath, "PATCH", {
+    expected_draft_revision: review.version,
+    drafts: [
+      {
+        id: ir.blocks[0].id,
+        title,
+        question_block_ids: [ir.blocks[0].id],
+        answer_block_ids: ir.blocks
+          .slice(1)
+          .map((block: { id: string }) => block.id),
+        answer,
+      },
+    ],
+  });
+  await page.goto(`/workspace/import/${id}`);
+  await page.getByRole("button", { name: "逐题核对" }).click();
+  await page.locator(".format-item").filter({ hasText: title }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: /图片引用需要站内附件/ }).click();
+  const editor = dialog.getByLabel("整理稿 Markdown");
+  await expect
+    .poll(() =>
+      editor.evaluate((el: HTMLTextAreaElement) =>
+        el.value.slice(el.selectionStart, el.selectionEnd),
+      ),
+    )
+    .toBe(markup);
+  for (const width of [390, 1440]) {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    for (const colorScheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+      await page.screenshot({
+        path: info.outputPath(`replace-image-${width}-${colorScheme}.png`),
+      });
+    }
+  }
+  await dialog
+    .getByLabel("上传私有图片")
+    .setInputFiles("../tests/fixtures/generated/mixed-questions.png");
+  await expect(editor).toHaveValue(/!\[图片\]\(\/api\/files\/\d+\/download\)/);
+  const curated = await editor.inputValue();
+  const local = curated.match(/\/api\/files\/\d+\/download/)![0];
+  expect(curated).toBe(answer.replace(markup, `![图片](${local})`));
+  await expect(dialog.locator("pre")).toContainText(markup);
+  await dialog.getByRole("button", { name: "本地格式检查" }).click();
+  await expect(dialog).toContainText("本地检查发现 0 项问题");
+  page.once("dialog", (d) => d.accept());
+  const saved = page.waitForResponse((r) => r.url().endsWith("/adopt"));
+  await dialog.getByRole("button", { name: "核对并采用此版本" }).click();
+  const response = await saved;
+  expect(response.ok()).toBeTruthy();
+  await expect(dialog.getByLabel("整理版本")).toHaveValue(String((await response.json()).id));
+  await dialog.getByRole("button", { name: "来源答案", exact: true }).click();
+  const image = dialog.getByAltText("图片", { exact: true });
+  await image.scrollIntoViewIfNeeded();
+  await expect
+    .poll(() => image.evaluate((el: HTMLImageElement) => el.naturalWidth))
+    .toBeGreaterThan(0);
+  await expect(dialog.locator("pre")).toContainText(markup);
+  expect(externalRequests).toEqual([]);
+  const guest = await browser.newContext();
+  try {
+    expect(
+      (await guest.request.get(new URL(local, page.url()).href)).status(),
+    ).toBe(404);
+  } finally {
+    await guest.close();
+  }
+});
+
 test("format review keeps intentionally broken C++ and exposes the rejected edit", async ({
   page,
   browser,

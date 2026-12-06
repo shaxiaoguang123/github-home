@@ -8,12 +8,74 @@ import {
   rehypePlugins,
 } from "./src/components/markdown/pipeline.mjs";
 import { json } from "node:stream/consumers";
-const docs = await json(process.stdin);
-const results = docs.map((text) => {
+
+const structure = (tree) =>
+  JSON.stringify(tree, (key, value) =>
+    key === "position" ? undefined : value,
+  );
+
+function normalizeEmphasis(tree, text) {
+  const edits = [];
+  function visit(node) {
+    if (node.type !== "paragraph" && node.type !== "heading") {
+      node.children?.forEach(visit);
+      return;
+    }
+    const children = [];
+    for (let i = 0; i < node.children.length; i++) {
+      const [open, body, close] = node.children.slice(i, i + 3);
+      const tag =
+        open.type === "html" &&
+        /^<(i|em|b|strong)>$/i.exec(open.value)?.[1].toLowerCase();
+      if (
+        tag &&
+        body?.type === "text" &&
+        close?.type === "html" &&
+        close.value.toLowerCase() === `</${tag}>`
+      ) {
+        const from = open.position.start.offset;
+        const end = close.position.end.offset;
+        const inner = text.slice(
+          open.position.end.offset,
+          close.position.start.offset,
+        );
+        if (
+          inner &&
+          inner === body.value &&
+          inner === inner.trim() &&
+          !/[\r\n]/.test(inner)
+        ) {
+          const strong = tag === "b" || tag === "strong";
+          const mark = strong ? "**" : "*";
+          edits.push({ from, end, value: mark + inner + mark });
+          children.push({
+            type: strong ? "strong" : "emphasis",
+            children: [body],
+          });
+          i += 2;
+          continue;
+        }
+      }
+      children.push(open);
+    }
+    node.children = children;
+  }
+  visit(tree);
+  if (!edits.length) return;
+  let cursor = 0;
+  const parts = [];
+  for (const { from, end, value } of edits) {
+    parts.push(text.slice(cursor, from), value);
+    cursor = end;
+  }
+  return parts.join("") + text.slice(cursor);
+}
+
+function check(text, allowed) {
   const issues = [];
-  const allowed = new Set(text.allowed || []);
-  text = text.value ?? text;
-  const inspect = () => (tree) => {
+  let tree;
+  const inspect = () => (parsed) => {
+    tree = parsed;
     function walk(n) {
       const line = n.position?.start?.line || 1;
       if (n.type === "math" || n.type === "inlineMath") {
@@ -28,8 +90,10 @@ const results = docs.map((text) => {
           issues.push(["math_render", line]);
         }
       }
-      if (n.type === "html" && !/^<!--[^<>\r\n]*-->[ \t]*$/.test(n.value))
-        issues.push(["raw_html", line]);
+      if (n.type === "html" && !/^<!--[^<>\r\n]*-->[ \t]*$/.test(n.value)) {
+        const image = /^\s*<img(?=[\s/>])[^<>\r\n]*>\s*$/i.test(n.value);
+        issues.push([image ? "image_source" : "raw_html", line]);
+      }
       if (
         (n.type === "image" && !allowed.has(n.url)) ||
         n.type === "imageReference"
@@ -65,6 +129,27 @@ const results = docs.map((text) => {
   } catch {
     issues.push(["render_error", 1]);
   }
-  return issues.slice(0, 100);
+  return { value: text, issues: issues.slice(0, 100), tree };
+}
+
+const docs = await json(process.stdin);
+const results = docs.map(({ value, allowed, normalize }) => {
+  const images = new Set(allowed);
+  const original = check(value, images);
+  if (normalize && original.tree && /<(?:i|em|b|strong)>/i.test(value)) {
+    const expected = original.tree;
+    const draft = normalizeEmphasis(expected, value);
+    if (draft) {
+      const converted = check(draft, images);
+      // Reparse to verify delimiter flanking and the surrounding Markdown structure.
+      if (
+        structure(converted.tree) === structure(expected) &&
+        !converted.issues.some(([code]) => code === "render_error")
+      ) {
+        return { value: draft, issues: converted.issues };
+      }
+    }
+  }
+  return { value, issues: original.issues };
 });
 process.stdout.write(JSON.stringify(results));

@@ -46,6 +46,26 @@ def test_renderer_preserves_source_comments_and_holds_html():
     assert [i["code"] for i in blocked] == ["raw_html"]
 
 
+def test_markdown_normalization_changes_only_plain_emphasis_in_prose():
+    prose = "它们不会被<i>初始化</i>。也可以 <STRONG>加粗</STRONG>。"
+    expected = "它们不会被*初始化*。也可以 **加粗**。"
+    code = '\n\n`<i>内联代码</i>`\n\n```html\n<i>字面 HTML</i>\n```'
+    literal = r"Escaped \<i>literal\</i> and `<em>literal</em>`."
+    drafts = [
+        dict(stem=prose + code, answer=literal),
+        dict(stem='有属性的 <i title="示例">文本</i>。', answer='const jsx = <i>保留源码</i>;'),
+        dict(stem='![外图](https://invalid.test/p)', answer='<img src="https://invalid.test/p" width="200">'),
+        dict(stem="Allow x<i>!</i>x and unmatched <b>raw.", answer=""),
+    ]
+    normalized, findings = md.normalize_and_check(drafts)
+    assert drafts[0] == dict(stem=prose + code, answer=literal)
+    assert normalized == [dict(stem=expected + code, answer=literal), *drafts[1:]]
+    assert findings[0] == []
+    assert {"unfenced_code", "raw_html"} <= {i["code"] for i in findings[1]}
+    assert {i["field"] for i in findings[2] if i["code"] == "image_source"} == {"stem", "answer"}
+    assert "raw_html" in {i["code"] for i in findings[3]}
+
+
 def test_renderer_reads_large_markdown_payloads_from_a_pipe():
     fence = chr(96) * 3
     snippet = fence + "python\n" + "print('example line')\n" * 72 + fence
@@ -130,6 +150,51 @@ def start(c, db, monkeypatch, *, python=False):
     assert len(db.get(ImportJob, jid).result_ids) == 1
     assert db.scalar(select(AIJob).where(AIJob.kind == "format")).status == "queued"
     return jid
+
+
+def test_import_preserves_html_source_and_charges_no_model_repair_for_emphasis(admin_client, db, monkeypatch):
+    from app.v2_models import FormatRevision
+
+    prose = "它们不会被<i>初始化</i>。"
+    image = '<img src="https://invalid.test/p" width="200">'
+    jid = import_example(
+        admin_client,
+        db,
+        f"Why can't JavaScript access this variable during initialization?\n\n{prose}"
+        f"\n\nWhich callback is invoked by the runtime?\n\n{image}",
+    )
+
+    def extract(profile, prompt, unit, **kw):
+        q1, a1, q2, a2 = unit["primary_block_ids"]
+        return {
+            "questions": [
+                dict(
+                    question=q,
+                    answers=[dict(start=a, end=a)],
+                    new_category="JavaScript",
+                    certainty="high",
+                    rationale="JavaScript",
+                )
+                for q, a in ((q1, a1), (q2, a2))
+            ]
+        }, {}
+
+    monkeypatch.setattr(ai.ai_provider, "generate", extract)
+    assert ai.run_next()
+    db.expire_all()
+    rows = {
+        r.source["answer"]: r
+        for r in db.scalars(select(FormatRevision).where(FormatRevision.import_id == jid))
+    }
+    assert rows[prose].state == "passed"
+    assert rows[prose].draft["answer"] == "它们不会被*初始化*。"
+    assert rows[prose].source["verified_emphasis"] == ["answer"]
+    assert rows[prose].rules == "markdown-2"
+    assert rows[image].state == "review"
+    assert rows[image].draft["answer"] == image
+    assert "image_source" in {i["code"] for i in rows[image].issues}
+    assert len(db.get(ImportJob, jid).result_ids) == 1
+    assert db.scalar(select(AIJob).where(AIJob.kind == "format")) is None
 
 
 def test_review_preserves_explicit_literals_without_extra_calls(admin_client, db, monkeypatch):
