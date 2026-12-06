@@ -317,10 +317,13 @@ def stages(jid: int, db: Session = Depends(get_db)):
                 reason = "响应已保存，正在本地校验与提交"
         if j.status == "queued":
             parent = by_id.get(j.payload.get("parent"))
+            source = by_id.get(j.payload.get("source"))
             if any(r["state"] != "active" for r in controls):
                 reason = "文件或批次已停止派发"
             elif parent and parent.status != "queued":
                 reason = "等待上级任务恢复"
+            elif j.payload.get("source_stream") and source and source.status not in ("completed", "cancelled"):
+                reason = "等待后续拆题分组，已通过复核的题可先入库"
             elif j.payload.get("joining"):
                 reason = "等待分组完成后按原文顺序合并"
             elif last and last.state == "saved":

@@ -469,9 +469,11 @@ def test_ordered_join_of_parallel_questions_and_independent_audits(
 
 
 @pytest.mark.parametrize("owner_assigned", [False, True])
+@pytest.mark.parametrize("audited", [False, True])
 def test_authored_groups_deliver_and_keep_previous_results_during_recovery(
-    admin_client, db, monkeypatch, owner_assigned
+    admin_client, db, monkeypatch, owner_assigned, audited
 ):
+    from datetime import timedelta
     from uuid import uuid4
 
     from app.ai_models import AIJob
@@ -497,7 +499,13 @@ def test_authored_groups_deliver_and_keep_previous_results_during_recovery(
     )
     response = c.post(
         "/api/v3/imports",
-        params=dict(batch=str(uuid4()), model="local-api2", profile=profile, parallel=True),
+        params=dict(
+            batch=str(uuid4()),
+            model="local-api2",
+            profile=profile,
+            parallel=True,
+            **({"reviewer": "local-api2", "reviewer_profile": profile} if audited else {}),
+        ),
         files={"file": ("authored.md", text.encode(), "text/markdown")},
     )
     assert response.is_success, response.text
@@ -506,7 +514,12 @@ def test_authored_groups_deliver_and_keep_previous_results_during_recovery(
     parent = db.scalar(select(AIJob).where(AIJob.kind == "extract"))
     first, good, *_ = parent.payload["children"]
     assert len(parent.units) == len(names) and parent.payload["publish_by_part"]
+    reviewer = db.get(AIJob, parent.payload["audit_job"]) if audited else None
+    if reviewer:
+        assert reviewer.payload["source_stream"] and reviewer.units == []
     calls = []
+    audits = []
+    stages = []
 
     def respond(_, prompt, unit, **kw):
         if unit.get("classification_retry"):
@@ -524,7 +537,18 @@ def test_authored_groups_deliver_and_keep_previous_results_during_recovery(
                     )
                 ]
             ), {}
+        if "candidates" in unit:
+            (candidate,) = unit["candidates"]
+            audits.append(candidate["id"])
+            stages.append("review")
+            assert candidate["category"] == "Systems" and candidate["authored_pair"]
+            assert prompt["audit_protocol"] == 2
+            verdict = dict(id=candidate["id"], decision="accept", reason="complete")
+            if "Unrelated term" in candidate["tags"]:
+                verdict["omit_tags"] = ["Unrelated term"]
+            return {"verdicts": [verdict]}, {}
         index = unit["chunk_id"]
+        stages.append("extract")
         if index == 1 and index not in calls:
             calls.append(index)
             raise ai.ai_provider.ProviderError("http_502")
@@ -532,10 +556,21 @@ def test_authored_groups_deliver_and_keep_previous_results_during_recovery(
         metadata = dict(new_category="Systems", certainty="high", rationale="Source practice")
         if index == 1:
             metadata = dict(new_category="", certainty="review", rationale="")
+        if index == 2:
+            metadata["tags"] = ["Working set", "Unrelated term"]
         return dict(questions=[dict(question=bid, **metadata) for bid in unit["source_question_ids"]]), {}
 
     monkeypatch.setattr(ai.ai_provider, "generate", respond)
-    for _ in names:
+    for _ in names[:2]:
+        assert ai.run_next()
+    if reviewer:
+        db.refresh(reviewer)
+        first_review = db.get(AIJob, reviewer.payload["children"][0])
+        first_review.updated_at += timedelta(seconds=40)
+        db.commit()
+        for _ in names[1:]:
+            assert ai.run_next()
+    for _ in names[2:]:
         assert ai.run_next()
     assert not ai.run_next() and calls == [1, 2, 3, 4]
     db.expire_all()
@@ -545,8 +580,25 @@ def test_authored_groups_deliver_and_keep_previous_results_during_recovery(
     detail = c.get(f"/api/import/{jid}").json()
     assert detail["extraction"]["parallel_delivered"] == 3
     assert detail["extraction"]["parallel_blocked"] == 1
+    if reviewer:
+        other_heads = [u["source_answer_frames"][0]["stem"][0] for u in parent.units[1:]]
+        assert audits == other_heads
+        assert stages[:3] == ["extract", "extract", "review"]
+        assert reviewer.status == "queued"
+        assert detail["extraction"]["audit_progress"]["parallel_delivered"] == 3
+        assert detail["extraction"]["audit_progress"]["done"] == 3
+        from app.import_audit import apply
+
+        with pytest.raises(ValueError, match="invalid_audit_tags"):
+            apply(
+                db,
+                db.get(AIJob, reviewer.payload["children"][0]),
+                0,
+                {"verdicts": [dict(id=other_heads[0], decision="accept", reason="x", omit_tags=["unknown"])]},
+            )
     (saved,) = detail["result_ids"]
     assert db.get(Content, saved).title == f"###### 2. {names[1]}"
+    assert db.get(Content, saved).tags == (["Working set"] if audited else ["Working set", "Unrelated term"])
     review_url = f"/api/v2/import/{jid}/review"
     review = c.get(review_url).json()
     assert detail["extraction"]["review_revision"] == review["version"]
@@ -574,6 +626,8 @@ def test_authored_groups_deliver_and_keep_previous_results_during_recovery(
                 ],
             ),
         ).is_success
+        if reviewer:
+            assert c.post(f"/api/ai/jobs/{reviewer.id}/pause").is_success
     assert c.post(
         f"/api/v3/ai/jobs/{first}/resend",
         json=dict(attempt=fail.attempt, confirm_possible_charge=True),
@@ -581,9 +635,19 @@ def test_authored_groups_deliver_and_keep_previous_results_during_recovery(
     assert ai.run_next()
     if not owner_assigned:
         assert ai.run_next()
+        if reviewer:
+            assert ai.run_next()
+    elif reviewer:
+        assert c.post(f"/api/ai/jobs/{reviewer.id}/resume").is_success
     assert not ai.run_next() and calls == [1, 2, 3, 4, 1] + ([] if owner_assigned else ["categories"])
     db.expire_all()
     assert parent.status == "completed"
+    if reviewer:
+        assert reviewer.status == "completed" and not reviewer.payload["joining"]
+        assert audits == other_heads + ([] if owner_assigned else [frame["stem"][0]])
+        assert [u["candidates"][0]["id"] for u in reviewer.units] == (
+            other_heads if owner_assigned else [frame["stem"][0], *other_heads]
+        )
     assert parent.payload["published_parts"][-1] == first
     assert [r["child"] for r in parent.runs if "child" in r] == [
         first,

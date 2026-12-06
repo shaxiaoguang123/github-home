@@ -284,9 +284,9 @@ def finish_extraction(db, job, results, *, part=None):
     db.flush()
     if payload.get("request", {}).get("automatic"):
         if part is not None:
-            from .auto_import import apply_safe
-
-            apply_safe(db, job, review, candidate_ids=rows.keys(), receipt_suffix=f"part-{part.id}")
+            finalize_automatic(
+                db, job, review, ir, candidate_ids=rows.keys(), receipt_suffix=f"part-{part.id}"
+            )
             return
         from .import_audit import retry_categories
 
@@ -295,7 +295,7 @@ def finish_extraction(db, job, results, *, part=None):
         finalize_automatic(db, job, review, ir)
 
 
-def finalize_automatic(db, job, review, ir):
+def finalize_automatic(db, job, review, ir, *, candidate_ids=None, receipt_suffix=""):
     from .auto_import import apply_safe
 
     if job.payload["request"].get("audit_model"):
@@ -303,11 +303,11 @@ def finalize_automatic(db, job, review, ir):
 
         try:
             with db.begin_nested():
-                schedule(db, job, review, ir)
+                schedule(db, job, review, ir, candidate_ids=candidate_ids)
         except (HTTPException, ValueError):
             db.get(ImportJob, review.import_id).error = "独立复核未启动，草稿已保留，请手动校对"
     else:
-        apply_safe(db, job, review)
+        apply_safe(db, job, review, candidate_ids=candidate_ids, receipt_suffix=receipt_suffix)
 
 
 class Analyze(StrictModel):
@@ -496,6 +496,14 @@ def queue_extraction(db, jid, data):
         from .parallel_import import ranges, split
 
         split(db, job, ranges(units, ir))
+        if job.payload.get("publish_by_part") and data.audit_model:
+            from .import_audit import start_stream
+
+            try:
+                with db.begin_nested():
+                    start_stream(db, job)
+            except (HTTPException, ValueError):
+                db.get(ImportJob, jid).error = "独立复核未启动，请核对复核模型配置"
     return {"job_id": job.id}
 
 

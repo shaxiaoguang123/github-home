@@ -35,10 +35,13 @@ async function checkGroupRecovery(
   page: Page,
   browserName: string,
   info: TestInfo,
-  review: boolean,
+  mode: "extract" | "review" | "overlap",
 ) {
+  const review = mode !== "extract";
+  const overlapping = mode === "overlap";
   const calls: string[] = [];
-  const failedGroup = review ? "review:1" : "extract:1";
+  const extractedFrom = new Map<string, number>();
+  const failedGroup = mode === "review" ? "review:1" : "extract:1";
   const server = createServer(async (req, res) => {
     const chunks: Buffer[] = [];
     for await (const chunk of req) chunks.push(chunk);
@@ -51,8 +54,9 @@ async function checkGroupRecovery(
         .text,
     );
     res.setHeader("Content-Type", "application/json");
+    for (const id of ids || []) extractedFrom.set(id, index);
     const key = candidates
-      ? "review:" + (candidates.length === 4 ? 1 : 2)
+      ? "review:" + extractedFrom.get(candidates[0].id)
       : "extract:" + index;
     const fail = key === failedGroup && !calls.includes(key);
     calls.push(key);
@@ -107,28 +111,28 @@ async function checkGroupRecovery(
       localStorage.setItem("margin-theme", "system"),
     );
     await login(page);
-    const model = (review ? "audit-" : "authored-") + browserName;
+    const model = mode + "-groups-" + browserName;
     const profile = await registerProvider(page, model, address.port);
     await mutate(page, "/v3/ai/providers/" + model + "/scheduling", "PUT", {
       expected_revision: 0,
       limit: 2,
     });
-    const names = review
-      ? browserName === "webkit"
+    const reviewNames =
+      browserName === "webkit"
         ? [
             "How does graph coloring help register allocation",
             "What does block alignment change",
             "Why are hash seeds process specific",
-            "When should a compiler inline a function",
             "How do monotonic clocks handle leap seconds",
           ]
         : [
             "What makes a socket descriptor reusable",
             "When are string slices backed by a buffer",
-            "How does column pruning reduce scan size",
             "Why are virtual methods dispatched through a table",
             "What gives a queue backpressure",
-          ]
+          ];
+    const names = review
+      ? reviewNames.slice(overlapping ? 2 : 0, overlapping ? 4 : 2)
       : browserName === "webkit"
         ? [
             "Why do foreign keys restrict deletes",
@@ -179,10 +183,23 @@ async function checkGroupRecovery(
         .getByRole("listitem")
         .filter({ hasText: review ? "独立复核" : "拆题分类" }),
     ).toContainText("1 个分组已交付");
+    if (overlapping) {
+      const stages = page.getByRole("list", { name: "导入进度" });
+      await expect(
+        stages.getByRole("listitem").filter({ hasText: "拆题分类" }),
+      ).toContainText("1/2 段");
+      await expect(
+        stages.getByRole("listitem").filter({ hasText: "独立复核" }),
+      ).toContainText("等待下一组拆题");
+    }
     const initialCalls = [...calls];
     expect([...initialCalls].sort()).toEqual([
       ...titles.map((_, i) => "extract:" + (i + 1)),
-      ...(review ? ["review:1", "review:2"] : []),
+      ...(review
+        ? overlapping
+          ? ["review:2"]
+          : ["review:1", "review:2"]
+        : []),
     ]);
     const read = async () =>
       (await (await page.request.get("/api/import/" + id)).json()).result_ids;
@@ -219,16 +236,22 @@ async function checkGroupRecovery(
     await page.getByRole("button", { name: /展开分片与执行记录/ }).click();
     await page
       .getByRole("navigation", { name: "处理阶段" })
-      .getByRole("button", { name: review ? /独立复核/ : /拆题与归属/ })
+      .getByRole("button", {
+        name: mode === "review" ? /独立复核/ : /拆题与归属/,
+      })
       .click();
-    await page.getByRole("button", { name: "1 · 已中断", exact: true }).click();
+    await page.getByRole("button", { name: /^\d+ · 已中断$/ }).click();
     const sent = page.waitForResponse((res) => res.url().endsWith("/resend"));
     page.once("dialog", (dialog) => dialog.accept());
     await page.getByRole("button", { name: "核对后重发", exact: true }).click();
     expect((await sent).ok()).toBeTruthy();
     await expect.poll(async () => (await read()).length).toBe(titles.length);
     expect((await read()).at(-1)).toBe(completed);
-    expect(calls).toEqual([...initialCalls, failedGroup]);
+    expect(calls).toEqual([
+      ...initialCalls,
+      failedGroup,
+      ...(overlapping ? ["review:1"] : []),
+    ]);
   } finally {
     server.closeAllConnections();
     server.close();
@@ -239,14 +262,21 @@ test("a completed authored group can be practiced before a failed group is resen
   page,
   browserName,
 }, info) => {
-  await checkGroupRecovery(page, browserName, info, false);
+  await checkGroupRecovery(page, browserName, info, "extract");
 });
 
 test("an independently reviewed group can be practiced before a failed review is resent", async ({
   page,
   browserName,
 }, info) => {
-  await checkGroupRecovery(page, browserName, info, true);
+  await checkGroupRecovery(page, browserName, info, "review");
+});
+
+test("an authored group reaches independent review while another extraction is interrupted", async ({
+  page,
+  browserName,
+}, info) => {
+  await checkGroupRecovery(page, browserName, info, "overlap");
 });
 
 test("a corrupt PDF page stays local while later pages and targeted recovery remain available", async ({

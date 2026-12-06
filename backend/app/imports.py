@@ -198,7 +198,7 @@ def job_out(job: ImportJob, db: Session, *, detail: bool = True) -> dict:
             else None
         )
         automatic = original or run.payload.get("automatic_result", {})
-        stage = (
+        reviewer = (
             db.get(
                 AIJob,
                 run.payload["audit_job"],
@@ -214,8 +214,14 @@ def job_out(job: ImportJob, db: Session, *, detail: bool = True) -> dict:
                 ],
             )
             if run.payload.get("audit_job")
-            else run
+            else None
         )
+        overlapping = (
+            reviewer
+            and reviewer.payload.get("source_stream")
+            and run.status not in ("completed", "cancelled")
+        )
+        stage = run if overlapping or not reviewer else reviewer
         answer_jobs = automatic.get("answer_jobs", [])
         failed = list(automatic.get("answer_queue_failed", []))
         waiting = completed = 0
@@ -241,15 +247,23 @@ def job_out(job: ImportJob, db: Session, *, detail: bool = True) -> dict:
             state for state, _ in revision_states(db, job, review, include_generated=False).values()
         )
         formatting = formats["waiting"]
-        children = stage.payload.get("children", []) if stage.payload.get("joining") else []
-        child_states = (
-            list(db.scalars(select(AIJob.status).where(AIJob.id.in_(children)))) if children else []
-        )
+
+        def stage_progress(task):
+            children = task.payload.get("children", []) if task.payload.get("joining") else []
+            states = list(db.scalars(select(AIJob.status).where(AIJob.id.in_(children)))) if children else []
+            return dict(
+                parallel_running=states.count("running"),
+                parallel_queued=states.count("queued"),
+                parallel_blocked=sum(v in ("failed", "interrupted", "paused", "cancelled") for v in states),
+                parallel_delivered=len(task.payload.get("published_parts", [])),
+                status=task.status,
+                done=task.progress_done,
+                total=task.progress_total,
+            )
+
         result["extraction"] = dict(
-            parallel_running=child_states.count("running"),
-            parallel_queued=child_states.count("queued"),
-            parallel_blocked=sum(v in ("failed", "interrupted", "paused", "cancelled") for v in child_states),
-            parallel_delivered=len(stage.payload.get("published_parts", [])),
+            **stage_progress(stage),
+            audit_progress=stage_progress(reviewer) if overlapping else None,
             review_revision=review.version if review and review.document_version == version else 0,
             formatting=formatting,
             format_passed=formats["passed"],
@@ -261,9 +275,6 @@ def job_out(job: ImportJob, db: Session, *, detail: bool = True) -> dict:
             generate_requested=bool(run.payload.get("request", {}).get("generate_missing")),
             extracting_done=run.progress_done,
             extracting_total=run.progress_total,
-            status=stage.status,
-            done=stage.progress_done,
-            total=stage.progress_total,
             error=stage.error_code,
             pending=len(review.drafts) + len(review.unassigned) - formatting if review else 0,
             unassigned=len(review.unassigned) if review and review.document_version == version else 0,
@@ -803,6 +814,8 @@ def batch_status(batch: str, db: Session = Depends(get_db)):
     active = any(
         j["status"] in ("queued", "processing", "importing")
         or j.get("extraction", {}).get("status") in ("queued", "running", "paused", "interrupted")
+        or (j.get("extraction", {}).get("audit_progress") or {}).get("status")
+        in ("queued", "running", "paused")
         or j.get("extraction", {}).get("formatting", 0) > 0
         or j.get("extraction", {}).get("waiting_answers", 0) > 0
         for j in files

@@ -122,7 +122,18 @@ def smaller_unit(unit, ir):
 def split(db, parent, groups):
     if len(groups) < 2 or parent.token_budget:
         return
-    children = []
+    request = parent.payload.get("request", {})
+    publish_by_part = (
+        parent.kind == "extract"
+        and request.get("automatic")
+        and all(u.get("source_answer_frames") for u in parent.units)
+    )
+    parent.payload = {**parent.payload, "publish_by_part": bool(publish_by_part)}
+    append_groups(db, parent, groups)
+
+
+def append_groups(db, parent, groups):
+    children = list(parent.payload.get("children", []))
     for group in groups:
         child = AIJob(
             kind=parent.kind + "_part",
@@ -140,23 +151,13 @@ def split(db, parent, groups):
             max_calls=0,
             token_budget=0,
         )
+        if not children and parent.payload.get("source_stream"):
+            child.payload = {**child.payload, "review_queue_time": parent.payload["source_queued_at"]}
         db.add(child)
         db.flush()
         children.append(child.id)
-    request = parent.payload.get("request", {})
-    publish_by_part = (
-        parent.kind == "extract"
-        and request.get("automatic")
-        and not request.get("audit_model")
-        and all(u.get("source_answer_frames") for u in parent.units)
-    )
-    parent.payload = {
-        **parent.payload,
-        "children": children,
-        "joining": True,
-        "publish_by_part": bool(publish_by_part),
-    }
-    event(db, parent.payload["import_id"], "parts.created", job=parent.id, groups=len(children))
+    parent.payload = {**parent.payload, "children": children, "joining": True}
+    event(db, parent.payload["import_id"], "parts.created", job=parent.id, groups=len(groups))
 
 
 def collect(db, child):
@@ -166,10 +167,6 @@ def collect(db, child):
     parent = db.get(AIJob, child.payload["parent"])
     if not parent or parent.status != "queued" or not parent.payload.get("joining"):
         return
-    db.flush()
-    ids = parent.payload["children"]
-    parts = {p.id: p for p in db.scalars(select(AIJob).where(AIJob.id.in_(ids)))}
-    parent.progress_done = sum(p.progress_done for p in parts.values())
     progressive = parent.payload.get("publish_by_part")
     published = parent.payload.get("published_parts", [])
     jid = parent.payload["import_id"]
@@ -180,8 +177,39 @@ def collect(db, child):
             import_audit.publish_group(db, parent, child)
         parent.payload = {**parent.payload, "published_parts": [*published, child.id]}
         event(db, jid, "parts.published", job=parent.id, child=child.id)
+    join_ready(db, parent)
+
+
+def finish_source(db, source):
+    if not source.payload.get("publish_by_part") or not source.payload.get("audit_job"):
+        return
+    audit = db.get(AIJob, source.payload["audit_job"])
+    if audit and audit.payload.get("source_stream"):
+        join_ready(db, audit)
+
+
+def join_ready(db, parent):
+    from . import import_audit, ingestion
+
+    if parent.status != "queued" or not parent.payload.get("joining"):
+        return
+    db.flush()
+    ids = parent.payload["children"]
+    parts = {p.id: p for p in db.scalars(select(AIJob).where(AIJob.id.in_(ids)))}
+    parent.progress_done = sum(p.progress_done for p in parts.values())
     if len(parts) != len(ids) or any(p.status != "completed" for p in parts.values()):
         return
+    if parent.payload.get("source_stream"):
+        source = db.get(AIJob, parent.payload["source"])
+        if source and source.status not in ("completed", "cancelled"):
+            return
+        positions = parent.payload["candidate_states"]
+        ids = sorted(
+            ids, key=lambda ident: positions[parts[ident].units[0]["candidates"][0]["id"]]["position"]
+        )
+        parent.units = [unit for ident in ids for unit in parts[ident].units]
+    progressive = parent.payload.get("publish_by_part")
+    jid = parent.payload["import_id"]
     results = []
     runs = []
     for ident in ids:
@@ -191,7 +219,7 @@ def collect(db, child):
         results.extend(part.results)
     if len(results) != len(parent.units):
         raise ValueError("incomplete_join")
-    parent.payload = {**parent.payload, "joining": False}
+    parent.payload = {**parent.payload, "joining": False, "children": ids}
     parent.runs = runs
     if parent.kind == "extract" and progressive:
         from .document_ir import read_ir
@@ -210,6 +238,8 @@ def collect(db, child):
     parent.progress_done = len(results)
     parent.status = "completed" if len(parent.units) == len(results) else "queued"
     event(db, jid, "parts.joined", job=parent.id, groups=len(ids))
+    if parent.kind == "extract" and parent.status == "completed":
+        finish_source(db, parent)
 
 
 def parent_ready(db, job):

@@ -6,7 +6,7 @@ from fastapi import HTTPException
 from pydantic import Field
 from sqlalchemy import select
 
-from .ai import enqueue, profile_for
+from .ai import enqueue, profile_for, validate_job_input
 from .ai_config import digest
 from .ai_models import AIJob
 from .auto_import import apply_safe
@@ -26,6 +26,24 @@ class Audit(StrictModel):
     verdicts: list[Verdict] = Field(min_length=1, max_length=12)
 
 
+class AuthoredVerdict(Verdict):
+    omit_tags: list[str] = Field(default_factory=list, max_length=30)
+
+
+class AuthoredAudit(StrictModel):
+    verdicts: list[AuthoredVerdict] = Field(min_length=1, max_length=12)
+
+
+AUTHORED_POLICY = """
+作者边界复核协议 v2。authored_pair=true 表示程序已经按作者折叠答案或题号核对题答对应关系。逐项检查原文是否被完整保留、主分类是否与内容匹配。
+题目可以由标题、规则、例子和代码共同表述，无须出现问号或“实现”这类指令。源答案中的简化、局限或可疑实现属于原文内容，保留原样。只在能指出缺少或错配的原文块、明显不相关的主分类等实际导入问题时返回 review。
+标签单独核对。若题目和主分类合格，只需去掉没有证据的 AI 标签时返回 accept，omit_tags 按输入 tags 的原始写法列出要去掉的标签，可以为空。不得添加或改写标签。
+正例：循环缓冲区的规则与作者配对的实现均完整，分类正确，尽管无显式命令也选 accept。
+反例：题号 8 的源代码被归到题号 7，选 review 并引用错归块。不要把对代码正确性的评价写成归属问题。
+提交前核对 decision 与 reason 一致。若确有归属疑点且不能确认，返回 review。仍只输出符合 output_schema 的 JSON。
+""".strip()
+
+
 def draft_fingerprint(draft):
     from .formatting import fingerprint
 
@@ -34,18 +52,101 @@ def draft_fingerprint(draft):
     )
 
 
-def schedule(db, source, review, ir):
+def enqueue_audit(db, source, units, *, revision=None, stream=False):
     request = source.payload["request"]
     model = request["audit_model"]
     if digest(profile_for(db, "review", model)) != request["audit_profile"]:
         raise HTTPException(409, "复核模型已变化")
+    payload = dict(
+        source=source.id,
+        import_id=source.payload["import_id"],
+        version=revision,
+        document_version=source.payload["document_version"],
+    )
+    if stream:
+        payload.update(
+            source_stream=True,
+            source_queued_at=source.created_at.timestamp(),
+            joining=True,
+            children=[],
+            publish_by_part=True,
+            candidate_states={},
+        )
+    job = enqueue(
+        db,
+        kind="import_audit",
+        role="review",
+        model_id=model,
+        prompt_group="import_quality",
+        payload=payload,
+        units=units,
+        token_budget=request.get("token_limit") if source.token_budget else None,
+    )
+    job.prompt_snapshot = {
+        **job.prompt_snapshot,
+        "audit_protocol": 2 if stream else 1,
+        "system_prompt": job.prompt_snapshot["system_prompt"] + ("\n" + AUTHORED_POLICY if stream else ""),
+    }
+    source.payload = {**source.payload, "audit_job": job.id}
+    return job
+
+
+def start_stream(db, source):
+    return enqueue_audit(db, source, [], stream=True)
+
+
+def authored_starts(source):
+    return {f["stem"][0] for u in source.units for f in u.get("source_answer_frames", [])}
+
+
+def schedule(db, source, review, ir, *, candidate_ids=None):
+    from .parallel_import import append_groups, split
+
+    stream = candidate_ids is not None
+    job = None
+    if stream:
+        if not candidate_ids:
+            return
+        job = (
+            db.get(AIJob, source.payload["audit_job"])
+            if source.payload.get("audit_job")
+            else start_stream(db, source)
+        )
+        if not job.payload.get("joining") or job.status == "cancelled":
+            raise HTTPException(409, "独立复核已结束")
+        candidate_ids = set(candidate_ids) - job.payload["candidate_states"].keys()
+        if source.payload.get("joining"):
+            pending = {
+                d["id"]
+                for d in review.drafts
+                if d["id"] in candidate_ids
+                and not d.get("flags")
+                and not d.get("gap_suggestions")
+                and (
+                    d.get("certainty") != "high"
+                    or not (d.get("rationale") or "").strip()
+                    or bool(d.get("category_id")) == bool(d.get("new_category"))
+                )
+            }
+            if pending:
+                review.drafts = [
+                    {**d, "auto_hold": {"reasons": ["category_unclear"], "pages": []}}
+                    if d["id"] in pending
+                    else d
+                    for d in review.drafts
+                ]
+                candidate_ids -= pending
     blocks = ir["blocks"]
     positions = {b["id"]: i for i, b in enumerate(blocks)}
     rows = []
     units = []
     starts = {d["id"] for d in review.drafts}
+    if stream:
+        starts.update(authored_starts(source))
     following = {}
     for draft in review.drafts:
+        if stream and draft["id"] not in candidate_ids:
+            continue
         ids = draft["question_block_ids"] + draft["answer_block_ids"]
         indexes = sorted(
             {
@@ -74,55 +175,50 @@ def schedule(db, source, review, ir):
                 reaches_end=end == len(blocks),
             )
         )
+        if stream:
+            rows[-1]["authored_pair"] = bool(draft.get("declared_answer_boundary"))
     for i in range(0, len(rows), 4):
         units.append(
             dict(
                 candidates=rows[i : i + 4],
                 categories=source.units[0]["categories"],
-                output_schema=Audit.model_json_schema(),
+                output_schema=(AuthoredAudit if stream else Audit).model_json_schema(),
             )
         )
     if not units:
         return
-    job = enqueue(
-        db,
-        kind="import_audit",
-        role="review",
-        model_id=model,
-        prompt_group="import_quality",
-        payload=dict(
-            source=source.id,
-            import_id=review.import_id,
-            version=review.version,
-            document_version=review.document_version,
-        ),
-        units=units,
-        token_budget=request.get("token_limit") if source.token_budget else None,
-    )
-    job.prompt_snapshot = {
-        **job.prompt_snapshot,
-        "audit_protocol": 1,
+    groups = [[u] for u in units]
+    if not stream:
+        job = enqueue_audit(db, source, units, revision=review.version)
+        if source.payload["request"].get("parallel"):
+            split(db, job, groups)
+        if not job.payload.get("joining"):
+            return
+    states = {
+        d["id"]: dict(
+            title=d["title"],
+            question_block_ids=d["question_block_ids"],
+            declared_answer_boundary=d.get("declared_answer_boundary", False),
+            fingerprint=draft_fingerprint(d),
+            following=following.get(d["id"]),
+            position=positions[d["question_block_ids"][0]],
+        )
+        for d in review.drafts
+        if not stream or d["id"] in following
     }
-    source.payload = {**source.payload, "audit_job": job.id}
-    if request.get("parallel"):
-        from .parallel_import import split
-
-        split(db, job, [[u] for u in units])
-        if job.payload.get("joining"):
-            job.payload = {
-                **job.payload,
-                "publish_by_part": True,
-                "candidate_states": {
-                    d["id"]: dict(
-                        title=d["title"],
-                        question_block_ids=d["question_block_ids"],
-                        declared_answer_boundary=d.get("declared_answer_boundary", False),
-                        fingerprint=draft_fingerprint(d),
-                        following=following.get(d["id"]),
-                    )
-                    for d in review.drafts
-                },
-            }
+    payload = {
+        **job.payload,
+        "publish_by_part": True,
+        "candidate_states": {**job.payload.get("candidate_states", {}), **states},
+    }
+    if stream:
+        combined = [*job.units, *units]
+        validate_job_input(combined, payload)
+        job.units = combined
+        job.progress_total = len(combined)
+    job.payload = payload
+    if stream:
+        append_groups(db, job, groups)
 
 
 def publish_group(db, job, part):
@@ -155,6 +251,8 @@ def publish_group(db, job, part):
         )
         if ids
     }
+    if p.get("source_stream"):
+        starts.update(authored_starts(source))
     matched = set()
     skipped = 0
     for unit, result in zip(part.units, part.results, strict=True):
@@ -173,6 +271,9 @@ def publish_group(db, job, part):
             draft["audit"] = verdict
             if verdict["decision"] != "accept":
                 draft["certainty"] = "review"
+            elif p.get("source_stream") and verdict.get("omit_tags"):
+                omitted = set(verdict["omit_tags"])
+                draft["tags"] = [tag for tag in draft["tags"] if tag not in omitted]
             matched.add(ident)
     if skipped:
         event(db, jid, "audit.superseded", job=part.id, candidates=skipped)
@@ -183,10 +284,16 @@ def publish_group(db, job, part):
 
 
 def apply(db, job, index, result):
-    checked = Audit.model_validate(result)
-    expected = {r["id"] for r in job.units[index]["candidates"]}
-    if len(checked.verdicts) != len(expected) or {r.id for r in checked.verdicts} != expected:
+    authored = job.prompt_snapshot.get("audit_protocol") == 2
+    checked = (AuthoredAudit if authored else Audit).model_validate(result)
+    expected = {r["id"]: r for r in job.units[index]["candidates"]}
+    if len(checked.verdicts) != len(expected) or {r.id for r in checked.verdicts} != expected.keys():
         raise ValueError("incomplete_audit")
+    if authored and any(
+        v.omit_tags and (v.decision != "accept" or not set(v.omit_tags) <= set(expected[v.id]["tags"]))
+        for v in checked.verdicts
+    ):
+        raise ValueError("invalid_audit_tags")
     if job.kind == "import_audit_part" or index + 1 != len(job.units):
         return
     p = job.payload
@@ -303,6 +410,14 @@ def retry_categories(job, review, ir):
     ]
     job.progress_total = len(job.units)
     job.payload = {**job.payload, "repair_revision": review.version}
+    if progressive:
+        selected = {c["id"] for c in candidates}
+        job.payload = {
+            **job.payload,
+            "repair_fingerprints": {
+                d["id"]: draft_fingerprint(d) for d in review.drafts if d["id"] in selected
+            },
+        }
     return True
 
 
@@ -322,18 +437,35 @@ def apply_categories(db, job, index, result):
     jid = job.payload["import_id"]
     review = db.get(ImportReview, jid)
     original = db.get(ImportJob, jid)
+    fingerprints = job.payload.get("repair_fingerprints")
     if (
         not review
-        or review.version != job.payload["repair_revision"]
+        or (fingerprints is None and review.version != job.payload["repair_revision"])
         or original.status != "ready"
         or original.options.get("document_version") != job.payload["document_version"]
     ):
         result["validation"] = "superseded"
         return
+    if fingerprints is not None:
+        by_id = {
+            d["id"]: by_id[d["id"]]
+            for d in review.drafts
+            if d["id"] in by_id and draft_fingerprint(d) == fingerprints.get(d["id"])
+        }
+        if not by_id:
+            result["validation"] = "superseded"
+            return
     review.drafts = [{**d, **by_id[d["id"]].model_dump()} if d["id"] in by_id else d for d in review.drafts]
     db.flush()
     if job.payload.get("publish_by_part"):
-        apply_safe(db, job, review, candidate_ids=by_id.keys(), receipt_suffix="categories")
+        finalize_automatic(
+            db,
+            job,
+            review,
+            read_ir(db, jid, review.document_version),
+            candidate_ids=by_id.keys(),
+            receipt_suffix="categories",
+        )
     else:
         finalize_automatic(db, job, review, read_ir(db, jid, review.document_version))
 

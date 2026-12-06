@@ -91,11 +91,7 @@ def enqueue(
         if not version or version.group_name != prompt_group:
             raise HTTPException(422, "Prompt 版本与任务不匹配")
     units = [payload] if units is None else units
-    if (
-        not 0 < len(units) <= 1000
-        or len(json.dumps([payload, units], ensure_ascii=False).encode()) > 12_000_000
-    ):
-        raise HTTPException(422, "任务输入过大，请分批处理")
+    validate_job_input(units, payload, allow_empty=kind == "import_audit" and payload.get("source_stream"))
     # Zero on both counters means no cumulative cap. Explicit limits from older clients still apply.
     if import_unlimited or (kind in {"extract", "import_audit", "inspect"} and token_budget is None):
         max_calls = token_budget = 0
@@ -125,6 +121,15 @@ def enqueue(
     db.flush()
     monitor.event(db, payload.get("import_id"), "model.queued", job=job.id, kind=kind, total=len(units))
     return job
+
+
+def validate_job_input(units, payload, *, allow_empty=False):
+    if (
+        (not units and not allow_empty)
+        or len(units) > 1000
+        or len(json.dumps([payload, units], ensure_ascii=False).encode()) > 12_000_000
+    ):
+        raise HTTPException(422, "任务输入过大，请分批处理")
 
 
 class ImportRequest(Strict):
@@ -539,6 +544,10 @@ def control(
             .where(AIJob.id.in_(j.payload["children"]), AIJob.status != "completed")
             .values(status="cancelled")
         )
+    if j.kind == "extract" and target == "cancelled":
+        parallel_import.finish_source(db, j)
+    elif target == "queued" and j.payload.get("source_stream"):
+        parallel_import.join_ready(db, j)
     research_event(db, j, "run." + target)
     db.commit()
     db.refresh(j)
@@ -783,10 +792,12 @@ def next_ready(db):
             AIJob.id,
             AIJob.kind,
             AIJob.updated_at,
+            AIJob.attempt,
             AIJob.model_snapshot,
             file_id.label("file"),
             AIJob.payload["joining"].as_boolean().label("joining"),
             AIJob.payload["parent"].as_integer().label("parent"),
+            AIJob.payload["review_queue_time"].as_float().label("review_queue_time"),
             Dispatch.id.label("dispatch"),
             Dispatch.state,
             Dispatch.retry_at,
@@ -807,12 +818,11 @@ def next_ready(db):
     )
 
     def priority(j):
-        boost = (
-            20
-            if j.kind in ("probe", "interview_followup", "note_selection") or (j.kind == "ai" and not j.file)
-            else 0
-        )
-        age = j.updated_at.timestamp() - boost
+        age = j.updated_at.timestamp()
+        if not j.attempt and j.review_queue_time is not None:
+            age = min(age, j.review_queue_time)
+        if j.kind in ("probe", "interview_followup", "note_selection") or (j.kind == "ai" and not j.file):
+            age -= 20
         return (age // 30, live[j.file] if j.file else 0, age, j.id)
 
     @lru_cache(maxsize=None)
@@ -940,6 +950,8 @@ def _apply_saved(dispatch_id):
                 )
                 if j.payload.get("parent"):
                     parallel_import.collect(db, j)
+                elif j.kind == "extract" and j.status == "completed":
+                    parallel_import.finish_source(db, j)
                 d.state = "applied"
                 d.response = None
                 db.flush()

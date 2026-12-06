@@ -1,6 +1,15 @@
 import { Check, CircleAlert, Clock3, LoaderCircle } from "lucide-react";
 import "./ImportProgress.css";
 
+type GroupProgress = {
+  status: string;
+  done: number;
+  total: number;
+  parallel_running?: number;
+  parallel_queued?: number;
+  parallel_blocked?: number;
+  parallel_delivered?: number;
+};
 export type ImportJobProgress = {
   scopes?: { state: string }[];
   status: string;
@@ -10,15 +19,9 @@ export type ImportJobProgress = {
   result_ids: number[];
   error?: string;
   options?: { automatic_request?: { reviewer?: string; answer?: string } };
-  extraction?: {
+  extraction?: GroupProgress & {
     stage: string;
-    status: string;
-    done: number;
-    total: number;
-    parallel_running?: number;
-    parallel_queued?: number;
-    parallel_blocked?: number;
-    parallel_delivered?: number;
+    audit_progress?: GroupProgress | null;
     formatting?: number;
     format_passed?: number;
     format_review?: number;
@@ -41,6 +44,17 @@ const labels: Record<string, string> = {
   cancelled: "已取消",
   budget_exceeded: "旧任务已暂停",
 };
+function groupState(stage?: GroupProgress | null): State {
+  if (!stage) return "waiting";
+  if (
+    labels[stage.status] ||
+    (stage.parallel_blocked &&
+      !stage.parallel_running &&
+      !stage.parallel_queued)
+  )
+    return "attention";
+  return stage.status === "completed" ? "done" : "active";
+}
 export function ImportProgress({ job: j }: { job: ImportJobProgress }) {
   const x = j.extraction,
     request = j.options?.automatic_request;
@@ -63,18 +77,20 @@ export function ImportProgress({ job: j }: { job: ImportJobProgress }) {
           : interrupted || j.page_count + " 页",
   );
   const audit = x?.stage === "独立复核";
-  const running = x?.parallel_running || 0,
-    queued = x?.parallel_queued || 0,
-    blocked = x?.parallel_blocked || 0,
+  const concurrentAudit = x?.audit_progress;
+  const reviewStep = audit ? x : concurrentAudit;
+  const awaitingSource =
+    concurrentAudit?.status === "queued" &&
+    concurrentAudit.done === concurrentAudit.total;
+  const running =
+      (x?.parallel_running || 0) + (concurrentAudit?.parallel_running || 0),
+    queued =
+      (x?.parallel_queued || 0) + (concurrentAudit?.parallel_queued || 0),
+    blocked =
+      (x?.parallel_blocked || 0) + (concurrentAudit?.parallel_blocked || 0),
     delivered = x?.parallel_delivered || 0;
   const needsRecovery = blocked > 0 && !running && !queued;
-  const state: State = !x
-    ? "waiting"
-    : labels[x.status] || needsRecovery
-      ? "attention"
-      : x.status === "completed"
-        ? "done"
-        : "active";
+  const state = groupState(x);
   const count = (n: number, total: number) =>
     total ? n + "/" + total + " 段" : "";
   const unassigned = x?.unassigned || 0;
@@ -104,9 +120,21 @@ export function ImportProgress({ job: j }: { job: ImportJobProgress }) {
   if (audit || x?.audit_requested || request?.reviewer)
     add(
       "独立复核",
-      audit ? state : j.error ? "attention" : "waiting",
-      audit && x
-        ? [count(x.done, x.total), delivered ? delivered + " 个分组已交付" : ""]
+      awaitingSource
+        ? "waiting"
+        : reviewStep
+          ? groupState(reviewStep)
+          : j.error
+            ? "attention"
+            : "waiting",
+      reviewStep
+        ? [
+            count(reviewStep.done, reviewStep.total),
+            reviewStep.parallel_delivered
+              ? reviewStep.parallel_delivered + " 个分组已交付"
+              : "",
+            awaitingSource ? "等待下一组拆题" : "",
+          ]
             .filter(Boolean)
             .join("\n")
         : "",
@@ -157,7 +185,7 @@ export function ImportProgress({ job: j }: { job: ImportJobProgress }) {
     if (hold) return hold.state === "paused" ? "暂停派发" : "已停止剩余处理";
     if (interrupted) return interrupted;
     if (parsing) return j.status === "queued" ? "等待识别" : "正在识别";
-    if (x && labels[x.status]) return labels[x.status];
+    if (x && labels[x.status] && !concurrentAudit) return labels[x.status];
     if (needsRecovery)
       return [
         stored ? "部分完成" : "等待分组恢复",
@@ -168,7 +196,7 @@ export function ImportProgress({ job: j }: { job: ImportJobProgress }) {
         .join(" · ");
     if (x && (running || queued || blocked))
       return [
-        x.stage,
+        concurrentAudit?.total && !awaitingSource ? "拆题与复核" : x.stage,
         running ? running + " 个分组执行中" : "",
         queued ? queued + " 个分组排队" : "",
         blocked ? blocked + " 个分组待恢复" : "",

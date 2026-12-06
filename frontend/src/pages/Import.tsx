@@ -204,6 +204,9 @@ export default function ImportPage() {
       ["queued", "running"].includes(
         (query.state.data as any)?.extraction?.status,
       ) ||
+      ["queued", "running"].includes(
+        (query.state.data as any)?.extraction?.audit_progress?.status,
+      ) ||
       (query.state.data as any)?.extraction?.formatting > 0 ||
       (query.state.data as any)?.extraction?.waiting_answers > 0
         ? 1500
