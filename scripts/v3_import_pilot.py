@@ -201,7 +201,8 @@ def main():
     if (args.boundary_pdf or args.public_faq) and (args.replay_scan or args.case != "basic"):
         p.error("Choose a single fixture")
     if args.public_faq and (
-        args.boundary_pdf or args.public_faq[0] not in ("go", "python", "git", "sqlite", "js-zh-first-24", "js-zh")
+        args.boundary_pdf
+        or args.public_faq[0] not in ("go", "python", "git", "sqlite", "js-zh-first-24", "js-zh", "exercism-key")
     ):
         p.error("Choose one fixture from docs/testing/PUBLIC_FAQ_FIXTURES.json")
     if args.replay_scan and (args.case != "scan" or not args.python_only):
