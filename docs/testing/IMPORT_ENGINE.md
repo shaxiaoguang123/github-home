@@ -2,6 +2,16 @@
 
 2026-12-06。实现分支 `codex/margin-import-engine`。下方按功能和版本记录测试结果，保留未通过的样本。[设计和完整门槛](../iterations/MODEL_CONCURRENCY.md) · [真实调用逐轮汇总](import-engine-api2.json)
 
+## 同页原生文字与截图
+
+可搜索的 PDF 页会对较大的嵌入位图补做一次本地 OCR，按原生文字的位置插入新增块。原生文字覆盖的区域沿用原提取结果，原生块和 OCR 块各自记录来源。校对页显示「原生文本 + OCR」，新增文字能定位到原图。细小位图中的文字仍可通过页面重识别查看。
+
+自编夹具包含嵌套截图、部分搜索层及下一页的扫描答案。旧解析只读取第一页的 2 行原生文字，补充识别后识别出全部 6 行，已有搜索层行无重复。真实 CPU OCR 测试验证了只重跑第 2 页时第 1 页的识别快照一致。原生 PDF 的表格、例题范围和全扫描文档由现有测试覆盖。
+
+使用 `uv run --locked python scripts/v3_import_pilot.py --live-api2 --api-file "$PRIVATE_API" --case hybrid` 在隔离 SQLite 通过 `http://localhost:52011/v1` 运行。固定 `local-api2` 与 `gpt-6-luna`，1 次调用，9.3 秒，供应商报告 5,515 Token。3 道题全部按原文自动入库，3 组题干和答案的来源块精确匹配，其中 1 组跨页。第一次运行的评分漏计原文中的 `Q:` 前缀，数据库核对确认 3 组来源均正确。上述数字来自修正标注后重跑。这是同页混合解析的回归样本，独立复杂 PDF 的质量评测仍在验收。
+
+`f34230c` 对应的 `bash scripts/test.sh --ocr` 通过 372 项非 OCR 后端测试、12 项真实 CPU OCR 和 65 项前端单元测试。Ruff、TypeScript、ESLint 和生产构建通过。`E2E_WEBKIT=1 E2E_SUITE=flows pnpm --dir frontend exec playwright test import_recovery.spec.ts v3_import.spec.ts next_stream_probe.spec.ts` 共 21 项通过。在 Chromium 和 WebKit 各检查了 1440×900 亮色、390×844 暗色和减少动画设置下的来源定位画面。手机硬件与软键盘仍需实测。
+
 ## 中文折叠答题的归属与并发
 
 155 道原作中文 JavaScript 题使用编号标题和折叠答案。服务端以作者结构固定范围，再请求模型提供分类和标签。重复代码保留核对，明显不同的代码题可以独立写入。形式标签与章节原文可定位，图片、原始 HTML、低可信或相似题的诊断保留。

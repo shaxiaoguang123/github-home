@@ -2526,5 +2526,27 @@
     "manual_review": true,
     "new_revision": true,
     "strict_gate": true
+  },
+  {
+    "run": "searchable-pdf-with-raster-excerpt",
+    "revision": "f34230c",
+    "provider": "local-api2",
+    "model": "gpt-6-luna",
+    "case": "hybrid",
+    "sha256": "493ccd7c3f03fcfa9b29e630477adba93ca20b53e5fe3035b93cda7d00c87582",
+    "status": "completed",
+    "seconds": 9.3,
+    "calls": 1,
+    "tokens": 5515,
+    "expected": 3,
+    "extracted": 3,
+    "matched": 3,
+    "correct_pairs": 3,
+    "correct_automatic": 3,
+    "exact_stored_sources": 3,
+    "cross_page_answer_exact": true,
+    "pending": 0,
+    "unassigned": 0,
+    "strict_gate": true
   }
 ]
