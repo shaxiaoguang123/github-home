@@ -257,6 +257,7 @@ def job_out(job: ImportJob, db: Session, *, detail: bool = True) -> dict:
             total=stage.progress_total,
             error=stage.error_code,
             pending=len(review.drafts) + len(review.unassigned) - formatting if review else 0,
+            unassigned=len(review.unassigned) if review and review.document_version == version else 0,
             automatic=len(automatic.get("created", [])),
             failed_answers=failed,
             waiting_answers=waiting,
@@ -796,9 +797,12 @@ def batch_status(batch: str, db: Session = Depends(get_db)):
         else "处理中"
         if active
         else "已完成"
-        if all(j["status"] == "imported" and not j.get("extraction", {}).get("failed_answers") for j in files)
+        if not pending
+        and all(
+            j["status"] == "imported" and not j.get("extraction", {}).get("failed_answers") for j in files
+        )
         else "部分完成"
-        if created
+        if any(j["result_ids"] for j in files)
         else "待处理"
     )
     return dict(files=files, active=active, pending=pending, created=created, state=state)

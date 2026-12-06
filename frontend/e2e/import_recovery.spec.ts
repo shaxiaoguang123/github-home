@@ -216,6 +216,171 @@ test("a truncated result is held until the owner approves smaller question range
   }
 });
 
+test("open the exact failed extraction segment and replay only its source", async ({
+  page,
+  browserName,
+}, info) => {
+  const requests: number[] = [];
+  const server = createServer(async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const text = JSON.parse(Buffer.concat(chunks).toString()).messages.at(-1)
+      .content[0].text;
+    const input = JSON.parse(text);
+    requests.push(input.chunk_id);
+    const invalid =
+      input.chunk_id === 1 && requests.filter((id) => id === 1).length <= 2;
+    const [question, answer] = input.primary_block_ids || [];
+    const output = invalid
+      ? { questions: [{ question: "p999-b999" }] }
+      : {
+          questions: [{ question, answers: [{ start: answer, end: answer }] }],
+        };
+    res.setHeader("Content-Type", "application/json");
+    res.end(
+      JSON.stringify({
+        id: "review-e2e",
+        object: "chat.completion",
+        model: "sample",
+        choices: [
+          {
+            index: 0,
+            finish_reason: "stop",
+            message: { role: "assistant", content: JSON.stringify(output) },
+          },
+        ],
+      }),
+    );
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const address = server.address();
+    if (!address || typeof address === "string")
+      throw Error("Missing provider port");
+    await login(page);
+    const provider = "retained-" + browserName;
+    const config = {
+      source: "json",
+      text: JSON.stringify({
+        providers: [
+          {
+            id: provider,
+            name: provider,
+            protocol: "openai_compatible",
+            base_url: "http://127.0.0.1:" + address.port + "/v1",
+            credential_ref: "none",
+          },
+        ],
+        models: [{ id: provider, provider_id: provider, model_id: "sample" }],
+      }),
+    };
+    const preview = await (
+      await mutate(page, "/ai/config/preview", "POST", config)
+    ).json();
+    await mutate(page, "/ai/config/confirm", "POST", {
+      ...config,
+      preview_hash: preview.preview_hash,
+    });
+    const titles = [
+      "1. What does a cache hold (" + browserName + ")?",
+      "2. Why use a stable sort (" + browserName + ")?",
+    ];
+    const upload = await page.request.post("/api/import", {
+      headers: { "X-CSRF-Token": await csrf(page) },
+      multipart: {
+        file: {
+          name: "retained-source.md",
+          mimeType: "text/markdown",
+          buffer: Buffer.from(
+            [
+              titles[0],
+              "Indexed cache entries. ".repeat(125).trim(),
+              titles[1],
+              "Keep the initial order of items with equal keys.",
+            ].join("\n"),
+          ),
+        },
+      },
+    });
+    expect(upload.ok()).toBeTruthy();
+    const { id } = await upload.json();
+    await expect
+      .poll(
+        async () =>
+          (await (await page.request.get("/api/import/" + id)).json()).status,
+      )
+      .toBe("ready");
+    const { job_id: job } = await (
+      await mutate(page, "/v2/import/" + id + "/analyze", "POST", {
+        model_id: provider,
+        parallel: true,
+      })
+    ).json();
+    const review = async () =>
+      await (await page.request.get("/api/v2/import/" + id + "/review")).json();
+    await expect.poll(async () => (await review()).unassigned?.length).toBe(2);
+    const initial = await review();
+    expect(initial.drafts.map((d: { title: string }) => d.title)).toEqual([
+      titles[1],
+    ]);
+    expect(requests.filter((part) => part === 1)).toHaveLength(2);
+    expect(requests.filter((part) => part === 2)).toHaveLength(1);
+
+    await page.setViewportSize(
+      browserName === "webkit"
+        ? { width: 360, height: 800 }
+        : { width: 1440, height: 900 },
+    );
+    await page.emulateMedia({
+      colorScheme: browserName === "webkit" ? "dark" : "light",
+      reducedMotion: "reduce",
+    });
+    await page.goto("/workspace/import");
+    const issues = page.locator(".intake-issues");
+    await issues.locator(":scope > summary").click();
+    await issues
+      .locator("summary")
+      .filter({ hasText: "返回结果未通过校验" })
+      .click();
+    const target = issues.locator(
+      `a[href="/workspace/import/${id}?task=${job}&unit=1"]`,
+    );
+    await target.focus();
+    await page.keyboard.press("Enter");
+    await expect(
+      page.getByRole("button", { name: "第 1 段，2 块原文待处理" }),
+    ).toHaveAttribute("aria-pressed", "true");
+    await expect(
+      page.getByRole("button", { name: "第 2 段，已保存" }),
+    ).toBeVisible();
+    const panel = page.locator(".trace-unit");
+    await expect(panel.getByRole("status")).toContainText("返回结果未通过校验");
+    await panel.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: info.outputPath("retained-source.png") });
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    ).toBe(true);
+
+    page.once("dialog", (d) => d.accept());
+    const replayed = page.waitForResponse((r) => r.url().endsWith("/0/replay"));
+    await panel.getByRole("button", { name: "仅重拆此段" }).click();
+    expect((await replayed).ok()).toBeTruthy();
+    await expect.poll(async () => (await review()).unassigned?.length).toBe(0);
+    await expect(panel.getByRole("status")).toContainText("本段原文已归属");
+    expect(
+      (await review()).drafts.map((d: { title: string }) => d.title),
+    ).toEqual(titles);
+    expect((await review()).drafts[1].answer).toBe(initial.drafts[0].answer);
+    expect(requests.filter((part) => part === 1)).toHaveLength(3);
+    expect(requests.filter((part) => part === 2)).toHaveLength(1);
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
+});
+
 test("recheck matches before committing and reparse a partially confirmed document separately", async ({
   page,
 }, info) => {

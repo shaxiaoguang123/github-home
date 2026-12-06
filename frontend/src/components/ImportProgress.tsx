@@ -20,6 +20,7 @@ export type ImportJobProgress = {
     format_passed?: number;
     format_review?: number;
     pending: number;
+    unassigned?: number;
     audit_requested: boolean;
     generate_requested: boolean;
     extracting_done: number;
@@ -66,15 +67,23 @@ export function ImportProgress({ job: j }: { job: ImportJobProgress }) {
         : "active";
   const count = (n: number, total: number) =>
     total ? n + "/" + total + " 段" : "";
-  add(
-    "拆题分类",
+  const unassigned = x?.unassigned || 0;
+  const assignedState =
     audit || (!x && j.status === "imported")
       ? "done"
       : !x && j.status === "ready"
         ? "attention"
-        : state,
+        : state;
+  add(
+    "拆题分类",
+    unassigned && assignedState === "done" ? "attention" : assignedState,
     x
-      ? count(x.extracting_done, x.extracting_total)
+      ? [
+          count(x.extracting_done, x.extracting_total),
+          unassigned ? unassigned + " 块原文待处理" : "",
+        ]
+          .filter(Boolean)
+          .join(" · ")
       : j.status === "ready"
         ? "等待校对"
         : "",
@@ -147,13 +156,19 @@ export function ImportProgress({ job: j }: { job: ImportJobProgress }) {
     if (waiting) return "生成答案中";
     if (failed) return "答案待处理";
     if (j.error) return "需要检查";
-    if (pending) return "待校对 " + pending + " 项";
+    if (unassigned || pending)
+      return [
+        unassigned ? unassigned + " 块原文待处理" : "",
+        pending > unassigned ? pending - unassigned + " 道题待校对" : "",
+      ]
+        .filter(Boolean)
+        .join(" · ");
     if (j.status === "importing") return "入库中";
     return saved ? "已入库" : "待校对";
   }
   const tone = stages.some((s) => s.state === "active")
     ? "active"
-    : saved && !pending && !failed && !j.error
+    : saved && !pending && !unassigned && !failed && !j.error
       ? "done"
       : "attention";
   const fraction = parsing

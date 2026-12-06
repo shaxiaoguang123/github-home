@@ -33,6 +33,7 @@ from .auth import require_admin
 from .config import DATA_DIR
 from .db import SessionLocal, get_db
 from .models import utcnow
+from .question_extraction import UNASSIGNED_OUTPUT
 from .reasoning import effort_levels
 
 router = APIRouter(prefix="/api/ai", dependencies=[Depends(require_admin)], tags=["AI"])
@@ -918,11 +919,10 @@ def _apply_saved(dispatch_id):
                     apply_unit(db, j, idx, result)
                 j.results = [*j.results, result]
                 j.progress_done = len(j.results)
-                record.update(
-                    status="needs_review"
-                    if result.get("validation") == "unassigned_invalid_output"
-                    else "validated",
+                needs_review = j.kind in ("extract", "extract_part") and (
+                    result.get("validation") == UNASSIGNED_OUTPUT
                 )
+                record.update(status="needs_review" if needs_review else "validated")
                 j.runs = [*j.runs[:-1], record]
                 j.status = "completed" if len(j.results) == len(j.units) else "queued"
                 j.error_code = ""
@@ -931,7 +931,12 @@ def _apply_saved(dispatch_id):
                 )
 
                 monitor.event(
-                    db, j.payload.get("import_id"), "model.applied", job=j.id, unit=idx + 1, attempt=j.attempt
+                    db,
+                    j.payload.get("import_id"),
+                    "unit.needs_review" if needs_review else "model.applied",
+                    job=j.id,
+                    unit=idx + 1,
+                    attempt=j.attempt,
                 )
                 if j.payload.get("parent"):
                     parallel_import.collect(db, j)

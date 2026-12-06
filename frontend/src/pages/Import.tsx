@@ -1223,7 +1223,10 @@ export default function ImportPage() {
           导出本文件题目
         </Button>
       )}
-      <ImportMonitor key={j.id} jid={j.id} />
+      <ImportMonitor
+        key={`${j.id}:${citation.get("task")}:${citation.get("unit")}`}
+        jid={j.id}
+      />
       <FormatReview key={"format-" + j.id} jid={j.id} />
       {j.options?.analysis_copy && (
         <p>

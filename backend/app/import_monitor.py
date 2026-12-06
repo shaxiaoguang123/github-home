@@ -13,6 +13,7 @@ from .auth import require_admin
 from .common import audit
 from .db import get_db
 from .models import AuditLog, ImportJob
+from .question_extraction import UNASSIGNED_OUTPUT
 from .scheduling import POOL, Capacity, lock
 
 router = APIRouter(prefix="/api/v3/imports", dependencies=[Depends(require_admin)])
@@ -212,9 +213,32 @@ def events(jid: int, after: int = Query(0, ge=0), db: Session = Depends(get_db))
     )
 
 
+def unassigned_sources(db, jid, version):
+    from .v2_models import ImportReview
+
+    review = db.get(
+        ImportReview, jid, options=[load_only(ImportReview.document_version, ImportReview.unassigned)]
+    )
+    return set(review.unassigned) if review and review.document_version == version else None
+
+
+def held_units(job, unassigned):
+    """Project retained extraction results onto the current review, including old jobs."""
+    if job.kind not in ("extract", "extract_part") or not job.progress_done:
+        return
+    rejected = {r["index"] for r in job.runs if r.get("status") == "needs_review"}
+    for index, result in enumerate(job.results):
+        if result.get("validation") == UNASSIGNED_OUTPUT:
+            ids = set(job.units[index]["primary_block_ids"])
+            reason = "invalid_result" if index in rejected else "source_deferred"
+            yield index, reason, ids if unassigned is None else ids & unassigned
+
+
 @router.get("/{jid}/stages")
 def stages(jid: int, db: Session = Depends(get_db)):
     f = files(db, f"file:{jid}")[0]
+    version = f.options.get("document_version")
+    unassigned = unassigned_sources(db, jid, version) if version else None
     work = db.scalars(
         select(AIJob)
         .where(AIJob.payload["import_id"].as_integer() == jid)
@@ -290,6 +314,15 @@ def stages(jid: int, db: Session = Depends(get_db)):
             wait=reason, request_seconds=round(seconds, 1) if attempts else None, requests=len(attempts)
         )
 
+    def attention(j):
+        if unassigned == set() or not version or j.payload.get("document_version") != version:
+            return []
+        return [
+            dict(index=index, reason=reason, blocks=len(ids))
+            for index, reason, ids in held_units(j, unassigned)
+            if ids
+        ]
+
     return dict(
         scopes=controls,
         pages=[
@@ -308,6 +341,7 @@ def stages(jid: int, db: Session = Depends(get_db)):
                 send_tables=bool(j.payload.get("send_tables")),
                 format_field=j.payload.get("field") if j.kind == "format" else None,
                 **activity(j),
+                review_units=attention(j),
                 joining=bool(j.payload.get("joining")),
                 parent=j.payload.get("parent"),
                 status=j.status,
@@ -388,8 +422,23 @@ def unit(jid: int, job_id: int, index: int, db: Session = Depends(get_db)):
     result = job.results[index] if index < len(job.results) else None
     recovery = split_scope(db, job, index)
     retired = {r["attempt"] for r in job.runs if r.get("before_split")}
+    retained = None
+    if result and result.get("validation") == UNASSIGNED_OUTPUT:
+        f = db.get(ImportJob, jid, options=[load_only(ImportJob.options)])
+        version = job.payload.get("document_version")
+        current = f and f.options.get("document_version") == version
+        unassigned = unassigned_sources(db, jid, version) if current else None
+        retained = next(
+            (
+                dict(reason=reason, blocks=len(ids) if current else None)
+                for i, reason, ids in held_units(job, unassigned)
+                if i == index
+            ),
+            None,
+        )
     return dict(
         replay=replay_scope(db, job, index),
+        review=retained,
         split=recovery[0] if recovery else None,
         split_needed=(
             job.kind in ("extract", "extract_part")
@@ -454,7 +503,10 @@ def issues(db: Session = Depends(get_db)):
     for review in db.scalars(
         select(ImportReview)
         .join(ImportJob, ImportJob.id == ImportReview.import_id)
-        .where(ImportJob.status == "ready")
+        .where(
+            ImportJob.status == "ready",
+            ImportJob.options["document_version"].as_string() == ImportReview.document_version,
+        )
     ):
         for d in review.drafts:
             if d.get("format_state") == "waiting":
@@ -470,7 +522,25 @@ def issues(db: Session = Depends(get_db)):
                 pages=hold.get("pages", []),
             )
         if review.unassigned:
-            add("unassigned", review.import_id, blocks=len(review.unassigned))
+            remaining = set(review.unassigned)
+            for j in db.scalars(
+                select(AIJob)
+                .where(
+                    AIJob.kind == "extract",
+                    AIJob.progress_done > 0,
+                    AIJob.payload["import_id"].as_integer() == review.import_id,
+                    AIJob.payload["document_version"].as_string() == review.document_version,
+                )
+                .order_by(AIJob.id.desc())
+            ):
+                for index, reason, ids in held_units(j, remaining):
+                    if ids:
+                        add(reason, review.import_id, job=j.id, unit=index + 1, blocks=len(ids))
+                        remaining.difference_update(ids)
+                if not remaining:
+                    break
+            if remaining:
+                add("unassigned", review.import_id, blocks=len(remaining))
     return list(groups.values())
 
 
@@ -500,7 +570,7 @@ def defer(jid: int, job_id: int, data: Skip, db: Session = Depends(get_db)):
         raise HTTPException(409, "任务状态已变化，或上级任务尚未恢复")
     unit = j.units[data.index]
     if j.kind in ("extract", "extract_part") and not unit.get("classification_retry"):
-        result = dict(questions=[], ignored=[], validation="unassigned_invalid_output")
+        result = dict(questions=[], ignored=[], validation=UNASSIGNED_OUTPUT)
         if j.kind == "extract" and data.index + 1 == len(j.units):
             ingestion.finish_extraction(db, j, [*j.results, result])
     elif j.kind in ("import_audit", "import_audit_part"):
@@ -531,9 +601,16 @@ def replay_scope(db, job, index):
     if not job.units[index].get("primary_block_ids"):
         return None
     jid = job.payload["import_id"]
+    f = db.get(ImportJob, jid, options=[load_only(ImportJob.options, ImportJob.status)])
     review = db.get(ImportReview, jid)
     version = job.payload.get("document_version")
-    if not review or review.document_version != version:
+    if (
+        not f
+        or f.status not in ("ready", "imported")
+        or f.options.get("document_version") != version
+        or not review
+        or review.document_version != version
+    ):
         return None
     owner = {bid: i for i, u in enumerate(job.units) for bid in u.get("primary_block_ids", [])}
     sources = db.scalars(

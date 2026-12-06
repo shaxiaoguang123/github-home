@@ -53,9 +53,24 @@
   font-weight: bold;
 }
 .trace-parts [data-state="failed"],
-.trace-parts [data-state="interrupted"] {
+.trace-parts [data-state="interrupted"],
+.trace-parts [data-state="review"] {
   color: var(--danger);
   border-color: currentColor;
+}
+.trace-attention,
+.trace-parts button[data-state="review"] {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.trace-attention {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  margin-block: 12px;
+}
+.trace-parts button[data-state="review"] {
+  justify-content: center;
 }
 .trace-unit,
 .trace-events {

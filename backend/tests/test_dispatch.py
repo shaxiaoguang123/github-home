@@ -245,6 +245,76 @@ def test_batch_and_file_pause_survive_resume(admin_client, db, monkeypatch):
     assert c.get(f"/api/import/{jid}").json()["result_ids"] == []
 
 
+@pytest.mark.parametrize("owner_deferred", [False, True])
+def test_retained_source_is_actionable_until_replayed(admin_client, db, monkeypatch, owner_deferred):
+    from uuid import uuid4
+
+    from app.ocr_worker import process_job
+
+    install(db)
+    c = admin_client
+    batch = str(uuid4())
+    base = "/api/v3/imports"
+    profile = c.get("/api/ai/config").json()["active_profiles"]["local-api2"]
+    uploaded = c.post(
+        base,
+        params=dict(batch=batch, model="local-api2", profile=profile),
+        files={"file": ("source.txt", b"What is a cursor?\nA position in a result set.", "text/plain")},
+    )
+    uploaded.raise_for_status()
+    jid = uploaded.json()["id"]
+    process_job(jid)
+    path = f"{base}/{jid}"
+    extracted = c.get(path + "/stages").json()["jobs"][0]["id"]
+
+    def reject(*args, **kwargs):
+        if owner_deferred:
+            raise ai.ai_provider.ProviderError("output_filtered")
+        return {"questions": [], "ignored": [], "validation": "unassigned_invalid_output"}, {}
+
+    monkeypatch.setattr(ai.ai_provider, "generate", reject)
+    assert ai.run_next()
+    unit = f"{path}/units/{extracted}/0"
+    if owner_deferred:
+        status = c.get(path + "/stages").json()["jobs"][0]
+        assert status["status"] == "failed"
+        c.post(
+            f"{path}/units/{extracted}/defer",
+            json=dict(attempt=status["attempt"], index=0, reason="核对原稿"),
+        ).raise_for_status()
+    else:
+        assert c.get(path + "/stages").json()["jobs"][0]["done"] == 0
+        assert ai.run_next()
+    assert not ai.run_next()
+
+    reason = "source_deferred" if owner_deferred else "invalid_result"
+    stage = c.get(path + "/stages").json()["jobs"][0]
+    assert stage["status"] == "completed" and stage["done"] == 1
+    assert stage["review_units"] == [dict(index=0, reason=reason, blocks=2)]
+    assert c.get(f"{base}/batches/{batch}").json()["state"] == "待处理"
+    result = c.get(unit).json()
+    assert result["review"] == dict(reason=reason, blocks=2)
+    groups = c.get(base + "/issues").json()
+    assert groups == [dict(code=reason, count=1, items=[dict(file=jid, job=extracted, unit=1, blocks=2)])]
+    event = c.get(path + "/events").json()["items"][-1]
+    assert event["action"] == ("unit.deferred" if owner_deferred else "unit.needs_review")
+
+    def recover(profile, prompt, unit, **kwargs):
+        question, answer = unit["primary_block_ids"]
+        return {"questions": [dict(question=question, answers=[dict(start=answer, end=answer)])]}, {}
+
+    monkeypatch.setattr(ai.ai_provider, "generate", recover)
+    body = dict(expected=result["replay"]["expected"])
+    started = c.post(unit + "/replay", json=body)
+    started.raise_for_status()
+    assert c.post(unit + "/replay", json=body).json() == started.json()
+    assert ai.run_next() and not ai.run_next()
+    assert c.get(path + "/stages").json()["jobs"][0]["review_units"] == []
+    assert c.get(unit).json()["review"] == dict(reason=reason, blocks=0)
+    assert reason not in {g["code"] for g in c.get(base + "/issues").json()}
+    assert c.get(f"/api/import/{jid}").json()["extraction"]["unassigned"] == 0
+
+
 def test_ordered_join_of_parallel_questions_and_independent_audits(admin_client, db, monkeypatch):
     from uuid import uuid4
 

@@ -49,6 +49,7 @@ NUMBERED_EXAMPLE = re.compile(r"(?:worked example|example|例题|例)\s*\d+(?:[.
 ATX_HEADING = re.compile(r"^(#{1,6})\s+(.+?)\s*(?:\{#[\w.-]+\}\s*)?(?:\s+#+\s*)?$")
 TITLE_UNDERLINE = re.compile(r"(?:={3,}|-{3,})\s*$")
 SOURCE_ANCHOR = re.compile(r"\.\. _[\w.-]+:\s*$")
+UNASSIGNED_OUTPUT = "unassigned_invalid_output"
 
 
 def text_question_sections(blocks):
@@ -353,7 +354,7 @@ def expand_starts(unit, raw, previous):
 
 def assigned(unit, result, previous=None, earlier=()):
     if (
-        result.get("validation") == "unassigned_invalid_output"
+        result.get("validation") == UNASSIGNED_OUTPUT
         and result.get("questions") == []
         and result.get("ignored") == []
     ):
@@ -439,7 +440,7 @@ def earlier_questions(units, results):
     """Offer a bounded index of genuine prior question starts after the last unreadable chunk."""
     found = {}
     for unit, result in reversed(list(zip(units, results, strict=True))):
-        if result.get("validation") == "unassigned_invalid_output":
+        if result.get("validation") == UNASSIGNED_OUTPUT:
             break
         if unit.get("reference_contract") != "indexed_stems_v1":
             break
@@ -456,7 +457,7 @@ def earlier_questions(units, results):
 def open_question(results, units=None):
     for index in range(len(results) - 1, -1, -1):
         result = results[index]
-        if result.get("validation") == "unassigned_invalid_output":
+        if result.get("validation") == UNASSIGNED_OUTPUT:
             return None
         for q in reversed(result["questions"]):
             if units is None or q["question"] in units[index]["primary_block_ids"]:

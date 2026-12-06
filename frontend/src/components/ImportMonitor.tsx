@@ -3,6 +3,7 @@ import { operationId } from "../lib/intake";
 import { useState, useSyncExternalStore } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { onlineManager, useQuery } from "@tanstack/react-query";
+import { CircleAlert } from "lucide-react";
 import { api, post, refresh } from "../lib/api";
 import { resumeModel } from "../lib/modelDispatch";
 import { errorToast, toast } from "../lib/store";
@@ -34,6 +35,7 @@ type Work = {
   total: number;
   prompt: number;
   updated: string;
+  review_units: { index: number; reason: string; blocks: number }[];
   runs: {
     index: number;
     status: string;
@@ -47,6 +49,7 @@ type Snapshot = {
   jobs: Work[];
 };
 type Unit = {
+  review: { reason: string; blocks: number | null } | null;
   questions?: {
     ignored: number;
     unassigned: number;
@@ -143,6 +146,7 @@ const verbs: Record<string, string> = {
   "unit.replay": "已单独重跑原文片段",
   "unit.split": "已缩小本段处理范围",
   "unit.deferred": "保留原文转人工",
+  "unit.needs_review": "拆题结果未通过校验，原文待处理",
   "upload.received": "已接收文件",
   "ocr.page": "已保存页面",
   "ocr.done": "原文识别完成",
@@ -294,6 +298,7 @@ function UnitPanel({
 }) {
   const navigate = useNavigate();
   const [splitting, setSplitting] = useState(false);
+  const [replaying, setReplaying] = useState(false);
   const q = useQuery({
     queryKey: [
       "monitor",
@@ -304,6 +309,7 @@ function UnitPanel({
       job.done,
       job.attempt,
       job.status,
+      job.review_units?.find((unit) => unit.index === index)?.blocks,
     ],
     queryFn: () =>
       api<Unit>(base + "/" + jid + "/units/" + job.id + "/" + index),
@@ -344,6 +350,16 @@ function UnitPanel({
   return (
     <div className="trace-unit">
       <strong>第 {index + 1} 段</strong>
+      {u.review && (
+        <p role="status">
+          {problems[u.review.reason] || u.review.reason} ·{" "}
+          {u.review.blocks === null
+            ? "历史原文版本"
+            : u.review.blocks
+              ? u.review.blocks + " 块原文待处理"
+              : "本段原文已归属"}
+        </p>
+      )}
       {u.question_id && (
         <Link to={"/workspace/questions/" + u.question_id}> 打开关联题目</Link>
       )}
@@ -391,7 +407,7 @@ function UnitPanel({
           </p>
         )
       )}
-      {u.questions && (
+      {u.questions && !u.review && (
         <section aria-label="本段拆题结果">
           <h4>本段提取 · {u.questions.items.length} 项</h4>
           <p>
@@ -462,6 +478,7 @@ function UnitPanel({
           )}
           <Button
             variant="secondary"
+            disabled={replaying}
             onClick={async () => {
               const scope = u.replay!;
               if (
@@ -492,6 +509,7 @@ function UnitPanel({
                 )
               )
                 return;
+              setReplaying(true);
               try {
                 const result = await post<{ import_id: number }>(
                   base +
@@ -510,14 +528,18 @@ function UnitPanel({
                 await sync();
               } catch (e) {
                 errorToast(e);
+              } finally {
+                setReplaying(false);
               }
             }}
           >
-            {u.replay.first !== u.replay.last
-              ? "核对关联分片并重拆"
-              : u.replay.separate
-                ? "另建副本重拆此段"
-                : "仅重拆此段"}
+            {replaying
+              ? "正在排队"
+              : u.replay.first !== u.replay.last
+                ? "核对关联分片并重拆"
+                : u.replay.separate
+                  ? "另建副本重拆此段"
+                  : "仅重拆此段"}
           </Button>
         </div>
       )}
@@ -580,10 +602,14 @@ export function ImportMonitor({ jid }: { jid: number }) {
   const online = useSyncExternalStore(subscribeOnline, () =>
     onlineManager.isOnline(),
   );
-  const task = Number(new URLSearchParams(location.search).get("task")) || null;
+  const params = new URLSearchParams(location.search);
+  const task = Number(params.get("task")) || null;
+  const unit = Number(params.get("unit"));
   const [open, toggle] = useState(!!task),
     [selected, select] = useState<number | null>(task),
-    [part, pick] = useState<number | null>(null);
+    [part, pick] = useState<number | null>(
+      task && Number.isSafeInteger(unit) && unit > 0 ? unit - 1 : null,
+    );
   const q = useQuery({
     queryKey: ["monitor", jid],
     queryFn: () => api<Snapshot>(base + "/" + jid + "/stages"),
@@ -593,12 +619,26 @@ export function ImportMonitor({ jid }: { jid: number }) {
     return <ErrorState error={q.error} />;
   if (!q.data) return null;
   const { jobs, scopes, pages } = q.data;
+  const held =
+    jobs.find((j) => !j.parent && j.review_units?.length) ||
+    jobs.find((j) => j.review_units?.length);
+  const firstHeld = held?.review_units[0];
   const active =
     jobs.find((j) => j.status === "running") ||
     jobs.find((j) => j.status === "queued" && !j.joining) ||
+    held ||
     jobs.at(-1);
   const job = selected === null ? active : jobs.find((j) => j.id === selected);
-  const index = job ? Math.min(part ?? job.done, job.total - 1) : 0;
+  const index = job
+    ? Math.min(
+        part ??
+          (job.status === "completed"
+            ? job.review_units?.[0]?.index
+            : undefined) ??
+          job.done,
+        job.total - 1,
+      )
+    : 0;
   return (
     <section className="panel import-monitor">
       {(!online || q.isError || q.isPaused) && (
@@ -631,6 +671,23 @@ export function ImportMonitor({ jid }: { jid: number }) {
         .map((s) => (
           <ScopeControls key={s.key} scope={s} />
         ))}
+      {held && firstHeld && (
+        <div className="trace-attention">
+          <span role="status">
+            第 {firstHeld.index + 1} 段 · {firstHeld.blocks} 块原文待处理
+          </span>
+          <Button
+            variant="secondary"
+            onClick={() => {
+              toggle(true);
+              select(held.id);
+              pick(firstHeld.index);
+            }}
+          >
+            查看待处理分片
+          </Button>
+        </div>
+      )}
       <Button
         variant="ghost"
         aria-expanded={open}
@@ -665,8 +722,14 @@ export function ImportMonitor({ jid }: { jid: number }) {
                 >
                   {kinds[j.kind] || j.kind} #{j.id}
                   <small>
-                    {j.joining ? "等待合并" : states[j.status] || j.status} ·{" "}
-                    {j.done}/{j.total}
+                    {j.joining
+                      ? "等待合并"
+                      : j.status === "completed" && j.review_units?.length
+                        ? "执行结束"
+                        : states[j.status] || j.status}{" "}
+                    · {j.done}/{j.total}
+                    {!!j.review_units?.length &&
+                      " · " + j.review_units.length + " 段待处理"}
                   </small>
                 </button>
               ))}
@@ -817,38 +880,46 @@ export function ImportMonitor({ jid }: { jid: number }) {
                   ) : (
                     <>
                       <div className="trace-parts">
-                        {Array.from({ length: job.total }, (_, i) => (
-                          <button
-                            key={i}
-                            data-state={
-                              i < job.done
-                                ? "done"
-                                : i === job.done
-                                  ? job.status
-                                  : "waiting"
-                            }
-                            aria-pressed={i === index}
-                            aria-label={
-                              "第 " +
-                              (i + 1) +
-                              " 段，" +
-                              (i < job.done
-                                ? "已保存"
-                                : i === job.done
-                                  ? states[job.status]
-                                  : "等待")
-                            }
-                            onClick={() => {
-                              select(job.id);
-                              pick(i);
-                            }}
-                          >
-                            {i + 1}
-                          </button>
-                        ))}
+                        {Array.from({ length: job.total }, (_, i) => {
+                          const review = job.review_units?.find(
+                            (unit) => unit.index === i,
+                          );
+                          const state = review
+                            ? "review"
+                            : i < job.done
+                              ? "done"
+                              : i === job.done
+                                ? job.status
+                                : "waiting";
+                          const label = review
+                            ? review.blocks + " 块原文待处理"
+                            : state === "done"
+                              ? "已保存"
+                              : states[state] || "等待";
+                          return (
+                            <button
+                              key={i}
+                              data-state={state}
+                              aria-pressed={i === index}
+                              aria-label={`第 ${i + 1} 段，${label}`}
+                              onClick={() => {
+                                select(job.id);
+                                pick(i);
+                              }}
+                            >
+                              {review && <CircleAlert size={14} aria-hidden />}
+                              {i + 1}
+                            </button>
+                          );
+                        })}
                       </div>
                       {index >= 0 && (
-                        <UnitPanel jid={jid} job={job} index={index} />
+                        <UnitPanel
+                          key={`${job.id}:${index}`}
+                          jid={jid}
+                          job={job}
+                          index={index}
+                        />
                       )}
                     </>
                   )}
@@ -908,6 +979,7 @@ const problems: Record<string, string> = {
   parse_failed: "文档解析失败",
   local_commit_failed: "本地保存失败，可复用响应",
   invalid_result: "返回结果未通过校验",
+  source_deferred: "原文已转人工",
 };
 export function ImportIssues() {
   const q = useQuery({
@@ -951,7 +1023,7 @@ export function ImportIssues() {
                   "/workspace/import/" +
                   r.file +
                   (r.job
-                    ? "?task=" + r.job
+                    ? "?task=" + r.job + (r.unit ? "&unit=" + r.unit : "")
                     : r.candidate
                       ? "?candidate=" + encodeURIComponent(r.candidate)
                       : "")

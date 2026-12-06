@@ -1,6 +1,18 @@
 # 智能题库导入 · 开发验收记录
 
-2026-12-06。实现分支 `codex/margin-import-engine`，当前功能基线 `89b77f9`。下方保留各轮版本和未通过的样本。[设计和完整门槛](../iterations/MODEL_CONCURRENCY.md) · [真实调用逐轮汇总](import-engine-api2.json)
+2026-12-06。实现分支 `codex/margin-import-engine`。下方按功能和版本记录测试结果，保留未通过的样本。[设计和完整门槛](../iterations/MODEL_CONCURRENCY.md) · [真实调用逐轮汇总](import-engine-api2.json)
+
+## 拆题分片留审和定位
+
+同一任务可以结束执行、交付可靠分片，同时保留校验失败的原文。文件进度分别显示未归属原文块和待校对题数。分片方格、详情、事件和异常列表标出仍需处理的分片。异常链接打开对应任务的指定分片。确认后沿用范围校验和请求幂等机制重拆。重拆或人工归属后，待处理提示按当前归属刷新，历史记录保留。
+
+在上轮 Python FAQ 两个 SQLite 副本中验证受鉴权的阶段、异常和分片接口。完整复跑副本定位到第 6 段的 51 个未归属块，另有 5 块独立未归属。局部重拆后的副本只剩后者，第 6 段待处理标记消失，两份数据库均保留原来 13 道已入库题。接口核对复用了真实 api2 历史回执，未发起新模型调用。[对照评测](PUBLIC_FAQ_IMPORT.md)
+
+定向后端回归覆盖模型结果超出结构约束、用户主动转人工、重复提交、原文归属后清除待处理标记，共 70 项通过。固定副本 Chromium 和 WebKit 通过 6 项定向流程。1440×900 亮色与 360×800 暗色截图确认异常分片、结构化结果与重拆入口可读，键盘可从异常列表打开失败的第 1 段。
+
+`bash scripts/test.sh --ocr` 通过 352 项非 OCR、11 项真实 CPU OCR、65 项前端单元测试，以及 Ruff、TypeScript、ESLint 和生产构建。
+
+同一固定副本运行 `E2E_WEBKIT=1 pnpm exec playwright test import_recovery.spec.ts v3_import.spec.ts next_stream_probe.spec.ts`，19 项通过，含上述定向流程。E2E 使用独立服务、SQLite 和测试供应商边界。
 
 ## 原生 PDF 中的例题范围
 

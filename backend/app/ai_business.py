@@ -19,6 +19,7 @@ from .ingestion import finish_extraction
 from .models import Content
 from .projects import checked_content, evidence_query
 from .question_extraction import (
+    UNASSIGNED_OUTPUT,
     assigned,
     earlier_questions,
     expand_starts,
@@ -301,6 +302,8 @@ def apply_unit(db, job, index, result):
         return apply(db, job, index, result)
     if job.kind in ("extract", "extract_part"):
         try:
+            if "validation" in result:
+                raise ValueError("reserved_result_field")
             previous = open_question(job.results, job.units)
             if use_starts(job, index):
                 expanded = expand_starts(job.units[index], result, previous)
@@ -336,7 +339,7 @@ def apply_unit(db, job, index, result):
             if not rejected_assignment(job, index):
                 raise
             result.clear()
-            result.update(questions=[], ignored=[], validation="unassigned_invalid_output")
+            result.update(questions=[], ignored=[], validation=UNASSIGNED_OUTPUT)
 
         if job.kind == "extract" and index + 1 == len(job.units):
             finish_extraction(db, job, [*job.results, result])
