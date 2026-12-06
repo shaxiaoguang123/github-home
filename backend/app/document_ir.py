@@ -15,12 +15,14 @@ import pypdfium2.raw as pdfium
 from defusedxml.ElementTree import fromstring
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse
+from pypdfium2 import PdfiumError
 from sqlalchemy.orm import Session
 
 from .auth import require_admin
 from .config import UPLOAD_DIR
 from .db import get_db
 from .models import ImportJob
+from .pdf_examples import worked_examples
 from .pdf_footnotes import page_footnotes, raised_markers
 
 router = APIRouter(prefix="/api/import", tags=["document"], dependencies=[Depends(require_admin)])
@@ -176,6 +178,11 @@ def pdf_lines(page, image_size):
         flush()
     finally:
         textpage.close()
+    try:
+        worked_examples(page, image_size, lines, to_device)
+    except (PdfiumError, ValueError, OverflowError):
+        # Layout hints are optional. Keep the page's original text even if its artwork is malformed.
+        pass
     return lines
 
 
@@ -207,7 +214,7 @@ def save_preview(directory, png):
 
 
 def build_ir(job_id, version, file_hash, pages, attachment_id):
-    meta, blocks, chapter = [], [], []
+    meta, blocks, chapter, examples = [], [], [], []
     code_fence = False
     for page in pages:
         n = page["number"]
@@ -235,6 +242,14 @@ def build_ir(job_id, version, file_hash, pages, attachment_id):
             {"text": s, "line": i} for i, s in enumerate(page["text"].splitlines(), 1) if s.strip()
         ]
         for i, item in enumerate(entries, 1):
+            if page["method"] == "native-pdf" and item.get("worked_example"):
+                start, end = item["worked_example"]
+                examples.append(
+                    {
+                        "stem": [f"p{n:03}-b{j:03}" for j in range(i, start)],
+                        "answer": [f"p{n:03}-b{j:03}" for j in range(start, end + 1)],
+                    }
+                )
             raw = item["text"]
             heading = re.match(r"^(#{1,6})\s+(.*)|^\d+(?:\.\d+){2,}[、.\s]+(.+)", raw)
             kind = item.get("kind", "paragraph")
@@ -293,6 +308,7 @@ def build_ir(job_id, version, file_hash, pages, attachment_id):
             "ocr": package_version("rapidocr-onnxruntime"),
         },
         "footnotes": page_footnotes(blocks),
+        "worked_examples": examples,
         "pages": meta,
         "blocks": blocks,
     }

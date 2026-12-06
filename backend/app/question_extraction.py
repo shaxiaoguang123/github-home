@@ -48,6 +48,12 @@ class Extraction(StrictModel):
 NUMBERED_EXAMPLE = re.compile(r"(?:worked example|example|例题|例)\s*\d+(?:[.．-]\d+)*[.:：、]?", re.I)
 
 
+def worked_example_title(frame, blocks):
+    body = " ".join(blocks[bid]["raw_text"].strip() for bid in frame["stem"][1:])
+    question = re.split(r"(?<=[。！？])\s*(?=\S)|(?<=[.!?])\s+(?=\S)", body)[-1]
+    return question if 6 <= len(question) <= 500 and question.endswith(("?", "？")) else ""
+
+
 def chunk_units(
     ir, categories, mode, first_page=None, last_page=None, context_limit=32000, *, align_questions=False
 ):
@@ -87,6 +93,18 @@ def chunk_units(
         notes = [
             n for n in ir.get("footnotes", []) if n["reference"] in authorized or n["label"] in authorized
         ]
+        frames = [
+            frame
+            for frame in ir.get("worked_examples", [])
+            if set(frame["stem"] + frame["answer"]) <= authorized
+        ]
+        if frames:
+            chunks[-1]["worked_examples"] = frames
+            chunks[-1]["_contract"] += (
+                "worked_examples 来自原生 PDF 中有明确分隔线的例题框。stem 和 answer 分别给出框内的题干与解答候选块。"
+                "结合语义核对，匹配时逐块保留完整范围，包含跨段解法。遇到图表缺失、额外题目或归属冲突请标明疑点。"
+                "框外内容仍须独立检查。不要用布局推测缺失文字。"
+            )
         # The compact retry format loses multi-line stems and treats subquestions as answers.
         multipart = any(
             re.match(r"^\s*(?:(?:example|worked example|例题|例)\s*\d|[（(][a-h][)）]\s*)", line, re.I)
@@ -171,6 +189,7 @@ def chunk_units(
     # A small linked page can use the same headroom as one long paragraph. Keep its
     # separated answer key in view while respecting the context and block caps.
     references = {n["reference"] for n in ir.get("footnotes", [])}
+    references.update(frame["stem"][0] for frame in ir.get("worked_examples", []))
     overhead = 65 if mode == "precise" else 20
     page_limit = min(size * 2, context_limit // 3)
     for _, group in groupby(blocks, key=lambda block: block["page"]):
@@ -570,7 +589,7 @@ def detached_prose(draft, note, blocks, next_start):
     return extra if re.search(followup, text, re.I) and re.search(r"[?？]", text) else []
 
 
-def suggest_answer_gaps(rows, blocks, pending, footnotes=()):
+def suggest_answer_gaps(rows, blocks, pending, footnotes=(), worked_examples=()):
     """Offer unowned answer gaps and explicitly referenced notes for human review."""
     offsets = {b["id"]: i for i, b in enumerate(blocks)}
     owners = {bid: d["id"] for d in rows for bid in d["question_block_ids"] + d["answer_block_ids"]}
@@ -604,7 +623,22 @@ def suggest_answer_gaps(rows, blocks, pending, footnotes=()):
                 "reference_block_id": note["reference"],
             }
         )
+    frames = {frame["stem"][0]: frame for frame in worked_examples}
     for index, draft in enumerate(ordered):
+        frame = frames.get(draft["question_block_ids"][0])
+        if (
+            frame
+            and draft["question_block_ids"] == frame["stem"]
+            and set(draft["answer_block_ids"]) <= set(frame["answer"])
+            and set(frame["answer"]) <= offsets.keys()
+        ):
+            missing = [bid for bid in frame["answer"] if bid in pending]
+            if missing:
+                page = blocks[offsets[missing[0]]]["page"]
+                draft.setdefault("gap_suggestions", []).append(
+                    {"block_ids": missing, "first_page": page, "last_page": page, "reason": "inside_answer"}
+                )
+            continue
         left = offsets[draft["question_block_ids"][0]]
         next_start = (
             offsets[ordered[index + 1]["question_block_ids"][0]] if index + 1 < len(ordered) else len(blocks)

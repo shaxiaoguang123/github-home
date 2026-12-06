@@ -1,0 +1,38 @@
+{
+  "source_sha256": "681f9d7e173f0e63734741351c35a2e3adf903605b2aff3869d6d8e79f295175",
+  "pages_pdf_1based": [4, 7, 9],
+  "pages_print": [287, 290, 292],
+  "scope": "All visible numbered tasks on these three development pages, annotated from page images and the versioned PDFium lines. Count separately whether a correctly extracted example relying on an external exhibit is held. The pages are nonconsecutive. This is not an independently human-scored corpus.",
+  "cases": [
+    {
+      "number": "7.42",
+      "page": 1,
+      "stem": [14, 16],
+      "answer": [42, 43],
+      "basis": "Guided exercise with a uniquely marked answer at the foot of the page."
+    },
+    {
+      "number": "7.43",
+      "page": 1,
+      "stem": [17, 19],
+      "answer": [20, 21],
+      "basis": "One worked example. Later table and plot belong to the surrounding chapter."
+    },
+    {
+      "number": "7.46",
+      "page": 2,
+      "stem": [15, 17],
+      "answer": [18, 20],
+      "basis": "The text begins with a reference to Figure 7.24 outside the box."
+    },
+    {
+      "number": "7.47",
+      "page": 3,
+      "stem": [11, 15],
+      "answer": [16, 25],
+      "basis": "The three-part explanation ends before the supporting table and plot. Those exhibits are required evidence."
+    }
+  ],
+  "reference_only": ["p001-b013", "p001-b029", "p001-b039", "p002-b004", "p002-b033", "p003-b030", "p003-b039"],
+  "manual_only": ["7.46", "7.47"]
+}

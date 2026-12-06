@@ -35,6 +35,7 @@ from .question_extraction import (
     separate_references,
     suggest_answer_gaps,
     verified_margin,
+    worked_example_title,
 )
 from .question_extraction import expand_starts as expand_starts
 from .schemas import ContentIn, StrictModel
@@ -185,6 +186,7 @@ def finish_extraction(db, job, results):
     unassigned.extend(sorted(separate_references(rows.values(), blocks, notes)))
     unassigned.extend(disputed_footnote_answers(rows.values(), notes))
     by_ref = {n["reference"]: n for n in notes}
+    frames = {frame["stem"][0]: frame for frame in ir.get("worked_examples", [])}
     detached = {}
     next_start = len(blocks) + 1
     for row in reversed(rows.values()):
@@ -197,6 +199,9 @@ def finish_extraction(db, job, results):
         next_start = blocks[row["question_block_ids"][0]]["order"]
         row["source_title_ids"] = list(row["title_block_ids"])
         row["title"] = " ".join(blocks[b]["raw_text"].strip() for b in row.pop("title_block_ids"))[:500]
+        frame = frames.get(row["id"])
+        if frame and row["question_block_ids"] == frame["stem"]:
+            row["title"] = worked_example_title(frame, blocks) or row["title"]
         row["answer"] = "\n".join(blocks[b]["raw_text"] for b in row["answer_block_ids"])
         row["source_answer_status"] = "present" if row["answer_block_ids"] else "missing"
         if row["answer"].count("```") % 2:
@@ -212,6 +217,7 @@ def finish_extraction(db, job, results):
         [b for b in ir["blocks"] if b["id"] in covered],
         set(unassigned),
         notes,
+        ir.get("worked_examples", []),
     )
     for rid, ids in detached.items():
         unassigned.extend(ids)

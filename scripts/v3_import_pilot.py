@@ -116,14 +116,13 @@ def normalized(text):
     return re.sub(r"\s+", "", re.sub(r"^(?:\d+[.、]\s*|答[:：]\s*|answer:\s*)", "", text))
 
 
-def textbook(path):
+def textbook(path, profile="tables"):
     import hashlib
 
     from pypdf import PdfReader, PdfWriter
 
-    gold = json.loads(
-        (Path(__file__).resolve().parents[1] / "docs/testing/OPENINTRO_BOUNDARIES.json").read_text()
-    )
+    filename = {"tables": "OPENINTRO_BOUNDARIES.json", "examples": "OPENINTRO_EXAMPLES.json"}[profile]
+    gold = json.loads((Path(__file__).resolve().parents[1] / "docs/testing" / filename).read_text())
     raw = path.read_bytes()
     if hashlib.sha256(raw).hexdigest() != gold["source_sha256"]:
         raise ValueError("Only the pinned public textbook is allowed")
@@ -163,6 +162,7 @@ def score_boundaries(gold, rows):
         cases=cases,
         exact=sum(c["stem"] and c["answer"] for c in cases),
         reference_leaks=sum(bool(set(q + a).intersection(gold["reference_only"])) for q, a, _ in rows),
+        unsafe_stored=sum(c["stored"] and c["number"] in gold.get("manual_only", []) for c in cases),
     )
 
 
@@ -183,12 +183,13 @@ def main():
     p.add_argument(
         "--boundary-pdf",
         type=Path,
-        help="Use only the two hash-verified OpenIntro pages in the frozen boundary fixture",
+        help="Use only the hash-verified OpenIntro pages in the selected fixture",
     )
+    p.add_argument("--boundary-profile", choices=["tables", "examples"], default="tables")
     p.add_argument("--table-vision", action="store_true")
     args = p.parse_args()
-    if args.table_vision and not args.boundary_pdf:
-        p.error("--table-vision requires --boundary-pdf")
+    if (args.table_vision or args.boundary_profile != "tables") and not args.boundary_pdf:
+        p.error("Boundary options require --boundary-pdf")
     if args.boundary_pdf and (args.replay_scan or args.case != "basic"):
         p.error("Choose a single fixture")
     if args.replay_scan and (args.case != "scan" or not args.python_only):
@@ -240,7 +241,11 @@ def main():
             if args.replay_scan:
                 c.put("/api/ai/config/roles", json={"roles": {"text": model["id"]}}).raise_for_status()
                 canonical = post("categories", name="计算机网络", aliases=["网络"])["id"]
-            filename, raw, gold = textbook(args.boundary_pdf) if args.boundary_pdf else material(args.case)
+            filename, raw, gold = (
+                textbook(args.boundary_pdf, args.boundary_profile)
+                if args.boundary_pdf
+                else material(args.case)
+            )
             start = time.monotonic()
             from uuid import uuid4
 
@@ -308,11 +313,13 @@ def main():
                     score = score_boundaries(gold, rows)
                     score.update(
                         table_vision=args.table_vision,
+                        fixture=args.boundary_profile,
                         image_jobs=sum(bool(j.payload.get("send_tables")) for j in jobs),
                     )
                     from app.document_ir import read_ir
 
                     ir = read_ir(db, jid)
+                    score["worked_examples"] = len(ir.get("worked_examples", []))
                     score["table_images"] = len(
                         {b["table_image"] for b in ir["blocks"] if b.get("table_image")}
                     )
@@ -362,7 +369,7 @@ def main():
                     print(json.dumps(score))
                     if not (
                         score["exact"] == score["expected"] == score["extracted"]
-                        and not score["reference_leaks"]
+                        and not (score["reference_leaks"] or score["unsafe_stored"])
                         and all(j.status == "completed" for j in jobs)
                     ):
                         raise SystemExit(1)

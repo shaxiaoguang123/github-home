@@ -40,6 +40,8 @@ export const flagLabels: Record<string, string> = {
   same_batch_duplicate: "本批有同名题",
   same_batch_similar: "本批有相似题",
   source_gap: "有待核对的原文片段",
+  example_boundary: "例题框内题干或解答范围不一致，请核对原页",
+  example_external_source: "例题引用了框外图表或页面，请核对材料是否齐全",
   low_confidence: "拆题、归类或复核结论不确定",
   category_unclear: "分类或分类依据不完整",
   category_conflict: "存在多个同名分类",

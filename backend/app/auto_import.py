@@ -1,5 +1,6 @@
 """Apply a first-pass extraction inside the worker's guarded completion transaction."""
 
+import re
 from collections import Counter, defaultdict
 from difflib import SequenceMatcher
 
@@ -9,6 +10,14 @@ from sqlalchemy import select
 from .common import taxonomy_key as key
 from .imports import _normalized
 from .models import Category, CategoryAlias, Content, Tag
+
+EXTERNAL_MATERIAL = re.compile(
+    r"\b(?:figure|fig\.|table|image|diagram|chart)\s+[a-z]?\d"
+    r"|\b(?:above|below|earlier|following|previous|next) (?:figure|table|image|diagram|chart|page)\b"
+    r"|\b(?:figure|table|image|diagram|chart) (?:above|below)\b"
+    r"|[图表]\s*\d|[上下][图表]|前页|后页",
+    re.I,
+)
 
 
 def clean(name):
@@ -98,6 +107,7 @@ def apply_safe(db, job, review, *, only=None, receipt_suffix=""):
     ir = read_ir(db, jid, review.document_version)
     blocks = {b["id"]: b for b in ir["blocks"]}
     uncertain = uncertain_pages(rows, blocks, ir.get("footnotes", []), review.unassigned)
+    frames = {frame["stem"][0]: frame for frame in ir.get("worked_examples", [])}
     decisions = []
     missing = []
     reasons = {}
@@ -110,6 +120,16 @@ def apply_safe(db, job, review, *, only=None, receipt_suffix=""):
         why = d.get("rationale", "").strip()
         affected = sorted({blocks[b]["page"] for b in draft_blocks(d)} & uncertain)
         holds = list(d.get("flags", []))
+        frame = frames.get(d["id"])
+        if frame:
+            if d["question_block_ids"] != frame["stem"] or d["answer_block_ids"] != frame["answer"]:
+                holds.append("example_boundary")
+            elif any(EXTERNAL_MATERIAL.search(blocks[bid]["raw_text"]) for bid in draft_blocks(d)):
+                holds.append("example_external_source")
+            else:
+                # Verified complete panels are independent of unassigned blocks outside the frame.
+                affected = []
+
         if not title:
             holds.append("empty_title")
         if counts[title] > 1:
