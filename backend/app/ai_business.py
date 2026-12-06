@@ -258,6 +258,11 @@ def prepare_unit(db, job, index):
 
         return prepare(db, job, index)
     unit = job.units[index]
+    if job.kind == "import_audit" and "manual_candidate" in job.payload:
+        from .import_audit import manual_target
+
+        if not manual_target(db, job):
+            raise HTTPException(409, "题目或原文归属已改变")
     if job.kind == "format" and job.payload.get("send_tables"):
         from .formatting import table_input
 

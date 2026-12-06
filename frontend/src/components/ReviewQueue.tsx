@@ -6,6 +6,8 @@ export interface ReviewDraft {
   id: string;
   title: string;
   audit?: { decision: string; reason: string };
+  manual_audit_job?: number;
+  format_state?: string;
   rationale?: string;
   new_category?: string;
   question_block_ids: string[];

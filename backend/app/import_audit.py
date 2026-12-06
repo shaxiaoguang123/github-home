@@ -47,9 +47,72 @@ AUTHORED_POLICY = """
 def draft_fingerprint(draft):
     from .formatting import fingerprint
 
-    return digest(
-        [fingerprint(draft), draft.get("new_category"), draft.get("rationale"), draft.get("certainty")]
+    state = [fingerprint(draft), draft.get("new_category"), draft.get("rationale"), draft.get("certainty")]
+    if draft.get("manual_audit_job"):
+        state.append(draft["manual_audit_job"])
+    return digest(state)
+
+
+def audit_input(draft, blocks, positions, starts):
+    ids = draft["question_block_ids"] + draft["answer_block_ids"]
+    indexes = sorted(
+        {
+            j
+            for bid in ids
+            for j in range(max(0, positions[bid] - 1), min(len(blocks), positions[bid] + 2))
+        }
     )
+    raw = [[blocks[i]["id"], blocks[i]["raw_text"]] for i in indexes]
+    if sum(len(b[1]) for b in raw) > 18000:
+        return None, None
+    end = max(positions[b] for b in ids) + 1
+    after = blocks[end]["id"] if end < len(blocks) else None
+    return dict(
+        id=draft["id"],
+        stem=draft["question_block_ids"],
+        answer=draft["answer_block_ids"],
+        proposed_category=bool(draft.get("new_category")),
+        rationale=draft.get("rationale", ""),
+        category=draft.get("category_id") or draft.get("new_category"),
+        tags=draft["tags"],
+        blocks=raw,
+        next_block_is_question=after in starts,
+        reaches_end=end == len(blocks),
+    ), after
+
+
+def known_starts(db, review):
+    return {d["id"] for d in review.drafts} | {
+        ids[0]
+        for ids in db.scalars(
+            select(QuestionDocumentSource.question_block_ids).where(
+                QuestionDocumentSource.import_id == review.import_id,
+                QuestionDocumentSource.document_version == review.document_version,
+            )
+        )
+        if ids
+    }
+
+
+def manual_target(db, job):
+    p = job.payload
+    original = db.get(ImportJob, p["import_id"])
+    review = db.get(ImportReview, p["import_id"])
+    if (
+        not original
+        or not review
+        or original.status != "ready"
+        or review.document_version != p["document_version"]
+        or original.options.get("document_version") != review.document_version
+    ):
+        return None
+    row = next((d for d in review.drafts if d["id"] == p["manual_candidate"]), None)
+    fingerprint = p.get("adopted_fingerprint", p["fingerprint"])
+    if not row or draft_fingerprint(row) != fingerprint or row.get("format_state") == "waiting":
+        return None
+    if (p["following"] in known_starts(db, review)) != job.units[0]["candidates"][0]["next_block_is_question"]:
+        return None
+    return review, row
 
 
 def enqueue_audit(db, source, units, *, revision=None, stream=False):
@@ -147,36 +210,13 @@ def schedule(db, source, review, ir, *, candidate_ids=None):
     for draft in review.drafts:
         if stream and draft["id"] not in candidate_ids:
             continue
-        ids = draft["question_block_ids"] + draft["answer_block_ids"]
-        indexes = sorted(
-            {
-                j
-                for bid in ids
-                for j in range(max(0, positions[bid] - 1), min(len(blocks), positions[bid] + 2))
-            }
-        )
-        raw = [[blocks[i]["id"], blocks[i]["raw_text"]] for i in indexes]
-        if sum(len(b[1]) for b in raw) > 18000:
+        item, after = audit_input(draft, blocks, positions, starts)
+        if item is None:
             continue
-        end = max(positions[b] for b in ids) + 1
-        after = blocks[end]["id"] if end < len(blocks) else None
         following[draft["id"]] = after
-        rows.append(
-            dict(
-                id=draft["id"],
-                stem=draft["question_block_ids"],
-                answer=draft["answer_block_ids"],
-                proposed_category=bool(draft.get("new_category")),
-                rationale=draft.get("rationale", ""),
-                category=draft.get("category_id") or draft.get("new_category"),
-                tags=draft["tags"],
-                blocks=raw,
-                next_block_is_question=after in starts,
-                reaches_end=end == len(blocks),
-            )
-        )
         if stream:
-            rows[-1]["authored_pair"] = bool(draft.get("declared_answer_boundary"))
+            item["authored_pair"] = bool(draft.get("declared_answer_boundary"))
+        rows.append(item)
     for i in range(0, len(rows), 4):
         units.append(
             dict(
@@ -241,16 +281,7 @@ def publish_group(db, job, part):
         event(db, jid, "audit.superseded", job=part.id)
         return
     rows = {d["id"]: dict(d) for d in review.drafts}
-    starts = rows.keys() | {
-        ids[0]
-        for ids in db.scalars(
-            select(QuestionDocumentSource.question_block_ids).where(
-                QuestionDocumentSource.import_id == jid,
-                QuestionDocumentSource.document_version == version,
-            )
-        )
-        if ids
-    }
+    starts = known_starts(db, review)
     if p.get("source_stream"):
         starts.update(authored_starts(source))
     matched = set()
@@ -294,6 +325,13 @@ def apply(db, job, index, result):
         for v in checked.verdicts
     ):
         raise ValueError("invalid_audit_tags")
+    if "manual_candidate" in job.payload:
+        if not manual_target(db, job):
+            from .import_monitor import event
+
+            result["validation"] = "superseded"
+            event(db, job.payload["import_id"], "audit.superseded", job=job.id, candidates=1)
+        return
     if job.kind == "import_audit_part" or index + 1 != len(job.units):
         return
     p = job.payload

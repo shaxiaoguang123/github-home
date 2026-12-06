@@ -1,5 +1,6 @@
 """Private scope controls, actionable checkpoints and an ordered event feed."""
 
+from time import time
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -367,6 +368,7 @@ def stages(jid: int, db: Session = Depends(get_db)):
                 kind=j.kind,
                 send_tables=bool(j.payload.get("send_tables")),
                 format_field=j.payload.get("field") if j.kind == "format" else None,
+                manual_audit=j.payload.get("manual_candidate"),
                 **activity(j),
                 review_units=attention(j),
                 joining=bool(j.payload.get("joining")),
@@ -445,7 +447,7 @@ def unit(jid: int, job_id: int, index: int, db: Session = Depends(get_db)):
     if not job or job.payload.get("import_id") != jid or not 0 <= index < len(job.units):
         raise HTTPException(404, "分片不存在")
     item = job.units[index]
-    blocks = item.get("blocks", [])
+    blocks = item["candidates"][0]["blocks"] if job.payload.get("manual_candidate") else item.get("blocks", [])
     result = job.results[index] if index < len(job.results) else None
     recovery = split_scope(db, job, index)
     retired = {r["attempt"] for r in job.runs if r.get("before_split")}
@@ -905,9 +907,9 @@ def replay(jid: int, job_id: int, index: int, data: Replay, db: Session = Depend
     return {"job": job.id, "import_id": target.id}
 
 
-class Classify(Strict):
+class CandidateRequest(Strict):
     candidate: str = Field(min_length=1, max_length=80)
-    revision: int
+    revision: int = Field(ge=1)
     profile: str = Field(pattern=r"^[0-9a-f]{64}$")
     operation: str = Field(min_length=8, max_length=80)
 
@@ -932,7 +934,7 @@ def candidate_for(db, jid, revision, candidate):
 
 
 @router.post("/{jid}/classify")
-def classify(jid: int, data: Classify, db: Session = Depends(get_db)):
+def classify(jid: int, data: CandidateRequest, db: Session = Depends(get_db)):
     from .ai import enqueue, profile_for
     from .document_ir import read_ir
     from .import_audit import Suggestion
@@ -1024,3 +1026,149 @@ def adopt_classification(jid: int, job_id: int, db: Session = Depends(get_db)):
     )
     db.commit()
     return result
+
+
+def manual_audits(jid, candidate):
+    return (
+        select(AIJob)
+        .where(
+            AIJob.kind == "import_audit",
+            AIJob.payload["import_id"].as_integer() == jid,
+            AIJob.payload["manual_candidate"].as_string() == candidate,
+        )
+        .order_by(AIJob.id.desc())
+    )
+
+
+@router.get("/{jid}/candidate-audit")
+def candidate_audit_history(
+    jid: int, candidate: str = Query(min_length=1, max_length=80), db: Session = Depends(get_db)
+):
+    from .import_audit import manual_target
+
+    if not db.get(ImportJob, jid):
+        raise HTTPException(404, "导入文件不存在")
+    jobs = db.scalars(manual_audits(jid, candidate).limit(12)).all()
+    queued = [j.id for j in jobs if j.status == "queued"]
+    occupied = dict(
+        db.execute(
+            select(Dispatch.job_id, func.max(Dispatch.expires))
+            .where(Dispatch.job_id.in_(queued), Dispatch.state == "resend_authorized")
+            .group_by(Dispatch.job_id)
+        ).all()
+    ) if queued else {}
+    now = time()
+    return [
+        dict(
+            id=j.id,
+            status=j.status,
+            attempt=j.attempt,
+            error=j.error_code,
+            model=j.model_snapshot["model_id"],
+            prompt=j.prompt_snapshot["version"],
+            current=(not j.results or j.results[0].get("validation") != "superseded") and bool(manual_target(db, j)),
+            prior_slot_seconds=max(0, int(occupied.get(j.id, 0) - now + 1)),
+            adopted="adopted_fingerprint" in j.payload,
+            result=j.results[0]["verdicts"][0] if j.results else None,
+            updated=j.updated_at,
+        )
+        for j in jobs
+    ]
+
+
+@router.post("/{jid}/candidate-audit")
+def audit_candidate(jid: int, data: CandidateRequest, db: Session = Depends(get_db)):
+    from .ai import enqueue, profile_for
+    from .ai_config import current
+    from .document_ir import read_ir
+    from .import_audit import AUTHORED_POLICY, AuthoredAudit, audit_input, draft_fingerprint, known_starts
+    from .markdown_checks import source_of
+    from .models import Category
+
+    lock(db)
+    query = manual_audits(jid, data.candidate)
+    operation = digest([jid, data.model_dump()])
+    existing = db.scalar(query.where(AIJob.payload["operation"].as_string() == operation).limit(1))
+    if existing:
+        return {"job_id": existing.id}
+    review, row = candidate_for(db, jid, data.revision, data.candidate)
+    pending = db.scalar(query.where(AIJob.status.in_(("queued", "running", "paused", "interrupted"))).limit(1))
+    if pending:
+        raise HTTPException(409, "本题还有未结束的复核，请先处理该次任务")
+    roles = current(db).roles
+    model = roles.get("review") or roles.get("text")
+    if digest(profile_for(db, "review", model)) != data.profile:
+        raise HTTPException(409, "发送配置已变化")
+    blocks = read_ir(db, jid, review.document_version)["blocks"]
+    by_id = {b["id"]: b for b in blocks}
+    item, after = audit_input(row, blocks, {bid: i for i, bid in enumerate(by_id)}, known_starts(db, review))
+    saved = {
+        "title": row["title"],
+        "stem": row["formatted_stem"] if "formatted_stem" in row else source_of(row, by_id)["stem"],
+        "answer": row["answer"],
+    }
+    if item is None or sum(map(len, saved.values())) + sum(len(b[1]) for b in item["blocks"]) > 30000:
+        raise HTTPException(422, "本题和来源超过单次复核范围，请先在校对区按原文调整")
+    item.update(saved=saved, authored_pair=bool(row.get("declared_answer_boundary")))
+    category = db.get(Category, row["category_id"]) if row.get("category_id") else None
+    job = enqueue(
+        db,
+        kind="import_audit",
+        role="review",
+        model_id=model,
+        prompt_group="import_quality",
+        payload=dict(
+            import_id=jid,
+            document_version=review.document_version,
+            manual_candidate=row["id"],
+            fingerprint=draft_fingerprint(row),
+            following=after,
+            operation=operation,
+        ),
+        units=[
+            dict(
+                candidates=[item],
+                categories=[[category.id, category.name, category.parent_id]] if category else [],
+                output_schema=AuthoredAudit.model_json_schema(),
+                _contract="saved 是当前已保存的候选题。核对它和原文块的归属与内容是否一致，只提交本题的复核意见。",
+            )
+        ],
+    )
+    job.prompt_snapshot = {
+        **job.prompt_snapshot,
+        "audit_protocol": 2,
+        "system_prompt": job.prompt_snapshot["system_prompt"] + "\n" + AUTHORED_POLICY,
+    }
+    event(db, jid, "audit.candidate_queued", job=job.id, candidate=row["id"])
+    db.commit()
+    return {"job_id": job.id}
+
+
+@router.post("/{jid}/candidate-audit/{job_id}/adopt")
+def adopt_candidate_audit(jid: int, job_id: int, db: Session = Depends(get_db)):
+    from .import_audit import draft_fingerprint, manual_target
+
+    lock(db)
+    job = db.get(AIJob, job_id)
+    if (
+        not job
+        or job.kind != "import_audit"
+        or job.payload.get("import_id") != jid
+        or not job.payload.get("manual_candidate")
+        or job.status != "completed"
+        or not job.results
+    ):
+        raise HTTPException(409, "没有可采用的单题复核结果")
+    if "adopted_fingerprint" in job.payload:
+        return {"job_id": job.id}
+    target = manual_target(db, job)
+    if not target or job.results[0].get("validation") == "superseded":
+        raise HTTPException(409, "题目或原文归属已改变，请复核当前版本")
+    review, row = target
+    verdict = job.results[0]["verdicts"][0]
+    updated = {**row, "audit": verdict, "manual_audit_job": job.id, "certainty": "review"}
+    review.drafts = [updated if d["id"] == row["id"] else d for d in review.drafts]
+    job.payload = {**job.payload, "adopted_fingerprint": draft_fingerprint(updated)}
+    event(db, jid, "audit.candidate_adopted", job=job.id, candidate=row["id"], decision=verdict["decision"])
+    db.commit()
+    return {"job_id": job.id}

@@ -1036,8 +1036,10 @@ def run_next():
                 + profile["max_output_tokens"]
                 + 256
             )
-        except Exception:
-            j.status, j.error_code = "failed", "invalid_input"
+        except Exception as exc:
+            j.status, j.error_code = "failed", (
+                "source_changed" if isinstance(exc, HTTPException) and exc.status_code == 409 else "invalid_input"
+            )
             research_event(db, j, "run.failed", code=j.error_code)
             db.commit()
             return True

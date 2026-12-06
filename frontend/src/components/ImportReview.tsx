@@ -24,6 +24,7 @@ import { MarkdownEditor } from "./markdown/Editor";
 import { Markdown } from "./markdown/Renderer";
 import { DocumentPage, scanLayoutLabels, type DocumentIR } from "./DocumentPage";
 import { QuestionComparison } from "./QuestionComparison";
+import { CandidateAudit } from "./CandidateAudit";
 import "./ImportReview.css";
 
 type Review = {
@@ -1028,7 +1029,14 @@ function Workbench({
                       )}
                     </section>
                   )}
-                  {row.audit && <p>独立复核 · {row.audit.reason}</p>}
+                  {row.audit && !row.manual_audit_job && <p>独立复核 · {row.audit.reason}</p>}
+                  <CandidateAudit
+                    key={row.id}
+                    jid={jid}
+                    candidate={row.id}
+                    revision={review.version}
+                    disabled={dirty || pending || row.format_state === "waiting"}
+                  />
                   {row.rationale && (
                     <p>
                       分类建议 · {row.new_category} {row.rationale}

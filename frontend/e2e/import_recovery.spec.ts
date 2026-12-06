@@ -696,6 +696,160 @@ test("open the exact failed extraction segment and replay only its source", asyn
   }
 });
 
+test("replays just one completed candidate review and resumes it from a second browser session", async ({
+  page,
+  browser,
+  baseURL,
+  browserName,
+}, info) => {
+  const requests: { id: string; saved: { title: string } }[][] = [];
+  const server = createServer(async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const content = JSON.parse(Buffer.concat(chunks).toString()).messages.at(-1)
+      .content[0].text;
+    const { candidates } = JSON.parse(content);
+    requests.push(candidates);
+    res.setHeader("Content-Type", "application/json");
+    if (requests.length === 2) {
+      res
+        .writeHead(502)
+        .end(
+          JSON.stringify({ error: { message: "Test gateway interruption" } }),
+        );
+      return;
+    }
+    res.end(
+      JSON.stringify({
+        id: "candidate-e2e",
+        object: "chat.completion",
+        model: "sample",
+        choices: [
+          {
+            index: 0,
+            finish_reason: "stop",
+            message: {
+              role: "assistant",
+              content: JSON.stringify({
+                verdicts: candidates.map(({ id }: { id: string }) => ({
+                  id,
+                  decision: requests.length === 1 ? "review" : "accept",
+                  reason:
+                    requests.length === 1 ? "请核对原文范围" : "题面与来源一致",
+                })),
+              }),
+            },
+          },
+        ],
+      }),
+    );
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  if (!address || typeof address === "string")
+    throw Error("Missing provider port");
+  await page.addInitScript(() =>
+    localStorage.setItem("margin-theme", "system"),
+  );
+  await login(page);
+  const provider = "single-audit-" + browserName;
+  await registerProvider(page, provider, address.port);
+  await mutate(page, "/v3/ai/providers/" + provider + "/scheduling", "PUT", {
+    limit: 2,
+    expected_revision: 0,
+  });
+  const config = await (await page.request.get("/api/ai/config")).json();
+  await mutate(page, "/ai/config/roles", "PUT", {
+    roles: { ...config.roles, review: provider },
+  });
+  try {
+    const title = unique("要复核的题");
+    const otherTitle = unique("相邻题");
+    const id = await prepare(page, [title, otherTitle]);
+    const url = `/api/v2/import/${id}/review`;
+    const before = await (await page.request.get(url)).json();
+    const [target, neighbor] = before.drafts;
+    const panel = page.getByRole("region", { name: "单题独立复核" });
+    page.once("dialog", (d) => d.accept());
+    await panel.getByRole("button", { name: "仅独立复核本题" }).click();
+    await expect(panel).toContainText("请核对原文范围");
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await panel.scrollIntoViewIfNeeded();
+    for (const colorScheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+      await expect(page.locator("html")).toHaveAttribute(
+        "data-theme",
+        colorScheme,
+      );
+      await page.screenshot({
+        path: info.outputPath("candidate-audit-1440-" + colorScheme + ".png"),
+      });
+    }
+
+    page.once("dialog", (d) => d.accept());
+    await panel.getByRole("button", { name: "重新独立复核本题" }).click();
+    await expect(panel).toContainText("请求可能已计费");
+    const mobile = await browser.newContext({
+      baseURL,
+      viewport: { width: 390, height: 844 },
+      hasTouch: true,
+      colorScheme: "dark",
+      reducedMotion: "reduce",
+      storageState: await page.context().storageState(),
+    });
+    try {
+      await mobile.addInitScript(() =>
+        localStorage.setItem("margin-theme", "system"),
+      );
+      const phone = await mobile.newPage();
+      await phone.goto(`/workspace/import/${id}?candidate=${target.id}`);
+      const phonePanel = phone.getByRole("region", { name: "单题独立复核" });
+      await expect(phonePanel).toContainText("请求可能已计费");
+      await phonePanel.scrollIntoViewIfNeeded();
+      for (const colorScheme of ["light", "dark"] as const) {
+        await phone.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+        await expect(phone.locator("html")).toHaveAttribute(
+          "data-theme",
+          colorScheme,
+        );
+        await phone.screenshot({
+          path: info.outputPath("candidate-audit-390-" + colorScheme + ".png"),
+        });
+      }
+      phone.once("dialog", (d) => d.accept());
+      await phonePanel.getByRole("button", { name: "核对后重发复核" }).tap();
+      await expect(phonePanel).toContainText("题面与来源一致");
+      await phonePanel.getByText("以往复核 · 1 次", { exact: true }).tap();
+      await expect(phonePanel).toContainText("请核对原文范围");
+      await phonePanel.getByRole("button", { name: "采用复核意见" }).tap();
+      await expect(phonePanel).toContainText("复核意见已采用");
+    } finally {
+      await mobile.close();
+    }
+
+    expect(
+      requests.map((group) => group.map((d) => [d.id, d.saved.title])),
+    ).toEqual(Array.from({ length: 3 }, () => [[target.id, title]]));
+    const after = await (await page.request.get(url)).json();
+    expect(after.drafts).toEqual([
+      expect.objectContaining({
+        id: target.id,
+        title,
+        question_block_ids: target.question_block_ids,
+        audit: expect.objectContaining({ decision: "accept" }),
+      }),
+      neighbor,
+    ]);
+    expect(
+      (await (await page.request.get("/api/import/" + id)).json()).result_ids,
+    ).toEqual([]);
+  } finally {
+    await mutate(page, "/ai/config/roles", "PUT", { roles: config.roles });
+    server.closeAllConnections();
+    server.close();
+  }
+});
+
 test("recheck matches before committing and reparse a partially confirmed document separately", async ({
   page,
 }, info) => {

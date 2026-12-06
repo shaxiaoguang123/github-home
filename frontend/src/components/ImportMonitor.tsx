@@ -19,6 +19,7 @@ export type Scope = {
 type Work = {
   send_tables: boolean;
   format_field: "stem" | "answer" | null;
+  manual_audit: string | null;
   id: number;
   kind: string;
   joining: boolean;
@@ -158,6 +159,8 @@ const verbs: Record<string, string> = {
   "parts.published": "分组已交付",
   "parts.held": "受原文归属调整影响的分片保留待校对",
   "audit.superseded": "草稿或来源已更新，旧复核结果留档",
+  "audit.candidate_queued": "单题独立复核已排队",
+  "audit.candidate_adopted": "已采用单题复核意见",
   "parts.joined": "已按原文顺序合并",
   "unit.replay": "已单独重跑原文片段",
   "unit.split": "已缩小本段处理范围",
@@ -751,7 +754,7 @@ export function ImportMonitor({ jid }: { jid: number }) {
                     pick(null);
                   }}
                 >
-                  {kinds[j.kind] || j.kind} #{j.id}
+                  {j.manual_audit ? "单题独立复核" : kinds[j.kind] || j.kind} #{j.id}
                   <small>
                     {j.joining
                       ? "等待合并"
@@ -769,7 +772,7 @@ export function ImportMonitor({ jid }: { jid: number }) {
               {job ? (
                 <>
                   <h3>
-                    {kinds[job.kind] || job.kind}
+                    {job.manual_audit ? "单题独立复核" : kinds[job.kind] || job.kind}
                     {job.format_field &&
                       (job.format_field === "stem" ? " · 题干" : " · 来源答案")}
                     {job.send_tables && "（含本题表格裁图）"} · {job.done}/
@@ -1023,6 +1026,7 @@ const problems: Record<string, string> = {
   invalid_result: "返回结果未通过校验",
   source_deferred: "原文已转人工",
 };
+export { states as importJobStates, problems as importProblems };
 export function ImportIssues() {
   const q = useQuery({
     queryKey: ["monitor", "issues"],
