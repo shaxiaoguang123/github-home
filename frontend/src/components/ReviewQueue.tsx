@@ -75,7 +75,9 @@ function risks(d: ReviewDraft, available: Set<string>) {
         ? ["原文片段待确认"]
         : []),
       ...(d.duplicate_id || d.similar_questions?.length ? ["可能重复"] : []),
-      ...(!d.answer_block_ids.length ? ["无原始答案"] : []),
+      ...(!d.answer_block_ids.length && !d.flags?.includes("uncertain_boundary")
+        ? ["无原始答案"]
+        : []),
     ]),
   ];
 }

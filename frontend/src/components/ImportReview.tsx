@@ -1099,7 +1099,9 @@ function Workbench({
                     />
                   ) : (
                     <p className="muted">
-                      无原始答案，可直接入库或从原文分配答案块。
+                      {row.flags?.includes("uncertain_boundary")
+                        ? "答案归属待核对，请从原文确认题干和答案范围。"
+                        : "无原始答案，可直接入库或从原文分配答案块。"}
                     </p>
                   )}
                   <ReviewGaps
