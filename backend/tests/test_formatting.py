@@ -221,6 +221,37 @@ def test_code_following_an_author_heading_requires_evidence_for_the_stem(
     assert held["auto_hold"]["reasons"] == ["uncertain_boundary"]
 
 
+def test_code_explanation_cannot_be_committed_as_an_unanswered_stem(admin_client, db, monkeypatch):
+    c = admin_client
+    snippet = md.wrap("print('example')", "python")
+    title, practice = "### How can I write a string literal?", "### What does this print?"
+    jid = import_example(c, db, f"{title}\n\nUse single quotes around the value.\n\n{snippet}\n\n{practice}\n\n{snippet}")
+
+    def generate(profile, prompt, unit, **kwargs):
+        if "fields" in unit:
+            return dict(decision="pass", reason="Valid Markdown"), {}
+        first, second = unit["source_question_ids"]
+        blocks = unit["primary_block_ids"]
+        split = blocks.index(second)
+        common = dict(new_category="Python", certainty="high", rationale="Python strings")
+        return dict(questions=[
+            dict(**common, question=first, stem=[dict(start=blocks[1], end=blocks[split - 1])]),
+            dict(**common, question=second, stem=[dict(start=blocks[split + 1], end=blocks[-1])]),
+        ]), {}
+
+    monkeypatch.setattr(ai.ai_provider, "generate", generate)
+    for _ in range(3):
+        assert ai.run_next()
+    assert not ai.run_next()
+    job = db.get(ImportJob, jid, populate_existing=True)
+    (question_id,) = job.result_ids
+    assert db.get(Content, question_id).title == practice
+    review = c.get(f"/api/v2/import/{jid}/review").json()
+    (held,) = review["drafts"]
+    assert held["title"] == title
+    assert held["auto_hold"]["reasons"] == ["uncertain_boundary"]
+
+
 @pytest.mark.parametrize("detached", [False, True])
 def test_declared_answers_keep_code_and_hold_only_repeated_stimuli(admin_client, db, monkeypatch, detached):
     fence = chr(96) * 3

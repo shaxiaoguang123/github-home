@@ -208,17 +208,21 @@ def finish_extraction(db, job, results):
         frame = frames.get(row["id"])
         if frame and row["question_block_ids"] == frame["stem"]:
             row["title"] = worked_example_title(frame, blocks) or row["title"]
-        row["answer"] = "\n".join(blocks[b]["raw_text"] for b in row["answer_block_ids"])
-        row["source_answer_status"] = "present" if row["answer_block_ids"] else "missing"
+        answer = row["answer_block_ids"]
+        row["answer"] = "\n".join(blocks[b]["raw_text"] for b in answer)
+        row["source_answer_status"] = "present" if answer else "missing"
+        stem = [blocks[b] for b in row["question_block_ids"][1:] if blocks[b]["raw_text"].strip()]
         if (
             row["id"] in source_heads
             and not row.get("declared_answer_boundary")
             and row["source_title_ids"] == [row["id"]]
-            and any(blocks[bid]["kind"] == "code" for bid in row["question_block_ids"][1:])
-            and row["answer_block_ids"]
-            and not ANSWER_LABEL.match(blocks[row["answer_block_ids"][0]]["raw_text"])
+            and any(block["kind"] == "code" for block in stem)
+            and (
+                (answer and not ANSWER_LABEL.match(blocks[answer[0]]["raw_text"]))
+                or (not answer and stem[0]["kind"] == "paragraph")
+            )
         ):
-            # An unlabelled code sample in the stem may belong to the answer.
+            # A prose explanation followed by code can be the entire answer.
             row["flags"].append("uncertain_boundary")
         if row["answer"].count("```") % 2:
             row["flags"].append("code_truncated")
