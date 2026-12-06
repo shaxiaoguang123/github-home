@@ -2,14 +2,20 @@ import io
 from contextlib import closing
 
 import pytest
-from PIL import Image
+from PIL import Image, ImageDraw
 from pypdfium2 import PdfDocument
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen.canvas import Canvas
 
 from app.document_ir import build_ir, pdf_lines, pdf_raster_regions
 from app.markdown_checks import join_blocks, source_title
-from app.pdf_scan_layout import has_scan_overlay, mark_duplicate_transcriptions, mark_hidden_fragments
+from app.pdf_scan_layout import (
+    has_scan_overlay,
+    mark_duplicate_transcriptions,
+    mark_hidden_fragments,
+    mark_overlaid_words,
+    wrap_gap_marks,
+)
 from app.question_extraction import assigned, chunk_units
 
 
@@ -80,6 +86,56 @@ def test_duplicate_numbered_scan_line_split_across_overlapping_hidden_fragments(
     line = {"text": "17. What is a spoken abbreviation?", "confidence": 0.98}
     mark_duplicate_transcriptions(native, line, (80, 98, 481, 121), [(0, (84, 100, 266, 117)), (1, (272, 101, 478, 120))])
     assert [b.get("scan_layout") for b in native] == ["duplicate_transcription" if duplicate else None] * 2
+
+
+@pytest.mark.parametrize("condition", ["matched_ink", "extra_ink", "misread_ordinal", "unmatched_text"])
+def test_an_out_of_order_short_scan_word_requires_ink_from_confirmed_rows(condition):
+    first, last = box(90, 90, 400, 110), box(90, 150, 425, 170)
+    suspect = dict(text="ABC", box=box(110, 88, 250, 173))
+    native = [
+        dict(text=". Where is the original?", box=first),
+        dict(text="6. What records status?", box=last),
+        dict(text="A later source line.", box=box(100, 250, 405, 284)),
+        suspect,
+    ]
+    ocr = [
+        dict(text="5.Where is the original?", box=first, confidence=0.99),
+        dict(text="6.What records status?", box=last, confidence=0.97),
+    ]
+    if condition == "unmatched_text":
+        ocr[-1]["text"] = "6.How does status change?"
+    if condition == "misread_ordinal":
+        ocr[-1]["text"] = "9.What records status?"
+    bitmap = Image.new("L", (600, 400), "white")
+    ink = ImageDraw.Draw(bitmap)
+    ink.rectangle((130, 95, 190, 105), fill="black")
+    ink.rectangle((175, 152, 240, 163), fill="black")
+    if condition == "extra_ink":
+        ink.rectangle((125, 123, 135, 130), fill="black")
+    mark_overlaid_words(native, ocr, bitmap)
+    assert suspect.get("scan_layout") == ("transcription_noise" if condition == "matched_ink" else None)
+    assert suspect["text"] == "ABC"
+
+
+@pytest.mark.parametrize("orphan", [":", "42", "A footnote."])
+def test_scan_punctuation_scope_requires_one_proven_wrap_and_never_claims_the_orphan(orphan):
+    page = dict(
+        number=1, width=1000, height=1000, method="native-pdf", scan_overlay=True, preview_sha256="c" * 64,
+        blocks=[
+            dict(text="24. Which statement best explains the observed", box=box(168, 220, 710, 247)),
+            dict(text="change in the record?", box=box(105, 254, 421, 278)),
+            dict(text=orphan, box=box(582, 249, 585, 253)),
+        ],
+    )
+    ir = build_ir(1, "a" * 32, "b" * 64, [page], 1)
+    blocks = {b["id"]: b for b in ir["blocks"]}
+    a, b, pending = blocks
+    rows = [dict(id=a, certainty="high", question_block_ids=[a, b])]
+    expected = {a: [pending]} if orphan == ":" else {}
+    assert wrap_gap_marks(rows, blocks, {1}, [pending]) == expected
+    assert not wrap_gap_marks(rows, blocks, set(), [pending])
+    assert not wrap_gap_marks([*rows, {**rows[0], "id": "ambiguous"}], blocks, {1}, [pending])
+    assert blocks[pending]["raw_text"] == orphan
 
 
 @pytest.mark.parametrize(("next_number", "verified"), [(32, True), (39, False)])

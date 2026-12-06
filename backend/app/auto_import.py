@@ -120,6 +120,7 @@ def apply_safe(db, job, review, *, only=None, receipt_suffix=""):
     from .document_ir import read_ir
     from .ingestion import Confirm, Decision, confirm, draft_blocks, mark_duplicates
     from .parallel_import import has_separate_answers
+    from .pdf_scan_layout import wrap_gap_marks
     from .question_extraction import text_question_sections
 
     jid = review.import_id
@@ -140,7 +141,11 @@ def apply_safe(db, job, review, *, only=None, receipt_suffix=""):
         for d, title in zip(rows, titles, strict=True)
         if counts[title] == 1 and (code := code_stimulus(d, blocks))
     }
-    uncertain = uncertain_pages(rows, blocks, ir.get("footnotes", []), review.unassigned)
+    notes = ir.get("footnotes", [])
+    scan_pages = {p["page"] for p in ir["pages"] if p.get("scan_overlay")}
+    scan_marks = wrap_gap_marks(rows, blocks, scan_pages, review.unassigned) if scan_pages and not notes else {}
+    localized = {bid for ids in scan_marks.values() for bid in ids}
+    uncertain = uncertain_pages(rows, blocks, notes, [bid for bid in review.unassigned if bid not in localized])
     asciidoc = any(b.get("adoc_title") for b in blocks.values())
     bounded = {}
     if (
@@ -208,6 +213,9 @@ def apply_safe(db, job, review, *, only=None, receipt_suffix=""):
             holds.append("commit_capacity")
         if affected:
             holds.append("page_unassigned")
+        marks = scan_marks.get(d["id"], [])
+        if marks:
+            holds.append("scan_wrap_review")
         if any(len(tags[key(t)]) > 1 or not clean(t) for t in d["tags"]):
             holds.append("tag_conflict")
         if any(
@@ -226,6 +234,8 @@ def apply_safe(db, job, review, *, only=None, receipt_suffix=""):
             holds.append("same_batch_similar")
         if holds:
             d["auto_hold"] = dict(reasons=list(dict.fromkeys(holds)), pages=affected)
+            if marks:
+                d["auto_hold"]["block_ids"] = marks
             continue
         d.pop("auto_hold", None)
         resolve_taxonomy(db, d, names, tags)

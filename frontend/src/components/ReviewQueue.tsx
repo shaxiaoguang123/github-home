@@ -14,7 +14,7 @@ export interface ReviewDraft {
   category_id: number | null;
   tags: string[];
   flags?: string[];
-  auto_hold?: { reasons: string[]; pages: number[] };
+  auto_hold?: { reasons: string[]; pages: number[]; block_ids?: string[] };
   chapter?: string;
   duplicate_id?: number | null;
   gap_suggestions?: {
@@ -47,6 +47,7 @@ export const flagLabels: Record<string, string> = {
   category_conflict: "存在多个同名分类",
   commit_capacity: "本轮入库数量已满",
   page_unassigned: "同页仍有未归属原文",
+  scan_wrap_review: "题干折行附近有待核对的扫描标记",
   tag_conflict: "标签为空或别名冲突",
   format_review: "Markdown 待核对",
 

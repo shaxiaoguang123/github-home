@@ -1087,6 +1087,11 @@ export default function ImportPage() {
     pageNumber = page?.number || 1,
     pageImages = page?.blocks?.filter((block: { kind?: string }) => block.kind === "image").length || 0,
     editable = ["ready", "failed", "cancelled"].includes(j.status);
+  const unassignedSources = j.extraction?.unassigned || 0;
+  const pendingQuestions = Math.max(
+    0,
+    (j.extraction?.pending || 0) - unassignedSources,
+  );
   if (citationVersion) {
     if (ir.isError) return <ErrorState error={ir.error} />;
     if (!ir.data) return <Loading />;
@@ -1407,8 +1412,9 @@ export default function ImportPage() {
         <section className="panel">
           <h2>自动整理记录</h2>
           <p>
-            本次自动入库 {j.extraction.automatic} 题。待处理{" "}
-            {j.extraction.pending} 项。
+            本次自动入库 {j.extraction.automatic} 题
+            {!!pendingQuestions && ` · ${pendingQuestions} 道题待复核`}
+            {!!unassignedSources && ` · ${unassignedSources} 块原文未归属`}
           </p>
           {(j.extraction.completed_answers > 0 ||
             j.extraction.waiting_answers > 0) && (

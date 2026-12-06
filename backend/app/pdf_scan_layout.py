@@ -5,6 +5,7 @@ from ctypes import c_uint
 from itertools import groupby, islice
 
 import pypdfium2.raw as pdfium
+from PIL import ImageOps
 from pypdfium2 import PdfiumError
 
 from .pdf_examples import bounds
@@ -58,7 +59,7 @@ def same_line(a, b):
     )
 
 
-NUMBERED_LINE = re.compile(r"(\d[\d%]{0,3})[.)]\s+(\S.*)")
+NUMBERED_LINE = re.compile(r"(\d[\d%]{0,3})[.)]\s*((?!\d)\S.*)")
 
 
 def mark_duplicate_transcriptions(native, recognized, line, anchors):
@@ -142,6 +143,116 @@ def mark_hidden_fragments(native, recognized):
         ):
             for item in items:
                 item["scan_layout"] = "transcription_noise"
+
+
+def mark_overlaid_words(native, recognized, image):
+    suspects = []
+    previous = None
+    for block in native:
+        box = rect(block)
+        if not box:
+            continue
+        if (
+            previous and box[3] < previous[1]
+            and not (block.get("note_refs") or block.get("note_label") or block.get("scan_layout"))
+            and re.fullmatch(r"[A-Za-z]{2,4}", block["text"].strip())
+        ):
+            suspects.append((block, box))
+        previous = box
+    if not suspects:
+        return
+
+    source_lines = []
+    for block in native:
+        if block.get("scan_layout") or not (box := rect(block)):
+            continue
+        text = block["text"].strip()
+        numbered = NUMBERED_LINE.fullmatch(text)
+        number, body = numbered.groups() if numbered else ("", text.removeprefix("."))
+        source_lines.append((number, compact(body), box))
+
+    rows = []
+    for block in recognized:
+        if (
+            block["confidence"] >= 0.9
+            and (box := rect(block))
+            and (numbered := NUMBERED_LINE.fullmatch(block["text"].strip()))
+            and numbered[1].isdigit()
+            and len(body := compact(numbered[2])) >= 12
+            and any(
+                n in ("", numbered[1]) and text == body and same_line(box, source_box)
+                for n, text, source_box in source_lines
+            )
+        ):
+            rows.append((int(numbered[1]), box))
+
+    import numpy as np
+
+    gray = np.asarray(ImageOps.autocontrast(image.convert("L"), cutoff=0.2))
+    height, width = gray.shape
+    for block, (left, top, right, bottom) in suspects:
+        matches = sorted(
+            ((n, b) for n, b in rows if b[0] <= left < right <= b[2]
+             and min(bottom, b[3]) - max(top, b[1]) >= (b[3] - b[1]) / 2),
+            key=lambda item: item[1][1],
+        )
+        if not 2 <= len(matches) <= 4 or any(
+            n + 1 != m or b[3] > c[1] for (n, b), (m, c) in zip(matches, matches[1:])
+        ):
+            continue
+        x0, y0 = max(0, round(left)), max(0, round(top))
+        x1, y1 = min(width, round(right) + 1), min(height, round(bottom) + 1)
+        ink = gray[y0:y1, x0:x1] < 160
+        if not ink.any():
+            continue
+        for _, (_, first, _, last) in matches:
+            ink[max(0, round(first) - y0 - 3):max(0, round(last) - y0 + 4)] = False
+        if not ink.any():
+            # The raster supports the independently read rows throughout this hidden glyph's box.
+            block["scan_layout"] = "transcription_noise"
+
+
+def wrap_gap_marks(rows, blocks, scan_pages, pending):
+    def located(b):
+        return b["page"] in scan_pages and b["kind"] == "paragraph" and len(b["regions"]) == 1
+
+    wraps = []
+    for draft in rows:
+        ids = draft["question_block_ids"]
+        if len(ids) != 2 or draft.get("certainty") != "high":
+            continue
+        # Two adjacent printed lines bound the mark to this stem without assigning its text.
+        first, last = (blocks[bid] for bid in ids)
+        head = NUMBERED_LINE.fullmatch(first["raw_text"].strip())
+        if (
+            first["page"] != last["page"]
+            or first["order"] + 1 != last["order"]
+            or not located(first)
+            or not located(last)
+            or not head
+            or not head[1].isdigit()
+            or head[2].endswith(("?", "？"))
+            or not last["raw_text"].rstrip().endswith(("?", "？"))
+        ):
+            continue
+        a, b = (bounds(line["regions"][0]["polygon"]) for line in (first, last))
+        font_height = min(a[3] - a[1], b[3] - b[1])
+        if b[0] < a[0] and 0 <= b[1] - a[3] <= font_height / 2:
+            wraps.append((draft["id"], first["page"], max(a[0], b[2]), a[3], a[2], b[1], font_height))
+    scoped = {}
+    for block_id in pending:
+        block = blocks[block_id]
+        if not located(block) or block["raw_text"].strip() not in (".", ":", "·"):
+            continue
+        x0, y0, x1, y1 = bounds(block["regions"][0]["polygon"])
+        owners = [
+            draft for draft, page, left, top, right, bottom, height in wraps
+            if block["page"] == page and left < x0 < x1 < right and top <= (y0 + y1) / 2 <= bottom
+            and x1 - x0 <= height / 4 and y1 - y0 <= height / 3
+        ]
+        if len(owners) == 1:
+            scoped.setdefault(owners[0], []).append(block_id)
+    return scoped
 
 
 FOLIO = re.compile(

@@ -721,6 +721,14 @@ function Workbench({
   const selections = rows.filter((d) => checked.includes(d.id));
   const assignedIds = new Set(rows.flatMap(shape));
   const ignoredRows = review.ignored.filter((i) => !assignedIds.has(i.id));
+  const hold = row?.auto_hold;
+  const holdBlocks = hold
+    ? review.unassigned.filter(
+        (id) =>
+          hold.block_ids?.includes(id) ||
+          hold.pages.includes(blocks.get(id)?.page || 0),
+      )
+    : [];
   const settingsPanel = (
     <section className="sr-setup">
       <ExtractionControls
@@ -985,43 +993,37 @@ function Workbench({
                           ?.chapter_path.join(" / ")}
                     </small>
                   )}
-                  {row.auto_hold && (
+                  {hold && (
                     <section aria-label="上次自动入库检查">
                       <strong>上次自动入库时需要核对</strong>
                       <ul>
-                        {row.auto_hold.reasons.map((reason) => (
+                        {hold.reasons.map((reason) => (
                           <li key={reason}>
                             {flagLabels[reason] || reason}
                             {reason === "page_unassigned" &&
                               " · 第 " +
-                                row.auto_hold!.pages.join("、") +
+                                hold.pages.join("、") +
                                 " 页"}
                           </li>
                         ))}
                       </ul>
-                      {review.unassigned.filter((id) =>
-                        row.auto_hold!.pages.includes(
-                          blocks.get(id)?.page || 0,
-                        ),
-                      ).length > 0 && (
+                      {holdBlocks.length > 0 && (
                         <details>
-                          <summary>定位同页未归属原文</summary>
-                          {review.unassigned
-                            .filter((id) =>
-                              row.auto_hold!.pages.includes(
-                                blocks.get(id)?.page || 0,
-                              ),
-                            )
-                            .map((id) => (
-                              <p key={id}>
-                                <Button
-                                  variant="ghost"
-                                  onClick={() => locate(id)}
-                                >
-                                  {id} · {blocks.get(id)?.raw_text.slice(0, 60)}
-                                </Button>
-                              </p>
-                            ))}
+                          <summary>
+                            {hold.pages.length
+                              ? "定位同页未归属原文"
+                              : "定位本题附近的原文"}
+                          </summary>
+                          {holdBlocks.map((id) => (
+                            <p key={id}>
+                              <Button
+                                variant="ghost"
+                                onClick={() => locate(id)}
+                              >
+                                {id} · {blocks.get(id)?.raw_text.slice(0, 60)}
+                              </Button>
+                            </p>
+                          ))}
                         </details>
                       )}
                     </section>

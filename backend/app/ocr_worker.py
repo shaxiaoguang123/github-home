@@ -36,7 +36,12 @@ from .document_ir import (
 )
 from .models import Attachment, ImportJob
 from .pdf_examples import bounds, contains
-from .pdf_scan_layout import has_scan_overlay, mark_duplicate_transcriptions, mark_hidden_fragments
+from .pdf_scan_layout import (
+    has_scan_overlay,
+    mark_duplicate_transcriptions,
+    mark_hidden_fragments,
+    mark_overlaid_words,
+)
 
 log = logging.getLogger(__name__)
 _ocr = None
@@ -220,6 +225,7 @@ def supplement_pdf_page(page, image, native, job_id, attempt, number):
         _, recognized, _ = recognize_image(mask)
     if scan_overlay:
         mark_hidden_fragments(native, recognized)
+        mark_overlaid_words(native, recognized, image)
     artwork = []
     text = native + [b for b in recognized if b["confidence"] >= 0.75]
     for index, box in enumerate(artwork_regions(image, raster, text), 1):
