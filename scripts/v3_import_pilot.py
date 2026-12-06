@@ -25,6 +25,7 @@ PDF_PROFILES = {
     "visual-worksheet": "CS_UNPLUGGED_VISUAL.json",
     "graph-exam": "MIT_GRAPH_EXAM.json",
     "loc-scan": "LOC_CRAIG_SCAN.json",
+    "stilwell-scan": "LOC_STILWELL_SCAN.json",
 }
 
 

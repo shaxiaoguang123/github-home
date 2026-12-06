@@ -1,0 +1,40 @@
+{
+  "source": "Lamont Stilwell, The Practical Question Book, Educational Publishing Company, 1887, digitized by the Library of Congress",
+  "source_url": "https://tile.loc.gov/storage-services/public/gdcmassbookdig/practicalquestio00stil/practicalquestio00stil.pdf",
+  "publisher_url": "https://www.loc.gov/resource/gdcmassbookdig.practicalquestio00stil/",
+  "source_sha256": "e0a478599de0ef9aceea99b190de865ef415ef76f2dcd78e4b43c85b10b202ff",
+  "pages_pdf_1based": [158, 160],
+  "pages_print": [152, 154],
+  "scope": "All 24 orthography questions on the first selected page. The second selected page contains the complete answers for numbers 1 to 9. Numbers 10 to 24 have no answer in the excerpt. The page images disambiguate malformed and missing OCR numerals, and show that the fragments after the complete OCR line for number 17 are duplicate text. Evaluate ordered block ownership independently of transcription fidelity.",
+  "cases": [
+    {"number":"1","stem":[[1,4,4]],"answer":[[2,6,8]]},
+    {"number":"2","stem":[[1,5,5]],"answer":[[2,9,11]]},
+    {"number":"3","stem":[[1,6,7]],"answer":[[2,12,12]]},
+    {"number":"4","stem":[[1,8,8]],"answer":[[2,13,14]]},
+    {"number":"5","stem":[[1,9,9]],"answer":[[2,15,17]]},
+    {"number":"6","stem":[[1,10,10]],"answer":[[2,18,20]]},
+    {"number":"7","stem":[[1,11,11]],"answer":[[2,21,22]]},
+    {"number":"8","stem":[[1,12,12]],"answer":[[2,23,25]]},
+    {"number":"9","stem":[[1,13,13]],"answer":[[2,26,29]]},
+    {"number":"10","stem":[[1,14,14]],"answer":[]},
+    {"number":"11","stem":[[1,15,15]],"answer":[]},
+    {"number":"12","stem":[[1,16,16]],"answer":[]},
+    {"number":"13","stem":[[1,17,17]],"answer":[]},
+    {"number":"14","stem":[[1,18,18]],"answer":[]},
+    {"number":"15","stem":[[1,19,19]],"answer":[]},
+    {"number":"16","stem":[[1,20,20]],"answer":[]},
+    {"number":"17","stem":[[1,21,21]],"answer":[]},
+    {"number":"18","stem":[[1,24,24]],"answer":[]},
+    {"number":"19","stem":[[1,25,25]],"answer":[]},
+    {"number":"20","stem":[[1,26,27]],"answer":[]},
+    {"number":"21","stem":[[1,28,28]],"answer":[]},
+    {"number":"22","stem":[[1,29,29]],"answer":[]},
+    {"number":"23","stem":[[1,30,30]],"answer":[]},
+    {"number":"24","stem":[[1,31,32]],"answer":[]}
+  ],
+  "source_images": [],
+  "reference_only": [
+    "p001-b001", "p001-b002", "p001-b003", "p001-b022", "p001-b023", "p001-b033", "p001-b034", "p001-b035",
+    "p002-b001", "p002-b002", "p002-b003", "p002-b004", "p002-b005"
+  ]
+}
