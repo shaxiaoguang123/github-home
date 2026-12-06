@@ -295,6 +295,9 @@ def build_ir(job_id, version, file_hash, pages, attachment_id):
                     "extraction_method": page["method"],
                 }
             )
+    from .asciidoc import annotate
+
+    annotate(blocks)
     return {
         "schema_version": 1,
         "document_id": job_id,

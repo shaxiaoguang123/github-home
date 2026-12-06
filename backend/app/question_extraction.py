@@ -59,9 +59,16 @@ def text_question_sections(blocks):
     if any(b.get("extraction_method") != "text" for b in blocks):
         return {}, set()
     headings, layout = [], set()
+    asciidoc = any(b.get("adoc_title") for b in blocks)
     fence = None
     for i, block in enumerate(blocks):
         text = block["raw_text"]
+        if asciidoc:
+            if block.get("adoc_layout"):
+                layout.add(block["id"])
+            if block.get("adoc_title") or block.get("adoc_chapter"):
+                headings.append((i, 2, bool(block.get("adoc_title"))))
+            continue
         if match := FENCE.fullmatch(text):
             marker, suffix = match.groups()
             if not fence:
@@ -130,6 +137,8 @@ def chunk_units(
     chars = 0
     sections, layout_only = text_question_sections(blocks)
     bounded = sections and not ir.get("footnotes") and not any(LINKED.search(b["raw_text"]) for b in blocks)
+    adoc_heads = {b["id"] for b in blocks if b.get("adoc_title") and not b.get("adoc_unverified")}
+    adoc_owner = {bid: head for head in adoc_heads for bid in sections.get(head, ())} if bounded else {}
 
     def finish():
         units = [(b["id"], b["raw_text"]) for b in current]
@@ -163,9 +172,22 @@ def chunk_units(
             chunks[-1]["source_question_ids"] = heads
             if heads:
                 chunks[-1]["_contract"] += (
-                    "source_question_ids 来自原作者独立写下的疑问式标题。逐个判断其下内容。"
+                    "source_question_ids 来自原作者独立写下的问答标题。逐个判断其下内容。"
                     "某一题的题干、答案及续答都必须在下一个这样的标题之前结束。"
                     "标题归属不明时保留未分配，不得作为上一题内容或忽略。"
+                )
+            descriptions = []
+            for head in heads:
+                if head not in adoc_heads or not sections[head] <= authorized:
+                    continue
+                answer = [bid for bid, _ in units if bid != head and bid in sections[head]]
+                if answer:
+                    descriptions.append(dict(question=head, answer=dict(start=answer[0], end=answer[-1])))
+            if descriptions:
+                chunks[-1]["source_descriptions"] = descriptions
+                chunks[-1]["_contract"] += (
+                    "source_descriptions 是作者用 AsciiDoc 标明的完整问答范围。逐项输出题首和完整答案范围，"
+                    "不要把答案当题干或另拆为新题，保留代码及续排行。若内容仍有歧义则标为需核对。"
                 )
         notes = [
             n for n in ir.get("footnotes", []) if n["reference"] in authorized or n["label"] in authorized
@@ -273,9 +295,17 @@ def chunk_units(
         page = list(group)
         weight = sum(len(b["raw_text"]) + overhead for b in page)
         linked = len(page) <= 100 and weight <= page_limit and any(b["id"] in references for b in page)
-        parts = [page] if linked else ([b] for b in page)
+        parts = [page]
+        if not linked:
+            parts = []
+            for _, group in groupby(page, key=lambda b: adoc_owner.get(b["id"], b["id"])):
+                item = list(group)
+                if len(item) > 100 or sum(len(b["raw_text"]) + overhead for b in item) > size:
+                    parts.extend([b] for b in item)
+                else:
+                    parts.append(item)
         for part in parts:
-            n = weight if linked else len(part[0]["raw_text"]) + overhead
+            n = sum(len(b["raw_text"]) + overhead for b in part)
             if n > size * 2:
                 raise HTTPException(422, "单个段落超过模型输入预算，请拆分长段落")
             aligned = (

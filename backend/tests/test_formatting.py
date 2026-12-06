@@ -196,6 +196,65 @@ def test_approved_format_and_partial_receipts(admin_client, db, monkeypatch):
     assert sorted(c.post(path + "/withdraw").json()["removed"]) == sorted(ids)
 
 
+@pytest.mark.parametrize("incomplete", [False, True])
+def test_asciidoc_answers_preserve_listing_and_hold_incomplete_source(
+    admin_client, db, monkeypatch, incomplete
+):
+    from app.v2_models import FormatRevision
+
+    code = (
+        "$ printf '%s' '$VALUE'\n\necho second\n[[not-a-heading]]\nLooks like a question?::\n\tStill literal."
+    )
+    first = "How is a placeholder displayed?"
+    second = "Why keep the original source?"
+    text = (
+        f"Examples\n--------\n\n[[placeholder]]\n{first}::\n"
+        f"\tThe command writes a literal string.\n+\n----\n{code}\n----\n\n"
+        f"Evidence\n--------\n\n[[source]]\n{second}::\n"
+        "\tThe original text remains available."
+    )
+    jid = import_example(admin_client, db, text)
+    seen = []
+
+    def extract(profile, prompt, unit, **kwargs):
+        seen.append(unit["chunk_id"])
+        one, two = unit["source_descriptions"]
+        ids = unit["primary_block_ids"]
+        proposals = [one, two]
+        if incomplete:
+            last = one["answer"]["end"]
+            proposals[0] = {**one, "answer": {**one["answer"], "end": ids[ids.index(last) - 1]}}
+        return {
+            "questions": [
+                dict(
+                    question=d["question"],
+                    answers=[d["answer"]],
+                    new_category="Reference",
+                    rationale="A source-backed question",
+                    certainty="high",
+                )
+                for d in proposals
+            ]
+        }, {}
+
+    monkeypatch.setattr(ai.ai_provider, "generate", extract)
+    assert ai.run_next()
+    accepted = db.get(ImportJob, jid, populate_existing=True).result_ids
+    assert [db.get(Content, i).title for i in accepted] == ([second] if incomplete else [first, second])
+    assert seen == [1]
+    revision = db.scalar(select(FormatRevision).where(FormatRevision.source["title"].as_string() == first))
+    assert revision.source["answer"].startswith("\tThe command writes a literal string.")
+    if incomplete:
+        assert revision.question_id is None
+        assert any(i["code"] == "unsupported_layout" for i in revision.issues)
+    else:
+        assert revision.question_id in accepted
+        assert not revision.issues
+        assert md.wrap(code, "text") in revision.draft["answer"]
+        assert revision.draft["answer"].startswith("The command writes a literal string.")
+        assert not ai.run_next()
+
+
 def test_model_cannot_fix_deliberate_bug_or_overwrite_owner(admin_client, db, monkeypatch):
     c = admin_client
     jid = start(c, db, monkeypatch)

@@ -45,7 +45,27 @@ def join_blocks(ids, blocks, display=False):
             ):
                 gap = max(1, b["line"] - prev["line"])
             parts.append("\n" * gap)
-        if display and b.get("table_start"):
+        if display and (listing := b.get("adoc_listing")):
+            first, last = listing
+            if bid == first and last:
+                length = blocks[last]["order"] - b["order"] + 1
+                group = ids[offset : offset + length]
+                if (
+                    len(group) == length
+                    and group[-1] == last
+                    and all(
+                        blocks[k].get("adoc_listing") == listing and blocks[k]["order"] == b["order"] + i
+                        for i, k in enumerate(group)
+                    )
+                ):
+                    parts.append("\n" + wrap(join_blocks(group[1:-1], blocks), "text") + "\n")
+                    skip = offset + length
+                    prev = blocks[last]
+                    continue
+            if not prev or prev.get("adoc_listing") != listing:
+                parts.append("[原文代码段不完整]\n")
+            parts.append(b["raw_text"])
+        elif display and b.get("table_start"):
             start, end = b["table_start"], b["table_end"]
             group = [f"p{b['page']:03}-b{i:03}" for i in range(start, end + 1)] if end - start < 100 else []
             aid = b.get("table_image")
@@ -72,12 +92,16 @@ def join_blocks(ids, blocks, display=False):
     return "".join(parts)
 
 
+def source_title(block):
+    return block.get("adoc_title") or block["raw_text"].strip()
+
+
 def source_of(row, blocks, display=False):
     ids = row["question_block_ids"]
     title_ids = row.get("source_title_ids") or (
-        [ids[0]] if blocks[ids[0]]["raw_text"].strip() == row["title"].strip() else []
+        [ids[0]] if source_title(blocks[ids[0]]) == row["title"].strip() else []
     )
-    full = " ".join(blocks[i]["raw_text"].strip() for i in title_ids)
+    full = " ".join(source_title(blocks[i]) for i in title_ids)
     if (
         full != row["title"]
         or len(full) >= 500
@@ -103,6 +127,7 @@ def source_of(row, blocks, display=False):
         ],
         question_blocks=ids,
         answer_blocks=answer,
+        asciidoc=bool(blocks[ids[0]].get("adoc_title") and not blocks[ids[0]].get("adoc_unverified")),
         answer_follows_stem=not answer
         or max(blocks[i]["order"] for i in ids) < min(blocks[i]["order"] for i in answer),
         pages=sorted({blocks[i]["page"] for i in ids + answer}),
@@ -195,6 +220,7 @@ def inspect(text):
             "[内嵌图片，见原始 DOCX]",
             "[复杂表格，见原始 DOCX]",
             "[表格原图或行不完整，请核对原页]",
+            "[原文代码段不完整]",
         )
     ):
         errors.append(("unsupported_layout", 1))

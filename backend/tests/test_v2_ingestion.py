@@ -165,6 +165,35 @@ def test_markdown_question_sections_keep_nested_fences_intact():
     }
 
 
+def test_markdown_examples_do_not_identify_a_document_as_asciidoc():
+    from app.document_ir import build_ir
+
+    fence = chr(96) * 3
+    text = (
+        "# Example\n\n" + fence + "asciidoc\n[[one]]\nFirst?::\n\tExample one.\n"
+        "[[two]]\nSecond?::\n\tExample two.\n" + fence
+    )
+    ir = build_ir(1, "0" * 32, "hash", [dict(number=1, method="text", text=text)], 1)
+    assert not any(b.get("adoc_title") or b.get("adoc_layout") for b in ir["blocks"])
+
+
+def test_detached_asciidoc_paragraph_is_not_a_proven_answer_range():
+    from app.document_ir import build_ir
+    from app.question_extraction import chunk_units
+
+    text = (
+        "[[one]]\nWhat happens?::\n\tIt starts.\n\n"
+        "A separate paragraph.\n\n"
+        "[[two]]\nWhat follows?::\n\tIt stops."
+    )
+    ir = build_ir(1, "0" * 32, "hash", [dict(number=1, method="text", text=text)], 1)
+    (unit,) = chunk_units(ir, [], "standard")
+    a, b = unit["source_question_ids"]
+    assert [item["question"] for item in unit["source_descriptions"]] == [b]
+    assert next(block for block in ir["blocks"] if block["id"] == a)["adoc_unverified"]
+    assert any(block["raw_text"] == "A separate paragraph." for block in ir["blocks"])
+
+
 def test_author_question_boundaries_outrank_conflicting_layout_markers():
     from app.document_ir import build_ir
     from app.question_extraction import chunk_units

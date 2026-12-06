@@ -178,6 +178,8 @@ def finish_extraction(db, job, results):
                 rows[rid]["flags"] = list(dict.fromkeys(rows[rid]["flags"] + row["flags"]))
             else:
                 rows[rid] = row
+    from .markdown_checks import source_title
+
     notes = ir.get("footnotes", [])
     citations = collect_citations(list(rows.values()), blocks, notes, covered)
     archived = {item["id"] for item in citations}
@@ -198,7 +200,7 @@ def finish_extraction(db, job, results):
                 detached[row["id"]] = extra
         next_start = blocks[row["question_block_ids"][0]]["order"]
         row["source_title_ids"] = list(row["title_block_ids"])
-        row["title"] = " ".join(blocks[b]["raw_text"].strip() for b in row.pop("title_block_ids"))[:500]
+        row["title"] = " ".join(source_title(blocks[b]) for b in row.pop("title_block_ids"))[:500]
         frame = frames.get(row["id"])
         if frame and row["question_block_ids"] == frame["stem"]:
             row["title"] = worked_example_title(frame, blocks) or row["title"]

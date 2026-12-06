@@ -203,6 +203,8 @@ def queue_needed(db, source, review):
         if not r.issues:
             if not any(md.COMPLEX.search(v) for v in r.draft.values()):
                 continue
+            if r.source.get("asciidoc") and r.source.get("answer_follows_stem"):
+                continue
             fields = [f for f in ("stem", "answer") if r.source[f] != r.draft[f]]
             # A proven literal block already retains the source exactly inside its added fence.
             if (

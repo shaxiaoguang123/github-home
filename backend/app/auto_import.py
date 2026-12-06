@@ -112,9 +112,10 @@ def apply_safe(db, job, review, *, only=None, receipt_suffix=""):
     ir = read_ir(db, jid, review.document_version)
     blocks = {b["id"]: b for b in ir["blocks"]}
     uncertain = uncertain_pages(rows, blocks, ir.get("footnotes", []), review.unassigned)
+    asciidoc = any(b.get("adoc_title") for b in blocks.values())
     bounded = {}
     if (
-        uncertain
+        (uncertain or asciidoc)
         and not ir.get("footnotes")
         and not any(LINKED.search(b["raw_text"]) for b in blocks.values())
     ):
@@ -132,12 +133,16 @@ def apply_safe(db, job, review, *, only=None, receipt_suffix=""):
         why = d.get("rationale", "").strip()
         ids = draft_blocks(d)
         affected = sorted({blocks[b]["page"] for b in ids} & uncertain)
-        if (
-            affected
-            and d["answer_block_ids"]
+        closed_section = (
+            bool(d["answer_block_ids"])
+            and not blocks.get(d["id"], {}).get("adoc_unverified")
             and d["question_block_ids"] == [d["id"]]
             and bounded.get(d["id"]) == set(ids)
             and ids == sorted(ids, key=lambda bid: blocks[bid]["order"])
+        )
+        if (
+            affected
+            and closed_section
             and not any(
                 EXTERNAL_MATERIAL.search(blocks[b]["raw_text"])
                 or OTHER_QUESTION.search(blocks[b]["raw_text"])
@@ -162,7 +167,7 @@ def apply_safe(db, job, review, *, only=None, receipt_suffix=""):
             holds.append("empty_title")
         if counts[title] > 1:
             holds.append("same_batch_duplicate")
-        if d.get("gap_suggestions"):
+        if d.get("gap_suggestions") or (asciidoc and not closed_section):
             holds.append("source_gap")
         if d.get("certainty") != "high":
             holds.append("low_confidence")
