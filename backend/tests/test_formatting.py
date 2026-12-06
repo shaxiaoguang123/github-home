@@ -173,6 +173,50 @@ def test_review_preserves_explicit_literals_without_extra_calls(admin_client, db
     assert {job.payload["candidate"] for job in queued} == {held.candidate, out_of_order.candidate}
 
 
+def test_code_following_an_author_heading_requires_evidence_for_the_stem(admin_client, db, monkeypatch):
+    c = admin_client
+    snippet = chr(96) * 3 + "python\nprint(4)\n" + chr(96) * 3
+    titles = ["### How do I print a number?", "### What does this print?", "### How is the result printed?"]
+    body = "\n\n".join(
+        f"{title}\n\n{snippet}\n\n{prose}"
+        for title, prose in zip(
+            titles, ["It prints the number.", "Answer: It prints 4.", "It prints the result."], strict=True
+        )
+    )
+    jid = import_example(c, db, body)
+
+    def extract(profile, prompt, unit, **kw):
+        if "fields" in unit:
+            return dict(decision="pass", reason="Valid Markdown"), {}
+        ids = unit["primary_block_ids"]
+        assert unit["source_question_ids"] == ids[::5]
+        questions = []
+        for i in range(0, len(ids), 5):
+            question, start, _, end, answer = ids[i : i + 5]
+            questions.append(
+                dict(
+                    question=question,
+                    stem=[dict(start=start, end=end)] if i < 10 else [],
+                    answers=[dict(start=answer if i < 10 else start, end=answer)],
+                    new_category="Python",
+                    certainty="high",
+                    rationale="Uses Python print",
+                )
+            )
+        return dict(questions=questions), {}
+
+    monkeypatch.setattr(ai.ai_provider, "generate", extract)
+    for _ in range(4):
+        assert ai.run_next()
+    assert not ai.run_next()
+    job = db.get(ImportJob, jid, populate_existing=True)
+    assert [db.get(Content, ident).title for ident in job.result_ids] == titles[1:]
+    review = c.get(f"/api/v2/import/{jid}/review").json()
+    (held,) = review["drafts"]
+    assert held["title"] == titles[0]
+    assert held["auto_hold"]["reasons"] == ["uncertain_boundary"]
+
+
 def test_approved_format_and_partial_receipts(admin_client, db, monkeypatch):
     c = admin_client
     from sqlalchemy import text

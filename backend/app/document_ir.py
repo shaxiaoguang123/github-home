@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session
 from .auth import require_admin
 from .config import UPLOAD_DIR
 from .db import get_db
+from .markdown_checks import language, wrap
 from .models import ImportJob
 from .pdf_examples import worked_examples
 from .pdf_footnotes import page_footnotes, raised_markers
@@ -86,14 +87,19 @@ def read_docx(source, store_image=None):
     blocks = []
     for index, node in enumerate(root.findall(f"{W}body/*"), 1):
         display = None
+        heading_level = None
         if node.tag == W + "p":
             style = node.find(f"{W}pPr/{W}pStyle")
-            kind = (
-                "heading"
-                if style is not None and style.get(W + "val", "").startswith("Heading")
-                else "paragraph"
-            )
+            style_id = style.get(W + "val", "") if style is not None else ""
             raw = paragraph(node)
+            if match := re.fullmatch(r"Heading([1-9])", style_id):
+                kind = "heading"
+                heading_level = int(match[1])
+            elif style_id in ("HTMLPreformatted", "SourceCode"):
+                kind = "code"
+                display = wrap(raw, language(raw))
+            else:
+                kind = "heading" if style_id.startswith("Heading") else "paragraph"
         elif node.tag == W + "tbl":
             kind = "table"
             cells = [[paragraph(cell) for cell in row.findall(W + "tc")] for row in node.findall(W + "tr")]
@@ -116,7 +122,13 @@ def read_docx(source, store_image=None):
             continue
         if raw:
             blocks.append(
-                {"text": raw, "kind": kind, "paragraph": index, **({"markdown": display} if display else {})}
+                {
+                    "text": raw,
+                    "kind": kind,
+                    "paragraph": index,
+                    **({"heading_level": heading_level} if heading_level else {}),
+                    **({"markdown": display} if display else {}),
+                }
             )
     return blocks
 
@@ -253,13 +265,15 @@ def build_ir(job_id, version, file_hash, pages, attachment_id):
             raw = item["text"]
             heading = re.match(r"^(#{1,6})\s+(.*)|^\d+(?:\.\d+){2,}[、.\s]+(.+)", raw)
             kind = item.get("kind", "paragraph")
-            if raw.lstrip().startswith(("```", "~~~")):
-                kind, code_fence = "code", not code_fence
-            elif code_fence:
+            docx_code = page["method"] == "docx" and kind == "code"
+            fence = not docx_code and raw.lstrip().startswith(("```", "~~~"))
+            if docx_code or fence or code_fence:
                 kind = "code"
+                if fence:
+                    code_fence = not code_fence
             elif heading or kind == "heading":
                 kind = "heading"
-                level = len(heading[1]) if heading and heading[1] else 1
+                level = item.get("heading_level", len(heading[1]) if heading and heading[1] else 1)
                 chapter = chapter[: level - 1] + [raw]
             elif raw.startswith(("#include", "#if", "#define", "std::", "struct ", "    ")):
                 kind = "code"
@@ -277,6 +291,7 @@ def build_ir(job_id, version, file_hash, pages, attachment_id):
                         for k in (
                             "note_refs",
                             "note_label",
+                            "heading_level",
                             "markdown",
                             "table_image",
                             "table_start",

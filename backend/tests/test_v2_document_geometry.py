@@ -119,6 +119,40 @@ def test_docx_paragraphs_table_and_unsafe_xml(admin_client, db):
     assert admin_client.post("/api/import", files={"file": ("invalid.docx", bad)}).status_code == 422
 
 
+def test_docx_preserves_native_heading_depth_and_literal_code(admin_client, db):
+    from app.markdown_checks import check_many, join_blocks, wrap
+    from app.question_extraction import text_question_sections
+
+    xml = """<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+    <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>SQL</w:t></w:r></w:p>
+    <w:p><w:pPr><w:pStyle w:val="Heading2"/></w:pPr><w:r><w:t>How is a table created?</w:t></w:r></w:p>
+    <w:p><w:r><w:t>A minimal example follows.</w:t></w:r></w:p>
+    <w:p><w:pPr><w:pStyle w:val="HTMLPreformatted"/></w:pPr>
+    <w:r><w:t>CREATE TABLE t (</w:t><w:br/><w:tab/><w:t>v INTEGER</w:t><w:br/><w:t>);</w:t></w:r></w:p>
+    <w:p><w:r><w:t>The table has one column.</w:t></w:r></w:p>
+    <w:p><w:pPr><w:pStyle w:val="Heading2"/></w:pPr><w:r><w:t>(2) Indexes and constraints</w:t></w:r></w:p>
+    <w:p><w:r><w:t>A unique index enforces uniqueness.</w:t></w:r></w:p>
+    </w:body></w:document>"""
+    result = admin_client.post("/api/import", files={"file": ("native.docx", make_docx(xml))})
+    result.raise_for_status()
+    jid = result.json()["id"]
+    process_job(jid)
+    source = read_ir(db, jid)["blocks"]
+    root, first, prose, code, tail, second, last = [b["id"] for b in source]
+    sections, layout = text_question_sections(source)
+    assert sections == {first: {first, prose, code, tail}, second: {second, last}}
+    assert not layout and root not in sections
+    assert source[3]["chapter_path"] == ["SQL", "How is a table created?"]
+    assert source[3]["kind"] == "code"
+    by_id = {b["id"]: b for b in source}
+    snippet = "CREATE TABLE t (\n\tv INTEGER\n);"
+    leading, trailing = "A minimal example follows.", "The table has one column."
+    assert join_blocks([prose, code, tail], by_id) == f"{leading}\n{snippet}\n{trailing}"
+    shown = join_blocks([prose, code, tail], by_id, True)
+    assert shown == f"{leading}\n\n{wrap(snippet, 'sql')}\n\n{trailing}"
+    assert check_many([dict(stem="", answer=shown)]) == [[]]
+
+
 @pytest.mark.ocr
 def test_rotated_ocr_boxes_share_corrected_pixel_space(admin_client, db):
     from pathlib import Path

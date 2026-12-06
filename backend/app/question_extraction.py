@@ -56,13 +56,20 @@ def text_question_sections(blocks):
     """Use author-written headings to bound prose without removing anything from the document."""
     from .markdown_checks import FENCE
 
-    if any(b.get("extraction_method") != "text" for b in blocks):
+    methods = {b.get("extraction_method") for b in blocks}
+    if methods not in ({"text"}, {"docx"}):
         return {}, set()
+    docx = methods == {"docx"}
     headings, layout = [], set()
     asciidoc = any(b.get("adoc_title") for b in blocks)
     fence = None
     for i, block in enumerate(blocks):
         text = block["raw_text"]
+        if docx:
+            if level := block.get("heading_level"):
+                numbered = re.match(r"^\s*\(\d{1,4}\)\s+\S", text)
+                headings.append((i, level, text.rstrip().endswith(("?", "？")) or bool(numbered)))
+            continue
         if asciidoc:
             if block.get("adoc_layout"):
                 layout.add(block["id"])
@@ -175,6 +182,7 @@ def chunk_units(
                     "source_question_ids 来自原作者独立写下的问答标题。逐个判断其下内容。"
                     "某一题的题干、答案及续答都必须在下一个这样的标题之前结束。"
                     "标题归属不明时保留未分配，不得作为上一题内容或忽略。"
+                    "标题后的代码判断属于题设还是解法示例，依据原文说明和问句引用。"
                 )
             descriptions = []
             for head in heads:

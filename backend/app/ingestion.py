@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 from collections import defaultdict
 from typing import Literal
 
@@ -43,6 +44,8 @@ from .v2_models import ImportReceipt, ImportReview, QuestionDocumentSource
 
 router = APIRouter(prefix="/api/v2/import", dependencies=[Depends(require_admin)])
 router.include_router(vision_router)
+
+ANSWER_LABEL = re.compile(r"^\s*\*{0,2}(?:参考答案|答(?:案)?|解答|answer|solution)\s*[:：]", re.I)
 
 
 def has_confirmed_review(db, jid):
@@ -144,6 +147,7 @@ def finish_extraction(db, job, results):
     blocks = {b["id"]: b for b in ir["blocks"]}
     rows = {}
     covered = {bid for u in job.units for bid in u["primary_block_ids"]}
+    source_heads = {bid for u in job.units for bid in u.get("source_question_ids", [])}
     same_version = review is not None and review.document_version == ir["document_version"]
     previous_drafts = []
     if same_version:
@@ -206,6 +210,16 @@ def finish_extraction(db, job, results):
             row["title"] = worked_example_title(frame, blocks) or row["title"]
         row["answer"] = "\n".join(blocks[b]["raw_text"] for b in row["answer_block_ids"])
         row["source_answer_status"] = "present" if row["answer_block_ids"] else "missing"
+        if (
+            row["id"] in source_heads
+            and row["source_title_ids"] == [row["id"]]
+            and len(row["question_block_ids"]) > 1
+            and blocks[row["question_block_ids"][1]]["kind"] == "code"
+            and row["answer_block_ids"]
+            and not ANSWER_LABEL.match(blocks[row["answer_block_ids"][0]]["raw_text"])
+        ):
+            # A code sample before unlabelled prose may be the beginning of the answer.
+            row["flags"].append("uncertain_boundary")
         if row["answer"].count("```") % 2:
             row["flags"].append("code_truncated")
         if any(
