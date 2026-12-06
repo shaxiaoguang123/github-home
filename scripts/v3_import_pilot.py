@@ -285,6 +285,7 @@ def main():
                 params=dict(
                     model=model["id"],
                     profile=profile,
+                    parallel=args.workers > 1,
                     format_ai=bool(args.boundary_pdf or args.public_faq)
                     or args.case in ("markdown", "repair"),
                     batch=str(uuid4()),
