@@ -7,6 +7,8 @@ from .markdown_checks import CODE, FENCE
 ANCHOR = re.compile(r"\[\[([A-Za-z_][\w.-]*)\]\]")
 TERM = re.compile(r"(\S(?:.*[^:])?)::[ \t]*$")
 INDENT = re.compile(r"([ \t]+)(\S.*)")
+INLINE_CODE = re.compile(r"(`[^`\n]+`)")
+PLACEHOLDER = re.compile(r"<([A-Za-z_]\w*(?:/[A-Za-z_]\w*)*)>")
 
 
 def adjacent(first, second):
@@ -26,6 +28,27 @@ def complete_description(blocks):
             if not (adjacent(prev, block) or attached or (listing and listing == prev.get("adoc_listing"))):
                 return False
     return bool(blocks and blocks[-1]["raw_text"] != "+")
+
+
+def mark_inline_parameters(blocks):
+    prose = [b for b in blocks if not b.get("adoc_listing") and "``" not in b["raw_text"]]
+    names = {
+        name
+        for b in prose
+        for command in INLINE_CODE.findall(b["raw_text"])
+        for placeholder in PLACEHOLDER.findall(command)
+        for name in placeholder.split("/")
+    }
+    if not names:
+        return
+    for block in prose:
+        text = block.get("markdown", block["raw_text"])
+        pieces = INLINE_CODE.split(text)
+        for i in range(0, len(pieces), 2):
+            pieces[i] = PLACEHOLDER.sub(lambda m: "`" + m[0] + "`" if m[1] in names else m[0], pieces[i])
+        display = "".join(pieces)
+        if text != display:
+            block["markdown"] = display
 
 
 def annotate(blocks):
@@ -90,7 +113,10 @@ def annotate(blocks):
     for (anchor, *_), end in zip(titles, [t[0] for t in titles[1:]] + [len(blocks)], strict=True):
         if end < len(blocks) and blocks[end - 2].get("adoc_chapter"):
             end -= 2
-        if not complete_description(blocks[anchor + 2 : end]):
+        description = blocks[anchor + 2 : end]
+        if complete_description(description):
+            mark_inline_parameters(description)
+        else:
             blocks[anchor + 1]["adoc_unverified"] = True
 
     chapter = []

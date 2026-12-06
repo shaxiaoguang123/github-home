@@ -207,9 +207,10 @@ def test_asciidoc_answers_preserve_listing_and_hold_incomplete_source(
     )
     first = "How is a placeholder displayed?"
     second = "Why keep the original source?"
+    description = "The command `write <file/path>` writes to the <file>."
     text = (
         f"Examples\n--------\n\n[[placeholder]]\n{first}::\n"
-        f"\tThe command writes a literal string.\n+\n----\n{code}\n----\n\n"
+        f"\t{description}\n+\n----\n{code}\n----\n\n"
         f"Evidence\n--------\n\n[[source]]\n{second}::\n"
         "\tThe original text remains available."
     )
@@ -218,6 +219,8 @@ def test_asciidoc_answers_preserve_listing_and_hold_incomplete_source(
 
     def extract(profile, prompt, unit, **kwargs):
         seen.append(unit["chunk_id"])
+        assert unit["source_descriptions_closed"]
+        assert unit["previous_open_question"] is None and unit["context"] == []
         one, two = unit["source_descriptions"]
         ids = unit["primary_block_ids"]
         proposals = [one, two]
@@ -243,7 +246,7 @@ def test_asciidoc_answers_preserve_listing_and_hold_incomplete_source(
     assert [db.get(Content, i).title for i in accepted] == ([second] if incomplete else [first, second])
     assert seen == [1]
     revision = db.scalar(select(FormatRevision).where(FormatRevision.source["title"].as_string() == first))
-    assert revision.source["answer"].startswith("\tThe command writes a literal string.")
+    assert revision.source["answer"].startswith("\t" + description)
     if incomplete:
         assert revision.question_id is None
         assert any(i["code"] == "unsupported_layout" for i in revision.issues)
@@ -251,7 +254,7 @@ def test_asciidoc_answers_preserve_listing_and_hold_incomplete_source(
         assert revision.question_id in accepted
         assert not revision.issues
         assert md.wrap(code, "text") in revision.draft["answer"]
-        assert revision.draft["answer"].startswith("The command writes a literal string.")
+        assert revision.draft["answer"].startswith(description.replace("the <file>", "the `<file>`"))
         assert not ai.run_next()
 
 

@@ -192,6 +192,37 @@ def test_detached_asciidoc_paragraph_is_not_a_proven_answer_range():
     assert [item["question"] for item in unit["source_descriptions"]] == [b]
     assert next(block for block in ir["blocks"] if block["id"] == a)["adoc_unverified"]
     assert any(block["raw_text"] == "A separate paragraph." for block in ir["blocks"])
+    assert not unit.get("source_descriptions_closed")
+
+
+def test_closed_descriptions_reject_links_to_a_preceding_question():
+    from types import SimpleNamespace
+
+    from app.ai_business import prepare_unit
+
+    previous, question, answer = "p001-b001", "p001-b002", "p001-b003"
+    earlier = dict(blocks=[[previous, "Other question?"]], primary_block_ids=[previous])
+    current = dict(
+        blocks=[[question, "What happens?::"], [answer, "It starts."]],
+        primary_block_ids=[question, answer],
+        context=[],
+        categories=[],
+        source_question_ids=[question],
+        source_descriptions_closed=True,
+        reference_contract="indexed_stems_v1",
+        _contract="Read the source",
+    )
+    job = SimpleNamespace(
+        kind="extract",
+        units=[earlier, current],
+        payload={},
+        runs=[],
+        results=[{"questions": [dict(question=previous)]}],
+    )
+    request = prepare_unit(None, job, 1)
+    assert request["previous_open_question"] is None and "earlier_questions" not in request
+    with pytest.raises(ValueError, match="invalid_block_range"):
+        assigned(current, dict(questions=[dict(question=previous)]), previous)
 
 
 def test_author_question_boundaries_outrank_conflicting_layout_markers():

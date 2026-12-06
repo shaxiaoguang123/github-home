@@ -265,7 +265,8 @@ def prepare_unit(db, job, index):
     if job.kind == "extract" and unit.get("classification_retry"):
         return unit
     if job.kind in ("extract", "extract_part"):
-        previous = open_question(job.results, job.units)
+        closed = unit.get("source_descriptions_closed")
+        previous = None if closed else open_question(job.results, job.units)
         line = next(
             (value for u in reversed(job.units[:index]) for k, value in u["blocks"] if k == previous), None
         )
@@ -291,7 +292,7 @@ def prepare_unit(db, job, index):
                 "上次结果未通过校验。优先核对每个 source_question_ids。"
                 "只在第一个作者标题之前接续上题。每个题干、答案和忽略区间互不重叠。"
             )
-        if unit.get("reference_contract") == "indexed_stems_v1":
+        if unit.get("reference_contract") == "indexed_stems_v1" and not closed:
             request["earlier_questions"] = earlier_questions(job.units[:index], job.results)
         return request
     return unit
@@ -327,12 +328,14 @@ def apply_unit(db, job, index, result):
         try:
             if "validation" in result:
                 raise ValueError("reserved_result_field")
-            previous = open_question(job.results, job.units)
+            unit = job.units[index]
+            previous = (
+                None if unit.get("source_descriptions_closed") else open_question(job.results, job.units)
+            )
             if use_starts(job, index):
                 expanded = expand_starts(job.units[index], result, previous)
                 result.clear()
                 result.update(expanded)
-            unit = job.units[index]
             rows, _, _ = assigned(unit, result, previous, earlier_questions(job.units[:index], job.results))
             if open_answer_started(job, index, previous) and any(
                 row["id"] == previous and row["question_block_ids"] for row in rows

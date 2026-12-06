@@ -189,6 +189,9 @@ def chunk_units(
                     "source_descriptions 是作者用 AsciiDoc 标明的完整问答范围。逐项输出题首和完整答案范围，"
                     "不要把答案当题干或另拆为新题，保留代码及续排行。若内容仍有歧义则标为需核对。"
                 )
+                if authorized - layout_only == set().union(*(sections[d["question"]] for d in descriptions)):
+                    chunks[-1].update(source_descriptions_closed=True, context_block_ids=[], context=[])
+                    chunks[-1]["_contract"] += "这些完整问答覆盖本分片，不引用其他分片的题首。"
         notes = [
             n for n in ir.get("footnotes", []) if n["reference"] in authorized or n["label"] in authorized
         ]
@@ -407,6 +410,8 @@ def assigned(unit, result, previous=None, earlier=()):
     ):
         return [], [], list(unit["primary_block_ids"])
     output = Extraction.model_validate(result)
+    if unit.get("source_descriptions_closed"):
+        previous, earlier = None, ()
     ids = unit["primary_block_ids"]
     layout = set(unit.get("source_layout_ids", []))
     positions = {b: i for i, b in enumerate(ids)}
