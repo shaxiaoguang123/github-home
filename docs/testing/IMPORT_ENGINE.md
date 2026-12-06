@@ -8,7 +8,9 @@
 
 公开 FAQ 回归使用同版六份 301 题。SQLite 在拆题第 2 段收到 502，第 1 段的检查点仍完整。已用隔离副本验证重启、普通继续、确认重发、重复确认拦截，以及后续格式审查并发。恢复时发现一道题答归属错误。`5113a8d` 对缺少答案归属且疑似混入解释和代码的候选留审。同一回执重放为 27 道正确入库、1 道留审，api2 重新导入也得到这一结果。6 段已入库 Word 示例代码与原文逐字符一致。 [逐文件验收](PUBLIC_FAQ_IMPORT.md#同一修订的-301-题与-502-恢复)
 
-`bash scripts/test.sh --ocr` 通过 398 项非 OCR、14 项实际 OCR 测试、Ruff、TypeScript、ESLint、65 项前端单元和生产构建。`E2E_WEBKIT=1 E2E_SUITE=flows pnpm --dir frontend exec playwright test import_recovery.spec.ts v3_import.spec.ts next_stream_probe.spec.ts` 通过 23 项。`27db95a` 补充答案归属提示，再跑前端检查及构建，补验 `product_review.spec.ts` 通过 2 项。使用真实回执快照和隔离 HTTP 服务，核对结果未知时的分片、继续提示与取消重发，以及候选保留后的提示和复核队列。检查了 Chromium 1440×900 和 WebKit 390×844 各两种主题共 8 张画面，均启用减少动画。待补整套新版本真实回归和真机验收。
+`bash scripts/test.sh --ocr` 通过 398 项非 OCR、14 项实际 OCR 测试、Ruff、TypeScript、ESLint、65 项前端单元和生产构建。`E2E_WEBKIT=1 E2E_SUITE=flows pnpm --dir frontend exec playwright test import_recovery.spec.ts v3_import.spec.ts next_stream_probe.spec.ts` 通过 23 项。`27db95a` 补充答案归属提示，再跑前端检查及构建，补验 `product_review.spec.ts` 通过 2 项。使用真实回执快照和隔离 HTTP 服务，核对结果未知时的分片、继续提示与取消重发，以及候选保留后的提示和复核队列。检查了 Chromium 1440×900 和 WebKit 390×844 各两种主题共 8 张画面，均启用减少动画。
+
+`a9940b0` 的六份公开资料整套复跑通过。301 道题的题干、参考答案均精确匹配，283 道正确自动入库，零错配及重复入库。追加 Chromium 和 WebKit 的 `v3.spec.ts v3_sizes.spec.ts`，通过 14 项。十个工作台页面覆盖 14 种视口、亮暗主题和减少动画，完成 560 次页面宽度检查。双浏览器核对了跨会话续练和旧答案修改拦截。用原仓库本机数据的隔离副本从 0006 升到 0019，46 张旧表内容一致，1 个附件摘要匹配。更新本地预览前制作并核验备份，清单含 105 个文件，预览服务健康和私有接口鉴权通过。实体手机仍待验收。 [同版复跑数据](PUBLIC_FAQ_IMPORT.md#修复后同版复跑)
 
 ## 公开 PDF 的题图、答案图与导出
 
