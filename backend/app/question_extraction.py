@@ -55,6 +55,7 @@ UNASSIGNED_OUTPUT = "unassigned_invalid_output"
 def text_question_sections(blocks):
     """Use author-written headings to bound prose without removing anything from the document."""
     from .markdown_checks import FENCE
+    from .parallel_import import has_separate_answers
 
     methods = {b.get("extraction_method") for b in blocks}
     if methods not in ({"text"}, {"docx"}):
@@ -110,6 +111,9 @@ def text_question_sections(blocks):
     if len(levels) != 1 or sum(question for _, _, question in headings) < 2:
         return {}, layout
     level = next(iter(levels))
+    chapters = {blocks[i]["id"] for i, depth, question in headings if depth < level and not question}
+    if chapters and not has_separate_answers(blocks):
+        layout.update(chapters)
     boundaries = [(i, q) for i, depth, q in headings if depth <= level]
     sections = {
         blocks[start]["id"]: {b["id"] for b in blocks[start:end] if b["id"] not in layout}

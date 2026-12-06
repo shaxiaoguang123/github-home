@@ -141,7 +141,7 @@ def test_docx_preserves_native_heading_depth_and_literal_code(admin_client, db):
     root, first, prose, code, tail, second, last = [b["id"] for b in source]
     sections, layout = text_question_sections(source)
     assert sections == {first: {first, prose, code, tail}, second: {second, last}}
-    assert not layout and root not in sections
+    assert layout == {root} and root not in sections
     assert source[3]["chapter_path"] == ["SQL", "How is a table created?"]
     assert source[3]["kind"] == "code"
     by_id = {b["id"]: b for b in source}

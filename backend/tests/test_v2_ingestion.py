@@ -165,6 +165,23 @@ def test_markdown_question_sections_keep_nested_fences_intact():
     }
 
 
+def test_chapter_titles_stay_out_of_authored_question_ranges():
+    from app.document_ir import build_ir
+    from app.question_extraction import chunk_units
+
+    source = "## Types {#types}\n### What is a type?\nA group of values.\n## Next {#next}\n### What is a queue?\nFIFO."
+    ir = build_ir(1, "0" * 32, "hash", [dict(number=1, method="text", text=source)], 1)
+    (unit,) = chunk_units(ir, [], "standard")
+    first, question, answer, chapter, next_question, _ = unit["primary_block_ids"]
+    assert unit["source_layout_ids"] == [first, chapter]
+    assert unit["source_question_ids"] == [question, next_question]
+    rows, ignored, _ = assigned(
+        unit, dict(questions=[dict(question=question, answers=[dict(start=answer, end=chapter)])])
+    )
+    assert rows[0]["answer_block_ids"] == [answer]
+    assert ignored == [dict(id=i, reason="source_layout") for i in (first, chapter)]
+
+
 def test_closed_markdown_code_moves_as_a_whole_to_the_next_chunk():
     from app.document_ir import build_ir
     from app.question_extraction import chunk_units
