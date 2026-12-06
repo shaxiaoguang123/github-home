@@ -957,7 +957,9 @@ function Workbench({
                           ? "本次重拆范围之外"
                           : v.reason === "citation"
                             ? "参考文献 · 随题入库"
-                            : v.reason}
+                            : v.reason === "source_layout"
+                              ? "原文排版标记"
+                              : v.reason}
                       </button>
                     ))}
                   </div>

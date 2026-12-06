@@ -231,7 +231,12 @@ def rejected_assignment(job, index):
 
 
 def use_starts(job, index):
-    return job.units[index].get("boundary_contract") == "starts_v1" and rejected_assignment(job, index)
+    unit = job.units[index]
+    return (
+        unit.get("boundary_contract") == "starts_v1"
+        and not unit.get("source_layout_ids")
+        and rejected_assignment(job, index)
+    )
 
 
 def prepare_unit(db, job, index):

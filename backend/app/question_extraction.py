@@ -46,6 +46,64 @@ class Extraction(StrictModel):
 
 
 NUMBERED_EXAMPLE = re.compile(r"(?:worked example|example|例题|例)\s*\d+(?:[.．-]\d+)*[.:：、]?", re.I)
+ATX_HEADING = re.compile(r"^(#{1,6})\s+(.+?)\s*(?:\{#[\w.-]+\}\s*)?(?:\s+#+\s*)?$")
+TITLE_UNDERLINE = re.compile(r"(?:={3,}|-{3,})\s*$")
+SOURCE_ANCHOR = re.compile(r"\.\. _[\w.-]+:\s*$")
+
+
+def text_question_sections(blocks):
+    """Use author-written headings to bound prose without removing anything from the document."""
+    from .markdown_checks import FENCE
+
+    if any(b.get("extraction_method") != "text" for b in blocks):
+        return {}, set()
+    headings, layout = [], set()
+    fence = None
+    for i, block in enumerate(blocks):
+        text = block["raw_text"]
+        if match := FENCE.fullmatch(text):
+            marker, suffix = match.groups()
+            if not fence:
+                fence = marker
+            elif marker[0] == fence[0] and len(marker) >= len(fence) and not suffix.strip():
+                fence = None
+            continue
+        if fence or block["kind"] == "code":
+            continue
+        heading = ATX_HEADING.fullmatch(text)
+        if heading:
+            level, question = len(heading[1]), heading[2].rstrip().endswith(("?", "？"))
+        elif i + 1 < len(blocks) and text.rstrip().endswith(("?", "？")):
+            underline = blocks[i + 1]
+            marker = underline["raw_text"]
+            if (
+                underline["kind"] == "code"
+                or block.get("line") is None
+                or underline.get("line") != block["line"] + 1
+                or not TITLE_UNDERLINE.fullmatch(marker)
+                or re.match(r"^\s|^[-*+]\s|^\d+[.)]\s", text)
+            ):
+                continue
+            level, question = (1 if marker.startswith("=") else 2), True
+            layout.add(underline["id"])
+            if i and blocks[i - 1]["kind"] != "code" and SOURCE_ANCHOR.fullmatch(blocks[i - 1]["raw_text"]):
+                layout.add(blocks[i - 1]["id"])
+        else:
+            continue
+        headings.append((i, level, question))
+    levels = {level for _, level, question in headings if question}
+    if len(levels) != 1 or sum(question for _, _, question in headings) < 2:
+        return {}, layout
+    level = next(iter(levels))
+    boundaries = [(i, q) for i, depth, q in headings if depth <= level]
+    sections = {
+        blocks[start]["id"]: {b["id"] for b in blocks[start:end] if b["id"] not in layout}
+        for (start, question), (end, _) in zip(
+            boundaries, [*boundaries[1:], (len(blocks), False)], strict=True
+        )
+        if question
+    }
+    return sections, layout
 
 
 def worked_example_title(frame, blocks):
@@ -69,6 +127,7 @@ def chunk_units(
     chunks = []
     current = []
     chars = 0
+    _, layout_only = text_question_sections(blocks)
 
     def finish():
         units = [(b["id"], b["raw_text"]) for b in current]
@@ -90,6 +149,13 @@ def chunk_units(
         )
 
         authorized = set(chunks[-1]["primary_block_ids"])
+        markers = [bid for bid, _ in units if bid in layout_only]
+        if markers:
+            chunks[-1]["source_layout_ids"] = markers
+            chunks[-1]["_contract"] += (
+                "source_layout_ids 是已确认的文字排版标记，包括题名下划线或独立锚点。"
+                "不得当作题名、题干或答案。"
+            )
         notes = [
             n for n in ir.get("footnotes", []) if n["reference"] in authorized or n["label"] in authorized
         ]
@@ -294,6 +360,7 @@ def assigned(unit, result, previous=None, earlier=()):
         return [], [], list(unit["primary_block_ids"])
     output = Extraction.model_validate(result)
     ids = unit["primary_block_ids"]
+    layout = set(unit.get("source_layout_ids", []))
     positions = {b: i for i, b in enumerate(ids)}
     used = set()
 
@@ -312,6 +379,8 @@ def assigned(unit, result, previous=None, earlier=()):
     for q in output.questions:
         if q.question in anchors:
             raise ValueError("duplicate_question")
+        if q.question in layout:
+            raise ValueError("layout_marker_as_question")
         anchors.add(q.question)
         continuing = q.question == previous or q.question in earlier
         title = [] if continuing else span(q.question, q.title_end or q.question)
@@ -341,9 +410,9 @@ def assigned(unit, result, previous=None, earlier=()):
         rows.append(
             {
                 "id": q.question,
-                "question_block_ids": [*title, *stem],
-                "title_block_ids": title,
-                "answer_block_ids": answer,
+                "question_block_ids": [bid for bid in title + stem if bid not in layout],
+                "title_block_ids": [bid for bid in title if bid not in layout],
+                "answer_block_ids": [bid for bid in answer if bid not in layout],
                 **(
                     {"new_category": q.new_category, "rationale": q.rationale, "certainty": q.certainty}
                     if q.rationale or q.new_category
@@ -359,8 +428,11 @@ def assigned(unit, result, previous=None, earlier=()):
                 "chapter": q.chapter,
             }
         )
-    ignored = [{"id": b, "reason": r.reason} for r in output.ignored for b in span(r.start, r.end)]
-    return rows, ignored, [b for b in ids if b not in used]
+    ignored = [
+        {"id": b, "reason": r.reason} for r in output.ignored for b in span(r.start, r.end) if b not in layout
+    ]
+    ignored.extend({"id": b, "reason": "source_layout"} for b in ids if b in layout)
+    return rows, ignored, [b for b in ids if b not in used and b not in layout]
 
 
 def earlier_questions(units, results):

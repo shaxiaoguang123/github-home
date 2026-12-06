@@ -18,6 +18,9 @@ EXTERNAL_MATERIAL = re.compile(
     r"|[图表]\s*\d|[上下][图表]|前页|后页",
     re.I,
 )
+OTHER_QUESTION = re.compile(
+    r"\b(?:see|refer to) (?:the )?(?:next|previous|following) (?:question|answer)\b|参见[上下]一题", re.I
+)
 
 
 def clean(name):
@@ -92,6 +95,8 @@ def apply_safe(db, job, review, *, only=None, receipt_suffix=""):
     from .ai_business import Generate, queue_answers
     from .document_ir import read_ir
     from .ingestion import Confirm, Decision, confirm, draft_blocks, mark_duplicates
+    from .parallel_import import LINKED
+    from .question_extraction import text_question_sections
 
     jid = review.import_id
     request = job.payload["request"]
@@ -107,6 +112,13 @@ def apply_safe(db, job, review, *, only=None, receipt_suffix=""):
     ir = read_ir(db, jid, review.document_version)
     blocks = {b["id"]: b for b in ir["blocks"]}
     uncertain = uncertain_pages(rows, blocks, ir.get("footnotes", []), review.unassigned)
+    bounded = {}
+    if (
+        uncertain
+        and not ir.get("footnotes")
+        and not any(LINKED.search(b["raw_text"]) for b in blocks.values())
+    ):
+        bounded, _ = text_question_sections(ir["blocks"])
     frames = {frame["stem"][0]: frame for frame in ir.get("worked_examples", [])}
     decisions = []
     missing = []
@@ -118,7 +130,23 @@ def apply_safe(db, job, review, *, only=None, receipt_suffix=""):
         proposed = clean(d.get("new_category", ""))
         choices = names[key(proposed)]
         why = d.get("rationale", "").strip()
-        affected = sorted({blocks[b]["page"] for b in draft_blocks(d)} & uncertain)
+        ids = draft_blocks(d)
+        affected = sorted({blocks[b]["page"] for b in ids} & uncertain)
+        if (
+            affected
+            and d["answer_block_ids"]
+            and d["question_block_ids"] == [d["id"]]
+            and bounded.get(d["id"]) == set(ids)
+            and ids == sorted(ids, key=lambda bid: blocks[bid]["order"])
+            and not any(
+                EXTERNAL_MATERIAL.search(blocks[b]["raw_text"])
+                or OTHER_QUESTION.search(blocks[b]["raw_text"])
+                for b in ids
+            )
+        ):
+            affected = []
+            # The complete section proves that these suggested blocks belong outside this question.
+            d.pop("gap_suggestions", None)
         holds = list(d.get("flags", []))
         frame = frames.get(d["id"])
         if frame:

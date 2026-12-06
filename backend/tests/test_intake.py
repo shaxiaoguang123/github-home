@@ -3,9 +3,13 @@ import io
 import zipfile
 from uuid import uuid4
 
+import pytest
 from sqlalchemy import select
 
+from app import ai, ai_config
 from app.intake import CHUNK
+from app.models import Content
+from app.ocr_worker import process_job
 from app.v2_models import IntakePart
 
 
@@ -66,3 +70,81 @@ def test_export_excludes_private_answers(admin_client):
         assert len(z.namelist()) == 2
         assert b"DO NOT EXPORT" not in b"".join(z.read(n) for n in z.namelist())
         assert b"~~~cpp" in z.read(z.namelist()[0])
+
+
+@pytest.mark.parametrize("linked_answers", [False, True])
+def test_complete_text_sections_are_independent_of_other_unknown_blocks(
+    admin_client, db, monkeypatch, linked_answers
+):
+    c = admin_client
+    registry = dict(
+        providers=[
+            dict(
+                id="p",
+                name="test",
+                protocol="openai_responses",
+                base_url="http://localhost:9981",
+                credential_ref="none",
+            )
+        ],
+        models=[dict(id="m", provider_id="p", model_id="m")],
+        roles={"text": "m"},
+    )
+    ai_config.put_private(db, "ai_registry", registry)
+    db.commit()
+    questions = ["What is a weak reference?", "What remains unresolved?", "How does a queue preserve order?"]
+    data = "\n\n".join(
+        title + "\n--------------------------------" + "\n\n" + body
+        for title, body in zip(
+            questions,
+            ["It does not own the object.", "This gap needs review.", "First in, first out."],
+            strict=True,
+        )
+    )
+    if linked_answers:
+        data += "\n\nAnswer key\n\nA detached answer could belong to any of the questions."
+    uploaded = c.post(
+        "/api/v3/imports",
+        params=dict(
+            batch=str(uuid4()), model="m", profile=c.get("/api/ai/config").json()["active_profiles"]["m"]
+        ),
+        files={"file": ("sections.txt", data, "text/plain")},
+    )
+    uploaded.raise_for_status()
+    jid = uploaded.json()["id"]
+    process_job(jid)
+
+    def extract(profile, prompt, unit, **kwargs):
+        first, rule1, answer1, skipped, rule2, gap, last, rule3, answer3, *_ = unit["primary_block_ids"]
+        assert unit["source_layout_ids"] == [rule1, rule2, rule3]
+        return dict(
+            questions=[
+                dict(
+                    question=first,
+                    title_end=rule1,
+                    answers=[dict(start=answer1, end=answer1)],
+                    new_category="Programming",
+                    certainty="high",
+                    rationale="Source heading",
+                ),
+                dict(
+                    question=last,
+                    answers=[dict(start=rule3, end=answer3)],
+                    new_category="Programming",
+                    certainty="high",
+                    rationale="Source heading",
+                ),
+            ]
+        ), {}
+
+    monkeypatch.setattr(ai.ai_provider, "generate", extract)
+    assert ai.run_next() and not ai.run_next()
+    ids = c.get(f"/api/import/{jid}").json()["result_ids"]
+    review = c.get(f"/api/v2/import/{jid}/review").json()
+    assert len([b for b in review["ignored"] if b["reason"] == "source_layout"]) == 3
+    if linked_answers:
+        assert ids == []
+        assert all("page_unassigned" in d["auto_hold"]["reasons"] for d in review["drafts"])
+    else:
+        assert [db.get(Content, ident).title for ident in ids] == [questions[0], questions[2]]
+        assert len(review["unassigned"]) == 2

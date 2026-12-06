@@ -140,6 +140,31 @@ def test_retry_expands_only_authorized_ordered_starts():
     assert assigned(unit, no_anchor)[2] == ids[:7]
 
 
+def test_markdown_question_sections_keep_nested_fences_intact():
+    from app.document_ir import build_ir
+    from app.question_extraction import text_question_sections
+
+    fence = chr(96) * 4
+    inner = chr(96) * 3
+    lines = [
+        "### How is an example delimited? {#first}",
+        fence + "markdown",
+        inner,
+        "### Is this literal a heading? {#inside}",
+        inner,
+        fence,
+        "### What ends the sample? {#last}",
+        "The closing fence.",
+    ]
+    ir = build_ir(1, "0" * 32, "hash", [dict(number=1, method="text", text="\n".join(lines))], 1)
+    sections, layout = text_question_sections(ir["blocks"])
+    assert not layout
+    assert sections == {
+        "p001-b001": {f"p001-b{i:03}" for i in range(1, 7)},
+        "p001-b007": {"p001-b007", "p001-b008"},
+    }
+
+
 @pytest.mark.parametrize(
     "starts",
     [
