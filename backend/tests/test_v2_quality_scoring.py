@@ -169,3 +169,22 @@ def test_public_faq_uses_fixed_source_and_penalizes_duplicate_or_unsafe_rows(tmp
     path.write_bytes(raw + b"extra text")
     with pytest.raises(ValueError, match="frozen"):
         faq.load_fixture("go", path)
+
+
+def test_importing_the_pilot_does_not_initialize_an_app_database(tmp_path):
+    import os
+    import subprocess
+    import sys
+
+    app_data = tmp_path / "sentinel"
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys; import v3_import_pilot; assert not any(m.startswith('app.') for m in sys.modules)",
+        ],
+        cwd=module.parent,
+        env={**os.environ, "WORKSPACE_DATA_DIR": str(app_data)},
+        check=True,
+    )
+    assert not app_data.exists()

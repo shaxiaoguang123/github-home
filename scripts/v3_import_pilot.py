@@ -221,11 +221,15 @@ def main():
         from app import ai, ai_config
         from app.ai_models import AIJob
         from app.answer_models import AnswerEntry, AnswerRevision
+        from app.config import DATA_DIR, DB_PATH
         from app.db import SessionLocal
         from app.main import app
         from app.models import Category, Content
         from app.ocr_worker import process_job
 
+        isolated = Path(temp).resolve()
+        if DATA_DIR != isolated or DB_PATH != isolated / "test.sqlite3":
+            raise RuntimeError("The import pilot requires its own temporary database and uploads")
         ai_config.LOCAL_API = args.api_file.resolve(strict=True)
         from app.bootstrap import initialize_database
 

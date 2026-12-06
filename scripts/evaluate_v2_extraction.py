@@ -8,9 +8,6 @@ import unicodedata
 from collections import Counter
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
-from app.imports import split_document  # noqa: E402
-
 
 def normalized(text):
     text = unicodedata.normalize("NFKC", text)
@@ -213,6 +210,9 @@ def main():
     by_id = {b["id"]: b for b in blocks}
     gold, answer_gold, stems = read_gold(a.gold, ir, blocks)
     original = "\n".join(b["raw_text"] for b in blocks)
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
+    from app.imports import split_document
+
     methods = {"A": score(map_text(split_document(original, "numbered"), blocks), blocks, gold, answer_gold)}
     if bool(a.plain) != bool(a.units):
         p.error("--plain and --units must be supplied together")
