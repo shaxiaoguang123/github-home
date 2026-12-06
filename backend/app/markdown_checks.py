@@ -103,6 +103,8 @@ def source_of(row, blocks, display=False):
         ],
         question_blocks=ids,
         answer_blocks=answer,
+        answer_follows_stem=not answer
+        or max(blocks[i]["order"] for i in ids) < min(blocks[i]["order"] for i in answer),
         pages=sorted({blocks[i]["page"] for i in ids + answer}),
     )
 

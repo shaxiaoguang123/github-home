@@ -382,13 +382,14 @@ def assigned(unit, result, previous=None, earlier=()):
     positions = {b: i for i, b in enumerate(ids)}
     headings = set(unit.get("source_question_ids", []))
     boundaries = [positions[b] for b in ids if b in headings]
+    bounded = "source_question_ids" in unit
     used = set()
 
     def span(start, end):
         if start not in positions or end not in positions or positions[start] > positions[end]:
             raise ValueError("invalid_block_range")
         values = ids[positions[start] : positions[end] + 1]
-        if "source_question_ids" in unit:
+        if bounded:
             values = [b for b in values if b not in layout]
         if used.intersection(values):
             raise ValueError("duplicate_block")
@@ -427,6 +428,8 @@ def assigned(unit, result, previous=None, earlier=()):
             answer += span(r.start, r.end)
         if answer and (positions[answer[0]] <= order or sorted(answer, key=positions.get) != answer):
             raise ValueError("invalid_answer_order")
+        if bounded and stem and answer and positions[stem[-1]] >= positions[answer[0]]:
+            raise ValueError("stem_after_source_answer")
         stop = next((boundary for boundary in boundaries if boundary > order), len(ids))
         if any(positions[b] >= stop for b in title + stem + answer):
             raise ValueError("crosses_source_question")

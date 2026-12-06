@@ -261,6 +261,56 @@ def test_extraction_retry_uses_pinned_strategy_without_mutating_old_jobs():
     assert "previous_open_question" in prepare_unit(None, j, 0)
 
 
+def test_retry_keeps_continued_code_with_an_already_started_answer():
+    from types import SimpleNamespace
+
+    from app.ai_business import apply_unit, prepare_unit
+
+    question, opening = "p001-b001", "p001-b002"
+    code, explanation = "p001-b003", "p001-b004"
+    units = [
+        dict(
+            blocks=[(question, "What does it return?"), (opening, "An example:")],
+            primary_block_ids=[question, opening],
+            source_question_ids=[question],
+            reference_contract="indexed_stems_v1",
+        ),
+        dict(
+            blocks=[(code, "   return 1"), (explanation, "The value is one.")],
+            primary_block_ids=[code, explanation],
+            source_question_ids=[],
+            categories=[],
+            context=[],
+            boundary_contract="starts_v1",
+            document_version="v",
+            chunk_id=2,
+            _contract="Find questions",
+        ),
+    ]
+    previous = {"questions": [dict(question=question, answers=[dict(start=opening, end=opening)])]}
+    job = SimpleNamespace(kind="extract_part", units=units, payload={}, results=[previous], runs=[])
+    assert prepare_unit(None, job, 1)["previous_open_question"]["answer_started"]
+    wrong = dict(
+        questions=[
+            dict(
+                question=question,
+                stem=[dict(start=code, end=code)],
+                answers=[dict(start=explanation, end=explanation)],
+            )
+        ]
+    )
+    with pytest.raises(ValueError, match="stem_after_source_answer"):
+        apply_unit(None, job, 1, wrong)
+
+    job.runs = [dict(index=1, error_code="invalid_result")]
+    retry = {"starts": [[1, "A"]]}
+    assert prepare_unit(None, job, 1)["previous_open_title"] == "What does it return?"
+    apply_unit(None, job, 1, retry)
+    rows, _, pending = assigned(units[1], retry, question)
+    assert not pending and rows[0]["question_block_ids"] == []
+    assert rows[0]["answer_block_ids"] == [code, explanation]
+
+
 @pytest.mark.parametrize("already_reparsed", [False, True])
 def test_retry_partially_confirmed_import_keeps_source_and_opens_fresh_review(
     admin_client, db, document, already_reparsed

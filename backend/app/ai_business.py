@@ -240,6 +240,18 @@ def use_starts(job, index):
     )
 
 
+def open_answer_started(job, index, question):
+    return bool(
+        question
+        and "source_question_ids" in job.units[index]
+        and any(
+            row["question"] == question and row.get("answers")
+            for result in job.results[:index]
+            for row in result["questions"]
+        )
+    )
+
+
 def prepare_unit(db, job, index):
     if job.kind == "research":
         from .research_workflow import prepare
@@ -260,6 +272,12 @@ def prepare_unit(db, job, index):
         if use_starts(job, index):
             return starts_request(unit, line)
         request = {**unit, "previous_open_question": {"id": previous, "title": line} if previous else None}
+        if open_answer_started(job, index, previous):
+            request["previous_open_question"]["answer_started"] = True
+            request["_contract"] += (
+                "上一题的答案已经开始。续接上一题的代码、示例和解释使用 answers。"
+                "新题另列，归属不明就留待核对。"
+            )
         if unit.get("boundary_contract") in {"linked_footnotes_v1", "multipart_v1"} and rejected_assignment(
             job, index
         ):
@@ -316,6 +334,10 @@ def apply_unit(db, job, index, result):
                 result.update(expanded)
             unit = job.units[index]
             rows, _, _ = assigned(unit, result, previous, earlier_questions(job.units[:index], job.results))
+            if open_answer_started(job, index, previous) and any(
+                row["id"] == previous and row["question_block_ids"] for row in rows
+            ):
+                raise ValueError("stem_after_source_answer")
             # Recheck omitted example headings once. Retain usable work on the final attempt.
             missed = set(unit.get("numbered_examples", [])) - {row["id"] for row in rows}
             gaps = any(

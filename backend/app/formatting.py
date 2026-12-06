@@ -200,9 +200,18 @@ def queue_needed(db, source, review):
         if row.get("format_job") or not row.get("format_id"):
             continue
         r = db.get(Revision, row["format_id"])
-        complex_content = any(md.COMPLEX.search(v) for v in r.draft.values())
-        if not r.issues and not complex_content:
-            continue
+        if not r.issues:
+            if not any(md.COMPLEX.search(v) for v in r.draft.values()):
+                continue
+            fields = [f for f in ("stem", "answer") if r.source[f] != r.draft[f]]
+            # A proven literal block already retains the source exactly inside its added fence.
+            if (
+                fields
+                and r.source.get("answer_follows_stem")
+                and not r.source.get("table_crops")
+                and all(md.wrap_literals(r.source[f].split("\n")) == r.draft[f] for f in fields)
+            ):
+                continue
         try:
             with db.begin_nested():
                 queue(db, source, review, row)

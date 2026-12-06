@@ -61,7 +61,7 @@ def test_explicit_literal_blocks_keep_every_code_line_and_return_to_prose():
         assert md.local(unchanged) == unchanged
 
 
-def start(c, db, monkeypatch, *, python=False):
+def import_example(c, db, text):
     ai_config.put_private(
         db,
         "ai_registry",
@@ -86,13 +86,18 @@ def start(c, db, monkeypatch, *, python=False):
         profile=c.get("/api/ai/config").json()["active_profiles"]["m"],
         format_ai=True,
     )
-    text = "Find the bug?\nint* p = new int(10);\n\ndelete p;\ncout << *p;\nInvalid access\nWhat is RAII?"
-    if python:
-        text = "What does f return?\ndef f():\n    if True:\n        return 1\nOne\nWhat is RAII?"
     jid = c.post(
         "/api/v3/imports", params=params, files={"file": ("x.md", text.encode(), "text/markdown")}
     ).json()["id"]
     process_job(jid)
+    return jid
+
+
+def start(c, db, monkeypatch, *, python=False):
+    text = "Find the bug?\nint* p = new int(10);\n\ndelete p;\ncout << *p;\nInvalid access\nWhat is RAII?"
+    if python:
+        text = "What does f return?\ndef f():\n    if True:\n        return 1\nOne\nWhat is RAII?"
+    jid = import_example(c, db, text)
 
     def extract(profile, prompt, unit, **kw):
         ids = unit["primary_block_ids"]
@@ -115,6 +120,47 @@ def start(c, db, monkeypatch, *, python=False):
     assert len(db.get(ImportJob, jid).result_ids) == 1
     assert db.scalar(select(AIJob).where(AIJob.kind == "format")).status == "queued"
     return jid
+
+
+def test_review_preserves_explicit_literals_without_extra_calls(admin_client, db, monkeypatch):
+    from app.v2_models import FormatRevision
+
+    code = "   def f():\n       return 1 / 0"
+    literal = "For example::\n\n" + code
+    jid = import_example(
+        admin_client,
+        db,
+        f"Why does this fail?\n\n{literal}\n\nWhat was missing?\n\n{literal}"
+        f"\n\nCan the code explain it?\n\nA brief explanation.\n\n{literal}",
+    )
+
+    def extract(profile, prompt, unit, **kw):
+        q1, cue1, _, end1, q2, cue2, _, end2, q3, answer3, cue3, _, end3 = unit["primary_block_ids"]
+        base = dict(new_category="Python", certainty="high", rationale="Language")
+        return {
+            "questions": [
+                dict(**base, question=q1, answers=[dict(start=cue1, end=end1)]),
+                dict(**base, question=q2, answers=[dict(start=cue2, end=end2)], flags=["code_truncated"]),
+                dict(
+                    **base,
+                    question=q3,
+                    stem=[dict(start=cue3, end=end3)],
+                    answers=[dict(start=answer3, end=answer3)],
+                ),
+            ]
+        }, {}
+
+    monkeypatch.setattr(ai.ai_provider, "generate", extract)
+    assert ai.run_next()
+    assert len(db.get(ImportJob, jid, populate_existing=True).result_ids) == 1
+    accepted, held, out_of_order = db.scalars(select(FormatRevision).order_by(FormatRevision.id)).all()
+    assert accepted.question_id and accepted.state == "passed"
+    assert accepted.source["answer"] == literal
+    assert accepted.draft["answer"] == "For example::\n\n" + md.wrap(code, "python")
+    assert not held.question_id and held.issues[0]["code"] == "source_truncated"
+    assert not out_of_order.question_id and not out_of_order.source["answer_follows_stem"]
+    queued = db.scalars(select(AIJob).where(AIJob.kind == "format", AIJob.status == "queued")).all()
+    assert {job.payload["candidate"] for job in queued} == {held.candidate, out_of_order.candidate}
 
 
 def test_approved_format_and_partial_receipts(admin_client, db, monkeypatch):
