@@ -13,7 +13,8 @@
   max-height: 340px;
   overflow: auto;
 }
-.trace-grid button,
+.trace-grid nav button,
+.trace-parts button,
 .trace-parts a {
   background: var(--surface);
   color: inherit;
@@ -82,6 +83,12 @@
 }
 .trace-recovery ol {
   padding-inline-start: 22px;
+  list-style: decimal;
+}
+.trace-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 .trace-events {
   list-style: none;

@@ -522,25 +522,73 @@ def defer(jid: int, job_id: int, data: Skip, db: Session = Depends(get_db)):
 
 
 def replay_scope(db, job, index):
-    from .v2_models import ImportReview
+    from .ingestion import draft_blocks
+    from .v2_models import ImportReview, QuestionDocumentSource
 
     if job.kind not in ("extract", "extract_part") or index >= len(job.results):
         return None
-    item = job.units[index]
-    ids = set(item.get("primary_block_ids", []))
+    if not job.units[index].get("primary_block_ids"):
+        return None
     jid = job.payload["import_id"]
     review = db.get(ImportReview, jid)
-    if not ids or not review or review.document_version != job.payload.get("document_version"):
+    version = job.payload.get("document_version")
+    if not review or review.document_version != version:
         return None
-    separate = not ids <= set(review.unassigned)
+    owner = {bid: i for i, u in enumerate(job.units) for bid in u.get("primary_block_ids", [])}
+    sources = db.scalars(
+        select(QuestionDocumentSource).where(
+            QuestionDocumentSource.import_id == jid, QuestionDocumentSource.document_version == version
+        )
+    ).all()
+    source_blocks = [
+        [
+            *s.question_block_ids,
+            *s.answer_block_ids,
+            *(bid for citation in s.citations for bid in citation["block_ids"]),
+        ]
+        for s in sources
+    ]
+    drafts = [draft_blocks(d) for d in review.drafts]
+    dependencies = []
+    for i, result in enumerate(job.results):
+        for q in result.get("questions", []):
+            if q["question"] in owner:
+                dependencies.append((min(i, owner[q["question"]]), max(i, owner[q["question"]]), True))
+    for group in [*drafts, *source_blocks]:
+        positions = {owner[b] for b in group if b in owner}
+        if positions:
+            dependencies.append((min(positions), max(positions), all(b in owner for b in group)))
+
+    first = last = index
+    while True:
+        lo, hi = first, last
+        for left, right, inside in dependencies:
+            if left <= last and right >= first:
+                if not inside:
+                    return None
+                first, last = min(left, first), max(right, last)
+        if (lo, hi) == (first, last):
+            break
+    items = job.units[first : last + 1]
+    if last >= len(job.results) or any(not item.get("primary_block_ids") for item in items):
+        return None
+    ids = {bid for item in items for bid in item["primary_block_ids"]}
+    protected = sorted(
+        {s.question_id for s, blocks in zip(sources, source_blocks, strict=True) if ids.intersection(blocks)}
+    )
+    separate = bool(protected) or not ids <= set(review.unassigned)
     p = job.model_snapshot
     return dict(
         separate=separate,
-        expected=digest([job.id, index, job.attempt, review.version, p, item, separate]),
+        expected=digest([job.id, index, job.attempt, review.version, p, items, separate, protected]),
         destination=p["provider"]["base_url"],
         model=p["model_id"],
+        first=first,
+        last=last,
+        locked=len(protected),
+        drafts=sum(bool(ids.intersection(blocks)) for blocks in drafts),
         blocks=len(ids),
-        context=len(item.get("context_block_ids", [])),
+        context=len({bid for item in items for bid in item.get("context_block_ids", [])}),
     )
 
 
@@ -709,7 +757,7 @@ def replay(jid: int, job_id: int, index: int, data: Replay, db: Session = Depend
         model_id=model,
         prompt_group="qa_extraction",
         prompt_version_id=old.prompt_version_id,
-        units=[old.units[index]],
+        units=[{**u, "document_version": version} for u in old.units[scope["first"] : scope["last"] + 1]],
         payload=dict(
             import_id=target.id,
             document_version=version,
@@ -720,7 +768,17 @@ def replay(jid: int, job_id: int, index: int, data: Replay, db: Session = Depend
         ),
     )
     job.prompt_snapshot = old.prompt_snapshot
-    event(db, jid, "unit.replay", job=job.id, unit=index + 1, previous=job_id)
+    event(
+        db,
+        jid,
+        "unit.replay",
+        job=job.id,
+        unit=index + 1,
+        previous=job_id,
+        from_unit=scope["first"] + 1,
+        to_unit=scope["last"] + 1,
+        locked=scope["locked"],
+    )
     db.commit()
     return {"job": job.id, "import_id": target.id}
 

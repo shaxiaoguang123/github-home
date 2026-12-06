@@ -66,6 +66,10 @@ type Unit = {
     model: string;
     blocks: number;
     context: number;
+    first: number;
+    last: number;
+    locked: number;
+    drafts: number;
   } | null;
   split: {
     expected: string;
@@ -359,8 +363,10 @@ function UnitPanel({
         <section className="trace-recovery" aria-label="缩小原文范围">
           <h4>从较小片段继续</h4>
           <p>
-            复用已保存的 {scope.kept}{" "}
-            段结果。当前失败段拆成两段，预计各调用一次。
+            当前失败段拆成两段，预计各调用一次。
+            {scope.kept > 0 && "复用已保存的 " + scope.kept + " 段结果。"}
+          </p>
+          <p>
             {scope.destination} / {scope.model} · 提示词 v{scope.prompt}
           </p>
           <ol>
@@ -373,11 +379,7 @@ function UnitPanel({
               </li>
             ))}
           </ol>
-          <Button
-            variant="secondary"
-            disabled={splitting}
-            onClick={() => void split()}
-          >
+          <Button disabled={splitting} onClick={() => void split()}>
             {splitting ? "正在排队" : "拆成两段继续"}
           </Button>
         </section>
@@ -450,32 +452,73 @@ function UnitPanel({
         </details>
       )}
       {u.replay && (
-        <Button
-          variant="secondary"
-          onClick={async () => {
-            const scope = u.replay!;
-            if (
-              !confirm(
-                `仅重新拆分这 ${scope.blocks} 个原文块，发送原片段、相邻上下文和分类信息至 ${scope.destination} / ${scope.model}。本次可能计费，${scope.separate ? "将另建校对副本，原任务和题库保持不变" : "结果将进入当前校对区"}。继续？`,
+        <div className="trace-recovery">
+          {u.replay.first !== u.replay.last && (
+            <p>
+              题干与答案涉及第 {u.replay.first + 1} 至 {u.replay.last + 1}{" "}
+              段，重拆时会一起核对。
+            </p>
+          )}
+          <Button
+            variant="secondary"
+            onClick={async () => {
+              const scope = u.replay!;
+              if (
+                !confirm(
+                  "发送第 " +
+                    (scope.first === scope.last
+                      ? String(scope.first + 1)
+                      : scope.first + 1 + " 至 " + (scope.last + 1)) +
+                    " 段，共 " +
+                    scope.blocks +
+                    " 个原文块、" +
+                    scope.context +
+                    " 个相邻上下文块及分类信息至 " +
+                    scope.destination +
+                    " / " +
+                    scope.model +
+                    "。预计 " +
+                    (scope.last - scope.first + 1) +
+                    " 次拆题调用，复用已识别的原文。" +
+                    (scope.separate
+                      ? "结果进入独立校对副本，保留 " +
+                        scope.drafts +
+                        " 份已有候选及 " +
+                        scope.locked +
+                        " 道已关联题目。"
+                      : "结果进入当前校对区。") +
+                    "本次可能计费，确认继续？",
+                )
               )
-            )
-              return;
-            try {
-              const result = await post<{ import_id: number }>(
-                base + "/" + jid + "/units/" + job.id + "/" + index + "/replay",
-                { expected: scope.expected },
-              );
-              if (result.import_id !== jid)
-                navigate("/workspace/import/" + result.import_id);
-              toast("已排队重新拆分此段");
-              await sync();
-            } catch (e) {
-              errorToast(e);
-            }
-          }}
-        >
-          {u.replay.separate ? "另建副本重拆此段" : "仅重拆此段"}
-        </Button>
+                return;
+              try {
+                const result = await post<{ import_id: number }>(
+                  base +
+                    "/" +
+                    jid +
+                    "/units/" +
+                    job.id +
+                    "/" +
+                    index +
+                    "/replay",
+                  { expected: scope.expected },
+                );
+                if (result.import_id !== jid)
+                  navigate("/workspace/import/" + result.import_id);
+                toast("已排队重新分析确认的原文范围");
+                await sync();
+              } catch (e) {
+                errorToast(e);
+              }
+            }}
+          >
+            {u.replay.first !== u.replay.last
+              ? "核对关联分片并重拆"
+              : u.replay.separate
+                ? "另建副本重拆此段"
+                : "仅重拆此段"}
+          </Button>
+        </div>
       )}
       {u.result != null && (
         <details>
@@ -664,64 +707,88 @@ export function ImportMonitor({ jid }: { jid: number }) {
                         : problems[job.error] || job.error}
                     </p>
                   )}
-                  {["failed", "interrupted", "paused"].includes(job.status) && (
-                    <Button
-                      onClick={async () => {
-                        if (
-                          ["context_limit", "output_truncated"].includes(
-                            job.error,
-                          ) &&
-                          !confirm(
-                            "继续此任务会按现有范围检查或重发，模型可能再次截断。可在分片详情先缩小范围。确认继续？",
-                          )
-                        )
-                          return;
-                        try {
-                          await resumeModel(job.id, job.attempt, job.error);
-                          await sync();
-                        } catch (e) {
-                          errorToast(e);
-                        }
-                      }}
-                    >
-                      {job.error === "result_unknown"
-                        ? "核对后重发"
-                        : job.error === "profile_changed"
-                          ? "核对发送范围"
-                          : "继续此任务"}
-                    </Button>
-                  )}
-                  {[
-                    "extract_part",
-                    "import_audit_part",
-                    "extract",
-                    "import_audit",
-                  ].includes(job.kind) &&
-                    !job.joining &&
-                    ["failed", "interrupted", "paused", "cancelled"].includes(
+                  <div className="trace-actions">
+                    {["failed", "interrupted", "paused"].includes(
                       job.status,
                     ) && (
                       <Button
-                        variant="secondary"
+                        variant={
+                          ["context_limit", "output_truncated"].includes(
+                            job.error,
+                          )
+                            ? "secondary"
+                            : "default"
+                        }
                         onClick={async () => {
-                          const reason = prompt(
-                            "这一段将保留原文交给人工核对，其余分片继续。请填写原因",
-                          );
-                          if (!reason?.trim()) return;
+                          if (
+                            ["context_limit", "output_truncated"].includes(
+                              job.error,
+                            ) &&
+                            !confirm(
+                              "继续此任务会按现有范围检查或重发，模型可能再次截断。可在分片详情先缩小范围。确认继续？",
+                            )
+                          )
+                            return;
                           try {
-                            await post(
-                              base + "/" + jid + "/units/" + job.id + "/defer",
-                              { attempt: job.attempt, index: job.done, reason },
-                            );
+                            await resumeModel(job.id, job.attempt, job.error);
                             await sync();
                           } catch (e) {
                             errorToast(e);
                           }
                         }}
                       >
-                        此段转人工
+                        {job.error === "result_unknown"
+                          ? "核对后重发"
+                          : job.error === "profile_changed"
+                            ? "核对发送范围"
+                            : ["context_limit", "output_truncated"].includes(
+                                  job.error,
+                                )
+                              ? "按原范围重试"
+                              : "继续此任务"}
                       </Button>
                     )}
+                    {[
+                      "extract_part",
+                      "import_audit_part",
+                      "extract",
+                      "import_audit",
+                    ].includes(job.kind) &&
+                      !job.joining &&
+                      ["failed", "interrupted", "paused", "cancelled"].includes(
+                        job.status,
+                      ) && (
+                        <Button
+                          variant="secondary"
+                          onClick={async () => {
+                            const reason = prompt(
+                              "这一段将保留原文交给人工核对，其余分片继续。请填写原因",
+                            );
+                            if (!reason?.trim()) return;
+                            try {
+                              await post(
+                                base +
+                                  "/" +
+                                  jid +
+                                  "/units/" +
+                                  job.id +
+                                  "/defer",
+                                {
+                                  attempt: job.attempt,
+                                  index: job.done,
+                                  reason,
+                                },
+                              );
+                              await sync();
+                            } catch (e) {
+                              errorToast(e);
+                            }
+                          }}
+                        >
+                          此段转人工
+                        </Button>
+                      )}
+                  </div>
                   {job.joining ? (
                     <>
                       <p>按原文顺序汇总。点击分组查看实际进度。</p>

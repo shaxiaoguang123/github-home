@@ -359,6 +359,74 @@ def test_numbered_code_line_is_not_a_split_boundary():
     assert smaller_unit(unit, ir) is None
 
 
+def test_replay_includes_dependent_answer_and_preserves_existing_review(admin_client, db, monkeypatch):
+    from app.ocr_worker import process_job
+    from app.v2_models import ImportReview
+
+    install(db)
+    c = admin_client
+    lines = [
+        "1. What is paging?",
+        "A" * 4290,
+        "B" * 160,
+        "2. How does context switching differ between a thread and a process?",
+        "C" * 4090,
+        "3. Why do thread pools reduce memory and scheduler overhead?",
+        "Workers are reused.",
+    ]
+    upload = c.post("/api/import", files={"file": ("linked.md", "\n".join(lines), "text/markdown")})
+    upload.raise_for_status()
+    jid = upload.json()["id"]
+    process_job(jid)
+    review_url = f"/api/v2/import/{jid}/review"
+    launch = c.post(f"/api/v2/import/{jid}/analyze", json={})
+    launch.raise_for_status()
+    job = db.get(ai.AIJob, launch.json()["job_id"])
+    assert len(job.units) == 3
+    sent = []
+
+    def respond(profile, prompt, u, **kwargs):
+        ids = u["primary_block_ids"]
+        sent.append(ids)
+        if len(ids) == 3:
+            previous = u["previous_open_question"]["id"]
+            questions = [
+                dict(question=previous, answers=[dict(start=ids[0], end=ids[0])]),
+                dict(question=ids[1], answers=[dict(start=ids[2], end=ids[2])]),
+            ]
+        else:
+            questions = [dict(question=ids[0], answers=[dict(start=ids[1], end=ids[1])])]
+        return {"questions": questions}, {}
+
+    monkeypatch.setattr(ai.ai_provider, "generate", respond)
+    assert all(ai.run_next() for _ in range(3)) and not ai.run_next()
+    original = c.get(review_url).json()
+    assert len(original["drafts"]) == 3 and original["drafts"][0]["answer"] == "\n".join(lines[1:3])
+    start = f"/api/v3/imports/{jid}/units/{job.id}"
+    first = c.get(start + "/0").json()["replay"]
+    second = c.get(start + "/1").json()["replay"]
+    third = c.get(start + "/2").json()["replay"]
+    assert {(s["first"], s["last"], s["blocks"], s["drafts"]) for s in (first, second, third)} == {
+        (0, 1, 5, 2),
+        (2, 2, 2, 1),
+    }
+    assert second["separate"]
+    body = {"expected": second["expected"]}
+    replay = c.post(start + "/1/replay", json=body)
+    replay.raise_for_status()
+    copy = replay.json()["import_id"]
+    assert copy != jid
+    assert c.post(start + "/1/replay", json=body).json() == replay.json()
+    assert ai.run_next() and ai.run_next() and not ai.run_next()
+    db.expire_all()
+    assert sent[3:] == sent[:2]
+    copied = db.get(ImportReview, copy)
+    assert [(r["title"], r["answer"]) for r in copied.drafts] == [
+        (r["title"], r["answer"]) for r in original["drafts"][:2]
+    ]
+    assert c.get(review_url).json() == original
+
+
 def test_model_change_requires_current_destination_consent(admin_client, db):
     install(db)
     j = queue(db)

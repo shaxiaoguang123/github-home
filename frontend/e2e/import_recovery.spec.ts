@@ -172,6 +172,44 @@ test("a truncated result is held until the owner approves smaller question range
       })
       .toEqual([lines.slice(0, 2), lines.slice(2)]);
     expect(requests).toEqual([lines, lines.slice(0, 2), lines.slice(2)]);
+
+    const path = "/v2/import/" + id + "/review";
+    const before = await (await page.request.get("/api" + path)).json();
+    const [left, right] = before.drafts;
+    const ownerText = "复核时补充的解释";
+    await mutate(page, path, "PATCH", {
+      expected_draft_revision: before.version,
+      drafts: [left, right].map((row, i) => ({
+        id: row.id,
+        title: row.title,
+        question_block_ids: row.question_block_ids,
+        answer_block_ids:
+          i === 0 ? [...left.answer_block_ids, ...right.answer_block_ids] : [],
+        answer: i === 0 ? ownerText : "",
+      })),
+    });
+    await page.reload();
+    await page.getByRole("button", { name: /展开分片与执行记录/ }).click();
+    await page
+      .getByRole("navigation", { name: "处理阶段" })
+      .getByRole("button", { name: /拆题与归属/ })
+      .click();
+    await expect(page.getByText(/题干与答案涉及第 1 至 2 段/)).toBeVisible();
+    let grant = "";
+    page.once("dialog", async (dialog) => {
+      grant = dialog.message();
+      await dialog.accept();
+    });
+    const replayed = page.waitForResponse((r) => r.url().endsWith("/replay"));
+    await page.getByRole("button", { name: "核对关联分片并重拆" }).click();
+    const copy = (await (await replayed).json()).import_id;
+    expect(copy).not.toBe(id);
+    expect(grant).toContain("预计 2 次拆题调用");
+    await expect(page).toHaveURL(new RegExp("/workspace/import/" + copy + "$"));
+    await expect.poll(() => requests.length).toBe(5);
+    expect(
+      (await (await page.request.get("/api" + path)).json()).drafts[0].answer,
+    ).toBe(ownerText);
   } finally {
     server.closeAllConnections();
     server.close();
