@@ -2,6 +2,14 @@
 
 2026-12-06。实现分支 `codex/margin-import-engine`。下方按功能和版本记录测试结果，保留未通过的样本。[设计和完整门槛](../iterations/MODEL_CONCURRENCY.md) · [真实调用逐轮汇总](import-engine-api2.json)
 
+## 新端口和实际 502 恢复
+
+`http://localhost:52011/v1` 的最小 JSON 检测完成。隔离库用固定 `local-api2` 发出真实 `gpt-6-luna` 请求，44 Token，1.71 秒。预览库保存的文本模型使用同一地址，直接检测完成，44 Token，1.39 秒。
+
+公开 FAQ 回归使用同版六份 301 题。SQLite 在拆题第 2 段收到 502，第 1 段的检查点仍完整。已用隔离副本验证重启、普通继续、确认重发、重复确认拦截，以及后续格式审查并发。恢复时发现一道题答归属错误。`5113a8d` 对缺少答案归属且疑似混入解释和代码的候选留审。同一回执重放为 27 道正确入库、1 道留审，api2 重新导入也得到这一结果。6 段已入库 Word 示例代码与原文逐字符一致。 [逐文件验收](PUBLIC_FAQ_IMPORT.md#同一修订的-301-题与-502-恢复)
+
+`bash scripts/test.sh --ocr` 通过 398 项非 OCR、14 项实际 OCR 测试、Ruff、TypeScript、ESLint、65 项前端单元和生产构建。`E2E_WEBKIT=1 E2E_SUITE=flows pnpm --dir frontend exec playwright test import_recovery.spec.ts v3_import.spec.ts next_stream_probe.spec.ts` 通过 23 项。`27db95a` 补充答案归属提示，再跑前端检查及构建，补验 `product_review.spec.ts` 通过 2 项。使用真实回执快照和隔离 HTTP 服务，核对结果未知时的分片、继续提示与取消重发，以及候选保留后的提示和复核队列。检查了 Chromium 1440×900 和 WebKit 390×844 各两种主题共 8 张画面，均启用减少动画。待补整套新版本真实回归和真机验收。
+
 ## 公开 PDF 的题图、答案图与导出
 
 校对页把能够定位的图像作为独立原文块。带栅格元素的图表会保留相邻的矢量线和标签。空白矢量网格与旁边的数据行保持对应。图内置信度低的误识别字符以原图承载。只补做某页 OCR 时，沿用该页已取得的图像块和附件。图片随题干或来源答案加入 Markdown，可预览、定位及导出。

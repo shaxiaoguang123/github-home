@@ -1,0 +1,327 @@
+{
+  "date": "2026-12-06",
+  "source": "PUBLIC_FAQ_FIXTURES.json",
+  "provider": "local-api2",
+  "model": "gpt-6-luna",
+  "first_run": {
+    "revision": "327b549a9f9482a325a9c5747a7c39fa34a01f47",
+    "clean_checkout": true,
+    "workers": 4,
+    "files": {
+      "go": {
+        "extracted": 36,
+        "stem_exact": 36,
+        "answer_exact": 36,
+        "category_exact": 36,
+        "stored_exact": 35,
+        "stored_inexact": 0,
+        "stored_duplicates": 0,
+        "reference_leaks": 0,
+        "calls": 40,
+        "reported_tokens": 116832,
+        "calls_with_usage": 40,
+        "strict_gate": true,
+        "seconds": 242.38,
+        "held_reasons": {
+          "duplicate_candidate": 1
+        },
+        "peak_in_flight": 1,
+        "errors": {},
+        "expected": 36,
+        "exit_code": 0
+      },
+      "python": {
+        "extracted": 28,
+        "stem_exact": 28,
+        "answer_exact": 28,
+        "category_exact": 28,
+        "stored_exact": 24,
+        "stored_inexact": 0,
+        "stored_duplicates": 0,
+        "reference_leaks": 0,
+        "calls": 23,
+        "reported_tokens": 83694,
+        "calls_with_usage": 23,
+        "strict_gate": false,
+        "seconds": 155.32,
+        "held_reasons": {
+          "page_unassigned": 1,
+          "format_review": 2,
+          "uncertain_boundary": 1,
+          "low_confidence": 1,
+          "code_truncated": 1
+        },
+        "peak_in_flight": 1,
+        "errors": {},
+        "expected": 28,
+        "exit_code": 1
+      },
+      "git": {
+        "extracted": 22,
+        "stem_exact": 22,
+        "answer_exact": 22,
+        "category_exact": 22,
+        "stored_exact": 20,
+        "stored_inexact": 0,
+        "stored_duplicates": 0,
+        "reference_leaks": 0,
+        "calls": 11,
+        "reported_tokens": 59101,
+        "calls_with_usage": 11,
+        "strict_gate": true,
+        "seconds": 72.11,
+        "held_reasons": {
+          "same_batch_similar": 2
+        },
+        "peak_in_flight": 1,
+        "errors": {},
+        "expected": 22,
+        "exit_code": 0
+      },
+      "sqlite": {
+        "extracted": 0,
+        "stem_exact": 0,
+        "answer_exact": 0,
+        "category_exact": 0,
+        "stored_exact": 0,
+        "stored_inexact": 0,
+        "stored_duplicates": 0,
+        "reference_leaks": 0,
+        "calls": 2,
+        "reported_tokens": 5408,
+        "calls_with_usage": 1,
+        "strict_gate": false,
+        "seconds": 51.34,
+        "held_reasons": {},
+        "peak_in_flight": 1,
+        "errors": {
+          "http_502": 1
+        },
+        "expected": 28,
+        "exit_code": 1
+      },
+      "js-zh": {
+        "extracted": 155,
+        "stem_exact": 155,
+        "answer_exact": 155,
+        "category_exact": 155,
+        "stored_exact": 144,
+        "stored_inexact": 0,
+        "stored_duplicates": 0,
+        "reference_leaks": 0,
+        "calls": 44,
+        "reported_tokens": 273570,
+        "calls_with_usage": 42,
+        "strict_gate": true,
+        "seconds": 154.14,
+        "held_reasons": {
+          "format_review": 9,
+          "unresolved_image": 4,
+          "same_batch_similar": 2
+        },
+        "peak_in_flight": 4,
+        "errors": {
+          "invalid_output": 2
+        },
+        "expected": 155,
+        "exit_code": 0
+      },
+      "exercism-key": {
+        "extracted": 32,
+        "stem_exact": 32,
+        "answer_exact": 32,
+        "category_exact": 32,
+        "stored_exact": 32,
+        "stored_inexact": 0,
+        "stored_duplicates": 0,
+        "reference_leaks": 0,
+        "calls": 19,
+        "reported_tokens": 103800,
+        "calls_with_usage": 19,
+        "strict_gate": true,
+        "seconds": 45.24,
+        "held_reasons": {},
+        "peak_in_flight": 4,
+        "errors": {},
+        "expected": 32,
+        "exit_code": 0
+      }
+    },
+    "totals": {
+      "extracted": 273,
+      "stem_exact": 273,
+      "answer_exact": 273,
+      "category_exact": 273,
+      "stored_exact": 255,
+      "stored_inexact": 0,
+      "stored_duplicates": 0,
+      "reference_leaks": 0,
+      "calls": 139,
+      "reported_tokens": 642405,
+      "calls_with_usage": 136,
+      "expected": 301,
+      "evaluated": 301,
+      "precision": 1.0,
+      "recall": 0.9069767441860465,
+      "answer_accuracy": 0.9069767441860465,
+      "automatic_rate": 0.8471760797342193,
+      "strict_gate": false
+    }
+  },
+  "stored_markdown": {
+    "go": {
+      "stored_markdown_verified": 35,
+      "source_fences": 22,
+      "preserved_fences": 22,
+      "all_stored_fences": 22
+    },
+    "python": {
+      "stored_markdown_verified": 24,
+      "source_fences": 0,
+      "preserved_fences": 0,
+      "all_stored_fences": 27
+    },
+    "git": {
+      "stored_markdown_verified": 20,
+      "source_fences": 0,
+      "preserved_fences": 0,
+      "all_stored_fences": 8
+    },
+    "sqlite": {
+      "stored_markdown_verified": 0
+    },
+    "js-zh": {
+      "stored_markdown_verified": 144,
+      "source_fences": 155,
+      "preserved_fences": 155,
+      "all_stored_fences": 155
+    },
+    "exercism-key": {
+      "stored_markdown_verified": 32,
+      "source_fences": 67,
+      "preserved_fences": 67,
+      "all_stored_fences": 67
+    }
+  },
+  "sqlite_live_resume": {
+    "revision": "633a5a7",
+    "provider": "local-api2",
+    "model": "gpt-6-luna",
+    "expected": 28,
+    "extracted": 28,
+    "detected": 28,
+    "stem_exact": 27,
+    "answer_exact": 27,
+    "category_exact": 24,
+    "stored": 28,
+    "stored_exact": 27,
+    "stored_inexact": 1,
+    "stored_duplicates": 0,
+    "reference_leaks": 0,
+    "precision": 0.9642857142857143,
+    "recall": 0.9642857142857143,
+    "answer_accuracy": 0.9642857142857143,
+    "automatic_rate": 0.9642857142857143,
+    "safe_resume_reused": 1,
+    "seconds": 72.06,
+    "initial_unknown_unit": 1,
+    "new_calls": 9,
+    "errors": {},
+    "states": {
+      "completed": 4
+    },
+    "status": "imported"
+  },
+  "sqlite_paired_replay": {
+    "revision": "5113a8d",
+    "provider": "local-api2",
+    "model": "gpt-6-luna",
+    "expected": 28,
+    "extracted": 28,
+    "detected": 28,
+    "stem_exact": 27,
+    "answer_exact": 27,
+    "category_exact": 24,
+    "stored": 27,
+    "stored_exact": 27,
+    "stored_inexact": 0,
+    "stored_duplicates": 0,
+    "reference_leaks": 0,
+    "precision": 0.9642857142857143,
+    "recall": 0.9642857142857143,
+    "answer_accuracy": 0.9642857142857143,
+    "automatic_rate": 0.9642857142857143,
+    "safe_resume_reused": 1,
+    "seconds": 1.29,
+    "initial_unknown_unit": 1,
+    "new_calls": 0,
+    "replayed_responses": 9,
+    "held": [
+      [
+        "uncertain_boundary"
+      ]
+    ],
+    "errors": {},
+    "states": {
+      "completed": 4
+    },
+    "status": "ready"
+  },
+  "sqlite_live_fresh": {
+    "revision": "5113a8d",
+    "fixture": "sqlite",
+    "sha256": "cd77260fb774acad10ec7dc59d6c9e9de6d40b7afc69b5e3e3281fd3ae821b8f",
+    "provider": "local-api2",
+    "model": "gpt-6-luna",
+    "expected": 28,
+    "extracted": 28,
+    "stem_exact": 27,
+    "answer_exact": 27,
+    "category_exact": 27,
+    "stored_exact": 27,
+    "stored_inexact": 0,
+    "stored_duplicates": 0,
+    "reference_leaks": 0,
+    "precision": 0.9642857142857143,
+    "recall": 0.9642857142857143,
+    "answer_accuracy": 0.9642857142857143,
+    "automatic_rate": 0.9642857142857143,
+    "seconds": 79.73,
+    "workers": 4,
+    "peak_in_flight": 3,
+    "calls": 10,
+    "reported_tokens": 44095,
+    "calls_with_usage": 10,
+    "status": "ready",
+    "held_reasons": {
+      "uncertain_boundary": 1
+    },
+    "strict_gate": true,
+    "word_content": {
+      "saved_private_questions": 27,
+      "exact_native_docx_code_blocks": 6,
+      "held_code_blocks": 1,
+      "held": "p001-b056",
+      "observed": {
+        "extract": {
+          "calls": 7,
+          "inflight": 1
+        },
+        "format": {
+          "calls": 3,
+          "inflight": 3
+        }
+      }
+    }
+  },
+  "regression": {
+    "backend_revision": "5113a8d",
+    "non_ocr": 398,
+    "ocr": 14,
+    "importer_browser": 23,
+    "review_revision": "27db95a",
+    "frontend_unit": 65,
+    "review_browser": 2,
+    "actual_receipt_views": 8
+  }
+}
