@@ -9,6 +9,30 @@ quality = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(quality)
 
 
+def test_public_faq_suite_keeps_missing_questions_in_the_denominator(tmp_path, monkeypatch):
+    import json
+
+    import pytest
+
+    monkeypatch.syspath_prepend(str(module.parent))
+    from v3_faq_suite import SCORES, read_score, summarize
+
+    row = dict.fromkeys(SCORES, 0)
+    row.update(
+        case="public_faq", fixture="go", expected=2, provider="local-api2", model="gpt-6-luna",
+        extracted=2, stem_exact=2, answer_exact=2, stored_exact=2, strict_gate=True,
+    )
+    log = tmp_path / "pilot.log"
+    log.write_text("{incomplete log line\n" + json.dumps(row) + "\n")
+    score = read_score(log, "go", 2)
+    with pytest.raises(ValueError, match="Unexpected evaluation identity"):
+        read_score(log, "python", 2)
+    totals = summarize({"go": 2, "python": 2}, {"go": score})
+    assert totals["expected"] == 4 and totals["evaluated"] == 2
+    assert totals["precision"] == 1 and totals["recall"] == totals["automatic_rate"] == 0.5
+    assert not totals["strict_gate"]
+
+
 def test_duplicate_questions_and_wrong_source_blocks_are_penalized():
     blocks = [
         {"id": str(i), "page": 1 if i < 2 else 2, "raw_text": raw}
