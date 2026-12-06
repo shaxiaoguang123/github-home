@@ -119,3 +119,53 @@ def test_gap_simulation_excludes_page_order_conflicts_and_keeps_actual_score():
     assert simulated["answer_fn_if_accepted"] == 1 and simulated["suggested_correct"] == 1
     assert simulated["blocks_by_reason"] == {"inside_answer": 1, "check_layout": 1}
     assert draft["answer_block_ids"] == ["1", "3"]
+
+
+def test_public_faq_uses_fixed_source_and_penalizes_duplicate_or_unsafe_rows(tmp_path, monkeypatch):
+    import hashlib
+    import json
+
+    import pytest
+
+    loader = importlib.util.spec_from_file_location("faq_fixture", module.with_name("public_faq_fixture.py"))
+    faq = importlib.util.module_from_spec(loader)
+    loader.loader.exec_module(faq)
+    lines = ["outside excerpt", "Section", "One?", "Answer", "Two?", "Second answer"]
+    raw = "\n".join(lines).encode() + b"\n"
+    excerpt = "\n".join(lines[1:]).encode() + b"\n"
+    fixture = {
+        "filename": "sample.md",
+        "category": "Go",
+        "source_sha256": hashlib.sha256(raw).hexdigest(),
+        "import_sha256": hashlib.sha256(excerpt).hexdigest(),
+        "first": 2,
+        "last": 6,
+        "excluded_lines": [2],
+        "cases": [
+            {"id": "one", "stem": [3, 3], "answer": [4, 4]},
+            {"id": "two", "stem": [5, 5], "answer": [6, 6]},
+        ],
+    }
+    path = tmp_path / "source.md"
+    path.write_bytes(raw)
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(json.dumps({"go": fixture}))
+    monkeypatch.setattr(faq, "MANIFEST", manifest)
+    _, uploaded, labels = faq.load_fixture("go", path)
+    blocks = [dict(id=f"b{i}", line=i, raw_text=text) for i, text in enumerate(lines[1:], 1)]
+    gold = faq.bind_reference(labels, uploaded, blocks)
+    rows = [
+        (["b2"], ["b3"], True, "Go"),
+        (["b2"], ["b3"], True, "Go"),
+        (["b4"], ["b1", "b5"], True, "Other"),
+    ]
+    score = faq.score_faq(gold, rows)
+    assert score["expected"] == score["stem_exact"] == 2
+    assert score["precision"] == 2 / 3
+    assert score["answer_exact"] == score["stored_exact"] == score["category_exact"] == 1
+    assert score["stored_inexact"] == score["stored_duplicates"] == score["reference_leaks"] == 1
+    with pytest.raises(ValueError, match="preserve"):
+        faq.bind_reference(labels, uploaded, blocks[:-1])
+    path.write_bytes(raw + b"extra text")
+    with pytest.raises(ValueError, match="frozen"):
+        faq.load_fixture("go", path)

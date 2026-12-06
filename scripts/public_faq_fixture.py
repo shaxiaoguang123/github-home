@@ -1,0 +1,92 @@
+"""Freeze human-authored FAQ source lines before measuring any model output."""
+
+import hashlib
+import json
+from collections import defaultdict
+from pathlib import Path
+
+MANIFEST = Path(__file__).resolve().parents[1] / "docs/testing/PUBLIC_FAQ_FIXTURES.json"
+
+
+def load_fixture(name, path):
+    fixture = json.loads(MANIFEST.read_text())[name]
+    raw = path.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != fixture["source_sha256"]:
+        raise ValueError("Only the frozen upstream FAQ source is allowed")
+    lines = raw.decode("utf-8").splitlines()
+    body = ("\n".join(lines[fixture["first"] - 1 : fixture["last"]]) + "\n").encode()
+    if hashlib.sha256(body).hexdigest() != fixture["import_sha256"]:
+        raise ValueError("FAQ excerpt changed")
+    return fixture["filename"], body, fixture
+
+
+def bind_reference(fixture, raw, blocks):
+    original = [(line, text) for line, text in enumerate(raw.decode().splitlines(), 1) if text.strip()]
+    if original != [(b["line"], b["raw_text"]) for b in blocks]:
+        raise ValueError("The import parser did not preserve the frozen FAQ text and line positions")
+    excluded = set(fixture["excluded_lines"])
+    by_line = {b["line"] + fixture["first"] - 1: b["id"] for b in blocks}
+    refs = [bid for line, bid in by_line.items() if line in excluded]
+
+    def range_ids(span):
+        return [
+            by_line[line] for line in range(span[0], span[1] + 1) if line not in excluded and line in by_line
+        ]
+
+    cases = [
+        dict(id=item["id"], stem=range_ids(item["stem"]), answer=range_ids(item["answer"]))
+        for item in fixture["cases"]
+    ]
+    all_claims = [bid for case in cases for part in ("stem", "answer") for bid in case[part]]
+    if (
+        any(not c["stem"] or not c["answer"] for c in cases)
+        or len(all_claims) != len(set(all_claims))
+        or set(all_claims + refs) != set(by_line.values())
+    ):
+        raise ValueError("The frozen reference must account for each block exactly once")
+    return {**fixture, "cases": cases, "reference_only": refs}
+
+
+def score_faq(gold, rows):
+    by_anchor = defaultdict(list)
+    for row in rows:
+        by_anchor[row[0][0] if row[0] else None].append(row)
+    results = []
+    for case in gold["cases"]:
+        matching = by_anchor[case["stem"][0]]
+        stems = [r for r in matching if r[0] == case["stem"]]
+        pairs = [r for r in stems if r[1] == case["answer"]]
+        results.append(
+            dict(
+                id=case["id"],
+                anchors=len(matching),
+                stem=bool(stems),
+                answer=bool(pairs),
+                category=any(r[3] == gold["category"] for r in stems),
+                stored_exact=sum(r[2] for r in pairs),
+            )
+        )
+    expected, extracted = len(results), len(rows)
+    stems = sum(r["stem"] for r in results)
+    answers = sum(r["answer"] for r in results)
+    automatic = sum(r["stored_exact"] > 0 for r in results)
+    stored = sum(r[2] for r in rows)
+    reference_leaks = sum(bool(set(q + a).intersection(gold["reference_only"])) for q, a, *_ in rows)
+    return dict(
+        expected=expected,
+        extracted=extracted,
+        detected=sum(r["anchors"] > 0 for r in results),
+        stem_exact=stems,
+        answer_exact=answers,
+        category_exact=sum(r["category"] for r in results),
+        stored=stored,
+        stored_exact=automatic,
+        stored_inexact=stored - sum(r["stored_exact"] for r in results),
+        stored_duplicates=sum(max(0, r["stored_exact"] - 1) for r in results),
+        reference_leaks=reference_leaks,
+        precision=stems / extracted if extracted else 0,
+        recall=stems / expected,
+        answer_accuracy=answers / expected,
+        automatic_rate=automatic / expected,
+        cases=results,
+    )

@@ -1,4 +1,4 @@
-"""Isolated opt-in api2 pilot. Only fixed fixtures or hash-verified public textbook pages are submitted."""
+"""Isolated opt-in api2 pilot with fixed synthetic and hash-verified public inputs."""
 
 import argparse
 import io
@@ -12,6 +12,9 @@ import time
 import unicodedata
 from collections import Counter
 from pathlib import Path
+
+from evaluate_v2_extraction import score as score_ownership
+from public_faq_fixture import bind_reference, load_fixture, score_faq
 
 CODE_SAMPLE = "int* p = new int(10);\ndelete p;\ncout << *p;"
 
@@ -187,13 +190,22 @@ def main():
     )
     p.add_argument("--boundary-profile", choices=["tables", "examples"], default="tables")
     p.add_argument("--table-vision", action="store_true")
+    p.add_argument("--public-faq", nargs=2, metavar=("FIXTURE", "SOURCE"), help="Frozen go or python FAQ")
     args = p.parse_args()
     if (args.table_vision or args.boundary_profile != "tables") and not args.boundary_pdf:
         p.error("Boundary options require --boundary-pdf")
-    if args.boundary_pdf and (args.replay_scan or args.case != "basic"):
+    if (args.boundary_pdf or args.public_faq) and (args.replay_scan or args.case != "basic"):
         p.error("Choose a single fixture")
+    if args.public_faq and (args.boundary_pdf or args.public_faq[0] not in ("go", "python")):
+        p.error("Choose one public FAQ fixture: go or python")
     if args.replay_scan and (args.case != "scan" or not args.python_only):
         p.error("--replay-scan requires --case scan --python-only")
+    if args.public_faq:
+        filename, raw, gold = load_fixture(args.public_faq[0], Path(args.public_faq[1]))
+    elif args.boundary_pdf:
+        filename, raw, gold = textbook(args.boundary_pdf, args.boundary_profile)
+    else:
+        filename, raw, gold = material(args.case)
     with tempfile.TemporaryDirectory() as temp:
         os.environ.update(
             WORKSPACE_DATA_DIR=temp,
@@ -231,6 +243,8 @@ def main():
             preview = post("ai/config/preview", source="local")
             registry = post("ai/config/confirm", source="local", preview_hash=preview["preview_hash"])
             model = next(m for m in registry["models"] if m["provider_id"] == "local-api2")
+            if args.public_faq and model["model_id"] != "gpt-6-luna":
+                raise RuntimeError("The frozen FAQ benchmark requires gpt-6-luna on local-api2")
             if args.python_only:
                 from sqlalchemy import delete
 
@@ -241,11 +255,6 @@ def main():
             if args.replay_scan:
                 c.put("/api/ai/config/roles", json={"roles": {"text": model["id"]}}).raise_for_status()
                 canonical = post("categories", name="计算机网络", aliases=["网络"])["id"]
-            filename, raw, gold = (
-                textbook(args.boundary_pdf, args.boundary_profile)
-                if args.boundary_pdf
-                else material(args.case)
-            )
             start = time.monotonic()
             from uuid import uuid4
 
@@ -255,7 +264,8 @@ def main():
                 params=dict(
                     model=model["id"],
                     profile=profile,
-                    format_ai=bool(args.boundary_pdf) or args.case in ("markdown", "repair"),
+                    format_ai=bool(args.boundary_pdf or args.public_faq)
+                    or args.case in ("markdown", "repair"),
                     batch=str(uuid4()),
                     **(dict(table_model=model["id"], table_profile=profile) if args.table_vision else {}),
                     **(dict(reviewer=model["id"], reviewer_profile=profile) if args.audit else {}),
@@ -264,7 +274,9 @@ def main():
                     "file": (
                         filename,
                         raw,
-                        "application/pdf" if filename.endswith(".pdf") else "text/markdown",
+                        {".pdf": "application/pdf", ".txt": "text/plain"}.get(
+                            Path(filename).suffix, "text/markdown"
+                        ),
                     )
                 },
             )
@@ -275,6 +287,10 @@ def main():
             with SessionLocal() as db:
                 if db.get(AIJob, job_id).model_snapshot["provider"]["id"] != "local-api2":
                     raise RuntimeError("Unexpected provider")
+                if args.public_faq:
+                    from app.document_ir import read_ir
+
+                    gold = bind_reference(gold, raw, read_ir(db, jid)["blocks"])
 
             def drain():
                 idle_since = time.monotonic()
@@ -293,23 +309,77 @@ def main():
                         return
 
             drain()
-            if args.boundary_pdf:
+            if args.boundary_pdf or args.public_faq:
                 from app.v2_models import ImportReview, QuestionDocumentSource
 
                 with SessionLocal() as db:
                     review = db.get(ImportReview, jid)
-                    rows = [
-                        (r.question_block_ids, r.answer_block_ids, True)
-                        for r in db.scalars(
-                            select(QuestionDocumentSource).where(QuestionDocumentSource.import_id == jid)
+                    drafts = review.drafts if review else []
+                    sources = list(
+                        db.scalars(
+                            select(QuestionDocumentSource)
+                            .where(QuestionDocumentSource.import_id == jid)
+                            .order_by(QuestionDocumentSource.id)
                         )
-                    ]
-                    if review:
-                        rows.extend(
-                            (d["question_block_ids"], d["answer_block_ids"], False) for d in review.drafts
-                        )
+                    )
+                    rows = [(r.question_block_ids, r.answer_block_ids, True) for r in sources]
+                    rows.extend((d["question_block_ids"], d["answer_block_ids"], False) for d in drafts)
                     jobs = list(db.scalars(select(AIJob)))
                     runs = [r for j in jobs if not j.payload.get("children") for r in j.runs]
+                    if args.public_faq:
+                        from app.models import ImportJob
+
+                        names = {c.id: c.name for c in db.scalars(select(Category))}
+                        labels = [
+                            names.get(db.get(Content, s.question_id).category_id, "") for s in sources
+                        ] + [names.get(d["category_id"], d.get("new_category", "")) for d in drafts]
+                        score = score_faq(
+                            gold, [(*row, label) for row, label in zip(rows, labels, strict=True)]
+                        )
+                        blocks = read_ir(db, jid)["blocks"]
+                        answers = {c["stem"][0]: set(c["answer"]) for c in gold["cases"]}
+                        ownership = score_ownership(
+                            [(q[0] if q else "", a) for q, a, _ in rows], blocks, list(answers), answers
+                        )
+                        score.update(
+                            case="public_faq",
+                            fixture=args.public_faq[0],
+                            sha256=gold["import_sha256"],
+                            provider="local-api2",
+                            model=model["model_id"],
+                            audit=args.audit,
+                            python_only=args.python_only,
+                            seconds=round(time.monotonic() - start, 2),
+                            calls=len(runs),
+                            reported_tokens=sum(r.get("tokens") or 0 for r in runs),
+                            calls_with_usage=sum(r.get("tokens") is not None for r in runs),
+                            states=dict(Counter(j.status for j in jobs)),
+                            errors=dict(Counter(r["error_code"] for r in runs if r.get("error_code"))),
+                            status=db.get(ImportJob, jid).status,
+                            held=len(drafts),
+                            unassigned=len(review.unassigned) if review else 0,
+                            held_reasons=dict(
+                                Counter(
+                                    reason
+                                    for d in drafts
+                                    for reason in (d.get("auto_hold") or {}).get("reasons", [])
+                                )
+                            ),
+                            ownership=ownership,
+                            ranges=[dict(stem=q, answer=a, stored=stored) for q, a, stored in rows],
+                        )
+                        score["strict_gate"] = (
+                            min(score["precision"], score["recall"], score["answer_accuracy"]) >= 0.95
+                            and score["automatic_rate"] >= 0.90
+                            and not (
+                                score["reference_leaks"]
+                                or score["stored_inexact"]
+                                or score["stored_duplicates"]
+                            )
+                            and all(j.status == "completed" for j in jobs)
+                        )
+                        print(json.dumps(score))
+                        raise SystemExit(0 if score["strict_gate"] else 1)
                     score = score_boundaries(gold, rows)
                     score.update(
                         table_vision=args.table_vision,
