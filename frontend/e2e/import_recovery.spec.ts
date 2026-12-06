@@ -216,8 +216,9 @@ test("a corrupt PDF page stays local while later pages and targeted recovery rem
   await page.getByText(/^页面识别失败 · /).click();
   await page.getByRole("link", { name: new RegExp("文件 #" + id + ".*第 2 页") }).click();
   await expect(page).toHaveURL(/ocrPage=2/);
-  await expect(page.getByText("部分页面待重识别", { exact: true })).toBeVisible();
-  await expect(page.getByText("2/3 页 · 1 页失败", { exact: true })).toBeVisible();
+  const detail = page.locator(".import-detail");
+  await expect(detail.getByText("部分页面待重识别", { exact: true })).toBeVisible();
+  await expect(detail.getByText("2/3 页 · 1 页失败", { exact: true })).toBeVisible();
   await expect(page.getByLabel("原始资料页码")).toHaveValue("1");
   await expect(page.getByText("第 2 页识别失败，可从资料详情重试。")).toBeVisible();
   await expect(page.getByAltText("原始资料第 2 页")).toBeVisible();
