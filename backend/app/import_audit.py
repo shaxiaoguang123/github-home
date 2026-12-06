@@ -149,7 +149,7 @@ def retry_categories(job, review, ir):
     """Append one bounded repair pass for ambiguous classifications."""
     if (job.max_calls and len(job.runs) >= job.max_calls) or len(job.units) >= 1000:
         return False
-    from .parallel_import import LINKED
+    from .parallel_import import has_separate_answers
     from .question_extraction import text_question_sections
 
     blocks = ir["blocks"]
@@ -168,7 +168,7 @@ def retry_categories(job, review, ir):
         else:
             if sections is None:
                 sections = {}
-                if not ir.get("footnotes") and not any(LINKED.search(b["raw_text"]) for b in blocks):
+                if not ir.get("footnotes") and not has_separate_answers(blocks):
                     sections, _ = text_question_sections(blocks)
             if (
                 d["question_block_ids"] != [d["id"]]

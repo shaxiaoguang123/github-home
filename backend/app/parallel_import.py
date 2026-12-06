@@ -17,6 +17,13 @@ LINKED = re.compile(
 ORDINAL = re.compile(r"^\s*(?:(?:Q(?:uestion)?|题目|第)\s*)?(\d{1,5})\s*[.)、：:题]", re.I)
 
 
+QUESTION_ASIDE = re.compile(r"(?<=[.!?])\s+\((?:see|refer to|compare) (?:the )?previous question[.!]?\)", re.I)
+
+
+def has_separate_answers(blocks):
+    return any(LINKED.search(QUESTION_ASIDE.sub("", b["raw_text"])) for b in blocks)
+
+
 def ranges(units, ir):
     if ir.get("footnotes") or any(LINKED.search(b["raw_text"]) for b in ir["blocks"]):
         return [units]

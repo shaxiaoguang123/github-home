@@ -72,10 +72,8 @@ def test_export_excludes_private_answers(admin_client):
         assert b"~~~cpp" in z.read(z.namelist()[0])
 
 
-@pytest.mark.parametrize("linked_answers", [False, True])
-def test_complete_text_sections_are_independent_of_other_unknown_blocks(
-    admin_client, db, monkeypatch, linked_answers
-):
+@pytest.mark.parametrize("link", ["none", "citation", "answer_key"])
+def test_complete_text_sections_are_independent_of_other_unknown_blocks(admin_client, db, monkeypatch, link):
     c = admin_client
     registry = dict(
         providers=[
@@ -93,15 +91,18 @@ def test_complete_text_sections_are_independent_of_other_unknown_blocks(
     ai_config.put_private(db, "ai_registry", registry)
     db.commit()
     questions = ["What is a weak reference?", "What remains unresolved?", "How does a queue preserve order?"]
+    first_answer = "It does not own the object."
+    if link == "citation":
+        first_answer += " (See the previous question.)"
     data = "\n\n".join(
         title + "\n--------------------------------" + "\n\n" + body
         for title, body in zip(
             questions,
-            ["It does not own the object.", "This gap needs review.", "First in, first out."],
+            [first_answer, "This gap needs review.", "First in, first out."],
             strict=True,
         )
     )
-    if linked_answers:
+    if link == "answer_key":
         data += "\n\nAnswer key\n\nA detached answer could belong to any of the questions."
     uploaded = c.post(
         "/api/v3/imports",
@@ -117,7 +118,7 @@ def test_complete_text_sections_are_independent_of_other_unknown_blocks(
     def extract(profile, prompt, unit, **kwargs):
         first, rule1, answer1, skipped, rule2, gap, last, rule3, answer3, *_ = unit["primary_block_ids"]
         assert unit["source_layout_ids"] == [rule1, rule2, rule3]
-        if linked_answers:
+        if link == "answer_key":
             assert "source_question_ids" not in unit
         else:
             assert unit["source_question_ids"] == [first, skipped, last]
@@ -146,9 +147,14 @@ def test_complete_text_sections_are_independent_of_other_unknown_blocks(
     ids = c.get(f"/api/import/{jid}").json()["result_ids"]
     review = c.get(f"/api/v2/import/{jid}/review").json()
     assert len([b for b in review["ignored"] if b["reason"] == "source_layout"]) == 3
-    if linked_answers:
+    if link == "answer_key":
         assert ids == []
         assert all("page_unassigned" in d["auto_hold"]["reasons"] for d in review["drafts"])
     else:
-        assert [db.get(Content, ident).title for ident in ids] == [questions[0], questions[2]]
+        expected = questions[::2]
+        if link == "citation":
+            expected = questions[2:]
+            assert review["drafts"][0]["title"] == questions[0]
+            assert "page_unassigned" in review["drafts"][0]["auto_hold"]["reasons"]
+        assert [db.get(Content, ident).title for ident in ids] == expected
         assert len(review["unassigned"]) == 2

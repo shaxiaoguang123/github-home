@@ -130,7 +130,7 @@ def worked_example_title(frame, blocks):
 def chunk_units(
     ir, categories, mode, first_page=None, last_page=None, context_limit=32000, *, align_questions=False
 ):
-    from .parallel_import import HEAD, LINKED
+    from .parallel_import import HEAD, has_separate_answers
 
     # This bound reserves room for both JSON instructions and structured output.
     size = min({"fast": 6500, "standard": 4400, "precise": 2800}[mode], max(500, context_limit // 3))
@@ -143,7 +143,7 @@ def chunk_units(
     current = []
     chars = 0
     sections, layout_only = text_question_sections(blocks)
-    bounded = sections and not ir.get("footnotes") and not any(LINKED.search(b["raw_text"]) for b in blocks)
+    bounded = sections and not ir.get("footnotes") and not has_separate_answers(blocks)
     adoc_heads = {b["id"] for b in blocks if b.get("adoc_title") and not b.get("adoc_unverified")}
     adoc_owner = {bid: head for head in adoc_heads for bid in sections.get(head, ())} if bounded else {}
 

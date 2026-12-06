@@ -95,7 +95,7 @@ def apply_safe(db, job, review, *, only=None, receipt_suffix=""):
     from .ai_business import Generate, queue_answers
     from .document_ir import read_ir
     from .ingestion import Confirm, Decision, confirm, draft_blocks, mark_duplicates
-    from .parallel_import import LINKED
+    from .parallel_import import has_separate_answers
     from .question_extraction import text_question_sections
 
     jid = review.import_id
@@ -117,7 +117,7 @@ def apply_safe(db, job, review, *, only=None, receipt_suffix=""):
     if (
         (uncertain or asciidoc)
         and not ir.get("footnotes")
-        and not any(LINKED.search(b["raw_text"]) for b in blocks.values())
+        and not has_separate_answers(blocks.values())
     ):
         bounded, _ = text_question_sections(ir["blocks"])
     frames = {frame["stem"][0]: frame for frame in ir.get("worked_examples", [])}
