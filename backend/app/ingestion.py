@@ -632,6 +632,9 @@ def revise(jid: int, data: ReviewEdits, db: Session = Depends(get_db)):
             and prior.get("answer") == d.answer
             and prior.get("title") == d.title
         )
+        if unchanged and prior.get("category_id") == d.category_id and prior.get("tags", []) == d.tags:
+            rows.append(dict(prior))
+            continue
         retained = {
             k: prior[k]
             for k in ("source_title_ids", "format_id", "format_state", "formatted_stem", "format_job")

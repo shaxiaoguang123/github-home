@@ -90,7 +90,7 @@ export function ImportProgress({ job: j }: { job: ImportJobProgress }) {
     x
       ? [
           count(x.extracting_done, x.extracting_total),
-          delivered ? delivered + " 个分组已交付" : "",
+          delivered && !audit ? delivered + " 个分组已交付" : "",
           unassigned ? "待处理 " + unassigned + " 块原文" : "",
         ]
           .filter(Boolean)
@@ -105,7 +105,11 @@ export function ImportProgress({ job: j }: { job: ImportJobProgress }) {
     add(
       "独立复核",
       audit ? state : j.error ? "attention" : "waiting",
-      audit && x ? count(x.done, x.total) : "",
+      audit && x
+        ? [count(x.done, x.total), delivered ? delivered + " 个分组已交付" : ""]
+            .filter(Boolean)
+            .join("\n")
+        : "",
     );
   const passed = x?.format_passed || 0,
     review = x?.format_review || 0,

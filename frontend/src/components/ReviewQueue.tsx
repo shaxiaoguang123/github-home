@@ -43,6 +43,7 @@ export const flagLabels: Record<string, string> = {
   example_boundary: "例题框内题干或解答范围不一致，请核对原页",
   example_external_source: "例题引用了框外图表或页面，请核对材料是否齐全",
   low_confidence: "拆题、归类或复核结论不确定",
+  audit_review: "独立复核需人工核对",
   category_unclear: "分类或分类依据不完整",
   category_conflict: "存在多个同名分类",
   commit_capacity: "本轮入库数量已满",

@@ -157,6 +157,7 @@ const verbs: Record<string, string> = {
   "parts.created": "已划分独立分组",
   "parts.published": "分组已交付",
   "parts.held": "受原文归属调整影响的分片保留待校对",
+  "audit.superseded": "草稿或来源已更新，旧复核结果留档",
   "parts.joined": "已按原文顺序合并",
   "unit.replay": "已单独重跑原文片段",
   "unit.split": "已缩小本段处理范围",

@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page, type TestInfo } from "@playwright/test";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -31,21 +31,32 @@ async function registerProvider(page: Page, id: string, port: number) {
     .active_profiles[id] as string;
 }
 
-test("a completed authored group can be practiced before a failed group is resent", async ({
-  page,
-  browserName,
-}, info) => {
-  const calls: number[] = [];
+async function checkGroupRecovery(
+  page: Page,
+  browserName: string,
+  info: TestInfo,
+  review: boolean,
+) {
+  const calls: string[] = [];
+  const failedGroup = review ? "review:1" : "extract:1";
   const server = createServer(async (req, res) => {
     const chunks: Buffer[] = [];
     for await (const chunk of req) chunks.push(chunk);
-    const { chunk_id: index, source_question_ids: ids } = JSON.parse(
+    const {
+      chunk_id: index,
+      source_question_ids: ids,
+      candidates,
+    } = JSON.parse(
       JSON.parse(Buffer.concat(chunks).toString()).messages.at(-1).content[0]
         .text,
     );
     res.setHeader("Content-Type", "application/json");
-    if (index === 1 && !calls.includes(index)) {
-      calls.push(index);
+    const key = candidates
+      ? "review:" + (candidates.length === 4 ? 1 : 2)
+      : "extract:" + index;
+    const fail = key === failedGroup && !calls.includes(key);
+    calls.push(key);
+    if (fail) {
       res
         .writeHead(502)
         .end(
@@ -53,7 +64,22 @@ test("a completed authored group can be practiced before a failed group is resen
         );
       return;
     }
-    calls.push(index);
+    const answer = candidates
+      ? {
+          verdicts: candidates.map(({ id }: { id: string }) => ({
+            id,
+            decision: "accept",
+            reason: "Complete",
+          })),
+        }
+      : {
+          questions: ids.map((question: string) => ({
+            question,
+            new_category: "Systems",
+            certainty: "high",
+            rationale: "Authored systems question",
+          })),
+        };
     res.end(
       JSON.stringify({
         id: "part-e2e",
@@ -65,14 +91,7 @@ test("a completed authored group can be practiced before a failed group is resen
             finish_reason: "stop",
             message: {
               role: "assistant",
-              content: JSON.stringify({
-                questions: ids.map((question: string) => ({
-                  question,
-                  new_category: "Systems",
-                  certainty: "high",
-                  rationale: "Authored systems question",
-                })),
-              }),
+              content: JSON.stringify(answer),
             },
           },
         ],
@@ -88,14 +107,29 @@ test("a completed authored group can be practiced before a failed group is resen
       localStorage.setItem("margin-theme", "system"),
     );
     await login(page);
-    const model = "authored-" + browserName;
+    const model = (review ? "audit-" : "authored-") + browserName;
     const profile = await registerProvider(page, model, address.port);
     await mutate(page, "/v3/ai/providers/" + model + "/scheduling", "PUT", {
       expected_revision: 0,
       limit: 2,
     });
-    const names =
-      browserName === "webkit"
+    const names = review
+      ? browserName === "webkit"
+        ? [
+            "How does graph coloring help register allocation",
+            "What does block alignment change",
+            "Why are hash seeds process specific",
+            "When should a compiler inline a function",
+            "How do monotonic clocks handle leap seconds",
+          ]
+        : [
+            "What makes a socket descriptor reusable",
+            "When are string slices backed by a buffer",
+            "How does column pruning reduce scan size",
+            "Why are virtual methods dispatched through a table",
+            "What gives a queue backpressure",
+          ]
+      : browserName === "webkit"
         ? [
             "Why do foreign keys restrict deletes",
             "What makes a late binding resolve",
@@ -119,6 +153,10 @@ test("a completed authored group can be practiced before a failed group is resen
       parallel: "true",
       batch: randomUUID(),
     });
+    if (review) {
+      search.set("reviewer", model);
+      search.set("reviewer_profile", profile);
+    }
     const upload = await page.request.post("/api/v3/imports?" + search, {
       headers: { "X-CSRF-Token": await csrf(page) },
       multipart: {
@@ -135,17 +173,23 @@ test("a completed authored group can be practiced before a failed group is resen
     await expect(
       page.getByText("部分完成 · 1 条已入库 · 1 个分组待恢复", { exact: true }),
     ).toBeVisible();
-    await expect(page.getByRole("list", { name: "导入进度" })).toContainText(
-      "1 个分组已交付",
-    );
+    await expect(
+      page
+        .getByRole("list", { name: "导入进度" })
+        .getByRole("listitem")
+        .filter({ hasText: review ? "独立复核" : "拆题分类" }),
+    ).toContainText("1 个分组已交付");
     const initialCalls = [...calls];
-    expect([...initialCalls].sort()).toEqual([1, 2]);
+    expect([...initialCalls].sort()).toEqual([
+      ...titles.map((_, i) => "extract:" + (i + 1)),
+      ...(review ? ["review:1", "review:2"] : []),
+    ]);
     const read = async () =>
       (await (await page.request.get("/api/import/" + id)).json()).result_ids;
     const [completed] = await read();
     await page.getByText("本次已入库 1 条", { exact: true }).click();
     await expect(
-      page.getByRole("link", { name: titles[1], exact: true }),
+      page.getByRole("link", { name: titles.at(-1), exact: true }),
     ).toBeVisible();
     for (const [width, height] of [
       [1440, 900],
@@ -158,7 +202,9 @@ test("a completed authored group can be practiced before a failed group is resen
           reducedMotion: "reduce",
         });
         await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
-        await page.getByRole("heading", { name: "authored.md", exact: true }).scrollIntoViewIfNeeded();
+        await page
+          .getByRole("heading", { name: "authored.md", exact: true })
+          .scrollIntoViewIfNeeded();
         await expect
           .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
           .toBeLessThanOrEqual(width);
@@ -173,20 +219,34 @@ test("a completed authored group can be practiced before a failed group is resen
     await page.getByRole("button", { name: /展开分片与执行记录/ }).click();
     await page
       .getByRole("navigation", { name: "处理阶段" })
-      .getByRole("button", { name: /拆题与归属/ })
+      .getByRole("button", { name: review ? /独立复核/ : /拆题与归属/ })
       .click();
     await page.getByRole("button", { name: "1 · 已中断", exact: true }).click();
     const sent = page.waitForResponse((res) => res.url().endsWith("/resend"));
     page.once("dialog", (dialog) => dialog.accept());
     await page.getByRole("button", { name: "核对后重发", exact: true }).click();
     expect((await sent).ok()).toBeTruthy();
-    await expect.poll(async () => (await read()).length).toBe(2);
-    expect((await read())[1]).toBe(completed);
-    expect(calls).toEqual([...initialCalls, 1]);
+    await expect.poll(async () => (await read()).length).toBe(titles.length);
+    expect((await read()).at(-1)).toBe(completed);
+    expect(calls).toEqual([...initialCalls, failedGroup]);
   } finally {
     server.closeAllConnections();
     server.close();
   }
+}
+
+test("a completed authored group can be practiced before a failed group is resent", async ({
+  page,
+  browserName,
+}, info) => {
+  await checkGroupRecovery(page, browserName, info, false);
+});
+
+test("an independently reviewed group can be practiced before a failed review is resent", async ({
+  page,
+  browserName,
+}, info) => {
+  await checkGroupRecovery(page, browserName, info, true);
 });
 
 test("a corrupt PDF page stays local while later pages and targeted recovery remain available", async ({

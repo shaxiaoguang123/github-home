@@ -117,6 +117,7 @@ def uncertain_pages(rows, blocks, notes, unassigned):
 
 def apply_safe(db, job, review, *, only=None, candidate_ids=None, receipt_suffix=""):
     from .ai_business import Generate, queue_answers
+    from .ai_models import AIJob
     from .document_ir import read_ir
     from .ingestion import Confirm, Decision, confirm, draft_blocks, mark_duplicates
     from .markdown_checks import source_title
@@ -130,7 +131,9 @@ def apply_safe(db, job, review, *, only=None, candidate_ids=None, receipt_suffix
         from .formatting import queue_needed
 
         queue_needed(db, job, review, candidate_ids=candidate_ids)
-    progressive = job.payload.get("publish_by_part")
+    audit_job = db.get(AIJob, job.payload["audit_job"]) if job.payload.get("audit_job") else None
+    audit_states = audit_job.payload.get("candidate_states", {}) if audit_job else {}
+    progressive = bool(job.payload.get("publish_by_part") or audit_states)
     batch_ids = set()
     if progressive:
         versions = job.payload.get("automatic_result", {}).get("versions", {})
@@ -153,8 +156,8 @@ def apply_safe(db, job, review, *, only=None, candidate_ids=None, receipt_suffix
 
     ir = read_ir(db, jid, review.document_version)
     blocks = {b["id"]: b for b in ir["blocks"]}
-    comparison = {d["id"]: d for d in candidates}
-    if progressive:
+    comparison = {**audit_states, **{d["id"]: d for d in candidates}}
+    if job.payload.get("publish_by_part"):
         # Include authored titles and stimuli even when their group is waiting for a model.
         for unit in job.units:
             for frame in unit.get("source_answer_frames", []):
@@ -235,6 +238,8 @@ def apply_safe(db, job, review, *, only=None, candidate_ids=None, receipt_suffix
             holds.append("source_gap")
         if d.get("certainty") != "high":
             holds.append("low_confidence")
+        if request.get("audit_model") and (d.get("audit") or {}).get("decision") != "accept":
+            holds.append("audit_review")
         if not why or bool(cid) == bool(proposed) or (cid and cid not in valid):
             holds.append("category_unclear")
         if len(choices) > 1:

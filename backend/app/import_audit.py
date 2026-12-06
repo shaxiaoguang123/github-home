@@ -4,6 +4,7 @@ from typing import Literal
 
 from fastapi import HTTPException
 from pydantic import Field
+from sqlalchemy import select
 
 from .ai import enqueue, profile_for
 from .ai_config import digest
@@ -12,7 +13,7 @@ from .auto_import import apply_safe
 from .document_ir import read_ir
 from .models import ImportJob
 from .schemas import StrictModel
-from .v2_models import ImportReview
+from .v2_models import ImportReview, QuestionDocumentSource
 
 
 class Verdict(StrictModel):
@@ -25,6 +26,14 @@ class Audit(StrictModel):
     verdicts: list[Verdict] = Field(min_length=1, max_length=12)
 
 
+def draft_fingerprint(draft):
+    from .formatting import fingerprint
+
+    return digest(
+        [fingerprint(draft), draft.get("new_category"), draft.get("rationale"), draft.get("certainty")]
+    )
+
+
 def schedule(db, source, review, ir):
     request = source.payload["request"]
     model = request["audit_model"]
@@ -35,6 +44,7 @@ def schedule(db, source, review, ir):
     rows = []
     units = []
     starts = {d["id"] for d in review.drafts}
+    following = {}
     for draft in review.drafts:
         ids = draft["question_block_ids"] + draft["answer_block_ids"]
         indexes = sorted(
@@ -48,6 +58,8 @@ def schedule(db, source, review, ir):
         if sum(len(b[1]) for b in raw) > 18000:
             continue
         end = max(positions[b] for b in ids) + 1
+        after = blocks[end]["id"] if end < len(blocks) else None
+        following[draft["id"]] = after
         rows.append(
             dict(
                 id=draft["id"],
@@ -58,7 +70,7 @@ def schedule(db, source, review, ir):
                 category=draft.get("category_id") or draft.get("new_category"),
                 tags=draft["tags"],
                 blocks=raw,
-                next_block_is_question=end < len(blocks) and blocks[end]["id"] in starts,
+                next_block_is_question=after in starts,
                 reaches_end=end == len(blocks),
             )
         )
@@ -96,6 +108,78 @@ def schedule(db, source, review, ir):
         from .parallel_import import split
 
         split(db, job, [[u] for u in units])
+        if job.payload.get("joining"):
+            job.payload = {
+                **job.payload,
+                "publish_by_part": True,
+                "candidate_states": {
+                    d["id"]: dict(
+                        title=d["title"],
+                        question_block_ids=d["question_block_ids"],
+                        declared_answer_boundary=d.get("declared_answer_boundary", False),
+                        fingerprint=draft_fingerprint(d),
+                        following=following.get(d["id"]),
+                    )
+                    for d in review.drafts
+                },
+            }
+
+
+def publish_group(db, job, part):
+    from .import_monitor import event
+
+    p = job.payload
+    jid = p["import_id"]
+    version = p["document_version"]
+    review = db.get(ImportReview, jid)
+    original = db.get(ImportJob, jid)
+    source = db.get(AIJob, p["source"])
+    if (
+        not review
+        or not source
+        or review.document_version != version
+        or original.status != "ready"
+        or original.options.get("document_version") != version
+        or source.payload.get("audit_job") != job.id
+    ):
+        event(db, jid, "audit.superseded", job=part.id)
+        return
+    rows = {d["id"]: dict(d) for d in review.drafts}
+    starts = rows.keys() | {
+        ids[0]
+        for ids in db.scalars(
+            select(QuestionDocumentSource.question_block_ids).where(
+                QuestionDocumentSource.import_id == jid,
+                QuestionDocumentSource.document_version == version,
+            )
+        )
+        if ids
+    }
+    matched = set()
+    skipped = 0
+    for unit, result in zip(part.units, part.results, strict=True):
+        inputs = {r["id"]: r for r in unit["candidates"]}
+        for verdict in result["verdicts"]:
+            ident = verdict["id"]
+            before = p["candidate_states"][ident]
+            draft = rows.get(ident)
+            if (
+                not draft
+                or before["fingerprint"] != draft_fingerprint(draft)
+                or (before["following"] in starts) != inputs[ident]["next_block_is_question"]
+            ):
+                skipped += 1
+                continue
+            draft["audit"] = verdict
+            if verdict["decision"] != "accept":
+                draft["certainty"] = "review"
+            matched.add(ident)
+    if skipped:
+        event(db, jid, "audit.superseded", job=part.id, candidates=skipped)
+    if matched:
+        review.drafts = list(rows.values())
+        db.flush()
+        apply_safe(db, source, review, candidate_ids=matched, receipt_suffix=f"audit-{part.id}")
 
 
 def apply(db, job, index, result):

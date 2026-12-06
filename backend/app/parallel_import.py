@@ -174,7 +174,10 @@ def collect(db, child):
     published = parent.payload.get("published_parts", [])
     jid = parent.payload["import_id"]
     if progressive and child.status == "completed" and child.id not in published:
-        ingestion.finish_extraction(db, parent, child.results, part=child)
+        if parent.kind == "extract":
+            ingestion.finish_extraction(db, parent, child.results, part=child)
+        else:
+            import_audit.publish_group(db, parent, child)
         parent.payload = {**parent.payload, "published_parts": [*published, child.id]}
         event(db, jid, "parts.published", job=parent.id, child=child.id)
     if len(parts) != len(ids) or any(p.status != "completed" for p in parts.values()):
@@ -190,7 +193,7 @@ def collect(db, child):
         raise ValueError("incomplete_join")
     parent.payload = {**parent.payload, "joining": False}
     parent.runs = runs
-    if progressive:
+    if parent.kind == "extract" and progressive:
         from .document_ir import read_ir
         from .models import ImportJob
         from .v2_models import ImportReview
@@ -200,7 +203,7 @@ def collect(db, child):
             import_audit.retry_categories(parent, review, read_ir(db, jid, review.document_version))
     elif parent.kind == "extract":
         ingestion.finish_extraction(db, parent, results)
-    else:
+    elif not progressive:
         parent.results = results[:-1]
         import_audit.apply(db, parent, len(results) - 1, results[-1])
     parent.results = results

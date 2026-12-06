@@ -315,7 +315,10 @@ def test_retained_source_is_actionable_until_replayed(admin_client, db, monkeypa
     assert c.get(f"/api/import/{jid}").json()["extraction"]["unassigned"] == 0
 
 
-def test_ordered_join_of_parallel_questions_and_independent_audits(admin_client, db, monkeypatch):
+@pytest.mark.parametrize("owner_edits", [False, True])
+def test_ordered_join_of_parallel_questions_and_independent_audits(
+    admin_client, db, monkeypatch, owner_edits
+):
     from uuid import uuid4
 
     from app.ai_models import AIJob
@@ -352,11 +355,24 @@ def test_ordered_join_of_parallel_questions_and_independent_audits(admin_client,
     assert len(parent.payload["children"]) == len(names)
     barrier = threading.Barrier(2)
     release = threading.Event()
+    audits = []
 
     def respond(profile, prompt, unit, **kw):
         if "candidates" in unit:
+            group = [x["id"] for x in unit["candidates"]]
+            first_attempt = not audits
+            audits.append(group)
+            if first_attempt:
+                raise ai.ai_provider.ProviderError("http_502")
             return dict(
-                verdicts=[dict(id=x["id"], decision="accept", reason="ok") for x in unit["candidates"]]
+                verdicts=[
+                    dict(
+                        id=rid,
+                        decision="review" if len(group) == 2 and rid == group[-1] else "accept",
+                        reason="needs a second look" if len(group) == 2 and rid == group[-1] else "ok",
+                    )
+                    for rid in group
+                ]
             ), {}
         bid, answer = unit["primary_block_ids"]
         if unit["chunk_id"] <= 2:
@@ -390,17 +406,66 @@ def test_ordered_join_of_parallel_questions_and_independent_audits(admin_client,
         finally:
             release.set()
         assert first.result() and second.result()
-    for _ in range(15):
-        if not ai.run_next():
-            break
+    for _ in names[2:]:
+        assert ai.run_next()
     db.expire_all()
     assert parent.status == "completed"
     audit = db.get(AIJob, parent.payload["audit_job"])
-    assert len(audit.payload["children"]) == 2 and audit.status == "completed"
+    failed_id, delivered_id = audit.payload["children"]
+    assert audit.payload["publish_by_part"]
+    assert ai.run_next() and ai.run_next() and not ai.run_next()
+    db.expire_all()
+    failed = db.get(AIJob, failed_id)
+    assert failed.error_code == "result_unknown"
+    assert audit.payload["published_parts"] == [delivered_id]
+    detail = c.get(f"/api/import/{jid}").json()
+    assert detail["extraction"]["stage"] == "独立复核"
+    assert detail["extraction"]["parallel_delivered"] == 1
+    assert detail["extraction"]["parallel_blocked"] == 1
+    (early,) = detail["result_ids"]
+    assert db.get(Content, early).title == f"5. Explain {names[4]}?"
+
+    review_url = f"/api/v2/import/{jid}/review"
+    if owner_edits:
+        review = c.get(review_url).json()
+        rows = [
+            {
+                k: row[k]
+                for k in (
+                    "id",
+                    "title",
+                    "question_block_ids",
+                    "answer_block_ids",
+                    "answer",
+                    "category_id",
+                    "tags",
+                )
+            }
+            for row in review["drafts"]
+        ]
+        assert rows[0]["id"] == audits[0][0]
+        rows[0]["title"] = "Edited after audit was dispatched"
+        saved = c.patch(review_url, json=dict(expected_draft_revision=review["version"], drafts=rows))
+        assert saved.is_success, saved.text
+    resend = f"/api/v3/ai/jobs/{failed_id}/resend"
+    assert c.post(resend, json=dict(attempt=failed.attempt, confirm_possible_charge=True)).is_success
+    assert ai.run_next() and not ai.run_next()
+    db.expire_all()
+    assert audit.status == "completed" and audit.payload["published_parts"] == [delivered_id, failed_id]
+    assert audits == [audits[0], audits[1], audits[0]]
     ids = db.get(ImportJob, jid).result_ids
+    assert ids[-1] == early
     assert [db.get(Content, i).title for i in ids] == [
-        f"{i}. Explain {name}?" for i, name in enumerate(names, 1)
+        f"{i}. Explain {name}?" for i, name in enumerate(names[:-1], 1) if not (owner_edits and i == 1)
     ]
+    pending = {d["id"]: d for d in c.get(review_url).json()["drafts"]}
+    vetoed = pending[audits[1][-1]]
+    assert vetoed["audit"]["decision"] == "review" and "audit_review" in vetoed["auto_hold"]["reasons"]
+    if owner_edits:
+        changed = pending[audits[0][0]]
+        assert changed["title"] == "Edited after audit was dispatched" and "audit" not in changed
+        events = c.get(f"/api/v3/imports/{jid}/events").json()["items"]
+        assert any(e["action"] == "audit.superseded" and e["details"]["candidates"] == 1 for e in events)
 
 
 @pytest.mark.parametrize("owner_assigned", [False, True])
