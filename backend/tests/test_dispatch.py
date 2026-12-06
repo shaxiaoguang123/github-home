@@ -343,6 +343,22 @@ def test_linked_answer_key_disables_fanout():
     assert len(ranges(units, ir)) == 1
 
 
+def test_numbered_code_line_is_not_a_split_boundary():
+    from app.parallel_import import smaller_unit
+
+    lines = [
+        ["a", "1. What does this code print?"],
+        ["b", "Here is the input:\n~~~text"],
+        ["c", "2. Is this literal part of the program?"],
+        ["d", "~~~"],
+    ]
+    ir = dict(blocks=[dict(id=k, raw_text=v, kind="paragraph", chapter_path=[]) for k, v in lines])
+    unit = dict(
+        blocks=lines, primary_block_ids=[k for k, _ in lines], boundary_contract="starts_v1", context=[]
+    )
+    assert smaller_unit(unit, ir) is None
+
+
 def test_model_change_requires_current_destination_consent(admin_client, db):
     install(db)
     j = queue(db)

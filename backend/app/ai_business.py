@@ -223,7 +223,10 @@ def recommend(pid: int, data: Recommend, db: Session = Depends(get_db)):
 
 def rejected_assignment(job, index):
     return any(
-        r["index"] == index and r.get("error_code") in ("invalid_result", "invalid_output") for r in job.runs
+        r["index"] == index
+        and not r.get("before_split")
+        and r.get("error_code") in ("invalid_result", "invalid_output")
+        for r in job.runs
     )
 
 
@@ -313,7 +316,9 @@ def apply_unit(db, job, index, result):
                 for frame in unit.get("worked_examples", [])
             )
             # A transport retry also consumes the second attempt.
-            prior = any(r["index"] == index and r.get("error_code") for r in job.runs)
+            prior = any(
+                r["index"] == index and not r.get("before_split") and r.get("error_code") for r in job.runs
+            )
             if not prior:
                 if missed:
                     raise ValueError("missed_example")

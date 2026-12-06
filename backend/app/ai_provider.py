@@ -27,8 +27,9 @@ BOUNDARY = (
 
 
 class ProviderError(Exception):
-    def __init__(self, code, retry_after=0):
+    def __init__(self, code, retry_after=0, *, tokens=None):
         self.retry_after = retry_after
+        self.tokens = tokens
         super().__init__(code)
         self.code = code
 
@@ -154,6 +155,7 @@ def generate(profile, prompt, unit, *, probe=None, schema_mode=False, timeout=TI
         instruction += "\nOutput schema: " + json.dumps(schema, ensure_ascii=False)
     structured = schema and (schema_mode or probe == "json_schema")
     usage = request_id = finish_reason = None
+    stop = None
     parsed = None
     try:
         if probe == "stream_close":
@@ -211,6 +213,14 @@ def generate(profile, prompt, unit, *, probe=None, schema_mode=False, timeout=TI
                     output, request_id = response.output_text, response.id
                     finish_reason = response.status
                     usage = response.usage.total_tokens if response.usage else None
+                    stop = getattr(response.incomplete_details, "reason", None) or finish_reason
+                    if any(
+                        part.type == "refusal"
+                        for item in response.output
+                        if item.type == "message"
+                        for part in item.content
+                    ):
+                        stop = "refusal"
                 else:
                     content = [{"type": "text", "text": body}]
                     if image:
@@ -249,6 +259,7 @@ def generate(profile, prompt, unit, *, probe=None, schema_mode=False, timeout=TI
                     output, request_id = response.choices[0].message.content, response.id
                     finish_reason = response.choices[0].finish_reason
                     usage = response.usage.total_tokens if response.usage else None
+                    stop = "refusal" if response.choices[0].message.refusal else finish_reason
         elif proto == "anthropic":
             from anthropic import Anthropic
 
@@ -291,6 +302,7 @@ def generate(profile, prompt, unit, *, probe=None, schema_mode=False, timeout=TI
                     output = "".join(b.text for b in response.content if b.type == "text")
                     request_id, finish_reason = response.id, response.stop_reason
                     usage = response.usage.input_tokens + response.usage.output_tokens
+                    stop = finish_reason
         else:
             from google import genai
             from google.genai import types
@@ -320,10 +332,35 @@ def generate(profile, prompt, unit, *, probe=None, schema_mode=False, timeout=TI
                     if structured:
                         config["response_json_schema"] = schema
                     response = client.models.generate_content(model=model, contents=content, config=config)
-                    output, request_id = response.text, response.response_id
-                    finish_reason = str(response.candidates[0].finish_reason) if response.candidates else None
+                    finish = response.candidates[0].finish_reason if response.candidates else None
+                    finish_reason = getattr(finish, "value", finish)
                     usage = response.usage_metadata.total_token_count if response.usage_metadata else None
+                    blocked = getattr(response.prompt_feedback, "block_reason", None)
+                    stop = (
+                        "refusal"
+                        if blocked and blocked != types.BlockedReason.BLOCKED_REASON_UNSPECIFIED
+                        else finish_reason
+                    )
+                    output, request_id = response.text, response.response_id
         if parsed is None:
+            # A gateway can return valid JSON for the prefix despite an explicit incomplete response.
+            if stop not in (None, "completed", "stop", "end_turn", "stop_sequence", "STOP"):
+                if stop in ("length", "max_tokens", "max_output_tokens", "MAX_TOKENS"):
+                    code = "output_truncated"
+                elif stop in (
+                    "refusal",
+                    "content_filter",
+                    "SAFETY",
+                    "RECITATION",
+                    "BLOCKLIST",
+                    "PROHIBITED_CONTENT",
+                    "SPII",
+                    "IMAGE_SAFETY",
+                ):
+                    code = "output_filtered"
+                else:
+                    code = "output_incomplete"
+                raise ProviderError(code, tokens=usage)
             if not output or len(output) > 500000:
                 raise ValueError
             text = output.strip()
@@ -352,7 +389,12 @@ def generate(profile, prompt, unit, *, probe=None, schema_mode=False, timeout=TI
         raise
     except Exception as exc:
         status = getattr(exc, "status_code", getattr(exc, "code", None))
-        if status == 429:
+        if status in (400, 413, 422) and getattr(exc, "code", None) in (
+            "context_length_exceeded",
+            "input_too_long",
+        ):
+            code = "context_limit"
+        elif status == 429:
             code = (
                 "quota_exhausted"
                 if getattr(exc, "code", None) in ("insufficient_quota", "billing_hard_limit_reached")

@@ -70,6 +70,19 @@
 .trace-unit a {
   text-decoration: underline;
 }
+.trace-recovery {
+  margin-block: 12px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-alt);
+}
+.trace-recovery h4 {
+  margin: 0;
+}
+.trace-recovery ol {
+  padding-inline-start: 22px;
+}
 .trace-events {
   list-style: none;
 }

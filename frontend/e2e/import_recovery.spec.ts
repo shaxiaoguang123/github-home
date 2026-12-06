@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { createServer } from "node:http";
 import { csrf, login, mutate, unique } from "./helpers";
 
 async function prepare(page: Page, titles: string[], answer?: string) {
@@ -39,6 +40,143 @@ async function prepare(page: Page, titles: string[], answer?: string) {
   await page.getByRole("button", { name: "智能拆题与复核" }).click();
   return id;
 }
+
+test("a truncated result is held until the owner approves smaller question ranges", async ({
+  page,
+  browserName,
+}, info) => {
+  const requests: string[][] = [];
+  const server = createServer(async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const text = JSON.parse(Buffer.concat(chunks).toString()).messages.at(-1)
+      .content[0].text;
+    const blocks = JSON.parse(text).blocks as [string, string][];
+    requests.push(blocks.map(([, value]) => value));
+    res.setHeader("Content-Type", "application/json");
+    res.end(
+      JSON.stringify({
+        id: "truncate-e2e",
+        object: "chat.completion",
+        model: "sample",
+        choices: [
+          {
+            index: 0,
+            finish_reason: blocks.length === 4 ? "length" : "stop",
+            message: {
+              role: "assistant",
+              content: JSON.stringify({
+                questions: [
+                  {
+                    question: blocks[0][0],
+                    answers: [{ start: blocks[1][0], end: blocks[1][0] }],
+                  },
+                ],
+              }),
+            },
+          },
+        ],
+      }),
+    );
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const address = server.address();
+    if (!address || typeof address === "string")
+      throw Error("Missing provider port");
+    await login(page);
+    const provider = "resize-" + browserName;
+    const config = {
+      text: JSON.stringify({
+        providers: [
+          {
+            id: provider,
+            name: provider,
+            protocol: "openai_compatible",
+            base_url: "http://127.0.0.1:" + address.port + "/v1",
+            credential_ref: "none",
+          },
+        ],
+        models: [{ id: provider, provider_id: provider, model_id: "sample" }],
+      }),
+      source: "json",
+    };
+    const preview = await (
+      await mutate(page, "/ai/config/preview", "POST", config)
+    ).json();
+    await mutate(page, "/ai/config/confirm", "POST", {
+      ...config,
+      preview_hash: preview.preview_hash,
+    });
+    const lines = [
+      "1. How does paging work (" + browserName + ")?",
+      "Maps addresses into frames.",
+      "2. What does a mutex protect (" + browserName + ")?",
+      "A critical section.",
+    ];
+    const upload = await page.request.post("/api/import", {
+      headers: { "X-CSRF-Token": await csrf(page) },
+      multipart: {
+        file: {
+          name: "recovery.md",
+          mimeType: "text/markdown",
+          buffer: Buffer.from(lines.join("\n")),
+        },
+      },
+    });
+    expect(upload.ok()).toBeTruthy();
+    const { id } = await upload.json();
+    const record = async () =>
+      await (await page.request.get("/api/import/" + id)).json();
+    await expect.poll(async () => (await record()).status).toBe("ready");
+    await mutate(page, "/v2/import/" + id + "/analyze", "POST", {
+      model_id: provider,
+    });
+    await page.setViewportSize(
+      browserName === "webkit"
+        ? { width: 390, height: 844 }
+        : { width: 1440, height: 900 },
+    );
+    await page.emulateMedia({
+      colorScheme: browserName === "webkit" ? "dark" : "light",
+      reducedMotion: "reduce",
+    });
+    await page.goto("/workspace/import/" + id);
+    await page.getByRole("button", { name: /展开分片与执行记录/ }).click();
+    await page
+      .getByRole("navigation", { name: "处理阶段" })
+      .getByRole("button", { name: /拆题与归属/ })
+      .click();
+    const recovery = page.getByRole("region", { name: "缩小原文范围" });
+    await expect(recovery.getByRole("listitem")).toHaveCount(2);
+    expect((await record()).result_ids).toEqual([]);
+    expect(requests).toEqual([lines]);
+    expect(
+      await recovery.evaluate((el) => el.scrollWidth <= el.clientWidth),
+    ).toBeTruthy();
+    await recovery.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: info.outputPath("smaller-ranges.png") });
+    page.once("dialog", (dialog) => dialog.accept());
+    const resumed = page.waitForResponse((r) => r.url().endsWith("/split"));
+    await recovery.getByRole("button", { name: "拆成两段继续" }).click();
+    expect((await resumed).ok()).toBeTruthy();
+    await expect
+      .poll(async () => {
+        const review = await (
+          await page.request.get("/api/v2/import/" + id + "/review")
+        ).json();
+        return review.drafts?.map((d: { title: string; answer: string }) => [
+          d.title,
+          d.answer,
+        ]);
+      })
+      .toEqual([lines.slice(0, 2), lines.slice(2)]);
+    expect(requests).toEqual([lines, lines.slice(0, 2), lines.slice(2)]);
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
+});
 
 test("recheck matches before committing and reparse a partially confirmed document separately", async ({
   page,

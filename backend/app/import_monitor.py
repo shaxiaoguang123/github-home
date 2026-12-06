@@ -16,6 +16,7 @@ from .models import AuditLog, ImportJob
 from .scheduling import POOL, Capacity, lock
 
 router = APIRouter(prefix="/api/v3/imports", dependencies=[Depends(require_admin)])
+SPLIT_ERRORS = {"context_limit", "output_truncated"}
 
 
 def event(db, jid, action, **details):
@@ -109,7 +110,8 @@ def preview(db, key):
         files=len(rows),
         saved_pages=sum(len(j.pages) for j in rows),
         stored=sum(len(j.result_ids) for j in rows),
-        failed=[j.id for j in work if j.status == "failed"],
+        failed=[j.id for j in work if j.status == "failed" and j.error_code not in SPLIT_ERRORS],
+        resize=[j.id for j in work if j.status == "failed" and j.error_code in SPLIT_ERRORS],
         unknown=[j.id for j in work if j.error_code == "result_unknown"],
         paused_jobs=sum(j.status == "paused" for j in work),
         active=sum(j.status == "running" for j in work),
@@ -172,7 +174,7 @@ def command(data: Command, db: Session = Depends(get_db)):
                 f.status = "queued"
     elif data.action == "retry_failed":
         for j in work:
-            if j.status == "failed":
+            if j.status == "failed" and j.error_code not in SPLIT_ERRORS:
                 j.status, j.error_code = "queued", ""
         for f in rows:
             if f.status == "failed":
@@ -319,7 +321,15 @@ def stages(jid: int, db: Session = Depends(get_db)):
                 runs=[
                     {
                         k: r.get(k)
-                        for k in ("index", "status", "attempt", "tokens", "latency_ms", "error_code")
+                        for k in (
+                            "index",
+                            "status",
+                            "attempt",
+                            "tokens",
+                            "latency_ms",
+                            "error_code",
+                            "before_split",
+                        )
                     }
                     for r in j.runs
                 ],
@@ -375,8 +385,17 @@ def unit(jid: int, job_id: int, index: int, db: Session = Depends(get_db)):
     item = job.units[index]
     blocks = item.get("blocks", [])
     result = job.results[index] if index < len(job.results) else None
+    recovery = split_scope(db, job, index)
+    retired = {r["attempt"] for r in job.runs if r.get("before_split")}
     return dict(
         replay=replay_scope(db, job, index),
+        split=recovery[0] if recovery else None,
+        split_needed=(
+            job.kind in ("extract", "extract_part")
+            and job.status == "failed"
+            and job.error_code in SPLIT_ERRORS
+            and index == len(job.results)
+        ),
         questions=extracted_questions(job, index),
         blocks=blocks,
         version=job.payload.get("document_version"),
@@ -390,6 +409,7 @@ def unit(jid: int, job_id: int, index: int, db: Session = Depends(get_db)):
                 finished=d.finished,
                 state=d.state,
                 reason=d.error,
+                before_split=d.attempt in retired,
                 retry_at=d.retry_at,
             )
             for d in db.scalars(
@@ -526,6 +546,118 @@ def replay_scope(db, job, index):
 
 class Replay(Strict):
     expected: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+def split_scope(db, job, index):
+    from .ai import profile_for
+    from .document_ir import read_ir
+    from .ingestion import extraction_jobs
+    from .parallel_import import parent_ready, smaller_unit
+    from .v2_models import ImportReview
+
+    if (
+        job.status != "failed"
+        or job.error_code not in SPLIT_ERRORS
+        or job.kind not in ("extract", "extract_part")
+        or index != len(job.results)
+        or job.token_budget
+        or job.max_calls
+        or job.units[index].get("classification_retry")
+        or not parent_ready(db, job)
+    ):
+        return None
+    jid = job.payload["import_id"]
+    parent = db.get(AIJob, job.payload["parent"]) if job.payload.get("parent") else job
+    f = db.get(ImportJob, jid)
+    revision = parent.payload.get("expected_revision")
+    version = job.payload.get("document_version")
+    review = db.get(ImportReview, jid)
+    if (
+        not f
+        or f.status != "ready"
+        or f.options.get("document_version") != version
+        or (review.version if review else 0) != revision
+        or blocked(db, jid, local=True)
+        or db.scalar(
+            select(Dispatch.id)
+            .where(Dispatch.job_id == job.id, Dispatch.state.in_(("sent", "saved")))
+            .limit(1)
+        )
+        or db.scalar(
+            extraction_jobs(jid, version)
+            .where(AIJob.id != parent.id, AIJob.status.in_(("queued", "running", "interrupted", "paused")))
+            .limit(1)
+        )
+    ):
+        return None
+    profile = job.model_snapshot
+    try:
+        if profile_for(db, job.role, profile["id"]) != profile:
+            return None
+        ir = read_ir(db, jid, version)
+    except HTTPException:
+        return None
+    parts = smaller_unit(job.units[index], ir)
+    if not parts or len(parent.units) >= 240:
+        return None
+    offset = index
+    if parent.id != job.id:
+        for child_id in parent.payload["children"]:
+            if child_id == job.id:
+                break
+            offset += db.get(AIJob, child_id).progress_total
+        else:
+            return None
+    if parent.units[offset] != job.units[index]:
+        return None
+    pages = {b["id"]: b["page"] for b in ir["blocks"]}
+    return (
+        dict(
+            expected=digest([job.id, job.attempt, index, version, revision, profile, parts]),
+            destination=profile["provider"]["base_url"],
+            model=profile["model_id"],
+            prompt=job.prompt_snapshot["version"],
+            kept=parent.progress_done,
+            parts=[
+                dict(
+                    blocks=len(piece["blocks"]),
+                    first=piece["blocks"][0][0],
+                    last=piece["blocks"][-1][0],
+                    pages=sorted({pages[b] for b in piece["primary_block_ids"]}),
+                    context=piece["context_block_ids"],
+                )
+                for piece in parts
+            ],
+        ),
+        parent,
+        offset,
+        parts,
+    )
+
+
+@router.post("/{jid}/units/{job_id}/{index}/split")
+def split_failed(jid: int, job_id: int, index: int, data: Replay, db: Session = Depends(get_db)):
+    lock(db)
+    job = db.get(AIJob, job_id)
+    if not job or job.payload.get("import_id") != jid or not 0 <= index < len(job.units):
+        raise HTTPException(404, "分片不存在")
+    splits = job.payload.get("splits", {})
+    if splits.get(data.expected) == index:
+        return {"job": job.id, "index": index}
+    recovery = split_scope(db, job, index)
+    if not recovery or recovery[0]["expected"] != data.expected:
+        raise HTTPException(409, "分片或发送配置已变化，请刷新后核对")
+    preview, parent, offset, parts = recovery
+    for target, pos in [(job, index)] + ([(parent, offset)] if parent.id != job.id else []):
+        target.units = [*target.units[:pos], *parts, *target.units[pos + 1 :]]
+        target.progress_total = len(target.units)
+    job.runs = [{**r, "before_split": True} if r["index"] == index else r for r in job.runs]
+    job.payload = {**job.payload, "splits": {**splits, data.expected: index}}
+    job.attempt += 1
+    job.status, job.error_code = "queued", ""
+    event(db, jid, "unit.split", job=job.id, unit=index + 1, kept=preview["kept"], parts=preview["parts"])
+    db.commit()
+    return {"job": job.id, "index": index}
 
 
 @router.post("/{jid}/units/{job_id}/{index}/replay")

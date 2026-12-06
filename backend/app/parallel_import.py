@@ -14,6 +14,7 @@ LINKED = re.compile(
     r"参考答案汇总|答案汇总|答案索引|统一答案|答案见|附录|接上题|根据上题|基于上题|(?:answer key|answers to|previous question)\b",
     re.I,
 )
+ORDINAL = re.compile(r"^\s*(?:(?:Q(?:uestion)?|题目|第)\s*)?(\d{1,5})\s*[.)、：:题]", re.I)
 
 
 def ranges(units, ir):
@@ -27,7 +28,7 @@ def ranges(units, ir):
         if not groups or (not fence and first["kind"] != "code" and HEAD.match(first["raw_text"])):
             groups.append([])
         groups[-1].append(unit)
-        for _, line in unit["blocks"]:
+        for line in (line for _, raw in unit["blocks"] for line in raw.splitlines()):
             match = re.match(r"^ {0,3}(`{3,}|~{3,})(.*)$", line)
             if match:
                 if fence is None:
@@ -35,6 +36,55 @@ def ranges(units, ir):
                 elif match[1][0] == fence[0] and len(match[1]) >= len(fence) and not match[2].strip():
                     fence = None
     return groups
+
+
+def smaller_unit(unit, ir):
+    # shortcut: only split explicitly ordered questions; linked layouts need their own range validation.
+    if unit.get("boundary_contract") != "starts_v1" or unit.get("worked_examples"):
+        return None
+    lines = unit["blocks"]
+    if [bid for bid, _ in lines] != unit["primary_block_ids"]:
+        return None
+    starts = []
+    for i, (_, line) in enumerate(lines):
+        if HEAD.fullmatch(line) and (match := ORDINAL.match(line)):
+            starts.append((i, int(match[1])))
+    if len(starts) < 2 or starts[0][0] != 0 or any(n + 1 != m for (_, n), (_, m) in zip(starts, starts[1:])):
+        return None
+    segments = []
+    for (i, _), (j, _) in zip(starts, [*starts[1:], (len(lines), 0)], strict=True):
+        part = lines[i:j]
+        segments.append(dict(blocks=part, primary_block_ids=[bid for bid, _ in part]))
+    sources = {b["id"]: b for b in ir["blocks"]}
+    if any(bid not in sources or sources[bid]["raw_text"] != raw for bid, raw in lines):
+        return None
+    groups = ranges(segments, ir)
+    if len(groups) < 2:
+        return None
+    boundaries = {group[0]["primary_block_ids"][0] for group in groups[1:]}
+    half = sum(len(raw) for _, raw in lines) / 2
+    weights = {}
+    weight = 0
+    for i, (bid, raw) in enumerate(lines):
+        if bid in boundaries:
+            weights[i] = weight
+        weight += len(raw)
+    cut = min(weights, key=lambda i: abs(weights[i] - half))
+    parts = []
+    for source, context in ((lines[:cut], unit["context"]), (lines[cut:], lines[max(cut - 3, 0) : cut])):
+        ids = [bid for bid, _ in source]
+        part = dict(
+            unit,
+            blocks=source,
+            primary_block_ids=ids,
+            context=context,
+            context_block_ids=[bid for bid, _ in context],
+            chapter_context=sources[ids[0]]["chapter_path"],
+        )
+        if "layout" in unit:
+            part["layout"] = [b for b in unit["layout"] if b[0] in ids]
+        parts.append(part)
+    return parts
 
 
 def split(db, parent, groups):

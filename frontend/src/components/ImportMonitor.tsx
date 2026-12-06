@@ -67,6 +67,21 @@ type Unit = {
     blocks: number;
     context: number;
   } | null;
+  split: {
+    expected: string;
+    destination: string;
+    model: string;
+    prompt: number;
+    kept: number;
+    parts: {
+      blocks: number;
+      first: string;
+      last: string;
+      pages: number[];
+      context: string[];
+    }[];
+  } | null;
+  split_needed: boolean;
   blocks: [string, string][];
   version: string;
   result: unknown;
@@ -79,6 +94,7 @@ type Unit = {
     state: string;
     reason: string;
     retry_at: number | null;
+    before_split: boolean;
   }[];
 };
 type Activity = {
@@ -120,6 +136,7 @@ const verbs: Record<string, string> = {
   "parts.created": "已划分独立分组",
   "parts.joined": "已按原文顺序合并",
   "unit.replay": "已单独重跑原文片段",
+  "unit.split": "已缩小本段处理范围",
   "unit.deferred": "保留原文转人工",
   "upload.received": "已接收文件",
   "ocr.page": "已保存页面",
@@ -158,6 +175,7 @@ export function ScopeControls({ scope: s }: { scope: Scope }) {
         stored: number;
         unknown: number[];
         failed: number[];
+        resize: number[];
         paused_jobs: number;
         active: number;
       }>(base + "/control/preview?key=" + encodeURIComponent(s.key));
@@ -180,7 +198,12 @@ export function ScopeControls({ scope: s }: { scope: Scope }) {
             : action === "retry_failed"
               ? "重试 " +
                 pre.failed.length +
-                " 项明确失败的模型任务和识别失败的文件。可能产生费用。"
+                " 项模型任务和识别失败的文件。可能产生费用。" +
+                (pre.resize.length
+                  ? " 另有 " +
+                    pre.resize.length +
+                    " 项超限或截断任务，请到分片详情处理。"
+                  : "")
               : "继续未完成的安全工作。单独暂停的子任务保持暂停。";
         if (
           !confirm(
@@ -265,6 +288,7 @@ function UnitPanel({
   index: number;
 }) {
   const navigate = useNavigate();
+  const [splitting, setSplitting] = useState(false);
   const q = useQuery({
     queryKey: [
       "monitor",
@@ -283,6 +307,35 @@ function UnitPanel({
   if (q.isError) return <ErrorState error={q.error} />;
   if (!q.data) return <Loading />;
   const u = q.data;
+  const scope = u.split;
+  async function split() {
+    if (
+      !scope ||
+      !confirm(
+        "确认将下列两段原文及必要上下文分别发送到 " +
+          scope.destination +
+          " / " +
+          scope.model +
+          "？本次可能产生模型用量。",
+      )
+    )
+      return;
+    setSplitting(true);
+    try {
+      await post(
+        base + "/" + jid + "/units/" + job.id + "/" + index + "/split",
+        {
+          expected: scope.expected,
+        },
+      );
+      toast("已将失败分片拆成两段排队");
+      await sync();
+    } catch (e) {
+      errorToast(e);
+    } finally {
+      setSplitting(false);
+    }
+  }
   return (
     <div className="trace-unit">
       <strong>第 {index + 1} 段</strong>
@@ -293,7 +346,8 @@ function UnitPanel({
       {u.attempts.map((a) => (
         <p key={a.id}>
           {new Date(a.started * 1000).toLocaleString()} ·{" "}
-          {states[a.state] || a.state} {a.reason}{" "}
+          {a.before_split && "拆分前 · "}
+          {states[a.state] || a.state} {problems[a.reason] || a.reason}{" "}
           {a.finished ? Math.round(a.finished - a.started) + " 秒" : " "}
           {a.retry_at
             ? " · 可重试时间 " +
@@ -301,6 +355,39 @@ function UnitPanel({
             : ""}
         </p>
       ))}
+      {scope ? (
+        <section className="trace-recovery" aria-label="缩小原文范围">
+          <h4>从较小片段继续</h4>
+          <p>
+            复用已保存的 {scope.kept}{" "}
+            段结果。当前失败段拆成两段，预计各调用一次。
+            {scope.destination} / {scope.model} · 提示词 v{scope.prompt}
+          </p>
+          <ol>
+            {scope.parts.map((part) => (
+              <li key={part.first}>
+                第 {part.pages.join("、")} 页 · {part.blocks} 块 · {part.first}{" "}
+                至 {part.last}
+                {part.context.length > 0 &&
+                  " · 上文 " + part.context.join("、")}
+              </li>
+            ))}
+          </ol>
+          <Button
+            variant="secondary"
+            disabled={splitting}
+            onClick={() => void split()}
+          >
+            {splitting ? "正在排队" : "拆成两段继续"}
+          </Button>
+        </section>
+      ) : (
+        u.split_needed && (
+          <p>
+            当前分片无法按已确认的题目边界拆开。可转人工保留原文，或调整模型与处理范围后重新分析。
+          </p>
+        )
+      )}
       {u.questions && (
         <section aria-label="本段拆题结果">
           <h4>本段提取 · {u.questions.items.length} 项</h4>
@@ -428,7 +515,8 @@ function Events({ jid }: { jid: number }) {
           <time>{new Date(e.time).toLocaleTimeString()}</time>{" "}
           {verbs[e.action] || e.action} {e.details.job && "#" + e.details.job}{" "}
           {e.details.unit && "· 第 " + e.details.unit + " 段"}{" "}
-          {e.details.pages && "· " + e.details.pages + " 页"} {e.details.reason}
+          {e.details.pages && "· " + e.details.pages + " 页"}{" "}
+          {e.details.reason && (problems[e.details.reason] || e.details.reason)}
         </li>
       ))}
     </ol>
@@ -579,6 +667,15 @@ export function ImportMonitor({ jid }: { jid: number }) {
                   {["failed", "interrupted", "paused"].includes(job.status) && (
                     <Button
                       onClick={async () => {
+                        if (
+                          ["context_limit", "output_truncated"].includes(
+                            job.error,
+                          ) &&
+                          !confirm(
+                            "继续此任务会按现有范围检查或重发，模型可能再次截断。可在分片详情先缩小范围。确认继续？",
+                          )
+                        )
+                          return;
                         try {
                           await resumeModel(job.id, job.attempt, job.error);
                           await sync();
@@ -730,6 +827,9 @@ const problems: Record<string, string> = {
   http_401: "请检查密钥",
   http_403: "服务拒绝访问",
   context_limit: "单段超过模型上下文",
+  output_truncated: "模型输出被截断，本段未提交",
+  output_filtered: "模型拒绝或过滤了响应，本段未提交",
+  output_incomplete: "模型未完成响应，本段未提交",
   profile_changed: "发送配置已变化",
   format_review: "Markdown 需要核对",
   candidate_review: "候选题待确认",

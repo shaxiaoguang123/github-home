@@ -5,8 +5,10 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
+from sqlalchemy import select
 
 from app import ai, ai_config, ai_provider
+from app.ai_models import Dispatch
 from app.db import SessionLocal
 
 
@@ -66,6 +68,9 @@ def gateway():
                         }
                     ]
                 }
+            status = 200
+            if self.server.rejection:
+                status, response = self.server.rejection(response)
             if body.get("stream"):
                 events = [
                     {"type": "response.created", "response": response, "sequence_number": 0},
@@ -84,14 +89,14 @@ def gateway():
             else:
                 raw = json.dumps(response).encode()
                 content_type = "application/json"
-            self.send_response(200)
+            self.send_response(status)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(raw)))
             self.end_headers()
             self.wfile.write(raw)
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    server.requests, server.effort = [], None
+    server.requests, server.effort, server.rejection = [], None, None
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
@@ -116,6 +121,140 @@ def registry(port, protocol="openai_responses", model_id="gpt-6-luna"):
         "models": [{"id": "saved", "model_id": model_id, "provider_id": "service"}],
         "roles": {"text": "saved"},
     }
+
+
+@pytest.mark.parametrize(
+    ("protocol", "marker", "expected"),
+    [
+        ("openai_responses", "max_output_tokens", "output_truncated"),
+        ("openai_responses", "content_filter", "output_filtered"),
+        ("openai_responses", None, "output_incomplete"),
+        ("openai_compatible", "length", "output_truncated"),
+        ("openai_compatible", "tool_calls", "output_incomplete"),
+        ("anthropic", "max_tokens", "output_truncated"),
+        ("anthropic", "refusal", "output_filtered"),
+        ("gemini", "MAX_TOKENS", "output_truncated"),
+        ("gemini", "SAFETY", "output_filtered"),
+    ],
+)
+def test_incomplete_json_is_rejected_at_vendor_boundary(db, gateway, protocol, marker, expected):
+    ai_config.put_private(db, "ai_registry", registry(gateway.server_port, protocol, "sample"))
+
+    def reject(response):
+        if protocol == "openai_responses":
+            response.update(status="incomplete", incomplete_details={"reason": marker} if marker else None)
+        elif protocol == "openai_compatible":
+            response["choices"][0]["finish_reason"] = marker
+        elif protocol == "anthropic":
+            response["stop_reason"] = marker
+        else:
+            response["candidates"][0]["finishReason"] = marker
+        return 200, response
+
+    gateway.rejection = reject
+    with pytest.raises(ai_provider.ProviderError, match=f"^{expected}$"):
+        ai_provider.generate(
+            ai.profile_for(db, "text"),
+            {"system_prompt": "Return JSON", "examples": []},
+            {"question": "Example"},
+        )
+    assert len(gateway.requests) == 1
+
+
+def test_provider_context_error_keeps_only_machine_code(db, gateway):
+    ai_config.put_private(db, "ai_registry", registry(gateway.server_port))
+    gateway.rejection = lambda _: (
+        400,
+        {"error": {"code": "context_length_exceeded", "message": "private upstream detail"}},
+    )
+    with pytest.raises(ai_provider.ProviderError, match="^context_limit$"):
+        ai_provider.generate(
+            ai.profile_for(db, "text"),
+            {"system_prompt": "Return JSON", "examples": []},
+            {"question": "Example"},
+        )
+
+
+@pytest.mark.parametrize(
+    ("parallel", "error"),
+    [(False, "output_truncated"), (True, "output_truncated"), (False, "context_limit")],
+)
+def test_failed_extraction_resumes_from_smaller_source_ranges(admin_client, db, gateway, parallel, error):
+    from app.ocr_worker import process_job
+    from app.v2_models import ImportReview
+
+    client = admin_client
+    ai_config.put_private(db, "ai_registry", registry(gateway.server_port))
+    db.commit()
+    titles = [
+        "1. What is paging?",
+        "2. How does the kernel distinguish a process from a thread during scheduling?",
+        "3. What is a mutex?",
+    ]
+    answers = ["A" * 4290, "Own address space", "Mutual exclusion"]
+    source = "\n".join(f"{title}\n{answer}" for title, answer in zip(titles, answers, strict=True))
+    uploaded = client.post("/api/import", files={"file": ("ordered.md", source, "text/markdown")})
+    uploaded.raise_for_status()
+    jid = uploaded.json()["id"]
+    process_job(jid)
+    reviewed = f"/api/v2/import/{jid}"
+    response = client.post(reviewed + "/analyze", json={"parallel": parallel})
+    response.raise_for_status()
+    parent = db.get(ai.AIJob, response.json()["job_id"])
+    assert len(parent.units) == 2
+    failed = db.get(ai.AIJob, parent.payload["children"][1]) if parallel else parent
+    index = 0 if parallel else 1
+    uri = f"/api/v3/imports/{jid}/units/{failed.id}/{index}"
+    seen = []
+
+    def reply(response):
+        unit = json.loads(gateway.requests[-1]["input"][0]["content"][0]["text"])
+        blocks = unit["blocks"]
+        seen.append([line for _, line in blocks])
+        head, answer = [b[0] for b in blocks[:2]]
+        response["output"][0]["content"][0]["text"] = json.dumps(
+            {"questions": [{"question": head, "answers": [{"start": answer, "end": answer}]}]}
+        )
+        if len(blocks) == 4:
+            if error == "context_limit":
+                return 400, {"error": {"code": "context_length_exceeded", "message": "Input exceeds context"}}
+            response.update(status="incomplete", incomplete_details={"reason": "max_output_tokens"})
+        return 200, response
+
+    gateway.rejection = reply
+    assert ai.run_next() and ai.run_next() and not ai.run_next()
+    db.expire_all()
+    assert failed.error_code == error
+    assert len(failed.results) == index and parent.progress_done == 1
+    assert db.get(ImportReview, jid) is None
+    assert db.scalars(select(Dispatch.state).order_by(Dispatch.id)).all() == ["applied", "failed"]
+    before = client.get(uri).json()
+    preview = before["split"]
+    assert before["result"] is None and not before["replay"]
+    assert preview["kept"] == 1 and [p["blocks"] for p in preview["parts"]] == [2, 2]
+    pre = client.get("/api/v3/imports/control/preview", params={"key": f"file:{jid}"}).json()
+    assert pre["failed"] == [] and pre["resize"] == [failed.id]
+    req = {"expected": preview["expected"]}
+    assert client.post(uri + "/split", json=req, headers={"X-CSRF-Token": ""}).status_code == 403
+    assert client.post(uri + "/split", json={"expected": "0" * 64}).status_code == 409
+    accepted = client.post(uri + "/split", json=req)
+    accepted.raise_for_status()
+    assert client.post(uri + "/split", json=req).json() == accepted.json()
+    assert client.get(uri).json()["attempts"][0]["before_split"]
+    ai.recover_worker()
+    assert ai.run_next() and ai.run_next() and not ai.run_next()
+    db.expire_all()
+    assert parent.status == "completed" and parent.progress_done == 3
+    assert len(parent.units) == 3 and len(parent.runs) == 4
+    actual = client.get(reviewed + "/review").json()
+    assert [(r["title"], r["answer"]) for r in actual["drafts"]] == list(zip(titles, answers, strict=True))
+    assert not actual["unassigned"]
+    assert seen == [
+        [titles[0], answers[0]],
+        [titles[1], answers[1], titles[2], answers[2]],
+        [titles[1], answers[1]],
+        [titles[2], answers[2]],
+    ]
 
 
 def test_setting_survives_export_and_captures_each_job_at_enqueue(admin_client, gateway):

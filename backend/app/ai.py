@@ -959,7 +959,7 @@ def _apply_saved(dispatch_id):
                 record.update(status="failed", error_code="invalid_result")
                 j.runs = [*j.runs[:-1], record]
                 d.state, d.error = "invalid", "invalid_result"
-                attempts = sum(r["index"] == idx for r in j.runs)
+                attempts = sum(r["index"] == idx and not r.get("before_split") for r in j.runs)
                 retry = (
                     j.kind not in ("probe", "evaluation")
                     and attempts < 2
@@ -1102,10 +1102,13 @@ def run_next():
             if j and j.attempt == attempt and j.status in ("running", "paused", "queued"):
                 paused = j.status == "paused"
                 record.update(
-                    latency_ms=round((time.monotonic() - start) * 1000), status="failed", error_code=code
+                    latency_ms=round((time.monotonic() - start) * 1000),
+                    status="failed",
+                    error_code=code,
+                    tokens=getattr(e, "tokens", None),
                 )
                 j.runs = [*j.runs[:-1], record]
-                attempts = sum(r["index"] == idx for r in j.runs)
+                attempts = sum(r["index"] == idx and not r.get("before_split") for r in j.runs)
                 retry = kind not in ("probe", "evaluation") and (not j.max_calls or len(j.runs) < j.max_calls)
                 if code in sched.UNCERTAIN and kind not in ("probe", "research"):
                     d.state = "unknown"
