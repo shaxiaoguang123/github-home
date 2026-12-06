@@ -2,6 +2,7 @@
 
 import importlib.util
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -248,6 +249,40 @@ def test_actual_cpu_ocr(admin_client, materials, filename, mime, expected, pages
     if filename == "rotated.png":
         assert result["pages"][0]["rotation"] == 180
         assert result["raw_text"].startswith("1.")
+
+
+@pytest.mark.ocr
+def test_hybrid_page_keeps_raster_and_searchable_lines_in_source_order(admin_client, materials):
+    job = upload(admin_client, materials, "hybrid-page.pdf")
+    job_id = job["id"]
+    process_job(job_id)
+    ready = admin_client.get(f"/api/import/{job_id}").json()
+    assert ready["status"] == "ready", ready["error"]
+    assert [page["method"] for page in ready["pages"]] == ["hybrid-pdf", "rapidocr-cpu"]
+    response = admin_client.get(f"/api/import/{job_id}/ir")
+    assert response.status_code == 200
+    document = response.json()
+    expected = [
+        ("Q: What keeps a critical section exclusive?", 1, "native-pdf"),
+        ("Answer: A mutex allows one holder.", 1, "rapidocr-cpu"),
+        ("Q: How do TCP peers signal received data?", 1, "rapidocr-cpu"),
+        ("Answer: The receiver sends acknowledgments.", 1, "rapidocr-cpu"),
+        ("Q: How is an interrupted download resumed?", 1, "native-pdf"),
+        ("Answer: Resume with an HTTP range request.", 2, "rapidocr-cpu"),
+    ]
+
+    def without_punctuation(s):
+        return re.sub(r"[\W_]+", "", s).casefold()
+
+    assert [
+        (without_punctuation(b["raw_text"]), b["page"], b["extraction_method"])
+        for b in document["blocks"]
+    ] == [(without_punctuation(raw), page, method) for raw, page, method in expected]
+    assert all(b["geometry_status"] == "located" for b in document["blocks"])
+    assert admin_client.get(document["pages"][0]["preview_url"]).status_code == 200
+    assert admin_client.post(f"/api/import/{job_id}/retry", json={"pages": [2]}).status_code == 200
+    process_job(job_id)
+    assert admin_client.get(f"/api/import/{job_id}").json()["pages"][0] == ready["pages"][0]
 
 
 @pytest.mark.ocr

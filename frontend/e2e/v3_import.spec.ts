@@ -1,7 +1,63 @@
 import { test, expect } from "@playwright/test";
 import { createServer } from "node:http";
 import { execFileSync } from "node:child_process";
-import { login, mutate, unique } from "./helpers";
+import { readFile } from "node:fs/promises";
+import { csrf, login, mutate, unique } from "./helpers";
+
+test("a hybrid PDF shows the screenshot text in its original location", async ({
+  page,
+}, info) => {
+  await page.addInitScript(() => localStorage.setItem("margin-theme", "system"));
+  await login(page);
+  const uploaded = await page.request.post("/api/import", {
+    headers: { "X-CSRF-Token": await csrf(page) },
+    multipart: {
+      file: {
+        name: "hybrid-page.pdf",
+        mimeType: "application/pdf",
+        buffer: await readFile("../tests/fixtures/generated/hybrid-page.pdf"),
+      },
+    },
+  });
+  expect(uploaded.ok()).toBeTruthy();
+  const { id } = await uploaded.json();
+  await expect
+    .poll(
+      async () =>
+        (await (await page.request.get("/api/import/" + id)).json()).status,
+    )
+    .toBe("ready");
+  await page.goto("/workspace/import/" + id);
+  await page.getByRole("button", { name: "文字校对", exact: true }).click();
+  const pages = page.getByLabel("原始资料页码");
+  await expect(pages.locator("option").first()).toHaveText(
+    "第 1 页 · 原生文本 + OCR",
+  );
+  const block = page.getByLabel("原文定位");
+  await block.selectOption("p001-b004");
+  await expect(page.locator(".document-selection")).toContainText(
+    "The receiver sends acknowledgments",
+  );
+  await expect(page.locator('polygon[data-source-block="p001-b004"]')).toHaveClass(
+    "selected",
+  );
+  for (const theme of ["light", "dark"] as const) {
+    await page.setViewportSize(
+      theme === "light"
+        ? { width: 1440, height: 900 }
+        : { width: 390, height: 844 },
+    );
+    await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" });
+    await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+    await page.screenshot({ path: info.outputPath("hybrid-" + theme + ".png") });
+  }
+  await pages.selectOption("1");
+  await expect(pages.locator("option").nth(1)).toHaveText("第 2 页 · OCR");
+  await block.selectOption("p002-b001");
+  await expect(page.locator(".document-selection")).toContainText(
+    "Resume with an HTTP range request",
+  );
+});
 
 // Only the vendor boundary is synthetic. Files, model requests, jobs, and storage use the application.
 test("one authorization imports a file, audits it, generates only missing answers and protects references", async ({

@@ -75,6 +75,16 @@ def material(case):
                 ("C++ 智能指针用于什么？", "管理对象生命周期。", "C++"),
             ],
         )
+    if case == "hybrid":
+        return (
+            "hybrid-page.pdf",
+            (fixtures / "hybrid-page.pdf").read_bytes(),
+            [
+                ("Q: What keeps a critical section exclusive?", "A mutex allows one holder.", None),
+                ("Q: How do TCP peers signal received data?", "The receiver sends acknowledgments.", None),
+                ("Q: How is an interrupted download resumed?", "Resume with an HTTP range request.", None),
+            ],
+        )
     if case == "spread":
         return (
             "spread.pdf",
@@ -184,7 +194,7 @@ def main():
     )
     p.add_argument(
         "--case",
-        choices=["basic", "scan", "spread", "columns", "code", "holdout", "markdown", "repair"],
+        choices=["basic", "scan", "hybrid", "spread", "columns", "code", "holdout", "markdown", "repair"],
         default="basic",
     )
     p.add_argument(
@@ -647,6 +657,22 @@ def main():
                     return re.sub(r"`([A-Za-z]+<[A-Za-z]+>)`", r"\1", value)
 
                 summary["inline_code_pairs"] = matches([(q, visible_answer(a), k) for q, a, k in all_rows], 2)
+                if args.case == "hybrid":
+                    from app.v2_models import QuestionDocumentSource
+
+                    sources = {
+                        tuple(row.question_block_ids): tuple(row.answer_block_ids)
+                        for row in db.scalars(
+                            select(QuestionDocumentSource).where(QuestionDocumentSource.import_id == jid)
+                        )
+                    }
+                    expected = {
+                        ("p001-b001",): ("p001-b002",),
+                        ("p001-b003",): ("p001-b004",),
+                        ("p001-b005",): ("p002-b001",),
+                    }
+                    summary["exact_stored_sources"] = sum(sources.get(q) == a for q, a in expected.items())
+                    summary["cross_page_answer_exact"] = sources.get(("p001-b005",)) == ("p002-b001",)
                 if args.case in ("markdown", "repair"):
                     bodies = {
                         normalized(q.title): q.body
@@ -679,6 +705,7 @@ def main():
                         args.case in ("markdown", "repair")
                         and (summary["preserved_fenced"] != 2 or summary["format_jobs"] != 2)
                     )
+                    or (args.case == "hybrid" and summary["exact_stored_sources"] != len(gold))
                     or (args.case == "repair" and not summary["wrap_edits"])
                     or job.status != "completed"
                     or correct != len(gold)

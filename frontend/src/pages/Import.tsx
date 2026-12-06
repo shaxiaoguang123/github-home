@@ -70,6 +70,11 @@ interface ImportEdits {
   drafts?: any[];
   manual?: string;
 }
+function extractionLabel(method?: string) {
+  if (method === "hybrid-pdf") return "原生文本 + OCR";
+  return method === "rapidocr-cpu" ? "OCR" : "原生文本";
+}
+
 export default function ImportPage() {
   const qc = useQueryClient();
   const { id } = useParams(),
@@ -1511,8 +1516,7 @@ export default function ImportPage() {
                     >
                       {j.pages?.map((p: any, i: number) => (
                         <option key={p.number} value={i}>
-                          第 {p.number} 页 ·{" "}
-                          {p.method === "rapidocr-cpu" ? "OCR" : "原生文本"}
+                          第 {p.number} 页 · {extractionLabel(p.method)}
                         </option>
                       ))}
                     </select>
@@ -1613,9 +1617,7 @@ export default function ImportPage() {
                 <section className="import-correction">
                   <div className="panel-head" style={{ padding: "0 0 14px" }}>
                     <h2>识别结果 · 可编辑</h2>
-                    <Badge>
-                      {page?.method === "rapidocr-cpu" ? "OCR" : "原生文本"}
-                    </Badge>
+                    <Badge>{extractionLabel(page?.method)}</Badge>
                   </div>
                   <MarkdownEditor
                     value={texts[pageNumber] ?? j.corrected_text ?? ""}

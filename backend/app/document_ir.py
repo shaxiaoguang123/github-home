@@ -10,12 +10,13 @@ import uuid
 import zipfile
 from ctypes import byref, c_int
 from importlib.metadata import version as package_version
+from itertools import islice
 
 import pypdfium2.raw as pdfium
 from defusedxml.ElementTree import fromstring
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse
-from pypdfium2 import PdfiumError
+from pypdfium2 import PdfiumError, PdfMatrix
 from sqlalchemy.orm import Session
 
 from .auth import require_admin
@@ -23,7 +24,7 @@ from .config import UPLOAD_DIR
 from .db import get_db
 from .markdown_checks import language, wrap
 from .models import ImportJob
-from .pdf_examples import worked_examples
+from .pdf_examples import bounds, worked_examples
 from .pdf_footnotes import page_footnotes, raised_markers
 
 router = APIRouter(prefix="/api/import", tags=["document"], dependencies=[Depends(require_admin)])
@@ -141,6 +142,28 @@ def to_device(page, width, height, x, y):
     return [dx.value, dy.value]
 
 
+def pdf_raster_regions(page, image_size):
+    width, height = image_size
+    transforms = {0: PdfMatrix()}
+    objects = page.get_objects(
+        filter=(pdfium.FPDF_PAGEOBJ_IMAGE, pdfium.FPDF_PAGEOBJ_FORM), max_depth=8
+    )
+    for obj in islice(objects, 512):
+        transform = transforms[obj.level]
+        if obj.type == pdfium.FPDF_PAGEOBJ_FORM:
+            transforms[obj.level + 1] = obj.get_matrix().multiply(transform)
+            continue
+        left, bottom, right, top = obj.get_pos()
+        points = [transform.on_point(x, y) for x in (left, right) for y in (bottom, top)]
+        if not all(math.isfinite(v) for point in points for v in point):
+            continue
+        x0, y0, x1, y1 = bounds([to_device(page, width, height, *point) for point in points])
+        box = max(0, x0), max(0, y0), min(width, x1), min(height, y1)
+        # shortcut: small artwork uses the existing full-page OCR action if it contains text.
+        if box[2] - box[0] >= 72 and box[3] - box[1] >= 32:
+            yield box
+
+
 def pdf_lines(page, image_size):
     """Build each line and its ink bounds from the same PDFium character indices."""
     width, height = image_size
@@ -254,7 +277,8 @@ def build_ir(job_id, version, file_hash, pages, attachment_id):
             {"text": s, "line": i} for i, s in enumerate(page["text"].splitlines(), 1) if s.strip()
         ]
         for i, item in enumerate(entries, 1):
-            if page["method"] == "native-pdf" and item.get("worked_example"):
+            method = item.get("method", page["method"])
+            if method == "native-pdf" and item.get("worked_example"):
                 start, end = item["worked_example"]
                 examples.append(
                     {
@@ -307,7 +331,7 @@ def build_ir(job_id, version, file_hash, pages, attachment_id):
                     "line": item.get("line"),
                     "paragraph": item.get("paragraph"),
                     "attachment_ids": [attachment_id],
-                    "extraction_method": page["method"],
+                    "extraction_method": method,
                 }
             )
     from .asciidoc import annotate

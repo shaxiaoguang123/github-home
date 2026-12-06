@@ -25,8 +25,17 @@ from sqlalchemy import select, update
 
 from .config import DATA_DIR, MAX_PDF_PAGES, UPLOAD_DIR
 from .db import SessionLocal
-from .document_ir import DOCX_MIME, pdf_lines, preview_path, read_docx, save_ir, save_preview
+from .document_ir import (
+    DOCX_MIME,
+    pdf_lines,
+    pdf_raster_regions,
+    preview_path,
+    read_docx,
+    save_ir,
+    save_preview,
+)
 from .models import Attachment, ImportJob
+from .pdf_examples import bounds
 
 log = logging.getLogger(__name__)
 _ocr = None
@@ -126,6 +135,59 @@ def reliable_text(text: str) -> bool:
         and sum(c.isalnum() for c in visible) >= 4
         and text.count("\ufffd") < max(2, len(visible) * 0.02)
     )
+
+
+def supplement_raster_text(page, image, native):
+    mask = None
+    for box in pdf_raster_regions(page, image.size):
+        if mask is None:
+            mask = Image.new("RGB", image.size, "white")
+        mask.paste(image.crop(box), box)
+    if mask is None:
+        return native, None
+
+    _, recognized, _ = recognize_image(mask)
+    anchors = [(i, bounds(block["box"])) for i, block in enumerate(native) if block["box"]]
+    additions = {}
+    confidences = []
+    for block in recognized:
+        left, top, right, bottom = bounds(block["box"])
+        aligned = [(i, r) for i, r in anchors if min(r[2], right) > max(r[0], left)]
+        if any(
+            min(r[2], right) - max(r[0], left) >= 0.75 * (right - left)
+            and min(r[3], bottom) - max(r[1], top) >= 0.6 * min(r[3] - r[1], bottom - top)
+            for _, r in aligned
+        ):
+            continue
+        if aligned:
+            index, anchor = min(aligned, key=lambda pair: abs(pair[1][1] + pair[1][3] - top - bottom))
+            position = index + (anchor[1] + anchor[3] < top + bottom)
+        elif anchors:
+            index, anchor = min(anchors, key=lambda pair: abs(pair[1][0] + pair[1][2] - left - right))
+            position = index + (anchor[0] + anchor[2] < left + right)
+        else:
+            position = len(native)
+        additions.setdefault(position, []).append({**block, "method": "rapidocr-cpu"})
+        confidences.append(block["confidence"])
+    if not additions:
+        return native, None
+
+    merged = []
+    positions = []
+    for i, block in enumerate(native):
+        merged.extend(additions.get(i, ()))
+        block["method"] = "native-pdf"
+        merged.append(block)
+        positions.append(len(merged))
+    merged.extend(additions.get(len(native), ()))
+    for i, block in enumerate(native):
+        if frame := block.get("worked_example"):
+            start, end = frame
+            if positions[end - 1] - positions[i] == end - 1 - i:
+                block["worked_example"] = [positions[start - 1], positions[end - 1]]
+            else:
+                del block["worked_example"]
+    return merged, sum(confidences) / len(confidences)
 
 
 def _checkpoint(
@@ -425,7 +487,8 @@ def process_job(job_id: int, attempt: int | None = None) -> None:
                         return
                     continue
 
-                native_text = ""
+                native_blocks = []
+                confidence = None
                 geometry = {}
                 if pdf is not None:
                     native_text = (pdf.pages[index].extract_text() or "").strip()
@@ -441,7 +504,10 @@ def process_job(job_id: int, attempt: int | None = None) -> None:
                     }
                     if number not in force_pages and reliable_text(native_text):
                         native_blocks = pdf_lines(page, image.size)
-                        native_text = "\n".join(b["text"] for b in native_blocks)
+                        if reliable_text("\n".join(b["text"] for b in native_blocks)):
+                            native_blocks, confidence = supplement_raster_text(page, image, native_blocks)
+                        else:
+                            native_blocks = []
                     page.close()
                 else:
                     with Image.open(source) as opened:
@@ -449,7 +515,7 @@ def process_job(job_id: int, attempt: int | None = None) -> None:
                         image = ImageOps.exif_transpose(opened).convert("RGB")
                     image.thumbnail((2200, 2200), Image.Resampling.LANCZOS)
                 rotation = 0
-                if number in force_pages or not reliable_text(native_text):
+                if not native_blocks:
                     image, rotation = orient_page(image)
                 preview = io.BytesIO()
                 image.save(preview, format="PNG")
@@ -457,8 +523,10 @@ def process_job(job_id: int, attempt: int | None = None) -> None:
                 if preview_bytes > MAX_PREVIEW_BYTES:
                     raise ValueError("文档预览超过 128 MB，请拆分文档后导入")
                 digest = save_preview(output_dir, preview.getvalue())
-                if number not in force_pages and reliable_text(native_text):
-                    text, blocks, confidence, method = native_text, native_blocks, None, "native-pdf"
+                if native_blocks:
+                    blocks = native_blocks
+                    text = "\n".join(b["text"] for b in blocks)
+                    method = "hybrid-pdf" if confidence is not None else "native-pdf"
                     keep_table_images(job_id, attempt, number, image, blocks)
                 else:
                     text, blocks, confidence = recognize_image(image)

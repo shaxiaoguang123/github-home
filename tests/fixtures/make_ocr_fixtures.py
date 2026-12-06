@@ -77,6 +77,40 @@ def generate(destination: Path):
     multi.showPage()
     multi.drawImage(ImageReader(mixed), 0, 0, 750, 425)
     multi.save()
+    hybrid = canvas.Canvas(str(destination / 'hybrid-page.pdf'), pagesize=(650, 600), invariant=1)
+    hybrid.setFont('Helvetica', 24)
+    hybrid.drawString(80, 536, 'Q: What keeps a critical section exclusive?')
+    excerpt = Image.new('RGB', (1100, 480), 'white')
+    draw = ImageDraw.Draw(excerpt)
+    raster_font = ImageFont.truetype(str(font_path), 40)
+    hybrid_lines = [
+        'Answer: A mutex allows one holder.',
+        'Q: How do TCP peers signal received data?',
+        'Answer: The receiver sends acknowledgments.',
+        'Q: How is an interrupted download resumed?',
+    ]
+    for i, line in enumerate(hybrid_lines):
+        draw.text((80, 70 + i * 104), line, font=raster_font, fill='black', anchor='ls')
+    hybrid.beginForm('excerpt', 0, 0, 550, 240)
+    hybrid.drawImage(ImageReader(excerpt), 0, 0, 550, 240)
+    hybrid.endForm()
+    hybrid.saveState()
+    hybrid.translate(40, 250)
+    hybrid.doForm('excerpt')
+    hybrid.restoreState()
+    # Only the last screenshot line has a pre-existing searchable layer.
+    search_layer = hybrid.beginText(80, 299)
+    search_layer.setFont('Helvetica', 20)
+    search_layer.setTextRenderMode(3)
+    search_layer.textLine(hybrid_lines[-1])
+    hybrid.drawText(search_layer)
+    hybrid.showPage()
+    continuation = Image.new('RGB', (1300, 1200), 'white')
+    ImageDraw.Draw(continuation).text(
+        (160, 140), 'Answer: Resume with an HTTP range request.', font=raster_font, fill='black'
+    )
+    hybrid.drawImage(ImageReader(continuation), 0, 0, 650, 600)
+    hybrid.save()
     (destination / 'corrupt.pdf').write_bytes(b'%PDF-1.7\nThis is deliberately not a PDF object graph.\n')
     (destination / 'numbered.md').write_text('# Synthetic import fixture\n\n1. 什么是 RAII？\n答：资源获取即初始化。\n\n2. TCP 如何保证可靠传输？\n答：使用序号、确认和重传。\n', encoding='utf-8')
     return destination
