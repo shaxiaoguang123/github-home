@@ -1,6 +1,6 @@
 import { useRecoverableChanges } from "./DraftNavigation";
 import { readDraft, clearDraft, writeDraft } from "../lib/privateDrafts";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ExtractionControls, ImportAsContent } from "./ImportOptions";
 import { api, ApiError, patch, post } from "../lib/api";
@@ -23,6 +23,7 @@ import { DelimitedInput } from "./DelimitedInput";
 import { MarkdownEditor } from "./markdown/Editor";
 import { Markdown } from "./markdown/Renderer";
 import { DocumentPage, type DocumentIR } from "./DocumentPage";
+import { QuestionComparison } from "./QuestionComparison";
 import "./ImportReview.css";
 
 type Review = {
@@ -268,6 +269,7 @@ function Workbench({
   const [target, setTarget] = useState(""),
     [ignored, setIgnored] = useState<string[]>(recovery?.ignored || []),
     [dialog, setDialog] = useState(false),
+    [comparison, setComparison] = useState<number | null>(null),
     [pending, setPending] = useState(false);
   const lock = useRef(false),
     receipt = useRef({ body: "", key: "" }),
@@ -708,6 +710,13 @@ function Workbench({
         ...actions,
         [row.id]: { ...d, expected_duplicate_id: row.duplicate_id ?? null },
       });
+  };
+  const openComparison = (
+    event: MouseEvent<HTMLButtonElement>,
+    id: number | null,
+  ) => {
+    event.currentTarget.focus({ preventScroll: true });
+    setComparison(id);
   };
   const selections = rows.filter((d) => checked.includes(d.id));
   const assignedIds = new Set(rows.flatMap(shape));
@@ -1205,35 +1214,52 @@ function Workbench({
                     <fieldset className="sr-similar">
                       <legend>可能相似的已有题目</legend>
                       {row.similar_questions.map((q) => (
-                        <label key={q.id}>
-                          <input
-                            type="radio"
-                            name={`similar-${row.id}`}
-                            checked={
-                              action.target_question_id === q.id &&
-                              [
-                                "link_existing",
-                                "append_source_answer",
-                              ].includes(action.action)
-                            }
-                            onChange={() =>
-                              choice({
-                                action: "link_existing",
-                                target_question_id: q.id,
-                              })
-                            }
-                          />
-                          <span>
-                            关联 #{q.id} · {q.title}
-                          </span>
-                        </label>
+                        <div className="sr-match" key={q.id}>
+                          <label>
+                            <input
+                              type="radio"
+                              name={`similar-${row.id}`}
+                              checked={
+                                action.target_question_id === q.id &&
+                                [
+                                  "link_existing",
+                                  "append_source_answer",
+                                ].includes(action.action)
+                              }
+                              onChange={() =>
+                                choice({
+                                  action: "link_existing",
+                                  target_question_id: q.id,
+                                })
+                              }
+                            />
+                            <span>
+                              关联 #{q.id} · {q.title}
+                            </span>
+                          </label>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={(e) => openComparison(e, q.id)}
+                          >
+                            对照 #{q.id}
+                          </Button>
+                        </div>
                       ))}
                     </fieldset>
                   )}
                   {row.duplicate_id && (
                     <p role="status">
                       题库已有同名题 #{row.duplicate_id}
-                      ，可关联已有题目或单独新建。
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={(e) =>
+                          openComparison(e, row.duplicate_id ?? null)
+                        }
+                      >
+                        对照题目条件
+                      </Button>
                     </p>
                   )}
                   <Field label="入库方式">
@@ -1452,6 +1478,27 @@ function Workbench({
         pending={pending}
         run={run}
       />
+      {row && (
+        <QuestionComparison
+          questionId={comparison}
+          onClose={() => setComparison(null)}
+          candidate={{
+            title: row.title,
+            stem: row.question_block_ids
+              .map((id) => blocks.get(id)?.raw_text)
+              .filter((line, i) => i !== 0 || line?.trim() !== row.title.trim())
+              .join("\n"),
+            answer: row.answer,
+            pages: [
+              ...new Set(
+                shape(row)
+                  .map((id) => blocks.get(id)?.page)
+                  .filter((p): p is number => p !== undefined),
+              ),
+            ],
+          }}
+        />
+      )}
       <Modal open={dialog} onOpenChange={setDialog} title="确认所选草稿">
         <ul className="sr-confirm-counts">
           {Object.entries(labels).map(([key, label]) => {

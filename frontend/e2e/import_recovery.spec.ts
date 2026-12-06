@@ -1,14 +1,14 @@
 import { expect, test, type Page } from "@playwright/test";
 import { csrf, login, mutate, unique } from "./helpers";
 
-async function prepare(page: Page, titles: string[]) {
+async function prepare(page: Page, titles: string[], answer?: string) {
   const upload = await page.request.post("/api/import", {
     headers: { "X-CSRF-Token": await csrf(page) },
     multipart: {
       file: {
         name: "questions.txt",
         mimeType: "text/plain",
-        buffer: Buffer.from(titles.join("\n")),
+        buffer: Buffer.from((answer ? [...titles, answer] : titles).join("\n")),
       },
     },
   });
@@ -31,7 +31,8 @@ async function prepare(page: Page, titles: string[]) {
       id: ir.blocks[i].id,
       title,
       question_block_ids: [ir.blocks[i].id],
-      answer_block_ids: [],
+      answer_block_ids: i === 0 && answer ? [ir.blocks[titles.length].id] : [],
+      answer: i === 0 ? (answer ?? "") : "",
     })),
   });
   await page.goto("/workspace/import/" + id);
@@ -41,14 +42,15 @@ async function prepare(page: Page, titles: string[]) {
 
 test("recheck matches before committing and reparse a partially confirmed document separately", async ({
   page,
-}) => {
+}, info) => {
   await login(page);
   const title = unique("求解约束");
   const full = title + "，输入范围 n ≤ 20，内存限制 16 MB。";
   const other = await prepare(page, [title]);
   await page.getByLabel("选择草稿 " + title).check();
   const first = await page.context().newPage();
-  const original = await prepare(first, [full, unique("下一题")]);
+  const sourceAnswer = "逐个枚举状态，计算最小值。";
+  const original = await prepare(first, [full, unique("下一题")], sourceAnswer);
   await first.getByLabel("题目", { exact: true }).fill(title);
   await first.getByLabel("选择草稿 " + title).check();
   await first.getByRole("button", { name: "确认入库（1）" }).click();
@@ -84,6 +86,34 @@ test("recheck matches before committing and reparse a partially confirmed docume
   await expect(
     page.getByText(`题库已有同名题 #${qid}`, { exact: false }),
   ).toBeVisible();
+  const compare = page.getByRole("button", { name: "对照题目条件" });
+  await compare.click();
+  const comparison = page.getByRole("dialog", { name: "对照题目" });
+  await expect(
+    comparison.getByRole("region", { name: "导入候选题" }),
+  ).toContainText(title);
+  const existing = comparison.getByRole("region", { name: "题库已有题" });
+  await expect(existing).toContainText("内存限制 16 MB");
+  await expect(existing).toContainText(sourceAnswer);
+  await existing.getByText("题目来源", { exact: true }).click();
+  await expect(existing.getByRole("link", { name: "题干原文" })).toBeVisible();
+  for (const [width, height, colorScheme] of [
+    [1440, 900, "light"],
+    [390, 844, "dark"],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+    await expect(comparison).toBeVisible();
+    expect(
+      await comparison.evaluate((e) => e.scrollWidth <= e.clientWidth),
+    ).toBeTruthy();
+    await page.screenshot({
+      path: info.outputPath("question-comparison-" + width + ".png"),
+    });
+  }
+  await page.keyboard.press("Escape");
+  await expect(comparison).not.toBeVisible();
+  await expect(compare).toBeFocused();
   await expect(page.getByLabel("入库方式")).toHaveValue("link_existing");
   await page.getByRole("button", { name: "确认入库（1）" }).click();
   await confirm.click();

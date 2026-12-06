@@ -369,6 +369,24 @@
 .sr-panel .sr-similar input {
   width: auto;
 }
+.sr-match {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+.sr-comparison {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr));
+  gap: 1.25rem;
+}
+.sr-comparison section {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.sr-comparison h3 {
+  margin-block: 0 0.4rem;
+}
 .sr-run {
   flex-basis: 100%;
   font-size: 0.86rem;
