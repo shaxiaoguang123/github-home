@@ -321,12 +321,17 @@ def validate_source_snapshots(conn, archive, manifest):
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='question_document_sources'"
         ).fetchone()
     ):
-        for jid, version, question, answer in conn.execute(
-            "SELECT import_id,document_version,question_block_ids,answer_block_ids FROM question_document_sources"
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(question_document_sources)")}
+        citation_field = "citations" if "citations" in columns else "'[]'"
+        for jid, version, question, answer, citations in conn.execute(
+            f"SELECT import_id,document_version,question_block_ids,answer_block_ids,{citation_field}"
+            " FROM question_document_sources"
         ):
             ids = required.setdefault((jid, version), set())
             ids.update(json.loads(question))
             ids.update(json.loads(answer))
+            for note in json.loads(citations):
+                ids.update(note["block_ids"])
     for (jid, version), ids in required.items():
         if not re.fullmatch(r"[a-f0-9]{32}", version):
             raise ValueError("文档版本无效")
@@ -446,6 +451,7 @@ def validate_backup(raw):
             (2, "0015_dispatch"),
             (2, "0016_scopes"),
             (2, "0017_format"),
+            (2, "0018_upload"),
             (FORMAT_VERSION, SCHEMA_VERSION),
         ):
             raise ValueError("不兼容的备份版本")

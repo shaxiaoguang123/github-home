@@ -28,9 +28,10 @@ test("one authorization imports a file, audits it, generates only missing answer
     if (input.table_crops) {
       calls.push(
         parts.some(
-          (p: { type: string; image_url?: { url: string } }) =>
+          (p: { type: string; image_url?: { url: string; detail?: string } }) =>
             p.type === "image_url" &&
-            p.image_url?.url.startsWith("data:image/jpeg;base64,"),
+            p.image_url?.detail === "high" &&
+            p.image_url.url.startsWith("data:image/jpeg;base64,"),
         )
           ? "table-vision"
           : "table-check",
@@ -42,11 +43,20 @@ test("one authorization imports a file, audits it, generates only missing answer
       };
     } else if (input.blocks?.[0]?.[1]?.startsWith("Table exercise")) {
       const ids = input.primary_block_ids;
+      const instruction = input.blocks.find((b: string[]) =>
+        b[1].startsWith("Compare the row totals"),
+      );
+      const note = input.footnotes?.[0];
       output = {
         questions: [
           {
             question: ids[0],
-            stem: [{ start: ids[1], end: ids.at(-1) }],
+            stem: [
+              { start: ids[1], end: instruction?.[0] || ids.at(-1) },
+              ...(note
+                ? [{ start: note.label, end: note.nearby_note_blocks.at(-1) }]
+                : []),
+            ],
             certainty: "high",
             category_id: null,
             new_category: "统计学",
@@ -359,6 +369,24 @@ c=Canvas(stream,pagesize=(480,400))
 c.setFont("Courier",12)
 for i,line in enumerate(["Table exercise ${browserName === "webkit" ? "Which group has the highest score?" : "Compare the two sample sizes."}","Group     Count     Score","East      120       9.25","West      130       8.50"]):
  c.drawString(40,350-i*18,line)
+reference=c.beginText(40,265)
+reference.setFont("Courier",12)
+reference.textOut("Compare the row totals.")
+reference.setFont("Courier",8)
+reference.setRise(4)
+reference.textOut("1")
+c.drawText(reference)
+citation=c.beginText(40,42)
+citation.setFont("Helvetica",7)
+citation.setRise(3)
+citation.textOut("1")
+citation.setFont("Helvetica",10)
+citation.setRise(0)
+citation.textOut('A. Reader et al. "Measured data". In: Stats Methods')
+citation.textLine("")
+citation.setTextOrigin(40,30)
+citation.textOut("(2025), p. 9.")
+c.drawText(citation)
 c.save()
 sys.stdout.buffer.write(stream.getvalue())
 `,
@@ -378,13 +406,11 @@ sys.stdout.buffer.write(stream.getvalue())
     const pending = page.waitForResponse((r) =>
       r.url().includes("/api/v3/imports?"),
     );
-    await page
-      .getByLabel("上传资料", { exact: true })
-      .setInputFiles({
-        name: "table.pdf",
-        mimeType: "application/pdf",
-        buffer: pdf,
-      });
+    await page.getByLabel("上传资料", { exact: true }).setInputFiles({
+      name: "table.pdf",
+      mimeType: "application/pdf",
+      buffer: pdf,
+    });
     const uploaded = await pending;
     expect(grant.includes("本批允许将 PDF 表格裁图")).toBe(vision);
     await expect(selector).toHaveValue("");
@@ -409,6 +435,18 @@ sys.stdout.buffer.write(stream.getvalue())
     } finally {
       await guest.close();
     }
+    const sources = await (
+      await page.request.get(`/api/answers/${qid}/document-sources`)
+    ).json();
+    expect(sources.items[0].citations).toHaveLength(1);
+    expect(sources.items[0].citations[0].block_ids).toEqual([
+      "p001-b006",
+      "p001-b007",
+    ]);
+    expect(sources.items[0].answer_block_ids).toEqual([]);
+    const article = page.locator(".question-source-entry");
+    await page.getByText("题目来源", { exact: true }).click();
+    await expect(article).toContainText("Measured data");
     const zip = await page.request.get("/api/v3/questions/" + qid + "/export");
     expect(zip.ok()).toBeTruthy();
     execFileSync(
@@ -426,6 +464,7 @@ z=zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read()))
 asset,=[n for n in z.namelist() if n.endswith(".png")]
 md,=[n for n in z.namelist() if n.endswith(".md")]
 assert asset.encode() in z.read(md) and b"9.25" in z.read(md)
+assert b"Measured data" not in z.read(md)
 `,
       ],
       { input: await zip.body() },
@@ -439,7 +478,20 @@ assert asset.encode() in z.read(md) and b"9.25" in z.read(md)
       await page.screenshot({
         path: info.outputPath("table-" + width + ".png"),
       });
+      await article.scrollIntoViewIfNeeded();
+      await page.screenshot({
+        path: info.outputPath("citation-" + width + ".png"),
+      });
     }
+    await article
+      .getByRole("link", { name: /文献 1/ })
+      .first()
+      .click();
+    await expect(page.getByText("原文引用 · 第 1 页")).toBeVisible();
+    await expect(page.getByLabel("原文定位")).toHaveValue("p001-b006");
+    await expect(page.locator(".document-selection")).toContainText(
+      "Measured data",
+    );
   } finally {
     release();
     await mutate(page, "/ai/config/roles", "PUT", { roles: original.roles });

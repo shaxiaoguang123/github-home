@@ -27,6 +27,7 @@ from .question_extraction import (
     Short,
     assigned,
     chunk_units,
+    collect_citations,
     detached_prose,
     disputed_footnote_answers,
     earlier_questions,
@@ -177,6 +178,10 @@ def finish_extraction(db, job, results):
             else:
                 rows[rid] = row
     notes = ir.get("footnotes", [])
+    citations = collect_citations(list(rows.values()), blocks, notes, covered)
+    archived = {item["id"] for item in citations}
+    ignored = [item for item in ignored if item["id"] not in archived] + citations
+    unassigned = [bid for bid in unassigned if bid not in archived]
     unassigned.extend(sorted(separate_references(rows.values(), blocks, notes)))
     unassigned.extend(disputed_footnote_answers(rows.values(), notes))
     by_ref = {n["reference"]: n for n in notes}
@@ -688,6 +693,10 @@ def confirm(db, jid, data, *, commit=True, automatic=False):
     answers = []
     linked = []
     processed = []
+    citations_by_ref = defaultdict(list)
+    for item in row.ignored:
+        if item["reason"] == "citation":
+            citations_by_ref[item["reference"]].append(item)
     for key, i in decisions.items():
         d = drafts[key]
         if i.action == "defer":
@@ -741,6 +750,15 @@ def confirm(db, jid, data, *, commit=True, automatic=False):
                 document_version=row.document_version,
                 question_block_ids=d["question_block_ids"],
                 answer_block_ids=d["answer_block_ids"],
+                citations=[
+                    dict(
+                        block_ids=[item["id"] for item in note],
+                        marker=note[0]["marker"],
+                        text="\n".join(blocks[item["id"]]["raw_text"] for item in note),
+                    )
+                    for bid in d["question_block_ids"]
+                    if (note := citations_by_ref.get(bid))
+                ],
             )
         )
         ids = d["answer_block_ids"]

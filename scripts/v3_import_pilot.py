@@ -150,6 +150,7 @@ def score_boundaries(gold, rows):
             dict(
                 number=case["number"],
                 anchors=len(matching),
+                stored=exact and matching[0][2],
                 stem=exact and matching[0][0] == stem,
                 answer=exact and matching[0][1] == answer,
             )
@@ -158,6 +159,7 @@ def score_boundaries(gold, rows):
         expected=len(cases),
         extracted=len(rows),
         stored=sum(r[2] for r in rows),
+        stored_exact=sum(c["stored"] and c["stem"] and c["answer"] for c in cases),
         cases=cases,
         exact=sum(c["stem"] and c["answer"] for c in cases),
         reference_leaks=sum(bool(set(q + a).intersection(gold["reference_only"])) for q, a, _ in rows),
@@ -268,14 +270,24 @@ def main():
             with SessionLocal() as db:
                 if db.get(AIJob, job_id).model_snapshot["provider"]["id"] != "local-api2":
                     raise RuntimeError("Unexpected provider")
-            while True:
-                with SessionLocal() as db:
-                    if any(
-                        j.model_snapshot["provider"]["id"] != "local-api2" for j in db.scalars(select(AIJob))
-                    ):
-                        raise RuntimeError("Unexpected provider")
-                if not ai.run_next():
-                    break
+
+            def drain():
+                idle_since = time.monotonic()
+                while True:
+                    with SessionLocal() as db:
+                        jobs = list(db.scalars(select(AIJob)))
+                        if any(j.model_snapshot["provider"]["id"] != "local-api2" for j in jobs):
+                            raise RuntimeError("Unexpected provider")
+                        pending = any(j.status == "queued" for j in jobs)
+                    if ai.run_next():
+                        idle_since = time.monotonic()
+                    elif pending and time.monotonic() - idle_since < 180:
+                        # A retry deadline or provider cooldown can leave the queue temporarily idle.
+                        time.sleep(1)
+                    else:
+                        return
+
+            drain()
             if args.boundary_pdf:
                 from app.v2_models import ImportReview, QuestionDocumentSource
 
@@ -345,6 +357,7 @@ def main():
                         else None,
                         unassigned=len(review.unassigned) if review else None,
                         states=dict(Counter(j.status for j in jobs)),
+                        errors=dict(Counter(r["error_code"] for r in runs if r.get("error_code"))),
                     )
                     print(json.dumps(score))
                     if not (
@@ -360,16 +373,6 @@ def main():
                     r = c.get("/api/" + path)
                     r.raise_for_status()
                     return r.json()
-
-                def drain():
-                    while True:
-                        with SessionLocal() as db:
-                            assert all(
-                                j.model_snapshot["provider"]["id"] == "local-api2"
-                                for j in db.scalars(select(AIJob))
-                            )
-                        if not ai.run_next():
-                            break
 
                 original = get(f"v2/import/{jid}/review")
                 before = get(f"import/{jid}")["result_ids"]

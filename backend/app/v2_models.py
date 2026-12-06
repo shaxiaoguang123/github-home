@@ -82,6 +82,7 @@ class QuestionDocumentSource(Base):
     document_version: Mapped[str] = mapped_column(String(100))
     question_block_ids: Mapped[list] = mapped_column(JSON)
     answer_block_ids: Mapped[list] = mapped_column(JSON)
+    citations: Mapped[list] = mapped_column(JSON, default=list, server_default="[]")
 
 
 class FormatRevision(Base, Timestamp):

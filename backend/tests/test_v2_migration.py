@@ -229,11 +229,13 @@ def test_upgrade_backfills_only_surviving_source_references(tmp_path):
     migrate(path, SCHEMA_VERSION)
     with sqlite3.connect(path) as conn:
         values = conn.execute(
-            "select question_id,document_version,question_block_ids,answer_block_ids from question_document_sources"
+            "select question_id,document_version,question_block_ids,answer_block_ids,citations"
+            " from question_document_sources"
         ).fetchall()
         assert len(values) == 1
         assert values[0][:2] == (qid, "f" * 32)
         assert json.loads(values[0][2]) == ["p001-b001"] and json.loads(values[0][3]) == ["p002-b002"]
+        assert json.loads(values[0][4]) == []
         assert conn.execute("select count(*) from contents").fetchone() == (2,)
         assert not conn.execute("PRAGMA foreign_key_check").fetchall()
 

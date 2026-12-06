@@ -216,7 +216,7 @@ def test_streams_and_reads_drain_only_for_workspace_restore():
     asyncio.run(exercise())
 
 
-@pytest.mark.parametrize("revision", ["0002_answers", "0003_ai", "0004_projects"])
+@pytest.mark.parametrize("revision", ["0002_answers", "0003_ai", "0004_projects", "0018_upload"])
 def test_v2_backup_migrates_using_its_original_schema(tmp_path, revision):
     import hashlib
     import io

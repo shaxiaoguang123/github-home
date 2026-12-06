@@ -140,6 +140,7 @@ def generate(profile, prompt, unit, *, probe=None, schema_mode=False, timeout=TI
             if prompt["examples"]:
                 instruction += "\n示例\n" + json.dumps(prompt["examples"], ensure_ascii=False)
     body, image = _messages(probe, unit)
+    high_detail = bool(unit.get("vision_review") or unit.get("table_crops"))
     image_mime = "image/jpeg" if "image_jpeg" in unit else "image/png"
     schema = unit.get("output_schema") if not probe else None
     if probe == "json_schema":
@@ -180,7 +181,7 @@ def generate(profile, prompt, unit, *, probe=None, schema_mode=False, timeout=TI
                             {
                                 "type": "input_image",
                                 "image_url": f"data:{image_mime};base64," + base64.b64encode(image).decode(),
-                                "detail": "high" if unit.get("vision_review") else "low",
+                                "detail": "high" if high_detail else "low",
                             }
                         )
                     fmt = (
@@ -218,7 +219,7 @@ def generate(profile, prompt, unit, *, probe=None, schema_mode=False, timeout=TI
                                 "type": "image_url",
                                 "image_url": {
                                     "url": f"data:{image_mime};base64," + base64.b64encode(image).decode(),
-                                    **({"detail": "high"} if unit.get("vision_review") else {}),
+                                    **({"detail": "high"} if high_detail else {}),
                                 },
                             }
                         )

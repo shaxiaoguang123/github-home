@@ -74,6 +74,7 @@ def document_sources(
     )
     items = [
         {
+            "citations": s.citations,
             "document_id": s.import_id,
             "document_version": s.document_version,
             "attachment_id": a.id,

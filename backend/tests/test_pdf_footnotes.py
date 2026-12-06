@@ -243,3 +243,42 @@ def test_only_verified_bibliography_is_scoped_to_its_own_question():
     assert uncertain_pages(rows, blocks, notes, ["n", "extra"]) == {1}
     blocks["n"]["raw_text"] = "Solution. Author et al. (2022), p. 19."
     assert uncertain_pages(rows, blocks, notes, ["n"]) == {1}
+
+
+def test_only_whole_linked_journal_citations_leave_automatic_review():
+    from copy import deepcopy
+
+    from app.question_extraction import collect_citations
+
+    blocks = {
+        "q": {"page": 1, "note_refs": ["8"]},
+        "n": {
+            "page": 1,
+            "note_label": "8",
+            "raw_text": '8A. Reader et al. "Measured data". In: Stats Methods',
+            "extraction_method": "native-pdf",
+            "kind": "paragraph",
+        },
+        "n2": {
+            "page": 1,
+            "raw_text": "(2025), p. 9.",
+            "extraction_method": "native-pdf",
+            "kind": "paragraph",
+        },
+    }
+    notes = [{"reference": "q", "marker": "8", "nearby_note_blocks": ["n", "n2"]}]
+    original = [dict(title_block_ids=["q"], question_block_ids=["q", "n"], answer_block_ids=[])]
+    rows = deepcopy(original)
+    assert collect_citations(rows, blocks, notes, set(blocks)) == [
+        {"id": i, "reason": "citation", "marker": "8", "reference": "q"} for i in ["n", "n2"]
+    ]
+    assert rows[0]["question_block_ids"] == ["q"]
+    assert not collect_citations(deepcopy(original), blocks, notes, {"q", "n"})
+    blocked = deepcopy(original) + [
+        dict(title_block_ids=["other"], question_block_ids=["other"], answer_block_ids=["n2"])
+    ]
+    assert not collect_citations(blocked, blocks, notes, set(blocks))
+    blocks["n2"]["raw_text"] += " Solution: 7."
+    rows = deepcopy(original)
+    assert not collect_citations(rows, blocks, notes, set(blocks))
+    assert rows == original

@@ -9,6 +9,7 @@ interface Source {
   document_version: string;
   filename: string;
   pages: number[];
+  citations?: { block_ids: string[]; marker: string; text: string }[];
   question_block_ids: string[];
   answer_block_ids: string[];
 }
@@ -53,6 +54,20 @@ export function QuestionSources({ questionId }: { questionId: number }) {
                 >
                   <strong>{s.filename}</strong>
                   <small>第 {s.pages.join("、")} 页</small>
+                  {s.citations?.map((note) => (
+                    <p key={note.block_ids[0]}>
+                      <Link
+                        to={
+                          path +
+                          "&block=" +
+                          encodeURIComponent(note.block_ids[0])
+                        }
+                      >
+                        文献 {note.marker} · 定位原文
+                      </Link>{" "}
+                      {note.text}
+                    </p>
+                  ))}
                   <div className="answer-actions">
                     {s.question_block_ids.map((id, n) => (
                       <Link

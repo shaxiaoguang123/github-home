@@ -408,6 +408,12 @@ def test_page_images_request_high_detail_while_color_probe_keeps_low_detail(db, 
     )
     picture = service.seen[-1][1]["input"][0]["content"][-1]
     assert picture["type"] == "input_image" and picture["detail"] == "high"
+    ai_provider.generate(
+        profile,
+        prompt,
+        {"table_crops": [{"attachment": 1}], "image_jpeg": base64.b64encode(b"fixture").decode()},
+    )
+    assert service.seen[-1][1]["input"][0]["content"][-1]["detail"] == "high"
     # This HTTP fixture returns {"ok": true}; a real color probe requires the observed color.
     with pytest.raises(ai_provider.ProviderError, match="invalid_output"):
         ai_provider.generate(profile, prompt, {}, probe="vision")

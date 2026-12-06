@@ -436,6 +436,53 @@ def bibliography(blocks, notes):
     return references
 
 
+def collect_citations(rows, blocks, notes, covered):
+    """Keep complete journal citations linked to their unique raised marker."""
+    owners = {bid: row for row in rows for bid in row["question_block_ids"]}
+    owned = {bid for row in rows for bid in row["question_block_ids"] + row["answer_block_ids"]}
+    archived = []
+    for note in notes:
+        ref = note["reference"]
+        ids = note["nearby_note_blocks"]
+        if ref not in owners or not 1 <= len(ids) <= 4 or not set(ids) <= covered:
+            continue
+        parts = [blocks[i] for i in ids]
+        marker = note["marker"]
+        if parts[0].get("note_label") != marker or blocks[ref].get("note_refs") != [marker]:
+            continue
+        if any(
+            b.get("extraction_method") != "native-pdf"
+            or b.get("kind") != "paragraph"
+            or b.get("table_image")
+            or b["page"] != blocks[ref]["page"]
+            for b in parts
+        ):
+            continue
+        text = " ".join(b["raw_text"].strip() for b in parts)
+        if re.search(
+            r"[?？=]|\b(?:answer|solution|proof|calculate|explain|show|exercise)\b|答案|解答|证明|计算",
+            text,
+            re.I,
+        ):
+            continue
+        # Require the entire note to end in publication metadata, including page numbers.
+        if not re.fullmatch(
+            re.escape(marker)
+            + r'\s*[\w., –-]{2,100}\bet al\.\s+[“"][^”"]{2,240}[”"]\.?\s+In:\s+[\w., –-]{2,120}\((?:19|20)\d{2}\),\s*pp?\.\s*\d+(?:[–-]\d+)?\.?',
+            text,
+            re.I,
+        ):
+            continue
+        owner = owners[ref]
+        note_ids = set(ids)
+        safe_stem = set(owner["question_block_ids"]) - set(owner["title_block_ids"])
+        if (note_ids & owned) - safe_stem:
+            continue
+        owner["question_block_ids"] = [i for i in owner["question_block_ids"] if i not in ids]
+        archived.extend(dict(id=i, reason="citation", reference=ref, marker=marker) for i in ids)
+    return archived
+
+
 def separate_references(rows, blocks, notes):
     """Return bibliographic footnotes and explicit reading tails to unassigned review."""
     references = bibliography(blocks, notes)
