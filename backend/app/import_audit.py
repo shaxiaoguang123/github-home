@@ -154,18 +154,24 @@ def retry_categories(job, review, ir):
 
     blocks = ir["blocks"]
     indexes = {b["id"]: i for i, b in enumerate(blocks)}
+    progressive = job.payload.get("publish_by_part")
     sections = None
     candidates = []
     remaining = 12000
     for d in review.drafts:
         if d.get("flags") or d.get("gap_suggestions"):
             continue
+        if progressive and (
+            not d.get("declared_answer_boundary")
+            or "category_unclear" not in d.get("auto_hold", {}).get("reasons", [])
+        ):
+            continue
         ids = d["question_block_ids"] + d["answer_block_ids"]
         prior = (d.get("rationale") or "").strip()
         if prior:
             if d.get("certainty") == "high" and bool(d.get("category_id")) != bool(d.get("new_category")):
                 continue
-        else:
+        elif not progressive:
             if sections is None:
                 sections = {}
                 if not ir.get("footnotes") and not has_separate_answers(blocks):
@@ -178,9 +184,13 @@ def retry_categories(job, review, ir):
                 or ids != sorted(ids, key=indexes.get)
             ):
                 continue
-        lo = min(indexes[b] for b in ids)
-        hi = max(indexes[b] for b in ids)
-        context = [[b["id"], b["raw_text"]] for b in blocks[max(0, lo - 1) : hi + 2]]
+        if progressive:
+            source = [blocks[indexes[b]] for b in sorted(ids, key=indexes.get)]
+        else:
+            lo = min(indexes[b] for b in ids)
+            hi = max(indexes[b] for b in ids)
+            source = blocks[max(0, lo - 1) : hi + 2]
+        context = [[b["id"], b["raw_text"]] for b in source]
         size = sum(len(text) for _, text in context)
         if size > remaining:
             continue
@@ -238,7 +248,10 @@ def apply_categories(db, job, index, result):
         return
     review.drafts = [{**d, **by_id[d["id"]].model_dump()} if d["id"] in by_id else d for d in review.drafts]
     db.flush()
-    finalize_automatic(db, job, review, read_ir(db, jid, review.document_version))
+    if job.payload.get("publish_by_part"):
+        apply_safe(db, job, review, candidate_ids=by_id.keys(), receipt_suffix="categories")
+    else:
+        finalize_automatic(db, job, review, read_ir(db, jid, review.document_version))
 
 
 class Suggestion(StrictModel):

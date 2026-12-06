@@ -1,7 +1,193 @@
 import { expect, test, type Page } from "@playwright/test";
+import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { csrf, login, mutate, unique } from "./helpers";
+
+async function registerProvider(page: Page, id: string, port: number) {
+  const config = {
+    text: JSON.stringify({
+      providers: [
+        {
+          id,
+          name: id,
+          protocol: "openai_compatible",
+          base_url: "http://127.0.0.1:" + port + "/v1",
+          credential_ref: "none",
+        },
+      ],
+      models: [{ id, provider_id: id, model_id: "sample" }],
+    }),
+    source: "json",
+  };
+  const preview = await (
+    await mutate(page, "/ai/config/preview", "POST", config)
+  ).json();
+  await mutate(page, "/ai/config/confirm", "POST", {
+    ...config,
+    preview_hash: preview.preview_hash,
+  });
+  return (await (await page.request.get("/api/ai/config")).json())
+    .active_profiles[id] as string;
+}
+
+test("a completed authored group can be practiced before a failed group is resent", async ({
+  page,
+  browserName,
+}, info) => {
+  const calls: number[] = [];
+  const server = createServer(async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const { chunk_id: index, source_question_ids: ids } = JSON.parse(
+      JSON.parse(Buffer.concat(chunks).toString()).messages.at(-1).content[0]
+        .text,
+    );
+    res.setHeader("Content-Type", "application/json");
+    if (index === 1 && !calls.includes(index)) {
+      calls.push(index);
+      res
+        .writeHead(502)
+        .end(
+          JSON.stringify({ error: { message: "Simulated gateway failure" } }),
+        );
+      return;
+    }
+    calls.push(index);
+    res.end(
+      JSON.stringify({
+        id: "part-e2e",
+        object: "chat.completion",
+        model: "sample",
+        choices: [
+          {
+            index: 0,
+            finish_reason: "stop",
+            message: {
+              role: "assistant",
+              content: JSON.stringify({
+                questions: ids.map((question: string) => ({
+                  question,
+                  new_category: "Systems",
+                  certainty: "high",
+                  rationale: "Authored systems question",
+                })),
+              }),
+            },
+          },
+        ],
+      }),
+    );
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const address = server.address();
+    if (!address || typeof address === "string")
+      throw Error("Missing provider port");
+    await page.addInitScript(() =>
+      localStorage.setItem("margin-theme", "system"),
+    );
+    await login(page);
+    const model = "authored-" + browserName;
+    const profile = await registerProvider(page, model, address.port);
+    await mutate(page, "/v3/ai/providers/" + model + "/scheduling", "PUT", {
+      expected_revision: 0,
+      limit: 2,
+    });
+    const names =
+      browserName === "webkit"
+        ? [
+            "Why do foreign keys restrict deletes",
+            "What makes a late binding resolve",
+          ]
+        : ["What makes an index sparse", "How can a mutex prevent races"];
+    const titles = names.map(
+      (title, i) => `###### ${i + 1}. ${title} (${browserName})?`,
+    );
+    const body = titles
+      .map(
+        (title) =>
+          title +
+          "\n\n<details><summary><b>答案</b></summary>\n<p>\n" +
+          "Source explanation. ".repeat(150) +
+          "\n</p>\n</details>\n",
+      )
+      .join("\n---\n");
+    const search = new URLSearchParams({
+      model,
+      profile,
+      parallel: "true",
+      batch: randomUUID(),
+    });
+    const upload = await page.request.post("/api/v3/imports?" + search, {
+      headers: { "X-CSRF-Token": await csrf(page) },
+      multipart: {
+        file: {
+          name: "authored.md",
+          mimeType: "text/markdown",
+          buffer: Buffer.from(body),
+        },
+      },
+    });
+    expect(upload.ok(), await upload.text()).toBeTruthy();
+    const { id } = await upload.json();
+    await page.goto("/workspace/import/" + id);
+    await expect(
+      page.getByText("部分完成 · 1 条已入库 · 1 个分组待恢复", { exact: true }),
+    ).toBeVisible();
+    await expect(page.getByRole("list", { name: "导入进度" })).toContainText(
+      "1 个分组已交付",
+    );
+    const initialCalls = [...calls];
+    expect([...initialCalls].sort()).toEqual([1, 2]);
+    const read = async () =>
+      (await (await page.request.get("/api/import/" + id)).json()).result_ids;
+    const [completed] = await read();
+    await page.getByText("本次已入库 1 条", { exact: true }).click();
+    await expect(
+      page.getByRole("link", { name: titles[1], exact: true }),
+    ).toBeVisible();
+    for (const [width, height] of [
+      [1440, 900],
+      [390, 844],
+    ]) {
+      await page.setViewportSize({ width, height });
+      for (const theme of ["light", "dark"] as const) {
+        await page.emulateMedia({
+          colorScheme: theme,
+          reducedMotion: "reduce",
+        });
+        await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+        await page.getByRole("heading", { name: "authored.md", exact: true }).scrollIntoViewIfNeeded();
+        await expect
+          .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+          .toBeLessThanOrEqual(width);
+        await page.screenshot({
+          path: info.outputPath(`partial-group-${width}-${theme}.png`),
+        });
+      }
+    }
+    await page.getByRole("button", { name: "练习本次导入的 1 道题" }).click();
+    await expect(page).toHaveURL(/\/workspace\/practice\?session=\d+/);
+    await page.goto("/workspace/import/" + id);
+    await page.getByRole("button", { name: /展开分片与执行记录/ }).click();
+    await page
+      .getByRole("navigation", { name: "处理阶段" })
+      .getByRole("button", { name: /拆题与归属/ })
+      .click();
+    await page.getByRole("button", { name: "1 · 已中断", exact: true }).click();
+    const sent = page.waitForResponse((res) => res.url().endsWith("/resend"));
+    page.once("dialog", (dialog) => dialog.accept());
+    await page.getByRole("button", { name: "核对后重发", exact: true }).click();
+    expect((await sent).ok()).toBeTruthy();
+    await expect.poll(async () => (await read()).length).toBe(2);
+    expect((await read())[1]).toBe(completed);
+    expect(calls).toEqual([...initialCalls, 1]);
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
+});
 
 test("a corrupt PDF page stays local while later pages and targeted recovery remain available", async ({
   page,
@@ -145,28 +331,7 @@ test("a truncated result is held until the owner approves smaller question range
       throw Error("Missing provider port");
     await login(page);
     const provider = "resize-" + browserName;
-    const config = {
-      text: JSON.stringify({
-        providers: [
-          {
-            id: provider,
-            name: provider,
-            protocol: "openai_compatible",
-            base_url: "http://127.0.0.1:" + address.port + "/v1",
-            credential_ref: "none",
-          },
-        ],
-        models: [{ id: provider, provider_id: provider, model_id: "sample" }],
-      }),
-      source: "json",
-    };
-    const preview = await (
-      await mutate(page, "/ai/config/preview", "POST", config)
-    ).json();
-    await mutate(page, "/ai/config/confirm", "POST", {
-      ...config,
-      preview_hash: preview.preview_hash,
-    });
+    await registerProvider(page, provider, address.port);
     const lines = [
       "1. How does paging work (" + browserName + ")?",
       "Maps addresses into frames.",

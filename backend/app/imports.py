@@ -246,7 +246,10 @@ def job_out(job: ImportJob, db: Session, *, detail: bool = True) -> dict:
         )
         result["extraction"] = dict(
             parallel_running=child_states.count("running"),
+            parallel_queued=child_states.count("queued"),
             parallel_blocked=sum(v in ("failed", "interrupted", "paused", "cancelled") for v in child_states),
+            parallel_delivered=len(run.payload.get("published_parts", [])),
+            review_revision=review.version if review and review.document_version == version else 0,
             formatting=formatting,
             format_passed=formats["passed"],
             format_review=formats["review"],

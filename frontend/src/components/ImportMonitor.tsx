@@ -155,6 +155,8 @@ const verbs: Record<string, string> = {
   "format.passed": "排版核对通过",
   "format.review": "排版需核对",
   "parts.created": "已划分独立分组",
+  "parts.published": "分组已交付",
+  "parts.held": "受原文归属调整影响的分片保留待校对",
   "parts.joined": "已按原文顺序合并",
   "unit.replay": "已单独重跑原文片段",
   "unit.split": "已缩小本段处理范围",

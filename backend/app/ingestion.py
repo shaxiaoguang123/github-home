@@ -70,7 +70,7 @@ def snapshot_matches(db, drafts, matches=None):
     return [{**d, "duplicate_id": matches.get(_normalized(d["title"]))} for d in drafts]
 
 
-def mark_duplicates(db, drafts):
+def mark_duplicates(db, drafts, *, same_batch_ids=()):
     """Surface lexical neighbours for review. Only exact normalized titles have a default target."""
     from .imports import _normalized
 
@@ -89,10 +89,11 @@ def mark_duplicates(db, drafts):
     ):
         key = _normalized(title)
         exact.setdefault(key, cid)
-        titles[cid] = title
-        fingerprints[cid] = grams(key)
-        for gram in fingerprints[cid]:
-            postings[gram].append(cid)
+        if cid not in same_batch_ids:
+            titles[cid] = title
+            fingerprints[cid] = grams(key)
+            for gram in fingerprints[cid]:
+                postings[gram].append(cid)
     for draft in drafts:
         key = _normalized(draft["title"])
         duplicate = exact.get(key)
@@ -132,23 +133,45 @@ def check_scope(review, covered, confirmed):
         raise HTTPException(409, "所选页含已处理的原文块，请缩小范围或在校对台继续")
 
 
-def finish_extraction(db, job, results):
+def finish_extraction(db, job, results, *, part=None):
     payload = job.payload
     jid = payload["import_id"]
     ir = read_ir(db, jid, payload["document_version"])
     original = db.get(ImportJob, jid)
     review = db.get(ImportReview, jid)
+    same_version = review is not None and review.document_version == ir["document_version"]
+    statuses = ("ready", "imported") if part is not None and same_version else ("ready",)
+    review_changed = (
+        (review.version if review else 0) != payload["expected_revision"]
+        if part is None
+        else review is not None and not same_version
+    )
     if (
-        original.status != "ready"
+        original.status not in statuses
         or original.options.get("document_version") != ir["document_version"]
-        or (review.version if review else 0) != payload["expected_revision"]
+        or review_changed
     ):
         raise HTTPException(409, "原文或候选已变化，保留响应供核对")
+    units = job.units if part is None else part.units
+    if part is not None and review:
+        # Another group or the owner may have updated the review while this request ran.
+        available = set(review.unassigned)
+        ready = [
+            (u, r)
+            for u, r in zip(units, results, strict=True)
+            if available.issuperset(u["primary_block_ids"])
+        ]
+        if len(ready) != len(units):
+            from .import_monitor import event
+
+            event(db, jid, "parts.held", job=part.id, units=len(units) - len(ready))
+        if not ready:
+            return
+        units, results = zip(*ready, strict=True)
     blocks = {b["id"]: b for b in ir["blocks"]}
     rows = {}
-    covered = {bid for u in job.units for bid in u["primary_block_ids"]}
-    source_heads = {bid for u in job.units for bid in u.get("source_question_ids", [])}
-    same_version = review is not None and review.document_version == ir["document_version"]
+    covered = {bid for u in units for bid in u["primary_block_ids"]}
+    source_heads = {bid for u in units for bid in u.get("source_question_ids", [])}
     previous_drafts = []
     if same_version:
         for draft in review.drafts:
@@ -160,13 +183,13 @@ def finish_extraction(db, job, results):
     ignored = [b for b in review.ignored if b["id"] not in covered] if same_version else []
     if original.options.get("analysis_copy") and not review:
         ignored.extend({"id": bid, "reason": "outside_replay"} for bid in blocks if bid not in covered)
-    first_review = not review or not has_confirmed_review(db, jid)
+    first_review = not review or (part is None and not has_confirmed_review(db, jid))
     unavailable = {b["id"] for b in ignored} | {bid for d in previous_drafts for bid in draft_blocks(d)}
     remaining = blocks if first_review else review.unassigned
     unassigned = [bid for bid in remaining if bid not in covered and bid not in unavailable]
-    for index, (unit, result) in enumerate(zip(job.units, results, strict=True)):
-        previous = open_question(results[:index], job.units)
-        earlier = earlier_questions(job.units[:index], results[:index])
+    for index, (unit, result) in enumerate(zip(units, results, strict=True)):
+        previous = open_question(results[:index], units)
+        earlier = earlier_questions(units[:index], results[:index])
         drafts, skipped, unknown = assigned(unit, result, previous, earlier)
         for item in skipped:
             if verified_margin(blocks[item["id"]], item["reason"]):
@@ -260,6 +283,11 @@ def finish_extraction(db, job, results):
     review.unassigned = sorted(unassigned, key=lambda bid: blocks[bid]["order"])
     db.flush()
     if payload.get("request", {}).get("automatic"):
+        if part is not None:
+            from .auto_import import apply_safe
+
+            apply_safe(db, job, review, candidate_ids=rows.keys(), receipt_suffix=f"part-{part.id}")
+            return
         from .import_audit import retry_categories
 
         if job.prompt_snapshot.get("category_repair") and retry_categories(job, review, ir):
@@ -679,7 +707,7 @@ class Confirm(StrictModel):
     generate_answers: bool = False
 
 
-def confirm(db, jid, data, *, commit=True, automatic=False):
+def confirm(db, jid, data, *, commit=True, automatic=False, source_order=False):
     # The second simultaneous confirmation must observe the first committed receipt.
     db.execute(update(ImportJob).where(ImportJob.id == jid).values(updated_at=ImportJob.updated_at))
     # The observed match is a precondition. Keep replay keys compatible with earlier receipts.
@@ -825,6 +853,20 @@ def confirm(db, jid, data, *, commit=True, automatic=False):
     pending = [d for d in row.drafts if d["id"] not in processed]
     row.drafts = snapshot_matches(db, pending, matches)
     original.result_ids = list(dict.fromkeys([*(original.result_ids or []), *linked]))
+    if source_order:
+        db.flush()
+        positions = {}
+        for ident, ids in db.execute(
+            select(QuestionDocumentSource.question_id, QuestionDocumentSource.question_block_ids).where(
+                QuestionDocumentSource.import_id == jid,
+                QuestionDocumentSource.document_version == row.document_version,
+            )
+        ):
+            if ids and ids[0] in blocks:
+                positions[ident] = min(positions.get(ident, len(blocks) + 1), blocks[ids[0]]["order"])
+        original.result_ids = sorted(
+            original.result_ids, key=lambda ident: positions.get(ident, len(blocks) + 1)
+        )
     if not row.drafts and not row.unassigned and not original.options.get("failed_pages"):
         original.status = "imported"
     jobs = []

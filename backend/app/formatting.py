@@ -197,12 +197,16 @@ def queue(db, source, review, row, round_no=1, *, manual_profile=None, field=Non
     return job.id
 
 
-def queue_needed(db, source, review):
+def queue_needed(db, source, review, *, candidate_ids=None):
     if not source.payload.get("request", {}).get("format_ai"):
         return
     rows = [dict(d) for d in review.drafts]
     for row in rows:
-        if row.get("format_job") or not row.get("format_id"):
+        if (
+            (candidate_ids is not None and row["id"] not in candidate_ids)
+            or row.get("format_job")
+            or not row.get("format_id")
+        ):
             continue
         r = db.get(Revision, row["format_id"])
         if not r.issues:

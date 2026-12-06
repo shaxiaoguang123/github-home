@@ -403,6 +403,149 @@ def test_ordered_join_of_parallel_questions_and_independent_audits(admin_client,
     ]
 
 
+@pytest.mark.parametrize("owner_assigned", [False, True])
+def test_authored_groups_deliver_and_keep_previous_results_during_recovery(
+    admin_client, db, monkeypatch, owner_assigned
+):
+    from uuid import uuid4
+
+    from app.ai_models import AIJob
+    from app.answer_models import AnswerEntry, AnswerRevision
+    from app.models import Content, ImportJob
+    from app.ocr_worker import process_job
+    from app.v2_models import ImportReceipt, QuestionDocumentSource
+
+    install(db)
+    c = admin_client
+    profile = c.get("/api/ai/config").json()["active_profiles"]["local-api2"]
+    names = [
+        "Why is the page table sparse?",
+        "Explain tuple immutability?",
+        "What happens when the deadline expires?",
+        "What happens when the deadline expires?",
+    ]
+    code = "```python\nif ok:\n    return value\n```"
+    text = "\n---\n".join(
+        f"###### {i}. {name}\n\n<details><summary><b>答案</b></summary>\n<p>\n"
+        + "\n".join(["Explanation " * 250, "", code, "</p>", "</details>", ""])
+        for i, name in enumerate(names, 1)
+    )
+    response = c.post(
+        "/api/v3/imports",
+        params=dict(batch=str(uuid4()), model="local-api2", profile=profile, parallel=True),
+        files={"file": ("authored.md", text.encode(), "text/markdown")},
+    )
+    assert response.is_success, response.text
+    jid = response.json()["id"]
+    process_job(jid)
+    parent = db.scalar(select(AIJob).where(AIJob.kind == "extract"))
+    first, good, *_ = parent.payload["children"]
+    assert len(parent.units) == len(names) and parent.payload["publish_by_part"]
+    calls = []
+
+    def respond(_, prompt, unit, **kw):
+        if unit.get("classification_retry"):
+            calls.append("categories")
+            (candidate,) = unit["candidates"]
+            assert {bid for bid, _ in candidate["blocks"]} == set(candidate["stem"] + candidate["answer"])
+            return dict(
+                corrections=[
+                    dict(
+                        id=candidate["id"],
+                        category_id=None,
+                        new_category="Systems",
+                        certainty="high",
+                        rationale="Source practice",
+                    )
+                ]
+            ), {}
+        index = unit["chunk_id"]
+        if index == 1 and index not in calls:
+            calls.append(index)
+            raise ai.ai_provider.ProviderError("http_502")
+        calls.append(index)
+        metadata = dict(new_category="Systems", certainty="high", rationale="Source practice")
+        if index == 1:
+            metadata = dict(new_category="", certainty="review", rationale="")
+        return dict(questions=[dict(question=bid, **metadata) for bid in unit["source_question_ids"]]), {}
+
+    monkeypatch.setattr(ai.ai_provider, "generate", respond)
+    for _ in names:
+        assert ai.run_next()
+    assert not ai.run_next() and calls == [1, 2, 3, 4]
+    db.expire_all()
+    fail = db.get(AIJob, first)
+    assert fail.status == "interrupted" and fail.error_code == "result_unknown"
+    assert parent.payload["joining"] and parent.payload["published_parts"][0] == good
+    detail = c.get(f"/api/import/{jid}").json()
+    assert detail["extraction"]["parallel_delivered"] == 3
+    assert detail["extraction"]["parallel_blocked"] == 1
+    (saved,) = detail["result_ids"]
+    assert db.get(Content, saved).title == f"###### 2. {names[1]}"
+    review_url = f"/api/v2/import/{jid}/review"
+    review = c.get(review_url).json()
+    assert detail["extraction"]["review_revision"] == review["version"]
+    assert len(review["drafts"]) == 2
+    assert all("same_batch_similar" in d["auto_hold"]["reasons"] for d in review["drafts"])
+    assert c.patch(
+        f"/api/content/{saved}",
+        json={"title": "My manually edited title", "version": db.get(Content, saved).version},
+    ).is_success
+    frame = parent.units[0]["source_answer_frames"][0]
+    if owner_assigned:
+        assert c.patch(
+            review_url,
+            json=dict(
+                expected_draft_revision=review["version"],
+                drafts=[
+                    dict(
+                        id=frame["stem"][0],
+                        title="My handwritten draft",
+                        question_block_ids=frame["stem"],
+                        answer_block_ids=frame["answer"],
+                        answer="My Markdown",
+                        tags=["mine"],
+                    )
+                ],
+            ),
+        ).is_success
+    assert c.post(
+        f"/api/v3/ai/jobs/{first}/resend",
+        json=dict(attempt=fail.attempt, confirm_possible_charge=True),
+    ).is_success
+    assert ai.run_next()
+    if not owner_assigned:
+        assert ai.run_next()
+    assert not ai.run_next() and calls == [1, 2, 3, 4, 1] + ([] if owner_assigned else ["categories"])
+    db.expire_all()
+    assert parent.status == "completed"
+    assert parent.payload["published_parts"][-1] == first
+    assert [r["child"] for r in parent.runs if "child" in r] == [
+        first,
+        *parent.payload["children"],
+    ]
+    assert db.get(Content, saved).title == "My manually edited title"
+    ids = db.get(ImportJob, jid).result_ids
+    if owner_assigned:
+        assert ids == [saved]
+        (manual,) = c.get(review_url).json()["drafts"]
+        assert (manual["title"], manual["answer"]) == ("My handwritten draft", "My Markdown")
+    else:
+        recovered, original = ids
+        assert original == saved and db.get(Content, recovered).title == f"###### 1. {names[0]}"
+        source = db.scalar(
+            select(QuestionDocumentSource).where(QuestionDocumentSource.question_id == recovered)
+        )
+        assert source.question_block_ids == frame["stem"] and source.answer_block_ids == frame["answer"]
+        body = db.scalar(
+            select(AnswerRevision.body_md)
+            .join(AnswerEntry, AnswerRevision.answer_entry_id == AnswerEntry.id)
+            .where(AnswerEntry.question_id == recovered, AnswerEntry.answer_type == "source")
+        )
+        assert code in body
+    assert len(db.scalars(select(ImportReceipt).where(ImportReceipt.import_id == jid)).all()) == len(ids)
+
+
 def test_linked_answer_key_disables_fanout():
     from app.parallel_import import ranges
 

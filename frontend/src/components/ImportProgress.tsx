@@ -16,7 +16,9 @@ export type ImportJobProgress = {
     done: number;
     total: number;
     parallel_running?: number;
+    parallel_queued?: number;
     parallel_blocked?: number;
+    parallel_delivered?: number;
     formatting?: number;
     format_passed?: number;
     format_review?: number;
@@ -61,9 +63,14 @@ export function ImportProgress({ job: j }: { job: ImportJobProgress }) {
           : interrupted || j.page_count + " 页",
   );
   const audit = x?.stage === "独立复核";
+  const running = x?.parallel_running || 0,
+    queued = x?.parallel_queued || 0,
+    blocked = x?.parallel_blocked || 0,
+    delivered = x?.parallel_delivered || 0;
+  const needsRecovery = blocked > 0 && !running && !queued;
   const state: State = !x
     ? "waiting"
-    : labels[x.status]
+    : labels[x.status] || needsRecovery
       ? "attention"
       : x.status === "completed"
         ? "done"
@@ -83,10 +90,11 @@ export function ImportProgress({ job: j }: { job: ImportJobProgress }) {
     x
       ? [
           count(x.extracting_done, x.extracting_total),
-          unassigned ? unassigned + " 块原文待处理" : "",
+          delivered ? delivered + " 个分组已交付" : "",
+          unassigned ? "待处理 " + unassigned + " 块原文" : "",
         ]
           .filter(Boolean)
-          .join(" · ")
+          .join("\n")
       : failedPages && request
         ? "等待补齐原文"
         : j.status === "ready"
@@ -118,14 +126,14 @@ export function ImportProgress({ job: j }: { job: ImportJobProgress }) {
     pending = x?.pending || 0;
   add(
     "入库",
-    pending && state === "done"
+    pending && (state === "done" || needsRecovery)
       ? "attention"
       : saved
         ? "done"
-        : j.status === "importing"
+        : j.status === "importing" || stored
           ? "active"
           : "waiting",
-    stored ? stored + " 条" : saved ? "已处理" : "",
+    stored ? "已入库 " + stored + " 条" : saved ? "已处理" : "",
   );
   const failed = x?.failed_answers.length || 0,
     waiting = x?.waiting_answers || 0,
@@ -146,15 +154,23 @@ export function ImportProgress({ job: j }: { job: ImportJobProgress }) {
     if (interrupted) return interrupted;
     if (parsing) return j.status === "queued" ? "等待识别" : "正在识别";
     if (x && labels[x.status]) return labels[x.status];
-    if (x?.parallel_running || x?.parallel_blocked)
-      return (
-        x.stage +
-        " · " +
-        x.parallel_running +
-        " 个分组执行中 · " +
-        x.parallel_blocked +
-        " 个分组需处理"
-      );
+    if (needsRecovery)
+      return [
+        stored ? "部分完成" : "等待分组恢复",
+        stored ? stored + " 条已入库" : "",
+        blocked + " 个分组待恢复",
+      ]
+        .filter(Boolean)
+        .join(" · ");
+    if (x && (running || queued || blocked))
+      return [
+        x.stage,
+        running ? running + " 个分组执行中" : "",
+        queued ? queued + " 个分组排队" : "",
+        blocked ? blocked + " 个分组待恢复" : "",
+      ]
+        .filter(Boolean)
+        .join(" · ");
     if (x && state === "active")
       return (x.status === "queued" ? "等待" : "正在") + x.stage;
     if (x?.formatting) return "正在审查 Markdown";

@@ -115,10 +115,11 @@ def uncertain_pages(rows, blocks, notes, unassigned):
     return {blocks[b]["page"] for b in pending - scoped}
 
 
-def apply_safe(db, job, review, *, only=None, receipt_suffix=""):
+def apply_safe(db, job, review, *, only=None, candidate_ids=None, receipt_suffix=""):
     from .ai_business import Generate, queue_answers
     from .document_ir import read_ir
     from .ingestion import Confirm, Decision, confirm, draft_blocks, mark_duplicates
+    from .markdown_checks import source_title
     from .parallel_import import has_separate_answers
     from .pdf_scan_layout import wrap_gap_marks
     from .question_extraction import text_question_sections
@@ -128,39 +129,68 @@ def apply_safe(db, job, review, *, only=None, receipt_suffix=""):
     if only is None:
         from .formatting import queue_needed
 
-        queue_needed(db, job, review)
-    rows = mark_duplicates(db, [dict(d) for d in review.drafts])
+        queue_needed(db, job, review, candidate_ids=candidate_ids)
+    progressive = job.payload.get("publish_by_part")
+    batch_ids = set()
+    if progressive:
+        versions = job.payload.get("automatic_result", {}).get("versions", {})
+        if versions:
+            batch_ids = {
+                ident
+                for ident, version in db.execute(
+                    select(Content.id, Content.version).where(Content.id.in_(list(map(int, versions))))
+                )
+                if version == versions[str(ident)]
+            }
+    candidates = [dict(d) for d in review.drafts]
+    selected = [
+        d
+        for d in candidates
+        if (only is None or d["id"] == only) and (candidate_ids is None or d["id"] in candidate_ids)
+    ]
+    mark_duplicates(db, selected if progressive else candidates, same_batch_ids=batch_ids)
     names, valid, tags = taxonomy(db)
-    titles = [_normalized(d["title"]) for d in rows]
-    counts = Counter(titles)
 
     ir = read_ir(db, jid, review.document_version)
     blocks = {b["id"]: b for b in ir["blocks"]}
+    comparison = {d["id"]: d for d in candidates}
+    if progressive:
+        # Include authored titles and stimuli even when their group is waiting for a model.
+        for unit in job.units:
+            for frame in unit.get("source_answer_frames", []):
+                ident = frame["stem"][0]
+                comparison.setdefault(
+                    ident,
+                    dict(
+                        title=source_title(blocks[ident])[:500],
+                        question_block_ids=frame["stem"],
+                        declared_answer_boundary=True,
+                    ),
+                )
+    titles = [(_normalized(d["title"]), d) for d in comparison.values()]
+    counts = Counter(title for title, _ in titles)
     stimuli = {
-        title: code
-        for d, title in zip(rows, titles, strict=True)
-        if counts[title] == 1 and (code := code_stimulus(d, blocks))
+        title: code for title, d in titles if counts[title] == 1 and (code := code_stimulus(d, blocks))
     }
     notes = ir.get("footnotes", [])
     scan_pages = {p["page"] for p in ir["pages"] if p.get("scan_overlay")}
-    scan_marks = wrap_gap_marks(rows, blocks, scan_pages, review.unassigned) if scan_pages and not notes else {}
+    scan_marks = (
+        wrap_gap_marks(candidates, blocks, scan_pages, review.unassigned) if scan_pages and not notes else {}
+    )
     localized = {bid for ids in scan_marks.values() for bid in ids}
-    uncertain = uncertain_pages(rows, blocks, notes, [bid for bid in review.unassigned if bid not in localized])
+    uncertain = uncertain_pages(
+        candidates, blocks, notes, [bid for bid in review.unassigned if bid not in localized]
+    )
     asciidoc = any(b.get("adoc_title") for b in blocks.values())
     bounded = {}
-    if (
-        (uncertain or asciidoc)
-        and not ir.get("footnotes")
-        and not has_separate_answers(blocks.values())
-    ):
+    if (uncertain or asciidoc) and not ir.get("footnotes") and not has_separate_answers(blocks.values()):
         bounded, _ = text_question_sections(ir["blocks"])
     frames = {frame["stem"][0]: frame for frame in ir.get("worked_examples", [])}
     decisions = []
     missing = []
     reasons = {}
-    for d, title in zip(rows, titles, strict=True):
-        if only is not None and d["id"] != only:
-            continue
+    for d in selected:
+        title = _normalized(d["title"])
         cid = d.get("category_id")
         proposed = clean(d.get("new_category", ""))
         choices = names[key(proposed)]
@@ -243,7 +273,7 @@ def apply_safe(db, job, review, *, only=None, receipt_suffix=""):
         decisions.append(Decision(draft_id=d["id"], action="create_question", expected_duplicate_id=None))
         reasons[d["id"]] = dict(category_id=cid, tags=d["tags"], reason=why)
         missing.append(not d["answer_block_ids"])
-    review.drafts = rows
+    review.drafts = candidates
     if not decisions:
         return
     db.flush()
@@ -257,6 +287,7 @@ def apply_safe(db, job, review, *, only=None, receipt_suffix=""):
         ),
         commit=False,
         automatic=True,
+        source_order=progressive,
     )
     for decision, qid in zip(decisions, receipt["created_question_ids"], strict=True):
         reasons[decision.draft_id]["question_id"] = qid

@@ -210,10 +210,11 @@ export default function ImportPage() {
         : false,
   });
   const stageStatus = job.data?.extraction?.status;
+  const reviewRevision = job.data?.extraction?.review_revision;
   useEffect(() => {
-    if (stageStatus === "completed")
+    if (reviewRevision || stageStatus === "completed")
       void qc.invalidateQueries({ queryKey: ["import-review", Number(id)] });
-  }, [stageStatus, id, qc, job.data?.extraction?.formatting]);
+  }, [stageStatus, id, qc, reviewRevision]);
   const version = citationVersion || job.data?.options?.document_version;
   const ir = useQuery<DocumentIR>({
     queryKey: ["document-ir", id, version],

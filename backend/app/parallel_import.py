@@ -1,4 +1,4 @@
-"""Fan out proven independent ranges, then commit a single ordered result."""
+"""Fan out independent ranges and keep their combined trace in source order."""
 
 import re
 
@@ -143,12 +143,24 @@ def split(db, parent, groups):
         db.add(child)
         db.flush()
         children.append(child.id)
-    parent.payload = {**parent.payload, "children": children, "joining": True}
+    request = parent.payload.get("request", {})
+    publish_by_part = (
+        parent.kind == "extract"
+        and request.get("automatic")
+        and not request.get("audit_model")
+        and all(u.get("source_answer_frames") for u in parent.units)
+    )
+    parent.payload = {
+        **parent.payload,
+        "children": children,
+        "joining": True,
+        "publish_by_part": bool(publish_by_part),
+    }
     event(db, parent.payload["import_id"], "parts.created", job=parent.id, groups=len(children))
 
 
 def collect(db, child):
-    """Called under the same write lock as child completion. No out-of-order append."""
+    """Called under the same write lock as child completion."""
     from . import import_audit, ingestion
 
     parent = db.get(AIJob, child.payload["parent"])
@@ -158,6 +170,13 @@ def collect(db, child):
     ids = parent.payload["children"]
     parts = {p.id: p for p in db.scalars(select(AIJob).where(AIJob.id.in_(ids)))}
     parent.progress_done = sum(p.progress_done for p in parts.values())
+    progressive = parent.payload.get("publish_by_part")
+    published = parent.payload.get("published_parts", [])
+    jid = parent.payload["import_id"]
+    if progressive and child.status == "completed" and child.id not in published:
+        ingestion.finish_extraction(db, parent, child.results, part=child)
+        parent.payload = {**parent.payload, "published_parts": [*published, child.id]}
+        event(db, jid, "parts.published", job=parent.id, child=child.id)
     if len(parts) != len(ids) or any(p.status != "completed" for p in parts.values()):
         return
     results = []
@@ -171,7 +190,15 @@ def collect(db, child):
         raise ValueError("incomplete_join")
     parent.payload = {**parent.payload, "joining": False}
     parent.runs = runs
-    if parent.kind == "extract":
+    if progressive:
+        from .document_ir import read_ir
+        from .models import ImportJob
+        from .v2_models import ImportReview
+
+        review = db.get(ImportReview, jid)
+        if review and db.get(ImportJob, jid).status == "ready":
+            import_audit.retry_categories(parent, review, read_ir(db, jid, review.document_version))
+    elif parent.kind == "extract":
         ingestion.finish_extraction(db, parent, results)
     else:
         parent.results = results[:-1]
@@ -179,7 +206,7 @@ def collect(db, child):
     parent.results = results
     parent.progress_done = len(results)
     parent.status = "completed" if len(parent.units) == len(results) else "queued"
-    event(db, parent.payload["import_id"], "parts.joined", job=parent.id, groups=len(ids))
+    event(db, jid, "parts.joined", job=parent.id, groups=len(ids))
 
 
 def parent_ready(db, job):
