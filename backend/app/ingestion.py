@@ -213,12 +213,11 @@ def finish_extraction(db, job, results):
         if (
             row["id"] in source_heads
             and row["source_title_ids"] == [row["id"]]
-            and len(row["question_block_ids"]) > 1
-            and blocks[row["question_block_ids"][1]]["kind"] == "code"
+            and any(blocks[bid]["kind"] == "code" for bid in row["question_block_ids"][1:])
             and row["answer_block_ids"]
             and not ANSWER_LABEL.match(blocks[row["answer_block_ids"][0]]["raw_text"])
         ):
-            # A code sample before unlabelled prose may be the beginning of the answer.
+            # An unlabelled code sample in the stem may belong to the answer.
             row["flags"].append("uncertain_boundary")
         if row["answer"].count("```") % 2:
             row["flags"].append("code_truncated")

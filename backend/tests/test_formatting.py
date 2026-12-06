@@ -173,12 +173,13 @@ def test_review_preserves_explicit_literals_without_extra_calls(admin_client, db
     assert {job.payload["candidate"] for job in queued} == {held.candidate, out_of_order.candidate}
 
 
-def test_code_following_an_author_heading_requires_evidence_for_the_stem(admin_client, db, monkeypatch):
+@pytest.mark.parametrize("intro", ["", "Consider this example.\n\n"])
+def test_code_following_an_author_heading_requires_evidence_for_the_stem(admin_client, db, monkeypatch, intro):
     c = admin_client
     snippet = chr(96) * 3 + "python\nprint(4)\n" + chr(96) * 3
     titles = ["### How do I print a number?", "### What does this print?", "### How is the result printed?"]
     body = "\n\n".join(
-        f"{title}\n\n{snippet}\n\n{prose}"
+        f"{title}\n\n{intro}{snippet}\n\n{prose}"
         for title, prose in zip(
             titles, ["It prints the number.", "Answer: It prints 4.", "It prints the result."], strict=True
         )
@@ -189,15 +190,16 @@ def test_code_following_an_author_heading_requires_evidence_for_the_stem(admin_c
         if "fields" in unit:
             return dict(decision="pass", reason="Valid Markdown"), {}
         ids = unit["primary_block_ids"]
-        assert unit["source_question_ids"] == ids[::5]
+        span = 6 if intro else 5
+        assert unit["source_question_ids"] == ids[::span]
         questions = []
-        for i in range(0, len(ids), 5):
-            question, start, _, end, answer = ids[i : i + 5]
+        for i in range(0, len(ids), span):
+            question, start, *_, end, answer = ids[i : i + span]
             questions.append(
                 dict(
                     question=question,
-                    stem=[dict(start=start, end=end)] if i < 10 else [],
-                    answers=[dict(start=answer if i < 10 else start, end=answer)],
+                    stem=[dict(start=start, end=end)] if i < 2 * span else [],
+                    answers=[dict(start=answer if i < 2 * span else start, end=answer)],
                     new_category="Python",
                     certainty="high",
                     rationale="Uses Python print",
