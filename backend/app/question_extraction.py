@@ -49,6 +49,7 @@ NUMBERED_EXAMPLE = re.compile(r"(?:worked example|example|例题|例)\s*\d+(?:[.
 ATX_HEADING = re.compile(r"^(#{1,6})\s+(.+?)\s*(?:\{#[\w.-]+\}\s*)?(?:\s+#+\s*)?$")
 TITLE_UNDERLINE = re.compile(r"(?:={3,}|-{3,})\s*$")
 SOURCE_ANCHOR = re.compile(r"\.\. _[\w.-]+:\s*$")
+CHAPTER_SPACER = re.compile(r" {0,3}(?:<br[ \t]*/?>[ \t]*)+", re.I)
 UNASSIGNED_OUTPUT = "unassigned_invalid_output"
 
 
@@ -114,6 +115,20 @@ def text_question_sections(blocks):
     chapters = {blocks[i]["id"] for i, depth, question in headings if depth < level and not question}
     if chapters and not has_separate_answers(blocks):
         layout.update(chapters)
+        for i, _, _ in headings:
+            chapter = blocks[i]
+            if i < 2 or chapter["id"] not in chapters or not ATX_HEADING.fullmatch(chapter["raw_text"]):
+                continue
+            before, spacer = blocks[i - 2 : i]
+            if (
+                spacer["kind"] == "paragraph"
+                and before.get("line") is not None
+                and spacer.get("line") is not None
+                and chapter.get("line") is not None
+                and before["line"] + 1 < spacer["line"] < chapter["line"] - 1
+                and CHAPTER_SPACER.fullmatch(spacer["raw_text"])
+            ):
+                layout.add(spacer["id"])
     boundaries = [(i, q) for i, depth, q in headings if depth <= level]
     sections = {
         blocks[start]["id"]: {b["id"] for b in blocks[start:end] if b["id"] not in layout}

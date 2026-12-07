@@ -796,6 +796,33 @@ def test_rst_declared_answers_preserve_reference_targets_and_code(troubleshootin
         assert not any(u.get("source_answer_frames") for u in units(unclear))
 
 
+def test_standalone_html_break_before_markdown_chapter_is_source_layout():
+    from app.document_ir import build_ir
+    from app.question_extraction import chunk_units
+
+    pages = [dict(number=1, method="text", text=(
+        "# One\n\n### What happens?\n\nAnswer begins.\n\n"
+        "```html\n<br><br>\n```\n\n<BR /><br>\n\n# Two\n\n### What follows?\n\n"
+        "This answer includes a break.<br>\n\n### What closes?\n\nThe last answer.\n"
+    ))]
+    ir = build_ir(1, "0" * 32, "hash", pages, 1)
+    (unit,) = chunk_units(ir, [], "standard")
+    first, second, closing = unit["source_question_ids"]
+    texts = dict(unit["blocks"])
+    ids = {text: bid for bid, text in texts.items()}
+    rows, layout, unassigned = assigned(unit, dict(questions=[
+        dict(question=first, answers=[dict(start=ids["Answer begins."], end=ids["<BR /><br>"])]),
+        dict(question=second, answers=[dict(start=ids["This answer includes a break.<br>"],
+                                             end=ids["This answer includes a break.<br>"])]),
+        dict(question=closing, answers=[dict(start=ids["The last answer."], end=ids["The last answer."])]),
+    ]))
+    assert not unassigned
+    assert [texts[bid] for bid in rows[0]["answer_block_ids"]] == ["Answer begins.", "```html", "<br><br>", "```"]
+    assert [texts[item["id"]] for item in layout] == ["# One", "<BR /><br>", "# Two"]
+    assert [texts[bid] for bid in rows[1]["answer_block_ids"]] == ["This answer includes a break.<br>"]
+    assert any(b["raw_text"] == "<BR /><br>" for b in ir["blocks"])
+
+
 def test_closed_asciidoc_list_uses_authored_ranges_for_classification():
     from app.document_ir import build_ir
     from app.question_extraction import chunk_units
