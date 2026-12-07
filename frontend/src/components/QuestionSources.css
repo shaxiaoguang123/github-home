@@ -20,6 +20,9 @@
   text-decoration: underline;
   text-underline-offset: 0.18em;
 }
+.question-source-entry > section {
+  margin-block-start: 0.55rem;
+}
 .question-sources .answer-actions {
   display: flex;
   flex-wrap: wrap;

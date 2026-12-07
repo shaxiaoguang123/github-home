@@ -936,7 +936,11 @@ export default function ContentList({
               ))}
             </div>
             <Markdown content={detail.body} />
-            <AnswerLibrary key={"answers-" + detail.id} questionId={detail.id} />
+            <AnswerLibrary
+              key={"answers-" + detail.id}
+              questionId={detail.id}
+              reviewSources
+            />
             {Object.entries({
               personal_notes: "我的笔记",
               oral_answer: "原口述版",

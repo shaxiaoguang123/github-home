@@ -161,6 +161,7 @@ const verbs: Record<string, string> = {
   "audit.superseded": "草稿或来源已更新，旧复核结果留档",
   "audit.candidate_queued": "单题独立复核已排队",
   "audit.candidate_adopted": "已采用单题复核意见",
+  "audit.source_queued": "已入库题的来源复核已排队",
   "parts.joined": "已按原文顺序合并",
   "unit.replay": "已单独重跑原文片段",
   "unit.split": "已缩小本段处理范围",

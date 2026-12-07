@@ -1,14 +1,15 @@
 """An independent reviewer may veto automatic writes but never rewrite source material."""
 
+from time import time
 from typing import Literal
 
 from fastapi import HTTPException
 from pydantic import Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from .ai import enqueue, profile_for, validate_job_input
-from .ai_config import digest
-from .ai_models import AIJob
+from .ai_config import current, digest
+from .ai_models import AIJob, Dispatch
 from .auto_import import apply_safe
 from .document_ir import read_ir
 from .models import ImportJob
@@ -81,17 +82,21 @@ def audit_input(draft, blocks, positions, starts):
     ), after
 
 
-def known_starts(db, review):
-    return {d["id"] for d in review.drafts} | {
+def confirmed_starts(db, jid, version):
+    return {
         ids[0]
         for ids in db.scalars(
             select(QuestionDocumentSource.question_block_ids).where(
-                QuestionDocumentSource.import_id == review.import_id,
-                QuestionDocumentSource.document_version == review.document_version,
+                QuestionDocumentSource.import_id == jid,
+                QuestionDocumentSource.document_version == version,
             )
         )
         if ids
     }
+
+
+def known_starts(db, review):
+    return {d["id"] for d in review.drafts} | confirmed_starts(db, review.import_id, review.document_version)
 
 
 def manual_target(db, job):
@@ -113,6 +118,89 @@ def manual_target(db, job):
     if (p["following"] in known_starts(db, review)) != job.units[0]["candidates"][0]["next_block_is_question"]:
         return None
     return review, row
+
+
+def manual_audit_current(db, job):
+    if "document_source_id" in job.payload:
+        from .source_audit import source_audit_current
+
+        return source_audit_current(db, job)
+    return bool(manual_target(db, job))
+
+
+def manual_audit_history(db, query):
+    jobs = db.scalars(query.limit(12)).all()
+    queued = [j.id for j in jobs if j.status == "queued"]
+    occupied = (
+        dict(
+            db.execute(
+                select(Dispatch.job_id, func.max(Dispatch.expires))
+                .where(Dispatch.job_id.in_(queued), Dispatch.state == "resend_authorized")
+                .group_by(Dispatch.job_id)
+            ).all()
+        )
+        if queued
+        else {}
+    )
+    now = time()
+    return [
+        dict(
+            id=j.id,
+            status=j.status,
+            attempt=j.attempt,
+            error=j.error_code,
+            model=j.model_snapshot["model_id"],
+            prompt=j.prompt_snapshot["version"],
+            current=(not j.results or j.results[0].get("validation") != "superseded")
+            and manual_audit_current(db, j),
+            prior_slot_seconds=max(0, int(occupied.get(j.id, 0) - now + 1)),
+            adopted="adopted_fingerprint" in j.payload,
+            result=j.results[0]["verdicts"][0] if j.results else None,
+            versions=j.payload.get("source_versions"),
+            updated=j.updated_at,
+        )
+        for j in jobs
+    ]
+
+
+def previous_manual_audit(db, query, operation):
+    job = db.scalar(query.where(AIJob.payload["operation"].as_string() == operation).limit(1))
+    if job:
+        return job
+    if db.scalar(query.where(AIJob.status.in_(("queued", "running", "paused", "interrupted"))).limit(1)):
+        raise HTTPException(409, "此处还有未结束的复核，请先处理该次任务")
+    return None
+
+
+def enqueue_manual_audit(db, *, profile, payload, item, saved, category, contract):
+    roles = current(db).roles
+    model = roles.get("review") or roles.get("text")
+    if digest(profile_for(db, "review", model)) != profile:
+        raise HTTPException(409, "发送配置已变化")
+    if item is None or sum(map(len, saved.values())) + sum(len(b[1]) for b in item["blocks"]) > 30000:
+        raise HTTPException(422, "本题和原文超过单次复核范围")
+    job = enqueue(
+        db,
+        kind="import_audit",
+        role="review",
+        model_id=model,
+        prompt_group="import_quality",
+        payload=payload,
+        units=[
+            dict(
+                candidates=[{**item, "saved": saved}],
+                categories=[[category.id, category.name, category.parent_id]] if category else [],
+                output_schema=AuthoredAudit.model_json_schema(),
+                _contract=contract,
+            )
+        ],
+    )
+    job.prompt_snapshot = {
+        **job.prompt_snapshot,
+        "audit_protocol": 2,
+        "system_prompt": job.prompt_snapshot["system_prompt"] + "\n" + AUTHORED_POLICY,
+    }
+    return job
 
 
 def enqueue_audit(db, source, units, *, revision=None, stream=False):
@@ -325,12 +413,13 @@ def apply(db, job, index, result):
         for v in checked.verdicts
     ):
         raise ValueError("invalid_audit_tags")
-    if "manual_candidate" in job.payload:
-        if not manual_target(db, job):
+    if job.payload.keys() & {"manual_candidate", "document_source_id"}:
+        if not manual_audit_current(db, job):
             from .import_monitor import event
 
             result["validation"] = "superseded"
-            event(db, job.payload["import_id"], "audit.superseded", job=job.id, candidates=1)
+            event(db, job.payload.get("import_id") or job.payload.get("document_id"), "audit.superseded",
+                  job=job.id, candidates=1)
         return
     if job.kind == "import_audit_part" or index + 1 != len(job.units):
         return

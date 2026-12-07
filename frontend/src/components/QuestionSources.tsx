@@ -2,10 +2,12 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { api } from "../lib/api";
+import { CandidateAudit } from "./CandidateAudit";
 import { Button, ErrorState, Loading } from "./ui";
 import "./QuestionSources.css";
 
 interface Source {
+  id: number;
   document_id: number;
   document_version: string;
   filename: string;
@@ -15,9 +17,16 @@ interface Source {
   answer_block_ids: string[];
 }
 
-export function QuestionSources({ questionId }: { questionId: number }) {
+export function QuestionSources({
+  questionId,
+  reviewSources = false,
+}: {
+  questionId: number;
+  reviewSources?: boolean;
+}) {
   const [open, setOpen] = useState(false);
   const [offset, setOffset] = useState(0);
+  const [reviewSource, setReviewSource] = useState<number | null>(null);
   const sources = useQuery({
     queryKey: ["question-document-sources", questionId, offset],
     queryFn: () =>
@@ -26,6 +35,7 @@ export function QuestionSources({ questionId }: { questionId: number }) {
       ),
     enabled: open,
   });
+  const items = sources.data?.items ?? [];
   return (
     <details
       className="question-sources"
@@ -46,15 +56,18 @@ export function QuestionSources({ questionId }: { questionId: number }) {
             {!sources.data.total && (
               <p className="muted">暂无可定位的原文记录。</p>
             )}
-            {sources.data.items.map((s, i) => {
+            {items.map((s) => {
               const path = `/workspace/import/${s.document_id}?version=${encodeURIComponent(s.document_version)}&question=${questionId}`;
+              const sameName = items.some(
+                (item) => item.id !== s.id && item.filename === s.filename,
+              );
               return (
-                <div
-                  className="question-source-entry"
-                  key={s.document_id + ":" + i}
-                >
+                <div className="question-source-entry" key={s.id}>
                   <strong>{s.filename}</strong>
-                  <small>第 {s.pages.join("、")} 页</small>
+                  <small>
+                    第 {s.pages.join("、")} 页
+                    {sameName && ` · 来源 #${s.id}`}
+                  </small>
                   {s.citations?.map((note) => (
                     <p key={note.block_ids[0]}>
                       <Link
@@ -89,7 +102,22 @@ export function QuestionSources({ questionId }: { questionId: number }) {
                         答案原文
                       </Link>
                     )}
+                    {reviewSources && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        aria-expanded={reviewSource === s.id}
+                        onClick={() =>
+                          setReviewSource(reviewSource === s.id ? null : s.id)
+                        }
+                      >
+                        {reviewSource === s.id ? "收起复核" : "复核这条来源"}
+                      </Button>
+                    )}
                   </div>
+                  {reviewSources && reviewSource === s.id && (
+                    <CandidateAudit questionId={questionId} sourceId={s.id} />
+                  )}
                 </div>
               );
             })}

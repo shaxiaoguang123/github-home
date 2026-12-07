@@ -95,10 +95,12 @@ export function AnswerLibrary({
   questionId,
   practiceId,
   projectId,
+  reviewSources,
 }: {
   questionId: number;
   practiceId?: number;
   projectId?: number;
+  reviewSources?: boolean;
 }) {
   const panelGroup = "library-" + useId();
   const base = "/answers/" + questionId;
@@ -268,6 +270,8 @@ export function AnswerLibrary({
     try {
       await fn();
       await refetch();
+      if (reviewSources)
+        await client.invalidateQueries({ queryKey: ["candidate-audit"] });
     } catch (e) {
       errorToast(e);
     } finally {
@@ -328,7 +332,11 @@ export function AnswerLibrary({
   if (library.isError) return <ErrorState error={library.error} />;
   return (
     <section className="answer-library" aria-label="答案库">
-      <QuestionSources key={questionId} questionId={questionId} />
+      <QuestionSources
+        key={questionId}
+        questionId={questionId}
+        reviewSources={reviewSources}
+      />
       <Tabs
         group={panelGroup}
         value={activeType}

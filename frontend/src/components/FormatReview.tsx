@@ -652,7 +652,13 @@ export function ExistingFormat({ qid }: { qid: number }) {
     setBusy(true);
     try {
       await post(path, { entry, expected: v.expected });
-      await refresh("question", "content", "answer-library", "existing-format");
+      await refresh(
+        "question",
+        "content",
+        "answer-library",
+        "existing-format",
+        "candidate-audit",
+      );
       toast("已保存新版本");
       toggle(false);
     } catch (e) {

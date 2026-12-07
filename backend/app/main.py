@@ -42,6 +42,7 @@ from . import (
     scheduling,
     search,
     settings,
+    source_audit,
     taxonomy,
 )
 from .aliases import collection_router
@@ -162,6 +163,7 @@ for router in (
     ai_business.router,
     answers.router,
     answers.v3,
+    source_audit.router,
     document_ir.router,
     ingestion.router,
     projects.router,

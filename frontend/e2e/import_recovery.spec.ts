@@ -850,6 +850,237 @@ test("replays just one completed candidate review and resumes it from a second b
   }
 });
 
+test("rechecks one confirmed source against its current answer revision", async ({
+  page,
+  browser,
+  browserName,
+  baseURL,
+}, info) => {
+  const sent: { saved: { answer: string }; blocks: [string, string][] }[][] =
+    [];
+  const server = createServer(async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const content = JSON.parse(Buffer.concat(chunks).toString()).messages.at(-1)
+      .content[0].text;
+    const { candidates } = JSON.parse(content);
+    sent.push(candidates);
+    res.setHeader("Content-Type", "application/json");
+    if (sent.length === 2) {
+      res
+        .writeHead(502)
+        .end(
+          JSON.stringify({ error: { message: "Test gateway interruption" } }),
+        );
+      return;
+    }
+    res.end(
+      JSON.stringify({
+        id: "confirmed-source-e2e",
+        object: "chat.completion",
+        model: "sample",
+        choices: [
+          {
+            index: 0,
+            finish_reason: "stop",
+            message: {
+              role: "assistant",
+              content: JSON.stringify({
+                verdicts: candidates.map(({ id }: { id: string }) => ({
+                  id,
+                  decision: "accept",
+                  reason:
+                    sent.length === 1
+                      ? "已核对第一版来源答案"
+                      : "已核对当前来源答案",
+                })),
+              }),
+            },
+          },
+        ],
+      }),
+    );
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  if (!address || typeof address === "string")
+    throw Error("Missing provider port");
+  await page.addInitScript(() =>
+    localStorage.setItem("margin-theme", "system"),
+  );
+  await login(page);
+  const model = "confirmed-audit-" + browserName;
+  await registerProvider(page, model, address.port);
+  await mutate(page, "/v3/ai/providers/" + model + "/scheduling", "PUT", {
+    limit: 2,
+    expected_revision: 0,
+  });
+  const config = await (await page.request.get("/api/ai/config")).json();
+  await mutate(page, "/ai/config/roles", "PUT", {
+    roles: { ...config.roles, review: model },
+  });
+  try {
+    const title = unique("复核已入库题");
+    const source = "原文答案使用环形索引。";
+    const revised = "使用固定容量的环形索引并进行取模。";
+    const alternative = "这条来源讨论另一种接口。";
+    const secret = "私人练习表达，供自己复习。";
+    const jid = await prepare(page, [title], source);
+    const review = await (
+      await page.request.get(`/api/v2/import/${jid}/review`)
+    ).json();
+    const saved = await (
+      await mutate(page, `/import/${jid}/confirm`, "POST", {
+        expected_draft_revision: review.version,
+        idempotency_key: randomUUID(),
+        items: [
+          {
+            draft_id: review.drafts[0].id,
+            action: "create_question",
+            expected_duplicate_id: null,
+          },
+        ],
+      })
+    ).json();
+    const [qid] = saved.created_question_ids;
+    const other = await prepare(page, [title], alternative);
+    const otherReview = await (
+      await page.request.get(`/api/v2/import/${other}/review`)
+    ).json();
+    await mutate(page, `/import/${other}/confirm`, "POST", {
+      expected_draft_revision: otherReview.version,
+      idempotency_key: randomUUID(),
+      items: [
+        {
+          draft_id: otherReview.drafts[0].id,
+          action: "append_source_answer",
+          target_question_id: qid,
+          expected_duplicate_id: qid,
+        },
+      ],
+    });
+    await mutate(page, `/v3/answers/${qid}`, "POST", {
+      kind: "personal",
+      label: "个人答案",
+      body_md: secret,
+    });
+
+    async function openSelectedSource(
+      tab: Page,
+      url = `/workspace/questions/${qid}`,
+    ) {
+      await tab.goto(url);
+      await tab.getByText("题目来源", { exact: true }).click();
+      const row = tab.locator(".question-source-entry").filter({
+        has: tab
+          .locator('a[href*="/workspace/import/' + jid + '?"]')
+          .filter({ hasText: "答案原文" }),
+      });
+      await expect(row).toContainText(/来源 #\d+/);
+      await row.getByRole("button", { name: "复核这条来源" }).click();
+      return row.getByRole("region", { name: "已入库来源复核" });
+    }
+    const desktop = await openSelectedSource(page);
+    await expect(desktop).toContainText(/来源答案 #\d+ v1/);
+    page.once("dialog", (d) => d.accept());
+    await desktop.getByRole("button", { name: "开始复核此来源" }).click();
+    await expect(desktop).toContainText("已核对第一版来源答案");
+    await page.setViewportSize({ width: 1440, height: 900 });
+    for (const colorScheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+      await expect(page.locator("html")).toHaveAttribute(
+        "data-theme",
+        colorScheme,
+      );
+      await desktop.scrollIntoViewIfNeeded();
+      await page.screenshot({
+        path: info.outputPath(`recorded-source-1440-${colorScheme}.png`),
+      });
+    }
+
+    const library = await (
+      await page.request.get(`/api/answers/${qid}`)
+    ).json();
+    const entry = library.entries.find(
+      (e: { current: { body_md: string } }) => e.current.body_md === source,
+    );
+    await mutate(
+      page,
+      `/answers/${qid}/entries/${entry.id}/revisions`,
+      "POST",
+      {
+        expected_revision: 1,
+        body_md: revised,
+      },
+    );
+    const phone = await browser.newContext({
+      baseURL,
+      viewport: { width: 390, height: 844 },
+      hasTouch: true,
+      reducedMotion: "reduce",
+      storageState: await page.context().storageState(),
+    });
+    try {
+      await phone.addInitScript(() =>
+        localStorage.setItem("margin-theme", "system"),
+      );
+      const tab = await phone.newPage();
+      const panel = await openSelectedSource(tab);
+      await expect(panel).toContainText("此次结果留档");
+      await expect(panel).toContainText(/当前 · 题目 v\d+ · 来源答案 #\d+ v2/);
+      await expect(panel).toContainText(
+        /该次复核 · 题目 v\d+ · 来源答案 #\d+ v1/,
+      );
+      tab.once("dialog", (d) => d.accept());
+      await panel.getByRole("button", { name: "重新复核此来源" }).tap();
+      await expect(panel).toContainText("请求可能已计费");
+      tab.once("dialog", (d) => d.accept());
+      await panel.getByRole("button", { name: "核对后重发复核" }).tap();
+      await expect(panel).toContainText("已核对当前来源答案");
+      for (const colorScheme of ["light", "dark"] as const) {
+        await tab.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+        await expect(tab.locator("html")).toHaveAttribute(
+          "data-theme",
+          colorScheme,
+        );
+        await panel.scrollIntoViewIfNeeded();
+        await tab.screenshot({
+          path: info.outputPath(`recorded-source-390-${colorScheme}.png`),
+        });
+      }
+      await panel.getByText("以往复核 · 1 次", { exact: true }).tap();
+      await expect(panel).toContainText("已核对第一版来源答案");
+    } finally {
+      await phone.close();
+    }
+
+    expect(sent.map((r) => r.map((q) => q.saved.answer))).toEqual([
+      [source],
+      [revised],
+      [revised],
+    ]);
+    expect(JSON.stringify(sent)).not.toContain(alternative);
+    expect(JSON.stringify(sent)).not.toContain(secret);
+    const drawer = await openSelectedSource(
+      page,
+      `/workspace/content/question?item=${qid}`,
+    );
+    await expect(drawer).toContainText("已核对当前来源答案");
+    const finalAnswers = await (
+      await page.request.get(`/api/answers/${qid}`)
+    ).json();
+    expect(
+      finalAnswers.entries
+        .map((e: { current: { body_md: string } }) => e.current.body_md)
+        .sort(),
+    ).toEqual([revised, alternative, secret].sort());
+  } finally {
+    await mutate(page, "/ai/config/roles", "PUT", { roles: config.roles });
+    server.closeAllConnections();
+    server.close();
+  }
+});
+
 test("recheck matches before committing and reparse a partially confirmed document separately", async ({
   page,
 }, info) => {

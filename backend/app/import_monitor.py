@@ -1,6 +1,5 @@
 """Private scope controls, actionable checkpoints and an ordered event feed."""
 
-from time import time
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -1044,61 +1043,33 @@ def manual_audits(jid, candidate):
 def candidate_audit_history(
     jid: int, candidate: str = Query(min_length=1, max_length=80), db: Session = Depends(get_db)
 ):
-    from .import_audit import manual_target
+    from .import_audit import manual_audit_history
 
     if not db.get(ImportJob, jid):
         raise HTTPException(404, "导入文件不存在")
-    jobs = db.scalars(manual_audits(jid, candidate).limit(12)).all()
-    queued = [j.id for j in jobs if j.status == "queued"]
-    occupied = dict(
-        db.execute(
-            select(Dispatch.job_id, func.max(Dispatch.expires))
-            .where(Dispatch.job_id.in_(queued), Dispatch.state == "resend_authorized")
-            .group_by(Dispatch.job_id)
-        ).all()
-    ) if queued else {}
-    now = time()
-    return [
-        dict(
-            id=j.id,
-            status=j.status,
-            attempt=j.attempt,
-            error=j.error_code,
-            model=j.model_snapshot["model_id"],
-            prompt=j.prompt_snapshot["version"],
-            current=(not j.results or j.results[0].get("validation") != "superseded") and bool(manual_target(db, j)),
-            prior_slot_seconds=max(0, int(occupied.get(j.id, 0) - now + 1)),
-            adopted="adopted_fingerprint" in j.payload,
-            result=j.results[0]["verdicts"][0] if j.results else None,
-            updated=j.updated_at,
-        )
-        for j in jobs
-    ]
+    return manual_audit_history(db, manual_audits(jid, candidate))
 
 
 @router.post("/{jid}/candidate-audit")
 def audit_candidate(jid: int, data: CandidateRequest, db: Session = Depends(get_db)):
-    from .ai import enqueue, profile_for
-    from .ai_config import current
     from .document_ir import read_ir
-    from .import_audit import AUTHORED_POLICY, AuthoredAudit, audit_input, draft_fingerprint, known_starts
+    from .import_audit import (
+        audit_input,
+        draft_fingerprint,
+        enqueue_manual_audit,
+        known_starts,
+        previous_manual_audit,
+    )
     from .markdown_checks import source_of
     from .models import Category
 
     lock(db)
     query = manual_audits(jid, data.candidate)
     operation = digest([jid, data.model_dump()])
-    existing = db.scalar(query.where(AIJob.payload["operation"].as_string() == operation).limit(1))
+    existing = previous_manual_audit(db, query, operation)
     if existing:
         return {"job_id": existing.id}
     review, row = candidate_for(db, jid, data.revision, data.candidate)
-    pending = db.scalar(query.where(AIJob.status.in_(("queued", "running", "paused", "interrupted"))).limit(1))
-    if pending:
-        raise HTTPException(409, "本题还有未结束的复核，请先处理该次任务")
-    roles = current(db).roles
-    model = roles.get("review") or roles.get("text")
-    if digest(profile_for(db, "review", model)) != data.profile:
-        raise HTTPException(409, "发送配置已变化")
     blocks = read_ir(db, jid, review.document_version)["blocks"]
     by_id = {b["id"]: b for b in blocks}
     item, after = audit_input(row, blocks, {bid: i for i, bid in enumerate(by_id)}, known_starts(db, review))
@@ -1107,16 +1078,12 @@ def audit_candidate(jid: int, data: CandidateRequest, db: Session = Depends(get_
         "stem": row["formatted_stem"] if "formatted_stem" in row else source_of(row, by_id)["stem"],
         "answer": row["answer"],
     }
-    if item is None or sum(map(len, saved.values())) + sum(len(b[1]) for b in item["blocks"]) > 30000:
-        raise HTTPException(422, "本题和来源超过单次复核范围，请先在校对区按原文调整")
-    item.update(saved=saved, authored_pair=bool(row.get("declared_answer_boundary")))
+    if item is not None:
+        item["authored_pair"] = bool(row.get("declared_answer_boundary"))
     category = db.get(Category, row["category_id"]) if row.get("category_id") else None
-    job = enqueue(
+    job = enqueue_manual_audit(
         db,
-        kind="import_audit",
-        role="review",
-        model_id=model,
-        prompt_group="import_quality",
+        profile=data.profile,
         payload=dict(
             import_id=jid,
             document_version=review.document_version,
@@ -1125,20 +1092,11 @@ def audit_candidate(jid: int, data: CandidateRequest, db: Session = Depends(get_
             following=after,
             operation=operation,
         ),
-        units=[
-            dict(
-                candidates=[item],
-                categories=[[category.id, category.name, category.parent_id]] if category else [],
-                output_schema=AuthoredAudit.model_json_schema(),
-                _contract="saved 是当前已保存的候选题。核对它和原文块的归属与内容是否一致，只提交本题的复核意见。",
-            )
-        ],
+        item=item,
+        saved=saved,
+        category=category,
+        contract="saved 是当前已保存的候选题。核对它和原文块的归属与内容是否一致，只提交本题的复核意见。",
     )
-    job.prompt_snapshot = {
-        **job.prompt_snapshot,
-        "audit_protocol": 2,
-        "system_prompt": job.prompt_snapshot["system_prompt"] + "\n" + AUTHORED_POLICY,
-    }
     event(db, jid, "audit.candidate_queued", job=job.id, candidate=row["id"])
     db.commit()
     return {"job_id": job.id}

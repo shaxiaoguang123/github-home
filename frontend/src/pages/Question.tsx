@@ -72,7 +72,7 @@ export default function Question() {
               await patch("/content/" + id + "/personal", {
                 favorite: !item.favorite,
               });
-              await refresh("question", "content");
+              await refresh("question", "content", "candidate-audit");
             } catch (e) {
               errorToast(e);
             }
@@ -97,7 +97,7 @@ export default function Question() {
       <p className="muted">{item.tags?.join(" · ")}</p>
       <h1>{item.title}</h1>
       <Markdown content={item.body} />
-      <AnswerLibrary key={id} questionId={item.id} />
+      <AnswerLibrary key={id} questionId={item.id} reviewSources />
     </article>
   );
 }
