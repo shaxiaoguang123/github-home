@@ -367,3 +367,30 @@ uv run --locked python scripts/v3_faq_suite.py --cohort multilingual --audit \
   --api-file "$PRIVATE_API" --source-dir tmp/faq-multilingual \
   --evidence-dir tmp/faq-multilingual/runs --workers 4
 ~~~
+
+### 首轮和同一资料复测
+
+三次使用干净工作树、指定 api2 地址 `http://localhost:52011/v1`、固定供应商 `local-api2` 和模型 `gpt-6-luna`。每个文件允许最多 4 路，实测单文件峰值达到 4 路。后两次复用同一组冻结资料用于对照，独立样本共 35 道。
+
+| 版本 | 题干精确 | 答案精确 | 主分类含固定同义名 | 严格标准名称 | 题答范围精确且自动私有入库 | 请求 | 供应商报告 Token |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 初测 `0545e1d` | 33/35 | 31/35 | 13/35 | 13/35 | 16/35 | 55 | 172,038 |
+| 识别原作者问答层级和静态标签页 `cf9db64` | 35/35 | 35/35 | 15/35 | 14/35 | 33/35 | 46 | 170,367 |
+| 限定标题清理范围并补充来源主题 `16b61b1` | 35/35 | 35/35 | 20/35 | 20/35 | 33/35 | 43 | 166,640 |
+
+第二次有 1 个请求未返回用量，其余两轮每次请求均有用量。末轮按文件分别计时，六份累计 96.64 秒。主分类准确性单独计分，自动入库数衡量题干、答案、来源范围和私有写入。
+
+| 文档 | 题干与答案精确 | 主分类 | 题答范围精确且自动私有入库 | 耗时（秒） |
+| --- | ---: | ---: | ---: | ---: |
+| Vue 中文 FAQ | 13/13 | 13/13 | 13/13 | 28.06 |
+| typescript-eslint General | 8/8 | 4/8 | 7/8 | 16.79 |
+| typescript-eslint TypeScript | 5/5 | 1/5 | 5/5 | 12.37 |
+| typescript-eslint ESLint | 4/4 | 1/4 | 4/4 | 12.95 |
+| typescript-eslint JavaScript | 3/3 | 1/3 | 2/3 | 8.80 |
+| typescript-eslint Frameworks | 2/2 | 0/2 | 2/2 | 17.67 |
+
+末轮题干精确率、召回率和答案匹配率均为 100%，总体自动入库率为 94.3%。General 和 JavaScript 各有一道排版留审，两份文件各自低于 90% 自动入库线。英文主分类 7/22，部分问题仍按宿主工具或示例语言分类。逐文件发布门槛未通过。这三轮未发现错误范围写入、重复入库或版式块误入。
+
+只读复查末轮的六个 SQLite 库。33 道题及其来源答案均为私有，标题无 Markdown 标题标记和独立锚点，18 段源码围栏逐段一致。五份含标签页的答案均保留 Flat Config 和 Legacy Config，展示版使用普通 Markdown，原文仍保留 MDX 标签。原文、截图和运行数据库存放在 Git 忽略的 `tmp/faq-multilingual`。 [结构化回执汇总及逐文件 Markdown 审计](PUBLIC_FAQ_SUITE_API2.json)
+
+`16b61b1` 通过 504 项后端测试和 Ruff 检查。隔离服务、实际 SQLite 和 Playwright 的 Chromium、WebKit 共通过 6 项导入授权、分组断点恢复及尺寸矩阵用例。人工查看导入页 1440 像素和 390 像素的亮色与暗色截图。手机真机验收待完成。
