@@ -157,6 +157,10 @@ def test_markdown_question_sections_keep_nested_fences_intact():
         "The closing fence.",
     ]
     ir = build_ir(1, "0" * 32, "hash", [dict(number=1, method="text", text="\n".join(lines))], 1)
+    blocks = ir["blocks"]
+    assert [b["kind"] for b in blocks] == ["heading", *["code"] * 5, "heading", "paragraph"]
+    assert blocks[3]["chapter_path"] == [lines[0]]
+    assert blocks[7]["chapter_path"][-1] == lines[6]
     sections, layout = text_question_sections(ir["blocks"])
     assert not layout
     assert sections == {

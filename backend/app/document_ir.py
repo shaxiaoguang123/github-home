@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session
 from .auth import require_admin
 from .config import UPLOAD_DIR
 from .db import get_db
-from .markdown_checks import language, wrap
+from .markdown_checks import FENCE, language, wrap
 from .models import ImportJob
 from .pdf_examples import bounds, worked_examples
 from .pdf_footnotes import page_footnotes, raised_markers
@@ -262,7 +262,7 @@ def save_preview(directory, png):
 
 def build_ir(job_id, version, file_hash, pages, attachment_id):
     meta, blocks, chapter, examples = [], [], [], []
-    code_fence = False
+    code_fence = None
     for page in pages:
         n = page["number"]
         width, height = page.get("width"), page.get("height")
@@ -303,11 +303,15 @@ def build_ir(job_id, version, file_hash, pages, attachment_id):
             heading = re.match(r"^(#{1,6})\s+(.*)|^\d+(?:\.\d+){2,}[、.\s]+(.+)", raw)
             kind = item.get("kind", "paragraph")
             docx_code = page["method"] == "docx" and kind == "code"
-            fence = not docx_code and raw.lstrip().startswith(("```", "~~~"))
+            fence = FENCE.fullmatch(raw) if not docx_code else None
             if kind != "image" and (docx_code or fence or code_fence):
                 kind = "code"
                 if fence:
-                    code_fence = not code_fence
+                    marker, suffix = fence.groups()
+                    if code_fence is None:
+                        code_fence = marker
+                    elif marker[0] == code_fence[0] and len(marker) >= len(code_fence) and not suffix.strip():
+                        code_fence = None
             elif heading or kind == "heading":
                 kind = "heading"
                 level = item.get("heading_level", len(heading[1]) if heading and heading[1] else 1)

@@ -239,8 +239,9 @@ def test_review_preserves_explicit_literals_without_extra_calls(admin_client, db
 
 
 @pytest.mark.parametrize("intro", ["", "Consider this example.\n\n"])
+@pytest.mark.parametrize("label", ["Answer:", "A:"])
 def test_code_following_an_author_heading_requires_evidence_for_the_stem(
-    admin_client, db, monkeypatch, intro
+    admin_client, db, monkeypatch, intro, label
 ):
     c = admin_client
     snippet = chr(96) * 3 + "python\nprint(4)\n" + chr(96) * 3
@@ -248,7 +249,7 @@ def test_code_following_an_author_heading_requires_evidence_for_the_stem(
     body = "\n\n".join(
         f"{title}\n\n{intro}{snippet}\n\n{prose}"
         for title, prose in zip(
-            titles, ["It prints the number.", "Answer: It prints 4.", "It prints the result."], strict=True
+            titles, ["It prints the number.", f"{label} It prints 4.", "It prints the result."], strict=True
         )
     )
     jid = import_example(c, db, body)

@@ -47,7 +47,7 @@ router.include_router(vision_router)
 
 AUTOMATIC_AUTH_EXPIRED = "模型授权已失效。原文已保存，请在「智能拆题与复核」重新确认发送范围。"
 AUTOMATIC_START_FAILED = "自动拆题未启动，请核对模型配置和文档后手动提交。原文已保留。"
-ANSWER_LABEL = re.compile(r"^\s*\*{0,2}(?:参考答案|答(?:案)?|解答|answer|solution)\s*[:：]", re.I)
+ANSWER_LABEL = re.compile(r"^\s*\*{0,2}(?:参考答案|答(?:案)?|解答|a(?:nswer)?|solution)\s*[:：]", re.I)
 
 
 def has_confirmed_review(db, jid):
@@ -261,13 +261,14 @@ def finish_extraction(db, job, results, *, part=None):
         row["answer"] = "\n".join(blocks[b]["raw_text"] for b in answer)
         row["source_answer_status"] = "present" if answer else "missing"
         stem = [blocks[b] for b in row["question_block_ids"][1:] if blocks[b]["raw_text"].strip()]
+        first_answer = blocks[answer[0]] if answer else None
         if (
             row["id"] in source_heads
             and not row.get("declared_answer_boundary")
             and row["source_title_ids"] == [row["id"]]
             and any(block["kind"] == "code" for block in stem)
             and (
-                (answer and not ANSWER_LABEL.match(blocks[answer[0]]["raw_text"]))
+                (first_answer and (first_answer["kind"] == "code" or not ANSWER_LABEL.match(first_answer["raw_text"])))
                 or (not answer and stem[0]["kind"] == "paragraph")
             )
         ):
