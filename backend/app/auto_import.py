@@ -23,19 +23,22 @@ OTHER_QUESTION = re.compile(
 )
 CATEGORY_SCOPE = "category_scope"
 LANGUAGE_NAME = r"C\+\+|C#|CPP|Python|Rust|Java(?:Script)?|TypeScript|Kotlin|Swift|Go(?:lang)?|Ruby|PHP|Scala|Lua|Dart|Elixir|Haskell|Zig"
-LANGUAGE_MENTION = re.compile(rf"(?<![\w.+#])(?:{LANGUAGE_NAME})(?![A-Za-z0-9_.+#])", re.I | re.ASCII)
+LANGUAGE_MENTION = re.compile(rf"(?<![\w.+#])(?:{LANGUAGE_NAME})(?![A-Za-z0-9_+#]|\.[A-Za-z0-9_])", re.I | re.ASCII)
 LANGUAGE_DECLARATION = re.compile(
     rf"^(?:#{{1,6}}\s+)?(?:\d+[.、)]\s*)?(?:in\s+)?({LANGUAGE_NAME})\s*(?:中|里|的|语言|编程|[:：,，]|['’]s\b)",
     re.I,
 )
 
 ENGLISH_TOPIC = re.compile(
-    rf"^(?:why |how )?(?:is|are|does|can|has|should) ({LANGUAGE_NAME})(?=\s|[?？])", re.I
+    rf"^(?:why |how )?(?:is|are|does|can|has|should) ({LANGUAGE_NAME})(?:['’]s)?(?=\s|[?？])", re.I
 )
 PROGRAMMING_TOPIC = re.compile(
     r"\b(?:program\w*|language|object-oriented|overload\w*|operators?|methods?|types?|interfaces?|"
-    r"compil\w*|functions?|generics?|pointers?|structs?|threads?|channels?|primitives?|closures?)\b", re.I
+    r"compil\w*|functions?|generics?|pointers?|structs?|threads?|channels?|primitives?|closures?|"
+    r"hashmaps?|runtime|tail[- ]call)\b", re.I
 )
+LANGUAGE_CHAPTER = re.compile(rf"(?:the\s+)?({LANGUAGE_NAME})\s+(?:project|language|programming|FAQ)", re.I)
+BROAD_CATEGORY = re.compile(r"computer science|programming(?: languages)?|计算机科学|计算机基础|编程(?:语言|基础)?", re.I)
 
 
 def language_key(name):
@@ -45,6 +48,14 @@ def language_key(name):
 
 def language_mentions(title):
     return {language_key(m[0]) for m in LANGUAGE_MENTION.finditer(title)}
+
+
+def category_has_language_conflict(assigned, stated):
+    return bool(
+        stated
+        and language_key(stated) != assigned
+        and (re.fullmatch(LANGUAGE_NAME, assigned, re.I) or BROAD_CATEGORY.fullmatch(assigned))
+    )
 
 
 def title_language(title):
@@ -65,36 +76,42 @@ def title_language(title):
 
 
 def category_context(units, blocks):
-    """Use only verified, same-level questions from the same source partition as optional context."""
+    """Collect source headings within the authorized document and their actual chapter."""
     from .question_extraction import ATX_HEADING
 
-    hints = {}
-    for unit in units:
-        groups = defaultdict(list)
-        parents = []
-        heads = set(unit.get("source_question_ids", []))
-        if not heads:
+    authored = {bid for unit in units for bid in unit.get("source_question_ids", [])}
+    if not authored:
+        return {}
+    scoped = {bid for unit in units for bid in unit.get("primary_block_ids", [])}
+    groups = defaultdict(list)
+    parents = []
+    for bid, block in blocks.items():
+        if bid not in scoped or block["kind"] != "heading" or not (head := ATX_HEADING.fullmatch(block["raw_text"])):
             continue
-        for bid in unit["primary_block_ids"]:
-            block = blocks[bid]
-            if block["kind"] != "heading" or not (head := ATX_HEADING.fullmatch(block["raw_text"])):
-                continue
-            level = len(head[1])
-            while parents and parents[-1][0] >= level:
-                parents.pop()
-            if bid in heads and parents:
-                groups[tuple(parents), level].append((bid, head[2]))
-            parents.append((level, bid))
-        for questions in groups.values():
-            named = [[bid, text, name] for bid, text in questions if (name := title_language(text))]
-            if len(named) < 2:
-                continue
+        level = len(head[1])
+        while parents and parents[-1][0] >= level:
+            parents.pop()
+        if bid in authored and parents:
+            groups[parents[-1][1], level].append((bid, head[2]))
+        parents.append((level, bid))
+    hints = {}
+    for (chapter, _), questions in groups.items():
+        topic = ATX_HEADING.fullmatch(blocks[chapter]["raw_text"])[2]
+        named = [[bid, text, name] for bid, text in questions if (name := title_language(text))]
+        if match := LANGUAGE_CHAPTER.fullmatch(topic):
+            language = match[1]
+            nearby = [[chapter, topic]]
+        elif len(named) >= 2:
             language = named[0][2]
-            if set().union(*(language_mentions(text) for _, text in questions)) != {language_key(language)}:
-                continue
-            for bid, text in questions:
-                if not language_mentions(text):
-                    hints[bid] = (language, [[peer, title[:500]] for peer, title, _ in named[:2]])
+            nearby = [[peer, title[:500]] for peer, title, _ in named[:2]]
+        else:
+            continue
+        mentions = language_mentions(topic).union(*(language_mentions(text) for _, text in questions))
+        if mentions != {language_key(language)}:
+            continue
+        for bid, text in questions:
+            if not language_mentions(text):
+                hints[bid] = (language, nearby)
     return hints
 
 
@@ -106,7 +123,7 @@ def category_scope(draft, categories, context=None):
         hinted, _ = context.get(draft["id"], ("", []))
         if hinted and not (language_mentions(draft.get("answer", "")) - {language_key(hinted)}):
             stated = hinted
-    if stated and language_key(stated) != assigned and re.fullmatch(LANGUAGE_NAME, assigned, re.I):
+    if category_has_language_conflict(assigned, stated):
         return stated
     return ""
 

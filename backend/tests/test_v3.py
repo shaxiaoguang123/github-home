@@ -524,3 +524,38 @@ def test_category_repair_uses_author_headings_without_crossing_languages_or_chap
     assert not title_language("Is Go an ancient board game?")
     assert not title_language("Can go types work in this search?")
     assert not title_language("Does Rust interoperate with Python modules?")
+
+
+def test_category_review_reads_the_author_chapter_across_extraction_units():
+    from app.auto_import import category_context, category_scope
+    from app.document_ir import build_ir
+
+    text = (
+        "# The Rust Project\n### What is the project goal?\nA safe systems language.\n"
+        "# Performance\n### How fast is Rust?\nUse benchmarks.\n"
+        "### Why is there no integrated benchmarking?\nIt's only available on nightly.\n"
+        "### Why are Rust's HashMaps slow?\nCollisions have a cost.\n"
+        "### Does Rust have a runtime?\nSome library components act as a runtime.\n"
+        "# Performance\n### Why is latency variable?\nScheduling varies.\n"
+    )
+    ir = build_ir(1, "0" * 32, "hash", [dict(number=1, method="text", text=text)], 1)
+    blocks = {b["id"]: b for b in ir["blocks"]}
+    ordered = list(blocks)
+    units = [
+        dict(primary_block_ids=ordered[first:last], source_question_ids=[
+            bid for bid in ordered[first:last] if blocks[bid]["raw_text"].startswith("### ")
+        ])
+        for first, last in ((0, 4), (4, 6), (6, 10), (10, len(blocks)))
+    ]
+    context = category_context(units, blocks)
+    categories = {1: "Python", 2: "Computer Science", 3: "Django"}
+    draft = dict(id=ordered[1], title=blocks[ordered[1]]["raw_text"], category_id=1, answer="A systems language.")
+    assert context[draft["id"]] == ("Rust", [[ordered[0], "The Rust Project"]])
+    assert category_scope(draft, categories, context) == "Rust"
+    assert category_scope({**draft, "answer": "This actually concerns Python."}, categories, context) == ""
+    assert category_scope({**draft, "category_id": 3}, categories, context) == ""
+    assert category_scope(dict(id=ordered[6], title=blocks[ordered[6]]["raw_text"], category_id=2), categories, context) == "Rust"
+    assert category_scope(dict(title="Why are Rust's HashMaps slow?", category_id=2), categories) == "Rust"
+    assert category_scope(dict(title="Does Rust have a runtime?", category_id=2), categories) == "Rust"
+    assert ordered[-2] not in context
+    assert ordered[1] not in category_context(units[1:], blocks)

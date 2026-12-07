@@ -69,7 +69,31 @@ def bind_reference(fixture, raw, blocks):
         or set(all_claims + refs) != set(by_line.values())
     ):
         raise ValueError("The frozen reference must account for each block exactly once")
-    return {**fixture, "cases": cases, "reference_only": refs}
+    spacing = fixture.get("chapter_spacing_lines", [])
+    text_by_line = {b[location] + fixture["first"] - 1: b["raw_text"] for b in blocks}
+    if spacing and (
+        word_text or any(line in excluded or text_by_line.get(line) != "<br><br>" for line in spacing)
+    ):
+        raise ValueError("The reviewed chapter spacing no longer matches the frozen source")
+    return {**fixture, "cases": cases, "reference_only": refs, "chapter_spacing": [by_line[line] for line in spacing]}
+
+
+def without_chapter_spacing(gold):
+    """A supplementary scoring view; keep the initially frozen author ranges unchanged."""
+    spacing = set(gold["chapter_spacing"])
+    return {
+        **gold,
+        "reference_only": [*gold["reference_only"], *spacing],
+        "cases": [{**case, "answer": [bid for bid in case["answer"] if bid not in spacing]} for case in gold["cases"]],
+    }
+
+
+def faq_passed(score):
+    return (
+        min(score["precision"], score["recall"], score["answer_accuracy"]) >= 0.95
+        and score["automatic_rate"] >= 0.90
+        and not (score["reference_leaks"] or score["stored_inexact"] or score["stored_duplicates"])
+    )
 
 
 def score_faq(gold, rows):

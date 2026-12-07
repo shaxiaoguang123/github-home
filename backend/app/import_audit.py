@@ -13,9 +13,9 @@ from .ai_config import current, digest
 from .ai_models import AIJob, Dispatch
 from .auto_import import (
     CATEGORY_SCOPE,
-    LANGUAGE_NAME,
     apply_safe,
     category_context,
+    category_has_language_conflict,
     category_scope,
     language_key,
 )
@@ -775,8 +775,9 @@ def retry_categories(job, review, ir):
             output_schema=Corrections.model_json_schema(),
             _contract=(
                 "category_name 是上一轮的实际分类。language_evidence 是主分类与来源提示的冲突。"
-                "没有 nearby_questions 时，它来自本题标题。若有 nearby_questions，则只是同章同段的作者标题。"
-                "结合本题原文判断，禁止仅凭邻题归类，如仍疑似原分类错误但无充分证据，标 review。"
+                "没有 nearby_questions 时，它来自本题标题。若有 nearby_questions，则是作者的本章标题或同级题名。"
+                "结合本题原文判断，禁止仅凭邻题归类。确定考查的是某门语言时，使用该语言而非宽泛的编程或计算机科学分类。"
+                "仍疑似原分类错误但无充分证据时，标 review。"
                 "优先复用同语言分类或建议该语言的长期类别，无法确认时标 review。其他字段和归属保持原样。"
             ),
         ),
@@ -814,7 +815,7 @@ def apply_categories(db, job, index, result):
         if row.get("language_evidence")
         and (proposed := language_key(labels.get(by_id[row["id"]].category_id) or by_id[row["id"]].new_category))
         != language_key(row["language_evidence"])
-        and (not row.get("nearby_questions") or re.fullmatch(LANGUAGE_NAME, proposed, re.I))
+        and (not row.get("nearby_questions") or category_has_language_conflict(proposed, row["language_evidence"]))
     ]
     jid = job.payload["import_id"]
     review = db.get(ImportReview, jid)

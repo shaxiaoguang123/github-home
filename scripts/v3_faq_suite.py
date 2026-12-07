@@ -112,6 +112,7 @@ def main():
             results[key] = row
             files[key] = {
                 **{k: row[k] for k in (*SCORES, "strict_gate", "seconds", "held_reasons", "peak_in_flight", "errors")},
+                **({"chapter_spacing_adjusted": row["chapter_spacing_adjusted"]} if "chapter_spacing_adjusted" in row else {}),
                 "expected": expected[key],
                 "exit_code": run.returncode,
             }
@@ -129,6 +130,10 @@ def main():
         "files": files,
         "totals": summarize(expected, results),
     }
+    if any(row.get("chapter_spacing_adjusted") for row in results.values()):
+        report["chapter_spacing_adjusted_totals"] = summarize(expected, {
+            name: {**row, **row.get("chapter_spacing_adjusted", {})} for name, row in results.items()
+        })
     (directory / "summary.json").write_text(json.dumps(report, indent=2) + "\n")
     print(json.dumps(report), flush=True)
     return 0 if report["totals"]["strict_gate"] else 1

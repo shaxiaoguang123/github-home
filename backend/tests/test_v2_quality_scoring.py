@@ -71,6 +71,23 @@ def test_import_pilot_reuses_idle_workers_for_new_format_jobs(monkeypatch):
     assert not jobs
 
 
+def test_reviewed_chapter_spacing_keeps_strict_and_adjusted_scores_separate(monkeypatch):
+    monkeypatch.syspath_prepend(str(module.parent))
+    from public_faq_fixture import bind_reference, faq_passed, score_faq, without_chapter_spacing
+
+    text = "## First question?\nThe answer.\n<br><br>\n# Next chapter\n"
+    blocks = [dict(id=str(i), line=i, raw_text=line) for i, line in enumerate(text.splitlines(), 1)]
+    fixture = dict(first=1, category="Rust", excluded_lines=[4], chapter_spacing_lines=[3],
+                   cases=[dict(id="q", stem=[1, 1], answer=[2, 3])])
+    frozen = bind_reference(fixture, text.encode(), blocks)
+    rows = [(["1"], ["2"], True, "Rust")]
+    assert not faq_passed(score_faq(frozen, rows))
+    adjusted = without_chapter_spacing(frozen)
+    assert faq_passed(score_faq(adjusted, rows))
+    assert not faq_passed(score_faq(adjusted, [(["1"], ["2", "3"], True, "Rust")]))
+    assert frozen["cases"][0]["answer"] == ["2", "3"]
+
+
 def test_duplicate_questions_and_wrong_source_blocks_are_penalized():
     blocks = [
         {"id": str(i), "page": 1 if i < 2 else 2, "raw_text": raw}

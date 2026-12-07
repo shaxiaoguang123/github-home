@@ -16,7 +16,14 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 
 from evaluate_v2_extraction import score as score_ownership
-from public_faq_fixture import bind_reference, faq_manifest, load_fixture, score_faq
+from public_faq_fixture import (
+    bind_reference,
+    faq_manifest,
+    faq_passed,
+    load_fixture,
+    score_faq,
+    without_chapter_spacing,
+)
 
 CODE_SAMPLE = "int* p = new int(10);\ndelete p;\ncout << *p;"
 PDF_PROFILES = {
@@ -416,9 +423,13 @@ def main():
                         labels = [
                             names.get(db.get(Content, s.question_id).category_id, "") for s in sources
                         ] + [names.get(d["category_id"], d.get("new_category", "")) for d in drafts]
-                        score = score_faq(
-                            gold, [(*row, label) for row, label in zip(rows, labels, strict=True)]
-                        )
+                        labeled_rows = [(*row, label) for row, label in zip(rows, labels, strict=True)]
+                        score = score_faq(gold, labeled_rows)
+                        completed = all(j.status == "completed" for j in jobs)
+                        if gold.get("chapter_spacing"):
+                            adjusted = score_faq(without_chapter_spacing(gold), labeled_rows)
+                            adjusted.pop("cases")
+                            score["chapter_spacing_adjusted"] = {**adjusted, "strict_gate": completed and faq_passed(adjusted)}
                         blocks = read_ir(db, jid)["blocks"]
                         answers = {c["stem"][0]: set(c["answer"]) for c in gold["cases"]}
                         ownership = score_ownership(
@@ -453,16 +464,7 @@ def main():
                             ownership=ownership,
                             ranges=[dict(stem=q, answer=a, stored=stored) for q, a, stored in rows],
                         )
-                        score["strict_gate"] = (
-                            min(score["precision"], score["recall"], score["answer_accuracy"]) >= 0.95
-                            and score["automatic_rate"] >= 0.90
-                            and not (
-                                score["reference_leaks"]
-                                or score["stored_inexact"]
-                                or score["stored_duplicates"]
-                            )
-                            and all(j.status == "completed" for j in jobs)
-                        )
+                        score["strict_gate"] = completed and faq_passed(score)
                         print(json.dumps(score))
                         raise SystemExit(0 if score["strict_gate"] else 1)
                     score = score_boundaries(gold, rows)
