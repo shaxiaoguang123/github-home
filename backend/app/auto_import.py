@@ -29,21 +29,81 @@ LANGUAGE_DECLARATION = re.compile(
     re.I,
 )
 
+ENGLISH_TOPIC = re.compile(
+    rf"^(?:why |how )?(?:is|are|does|can|has|should) ({LANGUAGE_NAME})(?=\s|[?？])", re.I
+)
+PROGRAMMING_TOPIC = re.compile(
+    r"\b(?:program\w*|language|object-oriented|overload\w*|operators?|methods?|types?|interfaces?|"
+    r"compil\w*|functions?|generics?|pointers?|structs?|threads?|channels?|primitives?|closures?)\b", re.I
+)
+
 
 def language_key(name):
     normalized = key(name)
     return "go" if normalized == "golang" else normalized
 
 
-def category_scope(draft, categories):
+def language_mentions(title):
+    return {language_key(m[0]) for m in LANGUAGE_MENTION.finditer(title)}
+
+
+def title_language(title):
+    from .question_extraction import ATX_HEADING
+
+    if heading := ATX_HEADING.fullmatch(title):
+        title = heading[2]
+    if match := LANGUAGE_DECLARATION.match(title):
+        stated = match[1]
+    else:
+        match = ENGLISH_TOPIC.match(title)
+        if not match or not PROGRAMMING_TOPIC.search(title):
+            return ""
+        stated = match[1]
+        if stated == "go":
+            return ""
+    return stated if language_mentions(title) == {language_key(stated)} else ""
+
+
+def category_context(units, blocks):
+    """Use only verified, same-level questions from the same source partition as optional context."""
+    from .question_extraction import ATX_HEADING
+
+    hints = {}
+    for unit in units:
+        groups = defaultdict(list)
+        for bid in unit.get("source_question_ids", []):
+            block = blocks[bid]
+            head = ATX_HEADING.fullmatch(block["raw_text"])
+            if not head:
+                continue
+            level = len(head[1])
+            parents = tuple(
+                title for title in block["chapter_path"] if (match := ATX_HEADING.fullmatch(title)) and len(match[1]) < level
+            )
+            if parents:
+                groups[parents, level].append((bid, head[2]))
+        for questions in groups.values():
+            named = [[bid, text, name] for bid, text in questions if (name := title_language(text))]
+            if len(named) < 2:
+                continue
+            language = named[0][2]
+            if set().union(*(language_mentions(text) for _, text in questions)) != {language_key(language)}:
+                continue
+            for bid, text in questions:
+                if not language_mentions(text):
+                    hints[bid] = (language, [[peer, title[:500]] for peer, title, _ in named[:2]])
+    return hints
+
+
+def category_scope(draft, categories, context=None):
     title = draft.get("title", "")
     assigned = language_key(categories.get(draft.get("category_id")) or draft.get("new_category", ""))
-    if not (declaration := LANGUAGE_DECLARATION.match(title)) or not re.fullmatch(LANGUAGE_NAME, assigned, re.I):
-        return ""
-    stated = declaration[1]
-    domain = language_key(stated)
-    mentions = {language_key(m[0]) for m in LANGUAGE_MENTION.finditer(title)}
-    if domain != assigned and mentions == {domain}:
+    stated = title_language(title)
+    if not stated and context and not language_mentions(title):
+        hinted, _ = context.get(draft["id"], ("", []))
+        if hinted and not (language_mentions(draft.get("answer", "")) - {language_key(hinted)}):
+            stated = hinted
+    if stated and language_key(stated) != assigned and re.fullmatch(LANGUAGE_NAME, assigned, re.I):
         return stated
     return ""
 
@@ -182,6 +242,7 @@ def apply_safe(db, job, review, *, only=None, candidate_ids=None, receipt_suffix
 
     ir = read_ir(db, jid, review.document_version)
     blocks = {b["id"]: b for b in ir["blocks"]}
+    context = category_context(job.units, blocks)
     comparison = {**audit_states, **{d["id"]: d for d in candidates}}
     if job.payload.get("publish_by_part"):
         # Include authored titles and stimuli even when their group is waiting for a model.
@@ -268,7 +329,7 @@ def apply_safe(db, job, review, *, only=None, candidate_ids=None, receipt_suffix
             holds.append("audit_review")
         if not why or bool(cid) == bool(proposed) or (cid and cid not in valid):
             holds.append("category_unclear")
-        if category_scope(d, category_labels):
+        if category_scope(d, category_labels, context):
             holds.append(CATEGORY_SCOPE)
         if len(choices) > 1:
             holds.append("category_conflict")

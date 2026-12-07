@@ -11,7 +11,14 @@ from sqlalchemy import func, select
 from .ai import enqueue, profile_for, validate_job_input
 from .ai_config import current, digest
 from .ai_models import AIJob, Dispatch
-from .auto_import import CATEGORY_SCOPE, apply_safe, category_scope, language_key
+from .auto_import import (
+    CATEGORY_SCOPE,
+    LANGUAGE_NAME,
+    apply_safe,
+    category_context,
+    category_scope,
+    language_key,
+)
 from .document_ir import read_ir
 from .models import ImportJob
 from .schemas import StrictModel
@@ -379,6 +386,7 @@ def schedule(db, source, review, ir, *, candidate_ids=None):
     category_labels = dict(source.units[0]["categories"])
     job = None
     if stream:
+        context = category_context(source.units, {b["id"]: b for b in ir["blocks"]})
         job = (
             db.get(AIJob, source.payload["audit_job"])
             if source.payload.get("audit_job")
@@ -389,7 +397,7 @@ def schedule(db, source, review, ir, *, candidate_ids=None):
         candidate_ids = set(candidate_ids) - job.payload["candidate_states"].keys()
         if source.payload.get("joining"):
             pending = {
-                d["id"]: CATEGORY_SCOPE if category_scope(d, category_labels) else "category_unclear"
+                d["id"]: CATEGORY_SCOPE if category_scope(d, category_labels, context) else "category_unclear"
                 for d in review.drafts
                 if d["id"] in candidate_ids
                 and not d.get("flags")
@@ -398,7 +406,7 @@ def schedule(db, source, review, ir, *, candidate_ids=None):
                     d.get("certainty") != "high"
                     or not (d.get("rationale") or "").strip()
                     or bool(d.get("category_id")) == bool(d.get("new_category"))
-                    or category_scope(d, category_labels)
+                    or category_scope(d, category_labels, context)
                 )
             }
             if pending:
@@ -691,6 +699,7 @@ def retry_categories(job, review, ir):
 
     blocks = ir["blocks"]
     indexes = {b["id"]: i for i, b in enumerate(blocks)}
+    context = category_context(job.units, {b["id"]: b for b in blocks})
     category_labels = dict(job.units[0]["categories"])
     progressive = job.payload.get("publish_by_part")
     sections = None
@@ -705,7 +714,7 @@ def retry_categories(job, review, ir):
             continue
         ids = d["question_block_ids"] + d["answer_block_ids"]
         prior = (d.get("rationale") or "").strip()
-        language = category_scope(d, category_labels)
+        language = category_scope(d, category_labels, context)
         if not language and prior:
             if d.get("certainty") == "high" and bool(d.get("category_id")) != bool(d.get("new_category")):
                 continue
@@ -728,8 +737,9 @@ def retry_categories(job, review, ir):
             lo = min(indexes[b] for b in ids)
             hi = max(indexes[b] for b in ids)
             source = blocks[max(0, lo - 1) : hi + 2]
-        context = [[b["id"], b["raw_text"]] for b in source]
-        size = sum(len(text) for _, text in context)
+        source_blocks = [[b["id"], b["raw_text"]] for b in source]
+        neighbors = context.get(d["id"], ("", []))[1] if language else []
+        size = sum(len(text) for _, text in source_blocks + neighbors)
         if size > remaining:
             continue
         candidates.append(
@@ -737,8 +747,9 @@ def retry_categories(job, review, ir):
                 id=d["id"],
                 stem=d["question_block_ids"],
                 answer=d["answer_block_ids"],
-                blocks=context,
+                blocks=source_blocks,
                 prior=prior,
+                **({"nearby_questions": neighbors} if neighbors else {}),
                 **(
                     {
                         "language_evidence": language,
@@ -763,7 +774,9 @@ def retry_categories(job, review, ir):
             categories=job.units[0]["categories"],
             output_schema=Corrections.model_json_schema(),
             _contract=(
-                "存在 language_evidence 时，题首明确指定语言。category_name 是上一轮的实际分类。"
+                "category_name 是上一轮的实际分类。language_evidence 是主分类与来源提示的冲突。"
+                "没有 nearby_questions 时，它来自本题标题。若有 nearby_questions，则只是同章同段的作者标题。"
+                "结合本题原文判断，禁止仅凭邻题归类，如仍疑似原分类错误但无充分证据，标 review。"
                 "优先复用同语言分类或建议该语言的长期类别，无法确认时标 review。其他字段和归属保持原样。"
             ),
         ),
@@ -799,8 +812,9 @@ def apply_categories(db, job, index, result):
         row["id"]
         for row in unit["candidates"]
         if row.get("language_evidence")
-        and language_key(labels.get(by_id[row["id"]].category_id) or by_id[row["id"]].new_category)
+        and (proposed := language_key(labels.get(by_id[row["id"]].category_id) or by_id[row["id"]].new_category))
         != language_key(row["language_evidence"])
+        and (not row.get("nearby_questions") or re.fullmatch(LANGUAGE_NAME, proposed, re.I))
     ]
     jid = job.payload["import_id"]
     review = db.get(ImportReview, jid)

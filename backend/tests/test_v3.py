@@ -481,3 +481,46 @@ def test_two_files_finish_together_and_reuse_cpp(admin_client, db):
     ids = list(db.scalars(select(Category.id).where(Category.name == "C++")))
     assert len(ids) == 1
     assert list(db.scalars(select(Content.category_id))) == ids * 2
+
+
+def test_category_repair_uses_author_headings_without_crossing_languages_or_chapters():
+    from app.auto_import import category_context, category_scope, title_language
+    from app.document_ir import build_ir
+    from app.import_audit import retry_categories
+    from app.question_extraction import chunk_units
+
+    source = (
+        "## Types\n"
+        "### Is Go an object-oriented language? {#language}\nGo uses interfaces.\n"
+        "### How are methods dispatched?\nInterfaces perform dispatch.\n"
+        "### How do I copy a list?\nIn Python, use list.copy().\n"
+        "### Does Go allow operator overloading?\nGo explicitly omits it.\n"
+        "## Other\n### What is a callable?\nIt can be called."
+    )
+
+    def context_for(text):
+        ir = build_ir(1, "0" * 32, "hash", [dict(number=1, method="text", text=text)], 1)
+        units = chunk_units(ir, [[1, "Python"]], "standard")
+        return ir, units, category_context(units, {b["id"]: b for b in ir["blocks"]})
+
+    ir, units, context = context_for(source)
+    blocks = ir["blocks"]
+    headings = [i for i, b in enumerate(blocks) if b["id"] in units[0]["source_question_ids"]]
+    drafts = [
+        dict(id=blocks[i]["id"], title=blocks[i]["raw_text"], category_id=1, rationale="Initial classification",
+             certainty="high", answer=blocks[i + 1]["raw_text"], question_block_ids=[blocks[i]["id"]],
+             answer_block_ids=[blocks[i + 1]["id"]])
+        for i in headings
+    ]
+    assert [category_scope(d, {1: "Python"}, context) for d in drafts] == ["Go", "Go", "", "Go", ""]
+    job = SimpleNamespace(max_calls=0, units=units, payload={})
+    assert retry_categories(job, SimpleNamespace(drafts=drafts, version=1), ir)
+    first, unnamed, last = job.units[-1]["candidates"]
+    assert not first.get("nearby_questions") and not last.get("nearby_questions")
+    assert [bid for bid, _ in unnamed["blocks"]] == unnamed["stem"] + unnamed["answer"]
+    assert [bid for bid, _ in unnamed["nearby_questions"]] == [first["id"], last["id"]]
+    _, _, mixed = context_for(source.replace("How do I copy a list?", "Does Python support list slicing?"))
+    assert not mixed
+    assert not title_language("Is Go an ancient board game?")
+    assert not title_language("Can go types work in this search?")
+    assert not title_language("Does Rust interoperate with Python modules?")
