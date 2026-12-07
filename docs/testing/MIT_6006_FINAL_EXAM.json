@@ -1,0 +1,282 @@
+{
+  "source": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-fall-2011/resources/mit6_006f11_final_sol/",
+  "source_sha256": "cedf4fea8bb1a92809ec2424102d9070d4f05f9a37c17c1cafca86b9167f8be2",
+  "pages_pdf_1based": [
+    1,
+    2,
+    3,
+    4,
+    5
+  ],
+  "unit_policy": "Eighteen separately scored true/false statements; three independently scored sorting scenarios with their own options.",
+  "reference_only": [
+    "p001-b001",
+    "p001-b002",
+    "p001-b003",
+    "p001-b004",
+    "p002-b001",
+    "p003-b001",
+    "p004-b001",
+    "p005-b001"
+  ],
+  "cases": [
+    {
+      "number": "1a",
+      "page": 1,
+      "stem": [
+        7,
+        7
+      ],
+      "answer": [
+        8,
+        8
+      ]
+    },
+    {
+      "number": "1b",
+      "page": 1,
+      "stem": [
+        9,
+        10
+      ],
+      "answer": [
+        11,
+        11
+      ]
+    },
+    {
+      "number": "1c",
+      "page": 1,
+      "stem": [
+        12,
+        13
+      ],
+      "answer": [
+        14,
+        14
+      ]
+    },
+    {
+      "number": "1d",
+      "page": 1,
+      "stem": [
+        15,
+        16
+      ],
+      "answer": [
+        17,
+        17
+      ]
+    },
+    {
+      "number": "1e",
+      "page": 1,
+      "stem": [
+        18,
+        18
+      ],
+      "answer": [
+        19,
+        19
+      ]
+    },
+    {
+      "number": "1f",
+      "page": 1,
+      "stem": [
+        20,
+        22
+      ],
+      "answer": [
+        23,
+        24
+      ]
+    },
+    {
+      "number": "1g",
+      "page": 1,
+      "stem": [
+        25,
+        26
+      ],
+      "answer": [
+        [
+          2,
+          2,
+          4
+        ]
+      ]
+    },
+    {
+      "number": "1h",
+      "page": 2,
+      "stem": [
+        5,
+        7
+      ],
+      "answer": [
+        8,
+        9
+      ]
+    },
+    {
+      "number": "1i",
+      "page": 2,
+      "stem": [
+        10,
+        12
+      ],
+      "answer": [
+        13,
+        16
+      ]
+    },
+    {
+      "number": "1j",
+      "page": 3,
+      "stem": [
+        2,
+        3
+      ],
+      "answer": [
+        4,
+        6
+      ]
+    },
+    {
+      "number": "1k",
+      "page": 3,
+      "stem": [
+        7,
+        8
+      ],
+      "answer": [
+        9,
+        11
+      ]
+    },
+    {
+      "number": "1l",
+      "page": 3,
+      "stem": [
+        12,
+        13
+      ],
+      "answer": [
+        14,
+        16
+      ]
+    },
+    {
+      "number": "1m",
+      "page": 3,
+      "stem": [
+        17,
+        18
+      ],
+      "answer": [
+        19,
+        20
+      ]
+    },
+    {
+      "number": "1n",
+      "page": 3,
+      "stem": [
+        21,
+        23
+      ],
+      "answer": [
+        24,
+        25
+      ]
+    },
+    {
+      "number": "1o",
+      "page": 3,
+      "stem": [
+        26,
+        26
+      ],
+      "answer": [
+        27,
+        27
+      ]
+    },
+    {
+      "number": "1p",
+      "page": 3,
+      "stem": [
+        28,
+        29
+      ],
+      "answer": [
+        [
+          4,
+          2,
+          3
+        ]
+      ]
+    },
+    {
+      "number": "1q",
+      "page": 4,
+      "stem": [
+        4,
+        4
+      ],
+      "answer": [
+        5,
+        7
+      ]
+    },
+    {
+      "number": "1r",
+      "page": 4,
+      "stem": [
+        8,
+        9
+      ],
+      "answer": [
+        10,
+        13
+      ]
+    },
+    {
+      "number": "2a",
+      "page": 5,
+      "stem": [
+        6,
+        13
+      ],
+      "answer": [
+        14,
+        14
+      ]
+    },
+    {
+      "number": "2b",
+      "page": 5,
+      "stem": [
+        15,
+        22
+      ],
+      "answer": [
+        23,
+        23
+      ]
+    },
+    {
+      "number": "2c",
+      "page": 5,
+      "stem": [
+        24,
+        31
+      ],
+      "answer": [
+        32,
+        32
+      ]
+    }
+  ]
+}

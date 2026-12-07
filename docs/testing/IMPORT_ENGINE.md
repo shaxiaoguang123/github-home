@@ -12,6 +12,12 @@ OCR 副本保留处理计划及各阶段的检查点。关联页识别失败可�
 
 `bash scripts/test.sh --ocr` 通过 416 项普通后端、17 项真实 CPU OCR、65 项前端单元和 Ruff、类型检查、Lint、生产构建。Chromium 与 WebKit 的 `import_recovery.spec.ts v3_import.spec.ts next_stream_probe.spec.ts v3.spec.ts` 共 51 项通过。核对 1440×900 和 390×844 的亮暗主题确认界面，验证取消后焦点回到原按钮。更广的独立资料和实体设备仍待整体验收。
 
+### 独立公开试卷的拆题恢复
+
+选取 MIT 6.006 2011 年秋季期末答案册第 1 至 5 页。在发出模型请求前，逐条锁定 18 个判断题和 3 个独立排序场景的题干、选项及答案。表头和姓名栏单独标注为版式参考，两个跨页答案均保留明确归属。记录原始 PDF 和标注文件摘要，按原页顺序提取。 [发布方原件](https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-fall-2011/resources/mit6_006f11_final_sol/) [冻结标注](MIT_6006_FINAL_EXAM.json)
+
+向 `scripts/v3_import_pilot.py` 提供公开原件和 api2 配置，选用 `--boundary-profile mit-final-exam --audit --workers 4 --python-only`，固定 local-api2 和 gpt-6-luna。首段的第一次响应重复认领原文块，局部重试后保存了有效检查点。第 2 段收到真实 502，任务保存为「结果未知」。在保留原回执的副本中显式确认重发第 2 段。首段继续复用，重发后的响应把已归属上一段的题干原文重新写进当前段，程序以范围校验拒绝并保留来源。两轮共 4 次请求，入库为 0。该资料的拆题和自动入库质量仍待通过。原始库、续跑库及逐题结果存于 Git 忽略的 `tmp/ocr-replay/independent`。
+
 ## 局部重拆联动复核与 Markdown
 
 2026-12-07。在导入任务的「分片与执行记录」中选择一个已保存的拆题分片，可选择「重拆并复核」。确认时显示联动的题答分片范围、所用模型和上下文数量。新草稿进入独立校对副本，原文件的校对记录、来源和题库条目继续可用。模型复核限定为本次新候选和已授权的原文块。需要进一步检查的 Markdown 草稿才交给整理模型，保留本地检查和格式版本，由用户确认入库。
