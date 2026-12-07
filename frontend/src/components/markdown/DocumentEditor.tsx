@@ -3,20 +3,23 @@ import { Folding, Outline } from "./Outline";
 import {
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
 } from "react";
-import { EditorContent, useEditor } from "@tiptap/react";
+import { EditorContent, useEditor, type Editor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import { Markdown } from "@tiptap/markdown";
 import Image from "@tiptap/extension-image";
+import Mathematics from "@tiptap/extension-mathematics";
 import { TableKit } from "@tiptap/extension-table";
-import { NodeSelection, Selection } from "@tiptap/pm/state";
+import { NodeSelection, Selection, type Transaction } from "@tiptap/pm/state";
 import { upload } from "../../lib/api";
 import { errorToast } from "../../lib/store";
 import { layout, imageStyle, type ImageLayout } from "./imageLayout";
 import { Button } from "../ui";
+import { FormulaEditor, mathOptions, type FormulaKind } from "./FormulaEditor";
 
 // Never give the browser a remote image URL, even while parsing pasted content.
 const LocalImage = Image.extend({
@@ -41,9 +44,24 @@ const extensions = [
 function needsSource(value: string) {
   return (
     value.length >= 50000 ||
-    /<[a-z!/]|[$]|!\[[^\]]*\]\((?!\/api\/files\/\d+\/download)/i.test(value)
+    /<(?:[a-z][^<>\n]*>|[!/])|!\[[^\]]*\]\((?!\/api\/files\/\d+\/download)/i.test(value)
   );
 }
+function currentMarkdown(editor: Editor) {
+  const { doc } = editor.state;
+  const markdown = editor.getMarkdown();
+  if (
+    doc.lastChild?.type.name === "paragraph" &&
+    doc.lastChild.content.size === 0 &&
+    doc.childCount > 1 &&
+    doc.child(doc.childCount - 2).type.name === "blockMath"
+  ) {
+    // Tiptap leaves a trailing paragraph to type in after an ending formula.
+    return markdown.replace(/\n\n$/, "");
+  }
+  return markdown;
+}
+
 export default function DocumentEditor(
   props: Parameters<typeof RichDocument>[0],
 ) {
@@ -78,17 +96,37 @@ function RichDocument({
   const [raw, setRaw] = useState(false),
     [menu, show] = useState(false),
     [blocked, block] = useState(false);
+  const [formula, setFormula] = useState<{
+    kind: FormulaKind;
+    latex: string;
+    pos?: number;
+    document: Editor["state"]["doc"];
+  } | null>(null);
   const last = useRef<string | null>(null),
     file = useRef<HTMLInputElement>(null);
-  const actions = useRef({ insert, save });
-  actions.current = { insert, save };
+  const sourceVersion = useRef(0);
+  const visualActive = useRef(false);
+  visualActive.current = !raw && !blocked;
+  const actions = useRef({ insert, save, openFormula });
+  actions.current = { insert, save, openFormula };
+  const documentExtensions = useMemo(
+    () => [
+      ...extensions,
+      Mathematics.configure({
+        katexOptions: { ...mathOptions, throwOnError: false },
+        inlineOptions: { onClick: (_node, pos) => actions.current.openFormula("inline", pos) },
+        blockOptions: { onClick: (_node, pos) => actions.current.openFormula("block", pos) },
+      }),
+    ],
+    [],
+  );
   const editor = useEditor({
-    extensions,
+    extensions: documentExtensions,
     content: value,
     contentType: "markdown",
     shouldRerenderOnTransaction: true,
     onUpdate: ({ editor: e }) => {
-      last.current = e.getMarkdown();
+      last.current = currentMarkdown(e);
       change(last.current);
     },
     editorProps: {
@@ -142,6 +180,7 @@ function RichDocument({
   useLayoutEffect(() => {
     if (!editor || value === last.current) return;
     const initial = last.current === null;
+    if (!initial) sourceVersion.current++;
     last.current = value;
 
     if (
@@ -156,23 +195,69 @@ function RichDocument({
         contentType: "markdown",
         emitUpdate: false,
       });
-    block(editor.getMarkdown() !== value);
+    block(currentMarkdown(editor) !== value);
   }, [editor, value]);
+  function openFormula(kind: FormulaKind, pos?: number) {
+    if (!editor) return;
+    const document = editor.state.doc;
+    const node = pos === undefined ? null : document.nodeAt(pos);
+    setFormula({ kind, latex: node?.attrs.latex || "", pos, document });
+  }
+  function applyFormula(latex: string) {
+    if (!editor || !formula) return;
+    if (editor.state.doc !== formula.document) {
+      setFormula(null);
+      errorToast(new Error("正文已变化，请重新选择公式位置"));
+      return;
+    }
+    const { kind, pos } = formula;
+    const commands = editor.commands;
+    const applied =
+      kind === "inline"
+        ? pos === undefined
+          ? commands.insertInlineMath({ latex })
+          : commands.updateInlineMath({ latex, pos })
+        : pos === undefined
+          ? commands.insertBlockMath({ latex })
+          : commands.updateBlockMath({ latex, pos });
+    if (!applied) {
+      errorToast(new Error("无法在此位置应用公式"));
+      return;
+    }
+    setFormula(null);
+    commands.focus();
+  }
   async function insert(f: File) {
     if (!editor || !/^image\/(png|jpeg|webp)$/.test(f.type)) {
       errorToast(new Error("请选择 PNG、JPEG 或 WebP 图片"));
       return;
     }
+    let position: number | null = editor.state.selection.from;
+    const revision = sourceVersion.current;
+    // An upload may finish after the user has moved the caret or edited preceding blocks.
+    function followEdits({ transaction }: { transaction: Transaction }) {
+      if (position === null) return;
+      const mapped = transaction.mapping.mapResult(position, -1);
+      position = mapped.deletedAcross ? null : mapped.pos;
+    }
+    editor.on("transaction", followEdits);
     try {
       const a = await upload(f);
-      if (!editor.isDestroyed)
-        editor
-          .chain()
-          .focus()
-          .setImage({ src: "/api/files/" + a.id + "/download", alt: "图片" })
-          .run();
+      if (editor.isDestroyed) return;
+      if (position === null || !visualActive.current || revision !== sourceVersion.current) {
+        errorToast(new Error("图片已上传，原插入位置已变化"));
+        return;
+      }
+      const inserted = editor.commands.insertContentAt(
+        position,
+        { type: "image", attrs: { src: "/api/files/" + a.id + "/download", alt: "图片" } },
+        { updateSelection: editor.state.selection.from === position },
+      );
+      if (!inserted) errorToast(new Error("当前位置无法插入图片"));
     } catch (e) {
       errorToast(e);
+    } finally {
+      editor.off("transaction", followEdits);
     }
   }
   function move(delta: number) {
@@ -196,6 +281,8 @@ function RichDocument({
     editor.view.dispatch(tr);
     editor.view.focus();
   }
+  const selected = editor?.state.selection;
+  const selectedMath = selected instanceof NodeSelection ? selected.node.type.name : "";
   const src = editor?.getAttributes("image").src as string | undefined;
   const current = layout(src ? images[src] : undefined);
   useEffect(() => {
@@ -221,6 +308,14 @@ function RichDocument({
       ) : (
         <>
           {outline && createPortal(<Outline editor={editor} />, outline)}
+          {formula && (
+            <FormulaEditor
+              kind={formula.kind}
+              initial={formula.latex}
+              close={() => setFormula(null)}
+              save={applyFormula}
+            />
+          )}
           {editor.isActive("codeBlock") && (
             <div className="v3-controls">
               <label>
@@ -297,6 +392,14 @@ function RichDocument({
             <button type="button" onClick={() => show(!menu)}>
               ＋ 插入
             </button>
+            {(selectedMath === "inlineMath" || selectedMath === "blockMath") && (
+              <button
+                type="button"
+                onClick={() => openFormula(selectedMath === "blockMath" ? "block" : "inline", selected?.from)}
+              >
+                编辑公式
+              </button>
+            )}
             <button
               type="button"
               onClick={() => editor.chain().focus().toggleBold().run()}
@@ -386,6 +489,12 @@ function RichDocument({
                   }
                 >
                   表格
+                </button>
+                <button type="button" onClick={() => openFormula("inline")}>
+                  行内公式
+                </button>
+                <button type="button" onClick={() => openFormula("block")}>
+                  块级公式
                 </button>
               </div>
             )}

@@ -5842,6 +5842,10 @@ dialog.editor-fullscreen::backdrop { background: #12251d60; }
 .v3-file select{width:auto;max-width:12rem}
 .v3-document{min-height:420px;padding:24px;line-height:1.85;outline:none;overflow-wrap:anywhere;overflow-x:auto}
 .v3-document img{max-width:100%;height:auto;cursor:grab}
+.v3-document .tiptap-mathematics-render--editable{cursor:pointer}
+.v3-document [data-type="block-math"]{text-align:center;overflow-x:auto;margin-block:1em;padding-block:.3em}
+.v3-formula-preview{overflow-x:auto;padding-block:8px}
+.v3-formula-preview:empty{display:none}
 .v3-document .ProseMirror-selectednode{outline:2px solid var(--accent)}
 .v3-toolbar{display:flex;flex-wrap:wrap;border-bottom:1px solid var(--border)}
 .v3-toolbar button{padding:10px;color:inherit;cursor:pointer}
