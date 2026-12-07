@@ -1,4 +1,4 @@
-"""Run the six frozen public FAQ sources on the same application revision."""
+"""Run a frozen public FAQ corpus on the same application revision."""
 
 import argparse
 import json
@@ -7,7 +7,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from public_faq_fixture import load_fixture
+from public_faq_fixture import faq_manifest, load_fixture
 
 ROOT = Path(__file__).resolve().parents[1]
 FILES = {
@@ -75,9 +75,14 @@ def main():
     parser.add_argument("--source-dir", type=Path, required=True)
     parser.add_argument("--evidence-dir", type=Path, required=True)
     parser.add_argument("--workers", type=int, choices=(1, 2, 4, 8), default=4)
+    parser.add_argument("--cohort", choices=("regression", "independent"), default="regression")
     args = parser.parse_args()
 
-    sources = {key: (args.source_dir / value).resolve(strict=True) for key, value in FILES.items()}
+    source_files = FILES if args.cohort == "regression" else {
+        key: entry["source_filename"]
+        for key, entry in faq_manifest().items() if entry.get("cohort") == args.cohort
+    }
+    sources = {key: (args.source_dir / value).resolve(strict=True) for key, value in source_files.items()}
     expected = {key: len(load_fixture(key, file)[2]["cases"]) for key, file in sources.items()}
     api_file = args.api_file.resolve(strict=True)
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
@@ -120,6 +125,7 @@ def main():
         "revision": revision,
         "clean_checkout": clean_before and clean_after and revision_after == revision,
         "workers": args.workers,
+        "cohort": args.cohort,
         "files": files,
         "totals": summarize(expected, results),
     }

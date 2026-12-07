@@ -16,7 +16,7 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 
 from evaluate_v2_extraction import score as score_ownership
-from public_faq_fixture import bind_reference, load_fixture, score_faq
+from public_faq_fixture import bind_reference, faq_manifest, load_fixture, score_faq
 
 CODE_SAMPLE = "int* p = new int(10);\ndelete p;\ncout << *p;"
 PDF_PROFILES = {
@@ -247,7 +247,7 @@ def main():
         p.error("Choose a single fixture")
     if args.public_faq and (
         args.boundary_pdf
-        or args.public_faq[0] not in ("go", "python", "git", "sqlite", "js-zh-first-24", "js-zh", "exercism-key")
+        or args.public_faq[0] not in faq_manifest()
     ):
         p.error("Choose one fixture from docs/testing/PUBLIC_FAQ_FIXTURES.json")
     if args.replay_scan and (args.case != "scan" or not args.python_only):

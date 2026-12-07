@@ -10,6 +10,10 @@ from zipfile import ZipFile
 MANIFEST = Path(__file__).resolve().parents[1] / "docs/testing/PUBLIC_FAQ_FIXTURES.json"
 
 
+def faq_manifest():
+    return json.loads(MANIFEST.read_text())
+
+
 def text_digest(located_text):
     return hashlib.sha256(
         json.dumps(list(located_text), ensure_ascii=False, separators=(",", ":")).encode()
@@ -17,7 +21,7 @@ def text_digest(located_text):
 
 
 def load_fixture(name, path):
-    fixture = json.loads(MANIFEST.read_text())[name]
+    fixture = faq_manifest()[name]
     raw = path.read_bytes()
     if fixture.get("word_text_sha256"):
         with ZipFile(BytesIO(raw)) as archive:

@@ -36,6 +36,27 @@ uv run python scripts/v3_import_pilot.py --live-api2 --api-file "$PRIVATE_API" \
 
 需要保存回执时可加 `--evidence-dir tmp/public-faq/runs`。每次在指定目录下新建权限受限的评测工作区，退出后保留上传、数据库和模型检查点，便于只读复检。
 
+## 新增公开冷启动资料
+
+此组资料在新一轮模型运行前冻结，未使用旧回归样本或旧回执。用作者的问句标题、明确的故障小节标题、章节分界及原文行号确定题答范围。校验所有非空块恰好属于一个题干、答案或版式范围。整份文件保留置顶介绍、目录、章标题、锚点或页尾全局链接定义供导入器处理。该标注依据现有出版结构，独立人工复标尚未完成。
+
+| 来源 | 文件 | 题数 | 重点 |
+| --- | ---: | ---: | --- |
+| Django 5.2 FAQ | 6 | 44 | RST 下划线、站内锚点、声明式故障小节、代码指令和链接引用 |
+| Rust 社区归档 FAQ | 1 | 126 | 多章节长文、代码、目录和全局链接定义 |
+| Redis 官方 FAQ | 1 | 14 | YAML 页首、列表、外部引用、数据库术语 |
+| 合计 | 8 | 184 | 三个独立来源 |
+
+Rust 使用作者归档文献作导入保真评测，答案的现实有效性不属于这组评分。只保存冻结定位、来源链接与摘要，公开正文放于 Git 忽略的测试目录。 [Django FAQ 和许可](https://github.com/django/django/tree/9e7cc2b628fe8fd3895986af9b7fc9525034c1b0/docs/faq) · [Rust 归档与许可](https://github.com/dtolnay/rust-faq/tree/c0a20372510bcbedc77227b10fcb82530e40e055) · [Redis 固定原文](https://github.com/redis/docs/blob/894c644c1b6cc8a99bbeada31433220ade41216a/content/develop/get-started/faq.md) · [Redis 许可](https://github.com/redis/docs/blob/894c644c1b6cc8a99bbeada31433220ade41216a/LICENSE)
+
+按 `source_filename` 和 `source` 下载原件。模型运行前核对文件摘要、实际解析原文与人工可核对的文档边界。评测保留各文件自己的数据库和回执，只预置 Python，使用默认 Markdown 检查。分类按来源主领域计分。 [冻结参考](PUBLIC_FAQ_FIXTURES.json)
+
+~~~bash
+uv run --locked python scripts/v3_faq_suite.py --cohort independent \
+  --api-file "$PRIVATE_API" --source-dir tmp/independent-faq \
+  --evidence-dir tmp/independent-faq/runs --workers 4
+~~~
+
 ### 同一修订的 301 题与 502 恢复
 
 `327b549` 在干净的工作树上按顺序完整运行六份固定资料，每份独占一个测试库。固定 `local-api2` 和 `gpt-6-luna`，使用 `http://localhost:52011/v1`，每份配置 4 路并发。
