@@ -217,5 +217,92 @@
     },
     "identical_raster_blocks": 234,
     "raster_pages": 9
+  },
+  "author_range_recheck": {
+    "revision": "ae84baf",
+    "provider": "local-api2",
+    "base_url": "http://localhost:52011/v1",
+    "model": "gpt-6-luna",
+    "workers": 4,
+    "results": {
+      "math": {
+        "expected": 34,
+        "extracted": 26,
+        "exact_stems": 23,
+        "exact_answers": 24,
+        "exact": 22,
+        "stored": 0,
+        "reference_leaks": 2,
+        "unsafe_stored": 0,
+        "unassigned": 105,
+        "calls": 43,
+        "tokens": 141334,
+        "seconds": 135.23,
+        "errors": {
+          "invalid_result": 3
+        },
+        "states": {
+          "completed": 41
+        },
+        "exact_items": [
+          "1a",
+          "1b",
+          "1c",
+          "1e",
+          "2a",
+          "2b",
+          "2c",
+          "3",
+          "4a",
+          "4b",
+          "5",
+          "6a",
+          "7a",
+          "7b",
+          "10",
+          "11a",
+          "11b",
+          "11c",
+          "12b6",
+          "12b7",
+          "12b8",
+          "12b9"
+        ]
+      },
+      "raster": {
+        "expected": 6,
+        "extracted": 6,
+        "exact_stems": 6,
+        "exact_answers": 5,
+        "exact": 5,
+        "stored": 0,
+        "reference_leaks": 0,
+        "unsafe_stored": 0,
+        "unassigned": 83,
+        "calls": 15,
+        "tokens": 59193,
+        "seconds": 62.79,
+        "errors": {
+          "invalid_result": 1
+        },
+        "states": {
+          "completed": 15
+        },
+        "exact_items": [
+          "2a",
+          "2b",
+          "2c",
+          "3",
+          "4"
+        ]
+      }
+    },
+    "local_checkpoint_replay": {
+      "saved_response_applied": true,
+      "extraction_parent_completed": true,
+      "new_model_calls": 0,
+      "candidates": 27,
+      "unassigned": 63
+    }
   }
 }
