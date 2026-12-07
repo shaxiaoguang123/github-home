@@ -351,3 +351,19 @@ Exercism 资料先放 32 道题，再倒序放 32 份示例答案。两部分有
 - 折叠答案实现 c941854 执行 Bash 测试脚本，370 项非 OCR、11 项真实 CPU OCR、65 项前端单元、Ruff、类型检查、ESLint 和生产构建通过。用真实后端和 SQLite 在 Chromium 与 WebKit 运行导入、恢复与流式探测 19 项通过。
 
 - 67e4942 执行 `bash scripts/test.sh --ocr`，372 项非 OCR、11 项真实 CPU OCR、65 项前端单元及 Ruff、类型检查、ESLint 和生产构建通过。同一源码的 Chromium 和 WebKit 导入、恢复与流式探测回归共 19 项通过。
+
+## 中文 Markdown 和英文 MDX 冷启动样本
+
+模型请求前冻结 35 道此前未用于调试的作者问答。Vue 中文 FAQ 的 13 题采用完整原始 Markdown，独立章标题及文末两条编辑备注属于版式。typescript-eslint 的五份英文 FAQ 原始 MDX 共 22 道二级标题。三级标题属于同一题的解说，正文中的 Tabs、代码、提示块和连续解说均保留在答案范围内。文件顶部的构建配置和组件导入仅作原文参考。用 `.md` 入口接收 MDX 原文，评测保留这份来源文本，无需执行文档组件。
+
+每个文件分别进入隔离库，只预置 Python 类别，启用独立复核与 Markdown 审查。主分类名称与事先列明的同义名称分别计分。Vue 与 Vue.js 可归为同一技术，typescript-eslint 的大小写或写法变体按同一技术计分。TypeScript 安装位置一题同时接受 TypeScript 与 typescript-eslint。代码中出现的语言名不自动作为主分类。从每个文件的实际解析原文与行号核对通过后才发送模型请求。 [冻结参考](PUBLIC_FAQ_FIXTURES.json)
+
+Vue 中文站文档文字按 CC BY 4.0 使用，版权属于 Vue 文档作者及贡献者。typescript-eslint FAQ 随仓库按 MIT 许可使用。原文与原始模型回执位于 Git 忽略目录。 [Vue 官方中文 FAQ](https://cn.vuejs.org/about/faq.html) · [Vue 固定文档许可](https://github.com/vuejs-translations/docs-zh-cn/blob/66f63d2139f20c251eeeec90a13d646c0ee099b0/LICENSE) · [typescript-eslint 固定 FAQ 源码](https://github.com/typescript-eslint/typescript-eslint/tree/17830d7fec0cf77da70705c85a5d18bc4d23eeba/docs/troubleshooting/faqs) · [typescript-eslint 固定许可](https://github.com/typescript-eslint/typescript-eslint/blob/17830d7fec0cf77da70705c85a5d18bc4d23eeba/LICENSE)
+
+将冻结清单中 `multilingual` 组的下载来源按 `source_filename` 放入本地目录。运行命令如下。
+
+~~~bash
+uv run --locked python scripts/v3_faq_suite.py --cohort multilingual --audit \
+  --api-file "$PRIVATE_API" --source-dir tmp/faq-multilingual \
+  --evidence-dir tmp/faq-multilingual/runs --workers 4
+~~~

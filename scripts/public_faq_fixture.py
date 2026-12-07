@@ -59,7 +59,10 @@ def bind_reference(fixture, raw, blocks):
         ]
 
     cases = [
-        dict(id=item["id"], stem=range_ids(item["stem"]), answer=range_ids(item["answer"]))
+        dict(
+            id=item["id"], stem=range_ids(item["stem"]), answer=range_ids(item["answer"]),
+            **{key: item[key] for key in ("category", "category_aliases") if key in item},
+        )
         for item in fixture["cases"]
     ]
     all_claims = [bid for case in cases for part in ("stem", "answer") for bid in case[part]]
@@ -105,13 +108,16 @@ def score_faq(gold, rows):
         matching = by_anchor[case["stem"][0]]
         stems = [r for r in matching if r[0] == case["stem"]]
         pairs = [r for r in stems if r[1] == case["answer"]]
+        category = case.get("category", gold["category"])
+        aliases = {key.casefold() for key in case.get("category_aliases", gold.get("category_aliases", []))}
         results.append(
             dict(
                 id=case["id"],
                 anchors=len(matching),
                 stem=bool(stems),
                 answer=bool(pairs),
-                category=any(r[3] == gold["category"] for r in stems),
+                category=any(r[3] == category or r[3].casefold() in aliases for r in stems),
+                canonical_category=any(r[3] == category for r in stems),
                 stored_exact=sum(r[2] for r in pairs),
             )
         )
@@ -128,6 +134,7 @@ def score_faq(gold, rows):
         stem_exact=stems,
         answer_exact=answers,
         category_exact=sum(r["category"] for r in results),
+        canonical_category_exact=sum(r["canonical_category"] for r in results),
         stored=stored,
         stored_exact=automatic,
         stored_inexact=stored - sum(r["stored_exact"] for r in results),

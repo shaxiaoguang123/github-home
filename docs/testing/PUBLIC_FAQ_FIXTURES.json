@@ -858,5 +858,176 @@
       {"id": "redis-faq-013", "stem": [162, 162], "answer": [163, 165]},
       {"id": "redis-faq-014", "stem": [166, 166], "answer": [167, 168]}
     ]
+  },
+  "vue-faq-zh": {
+    "cohort": "multilingual",
+    "url": "https://cn.vuejs.org/about/faq.html",
+    "source": "https://raw.githubusercontent.com/vuejs-translations/docs-zh-cn/66f63d2139f20c251eeeec90a13d646c0ee099b0/src/about/faq.md",
+    "license": "https://github.com/vuejs-translations/docs-zh-cn/blob/66f63d2139f20c251eeeec90a13d646c0ee099b0/LICENSE",
+    "source_filename": "vue-zh.upstream.md",
+    "source_sha256": "225d31a21e0f14d6cae79aa9680760ef08896b16f012c2e6bd42c28494d5ba45",
+    "import_sha256": "225d31a21e0f14d6cae79aa9680760ef08896b16f012c2e6bd42c28494d5ba45",
+    "first": 1,
+    "last": 101,
+    "category": "Vue",
+    "category_aliases": [
+      "Vue.js",
+      "VueJS"
+    ],
+    "filename": "vue-faq-zh.md",
+    "excluded_lines": [1, 99, 101],
+    "cases": [
+      {"id": "who-maintains-vue", "stem": [3, 3], "answer": [4, 8]},
+      {"id": "what-s-the-difference-between-vue-2-and-vue-3", "stem": [9, 9], "answer": [10, 20]},
+      {"id": "is-vue-2-still-supported", "stem": [21, 21], "answer": [22, 26]},
+      {"id": "what-license-does-vue-use", "stem": [27, 27], "answer": [28, 30]},
+      {"id": "what-browsers-does-vue-support", "stem": [31, 31], "answer": [32, 34]},
+      {"id": "is-vue-reliable", "stem": [35, 35], "answer": [36, 40]},
+      {"id": "is-vue-fast", "stem": [41, 41], "answer": [42, 50]},
+      {"id": "is-vue-lightweight", "stem": [51, 51], "answer": [52, 60]},
+      {"id": "does-vue-scale", "stem": [61, 61], "answer": [62, 72]},
+      {"id": "how-do-i-contribute-to-vue", "stem": [73, 73], "answer": [74, 76]},
+      {"id": "should-i-use-options-api-or-composition-api", "stem": [77, 77], "answer": [78, 82]},
+      {"id": "should-i-use-javascript-or-typescript-with-vue", "stem": [83, 83], "answer": [84, 90]},
+      {"id": "how-does-vue-compare-to-web-components", "stem": [91, 91], "answer": [92, 101]}
+    ]
+  },
+  "typescript-eslint-general": {
+    "cohort": "multilingual",
+    "url": "https://typescript-eslint.io/troubleshooting/faqs/general/",
+    "source": "https://raw.githubusercontent.com/typescript-eslint/typescript-eslint/17830d7fec0cf77da70705c85a5d18bc4d23eeba/docs/troubleshooting/faqs/General.mdx",
+    "license": "https://github.com/typescript-eslint/typescript-eslint/blob/17830d7fec0cf77da70705c85a5d18bc4d23eeba/LICENSE",
+    "source_filename": "eslint-general.upstream.mdx",
+    "source_sha256": "22edc74efe97d68dae5e451fa559e1938ce23e7016954dc56e197f0daab9a221",
+    "import_sha256": "22edc74efe97d68dae5e451fa559e1938ce23e7016954dc56e197f0daab9a221",
+    "first": 1,
+    "last": 339,
+    "category": "typescript-eslint",
+    "category_aliases": [
+      "TypeScript ESLint",
+      "TypeScript-ESLint",
+      "@typescript-eslint"
+    ],
+    "filename": "typescript-eslint-general.md",
+    "excluded_lines": [1, 2, 3, 4, 5, 6, 8, 9],
+    "cases": [
+      {"id": "typescript-eslint-general-01", "stem": [11, 11], "answer": [12, 69]},
+      {"id": "typescript-eslint-general-02", "stem": [70, 70], "answer": [71, 96]},
+      {"id": "typescript-eslint-general-03", "stem": [97, 97], "answer": [98, 216]},
+      {"id": "typescript-eslint-general-04", "stem": [217, 217], "answer": [218, 235]},
+      {"id": "typescript-eslint-general-05", "stem": [236, 236], "answer": [237, 254]},
+      {"id": "typescript-eslint-general-06", "stem": [255, 255], "answer": [256, 310]},
+      {"id": "typescript-eslint-general-07", "stem": [311, 311], "answer": [312, 336]},
+      {"id": "typescript-eslint-general-08", "stem": [337, 337], "answer": [338, 339]}
+    ]
+  },
+  "typescript-eslint-typescript": {
+    "cohort": "multilingual",
+    "url": "https://typescript-eslint.io/troubleshooting/faqs/typescript/",
+    "source": "https://raw.githubusercontent.com/typescript-eslint/typescript-eslint/17830d7fec0cf77da70705c85a5d18bc4d23eeba/docs/troubleshooting/faqs/TypeScript.mdx",
+    "license": "https://github.com/typescript-eslint/typescript-eslint/blob/17830d7fec0cf77da70705c85a5d18bc4d23eeba/LICENSE",
+    "source_filename": "eslint-typescript.upstream.mdx",
+    "source_sha256": "fae6b259396c15dd373820a4210ea1a87ca2291ee609edc0b55281d9b30d64db",
+    "import_sha256": "fae6b259396c15dd373820a4210ea1a87ca2291ee609edc0b55281d9b30d64db",
+    "first": 1,
+    "last": 81,
+    "category": "typescript-eslint",
+    "category_aliases": [
+      "TypeScript ESLint",
+      "TypeScript-ESLint",
+      "@typescript-eslint"
+    ],
+    "filename": "typescript-eslint-typescript.md",
+    "excluded_lines": [1, 2, 3, 4, 5, 6, 8, 9],
+    "cases": [
+      {
+        "id": "typescript-eslint-typescript-01",
+        "stem": [11, 11],
+        "answer": [12, 16],
+        "category": "TypeScript",
+        "category_aliases": [
+          "typescript-eslint",
+          "TypeScript ESLint",
+          "TypeScript-ESLint",
+          "@typescript-eslint"
+        ]
+      },
+      {"id": "typescript-eslint-typescript-02", "stem": [17, 17], "answer": [18, 26]},
+      {"id": "typescript-eslint-typescript-03", "stem": [27, 27], "answer": [28, 39]},
+      {"id": "typescript-eslint-typescript-04", "stem": [40, 40], "answer": [41, 56]},
+      {"id": "typescript-eslint-typescript-05", "stem": [57, 57], "answer": [58, 81]}
+    ]
+  },
+  "typescript-eslint-eslint": {
+    "cohort": "multilingual",
+    "url": "https://typescript-eslint.io/troubleshooting/faqs/eslint/",
+    "source": "https://raw.githubusercontent.com/typescript-eslint/typescript-eslint/17830d7fec0cf77da70705c85a5d18bc4d23eeba/docs/troubleshooting/faqs/ESLint.mdx",
+    "license": "https://github.com/typescript-eslint/typescript-eslint/blob/17830d7fec0cf77da70705c85a5d18bc4d23eeba/LICENSE",
+    "source_filename": "eslint-eslint.upstream.mdx",
+    "source_sha256": "bb1063f693e90e7b4118a04b70cf4018e4d6b249f447bfd2fe6843ffdaa0b841",
+    "import_sha256": "bb1063f693e90e7b4118a04b70cf4018e4d6b249f447bfd2fe6843ffdaa0b841",
+    "first": 1,
+    "last": 142,
+    "category": "typescript-eslint",
+    "category_aliases": [
+      "TypeScript ESLint",
+      "TypeScript-ESLint",
+      "@typescript-eslint"
+    ],
+    "filename": "typescript-eslint-eslint.md",
+    "excluded_lines": [1, 2, 3, 4, 5, 6, 8, 9],
+    "cases": [
+      {"id": "typescript-eslint-eslint-01", "stem": [11, 11], "answer": [12, 35]},
+      {"id": "typescript-eslint-eslint-02", "stem": [36, 36], "answer": [37, 87]},
+      {"id": "typescript-eslint-eslint-03", "stem": [88, 88], "answer": [89, 132]},
+      {"id": "typescript-eslint-eslint-04", "stem": [133, 133], "answer": [134, 142]}
+    ]
+  },
+  "typescript-eslint-javascript": {
+    "cohort": "multilingual",
+    "url": "https://typescript-eslint.io/troubleshooting/faqs/javascript/",
+    "source": "https://raw.githubusercontent.com/typescript-eslint/typescript-eslint/17830d7fec0cf77da70705c85a5d18bc4d23eeba/docs/troubleshooting/faqs/JavaScript.mdx",
+    "license": "https://github.com/typescript-eslint/typescript-eslint/blob/17830d7fec0cf77da70705c85a5d18bc4d23eeba/LICENSE",
+    "source_filename": "eslint-javascript.upstream.mdx",
+    "source_sha256": "688618730a13fc1b4bc0c2d4eb8b7ca1d11147c4ce83263c17b7315defef76a2",
+    "import_sha256": "688618730a13fc1b4bc0c2d4eb8b7ca1d11147c4ce83263c17b7315defef76a2",
+    "first": 1,
+    "last": 158,
+    "category": "typescript-eslint",
+    "category_aliases": [
+      "TypeScript ESLint",
+      "TypeScript-ESLint",
+      "@typescript-eslint"
+    ],
+    "filename": "typescript-eslint-javascript.md",
+    "excluded_lines": [1, 2, 3, 4, 5, 6, 8, 9],
+    "cases": [
+      {"id": "typescript-eslint-javascript-01", "stem": [11, 11], "answer": [12, 143]},
+      {"id": "typescript-eslint-javascript-02", "stem": [144, 144], "answer": [145, 152]},
+      {"id": "typescript-eslint-javascript-03", "stem": [153, 153], "answer": [154, 158]}
+    ]
+  },
+  "typescript-eslint-frameworks": {
+    "cohort": "multilingual",
+    "url": "https://typescript-eslint.io/troubleshooting/faqs/frameworks/",
+    "source": "https://raw.githubusercontent.com/typescript-eslint/typescript-eslint/17830d7fec0cf77da70705c85a5d18bc4d23eeba/docs/troubleshooting/faqs/Frameworks.mdx",
+    "license": "https://github.com/typescript-eslint/typescript-eslint/blob/17830d7fec0cf77da70705c85a5d18bc4d23eeba/LICENSE",
+    "source_filename": "eslint-frameworks.upstream.mdx",
+    "source_sha256": "896fd26ec30ad0579620f8fbb0ca4bd3cab28a3838ebee8e43a0cdb4d1ab17cb",
+    "import_sha256": "896fd26ec30ad0579620f8fbb0ca4bd3cab28a3838ebee8e43a0cdb4d1ab17cb",
+    "first": 1,
+    "last": 113,
+    "category": "typescript-eslint",
+    "category_aliases": [
+      "TypeScript ESLint",
+      "TypeScript-ESLint",
+      "@typescript-eslint"
+    ],
+    "filename": "typescript-eslint-frameworks.md",
+    "excluded_lines": [1, 2, 3, 4, 5, 6, 8, 9],
+    "cases": [
+      {"id": "typescript-eslint-frameworks-01", "stem": [11, 11], "answer": [12, 60]},
+      {"id": "typescript-eslint-frameworks-02", "stem": [61, 61], "answer": [62, 113]}
+    ]
   }
 }

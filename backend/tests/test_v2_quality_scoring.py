@@ -33,6 +33,25 @@ def test_public_faq_suite_keeps_missing_questions_in_the_denominator(tmp_path, m
     assert not totals["strict_gate"]
 
 
+def test_public_faq_taxonomy_keeps_frozen_aliases_separate_from_canonical_names(monkeypatch):
+    monkeypatch.syspath_prepend(str(module.parent))
+    from public_faq_fixture import bind_reference, score_faq
+
+    text = "## First?\nOne.\n## Second?\nTwo.\n"
+    blocks = [dict(id=str(i), line=i, raw_text=line) for i, line in enumerate(text.splitlines(), 1)]
+    fixture = dict(
+        first=1, excluded_lines=[], category="Vue", category_aliases=["Vue.js"],
+        cases=[dict(id="one", stem=[1, 1], answer=[2, 2]),
+               dict(id="two", stem=[3, 3], answer=[4, 4], category="ESLint", category_aliases=[])],
+    )
+    gold = bind_reference(fixture, text.encode(), blocks)
+    rows = [(["1"], ["2"], True, "Vue.JS"), (["3"], ["4"], True, "ESLint")]
+    score = score_faq(gold, rows)
+    assert score["category_exact"] == 2 and score["canonical_category_exact"] == 1
+    rows[1] = (["3"], ["4"], True, "Vue.js")
+    assert score_faq(gold, rows)["category_exact"] == 1
+
+
 def test_import_pilot_reuses_idle_workers_for_new_format_jobs(monkeypatch):
     from collections import deque
     from threading import Barrier, Event, Lock

@@ -23,6 +23,7 @@ SCORES = (
     "stem_exact",
     "answer_exact",
     "category_exact",
+    "canonical_category_exact",
     "stored_exact",
     "stored_inexact",
     "stored_duplicates",
@@ -75,7 +76,8 @@ def main():
     parser.add_argument("--source-dir", type=Path, required=True)
     parser.add_argument("--evidence-dir", type=Path, required=True)
     parser.add_argument("--workers", type=int, choices=(1, 2, 4, 8), default=4)
-    parser.add_argument("--cohort", choices=("regression", "independent"), default="regression")
+    parser.add_argument("--cohort", choices=("regression", "independent", "multilingual"), default="regression")
+    parser.add_argument("--audit", action="store_true", help="Enable independent review for each import")
     args = parser.parse_args()
 
     source_files = FILES if args.cohort == "regression" else {
@@ -103,6 +105,7 @@ def main():
                     sys.executable, str(ROOT / "scripts/v3_import_pilot.py"), "--live-api2",
                     "--api-file", str(api_file), "--python-only", "--workers", str(args.workers),
                     "--public-faq", key, str(file), "--evidence-dir", str(folder),
+                    *(["--audit"] if args.audit else []),
                 ],
                 stdout=output, stderr=subprocess.STDOUT, cwd=ROOT, check=False,
             )
@@ -127,6 +130,7 @@ def main():
         "clean_checkout": clean_before and clean_after and revision_after == revision,
         "workers": args.workers,
         "cohort": args.cohort,
+        "audit": args.audit,
         "files": files,
         "totals": summarize(expected, results),
     }
