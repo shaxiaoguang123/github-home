@@ -559,3 +559,5 @@ def test_category_review_reads_the_author_chapter_across_extraction_units():
     assert category_scope(dict(title="Does Rust have a runtime?", category_id=2), categories) == "Rust"
     assert ordered[-2] not in context
     assert ordered[1] not in category_context(units[1:], blocks)
+    partial = [{**u, "primary_block_ids": [bid for bid in u["primary_block_ids"] if bid != ordered[-3]]} for u in units]
+    assert ordered[-2] not in category_context(partial, blocks)

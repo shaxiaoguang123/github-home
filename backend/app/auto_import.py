@@ -86,12 +86,12 @@ def category_context(units, blocks):
     groups = defaultdict(list)
     parents = []
     for bid, block in blocks.items():
-        if bid not in scoped or block["kind"] != "heading" or not (head := ATX_HEADING.fullmatch(block["raw_text"])):
+        if block["kind"] != "heading" or not (head := ATX_HEADING.fullmatch(block["raw_text"])):
             continue
         level = len(head[1])
         while parents and parents[-1][0] >= level:
             parents.pop()
-        if bid in authored and parents:
+        if bid in authored and bid in scoped and parents and parents[-1][1] in scoped:
             groups[parents[-1][1], level].append((bid, head[2]))
         parents.append((level, bid))
     hints = {}
