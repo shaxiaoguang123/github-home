@@ -1,6 +1,12 @@
 # 智能题库导入 · 开发验收记录
 
-2026-12-07 更新。实现分支 `codex/margin-import-engine`。下方按功能和版本记录测试结果，保留未通过的样本。[设计和完整门槛](../iterations/MODEL_CONCURRENCY.md) · [真实调用逐轮汇总](import-engine-api2.json)
+2026-12-08 更新。实现分支 `codex/margin-import-engine`。下方按功能和版本记录测试结果，保留未通过的样本。[设计和完整门槛](../iterations/MODEL_CONCURRENCY.md) · [真实调用逐轮汇总](import-engine-api2.json)
+
+## RST 代码语言保真
+
+未参与原回归的 Django 模型 FAQ 有两段 `pycon` 和一段 `sql` 代码，首次盲评在 React 渲染树里保留了代码与相对缩进，语言为空。`f635037` 在本地排版阶段将顶层、无选项且语言明确的 RST 代码指令转成 Markdown 围栏，原始指令和代码仍保存在来源快照。有选项或结构不明确的指令沿用既有处理。
+
+在新端口用同一资料从头调用真实模型，6 道题题答范围全部精确并自动私有入库。用实际前端 Markdown 解析链核对，三段代码的语言和内容全部匹配，另有一段无语言的文字示例保持原有渲染和缩进。此次复测 Django 主分类 0/6，分类问题仍开放。478 项后端测试、Ruff 和 4 项 Chromium 与 WebKit 的 Markdown 审查回归通过。独立首轮指标仍按修复前回执记录。 [首轮冷启动结果](PUBLIC_FAQ_IMPORT.md#首轮冷启动结果)
 
 ## 已入库字段的 Markdown 复查
 
