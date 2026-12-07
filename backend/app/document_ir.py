@@ -340,7 +340,7 @@ def build_ir(job_id, version, file_hash, pages, attachment_id):
                     ),
                     **(
                         {"pdf_text": item["pdf_text"]}
-                        if page.get("scan_overlay") and kind == "paragraph" and "pdf_text" in item
+                        if kind == "paragraph" and "pdf_text" in item
                         else {}
                     ),
                     **({"confidence": item["confidence"]} if "confidence" in item else {}),

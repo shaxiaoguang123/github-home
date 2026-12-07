@@ -657,8 +657,8 @@ def test_ignored_numbered_example_gets_one_retry_and_nonblank_evidence_stays_vis
     apply_unit(None, job, 0, result)
     assert result["questions"][0]["question"] == question
     job.runs[0]["error_code"] = "timeout"
-    apply_unit(None, job, 0, result)
-    assert result["questions"][0]["question"] == question
+    with pytest.raises(ValueError, match="missed_example"):
+        apply_unit(None, job, 0, result)
     assert not verified_margin(blocks[0], "header")
     assert not verified_margin(blocks[1], "blank")
     assert verified_margin({"raw_text": "  "}, "blank")

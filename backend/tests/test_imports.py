@@ -591,6 +591,88 @@ def test_ocr_replay_scope_closes_cross_page_claims_and_missing_ranges():
     assert affected_range(ir, 3, {3}, [["b6", "b7"]], claims) == (2, 7, [31])
 
 
+def test_labeled_pdf_import_reviews_and_stores_verbatim_shared_instructions(
+    admin_client, db, monkeypatch, text_model,
+):
+    from reportlab.pdfgen.canvas import Canvas
+
+    from app import ai
+
+    pdf = io.BytesIO()
+    doc = Canvas(pdf, pagesize=(650, 640), invariant=True)
+    options = ["1. Binary tree", "2. Linked list", "3. Sorted array"]
+    rubric = "Select a structure with the lowest time cost for each workload."
+    for i, line in enumerate([
+        "Problem 1. Data structures (2 parts)",
+        rubric,
+        "(a) How should you implement a queue",
+        "with constant-time removal?",
+        *options,
+        "Solution: Linked list with access to both ends.",
+        "(b) Which structure permits indexed access to a sorted set?",
+        *options,
+        "Solution: Sorted array supports direct indexing.",
+    ]):
+        doc.drawString(34, 594 - 32 * i, line)
+    doc.save()
+    c = admin_client
+    launch = c.post(
+        "/api/v3/imports",
+        params=dict(batch=str(uuid4()), model="m", profile=text_model, reviewer="m", reviewer_profile=text_model),
+        files={"file": ("structures.pdf", pdf.getvalue(), "application/pdf")},
+    )
+    launch.raise_for_status()
+    jid = launch.json()["id"]
+    process_job(jid)
+    stages = []
+
+    def provider(_profile, prompt, unit, **_kwargs):
+        stages.append(prompt["group"])
+        if "candidates" in unit:
+            assert prompt["audit_protocol"] == 2
+            for candidate in unit["candidates"]:
+                instruction, = candidate["instructions"]
+                source = dict(candidate["blocks"])
+                assert source[instruction] == rubric
+                if "saved" in candidate:
+                    assert candidate["saved"]["stem"].startswith(rubric)
+                else:
+                    assert candidate["authored_pair"] and candidate["numbered_part"]
+                    assert set(source) == set(candidate["stem"] + candidate["answer"] + [instruction])
+            return dict(verdicts=[
+                dict(id=row["id"], decision="accept", reason="Complete choices and source answer",
+                     omit_tags=row["tags"])
+                for row in unit["candidates"]
+            ]), {}
+        assert len(unit["source_question_ids"]) == 2
+        return dict(questions=[
+            dict(question=bid, new_category="Data structures", rationale="Choose a data structure",
+                 certainty="high", tags=["Unrelated tag"])
+            for bid in unit["source_question_ids"]
+        ]), {}
+
+    monkeypatch.setattr(ai.ai_provider, "generate", provider)
+    assert ai.run_next() and ai.run_next() and not ai.run_next()
+    assert stages == ["qa_extraction", "import_quality"]
+    ids = c.get(f"/api/import/{jid}").json()["result_ids"]
+    assert len(set(ids)) == 2, [row["issues"] for row in c.get(f"/api/v3/imports/{jid}/format").json()["items"]]
+    titles = []
+    for ident in ids:
+        question = c.get(f"/api/content/{ident}").json()
+        assert question["visibility"] == "private" and not question["tags"]
+        assert question["body"].startswith(rubric) and all(opt in question["body"] for opt in options)
+        assert "with constant-time removal?" not in question["body"]
+        titles.append(question["title"])
+        (source,) = c.get(f"/api/answers/{ident}/document-sources").json()["items"]
+        assert source["citations"] == [dict(block_ids=["p001-b002"], marker="题目说明", text=rubric)]
+        path = f"/api/v3/answers/{ident}/document-sources/{source['id']}/audit"
+        c.post(
+            path, json=dict(expected=c.get(path).json()["expected"], profile=text_model, operation=str(uuid4())),
+        ).raise_for_status()
+        assert ai.run_next() and c.get(path).json()["jobs"][0]["result"]["decision"] == "accept"
+    assert "(a) How should you implement a queue with constant-time removal?" in titles
+
+
 @pytest.mark.ocr
 @pytest.mark.parametrize("interrupted", [False, True])
 def test_page_replay_runs_on_new_ocr_and_keeps_original(

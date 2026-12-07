@@ -66,7 +66,11 @@ def smaller_unit(unit, ir):
     if any(bid not in sources or sources[bid]["raw_text"] != raw for bid, raw in lines):
         return None
     if declared:
-        boundaries = {f["stem"][0] for f in declared[1:]}
+        positions = {bid: i for i, (bid, _) in enumerate(lines)}
+        boundaries = {
+            min(f["stem"] + f["answer"] + f["layout"], key=positions.__getitem__)
+            for f in declared[1:]
+        }
     else:
         starts = []
         for i, (_, line) in enumerate(lines):
@@ -95,10 +99,16 @@ def smaller_unit(unit, ir):
         weight += len(raw)
     cut = min(weights, key=lambda i: abs(weights[i] - half))
     parts = []
+    text = dict(unit["blocks"] + unit["context"]) if declared else {}
     for source, context in ((lines[:cut], unit["context"]), (lines[cut:], lines[max(cut - 3, 0) : cut])):
         ids = [bid for bid, _ in source]
+        frames = [f for f in declared if f["stem"][0] in ids]
         if declared:
-            context = []
+            context = [
+                [bid, text[bid]]
+                for bid in dict.fromkeys(b for f in frames for b in f.get("instructions", []))
+                if bid not in ids
+            ]
         part = dict(
             unit,
             blocks=source,
@@ -114,7 +124,7 @@ def smaller_unit(unit, ir):
         if "source_question_ids" in unit:
             part["source_question_ids"] = [bid for bid in unit["source_question_ids"] if bid in ids]
         if declared:
-            part["source_answer_frames"] = [f for f in declared if f["stem"][0] in ids]
+            part["source_answer_frames"] = frames
         parts.append(part)
     return parts
 

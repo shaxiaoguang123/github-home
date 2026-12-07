@@ -857,6 +857,17 @@ def next_ready(db):
     return None, None, None
 
 
+def repairable_response(run):
+    code = run.get("error_code")
+    return code in ("invalid_result", "invalid_output") or (
+        bool(run.get("strict_schema")) and code in ("http_400", "http_422")
+    )
+
+
+def response_failures(runs, index):
+    return sum(r["index"] == index and not r.get("before_split") and repairable_response(r) for r in runs)
+
+
 def apply_saved(dispatch_id):
     # Roll back tentative writes before starting Node. Replay the saved response
     # under fresh revision/lease checks, reusing diagnostics only for identical input.
@@ -976,10 +987,9 @@ def _apply_saved(dispatch_id):
                 record.update(status="failed", error_code="invalid_result")
                 j.runs = [*j.runs[:-1], record]
                 d.state, d.error = "invalid", "invalid_result"
-                attempts = sum(r["index"] == idx and not r.get("before_split") for r in j.runs)
                 retry = (
                     j.kind not in ("probe", "evaluation")
-                    and attempts < 2
+                    and response_failures(j.runs, idx) < 2
                     and (not j.max_calls or len(j.runs) < j.max_calls)
                 )
                 j.status, j.error_code = ("queued" if retry else "failed"), "invalid_result"
@@ -1134,11 +1144,9 @@ def run_next():
                     j.status, j.error_code = "interrupted", "result_unknown"
                 else:
                     network = code in ("connect_failed", "rate_limited")
-                    fixable = code in ("invalid_result", "invalid_output") or (
-                        record.get("strict_schema") and code in ("http_400", "http_422")
-                    )
                     retry = retry and (
-                        (network and attempts <= view["settings"]["retries"]) or (fixable and attempts < 2)
+                        (network and attempts <= view["settings"]["retries"])
+                        or (repairable_response(record) and response_failures(j.runs, idx) < 2)
                     )
                     if retry and network:
                         import random

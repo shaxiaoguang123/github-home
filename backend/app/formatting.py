@@ -110,21 +110,22 @@ def prepare(db, review, rows, blocks):
 
 
 def fingerprint(row):
-    return digest(
-        {
-            k: row.get(k)
-            for k in (
-                "id",
-                "title",
-                "question_block_ids",
-                "answer_block_ids",
-                "answer",
-                "format_id",
-                "category_id",
-                "tags",
-            )
-        }
-    )
+    value = {
+        k: row.get(k)
+        for k in (
+            "id",
+            "title",
+            "question_block_ids",
+            "answer_block_ids",
+            "answer",
+            "format_id",
+            "category_id",
+            "tags",
+        )
+    }
+    if row.get("source_instruction_ids"):
+        value["source_instruction_ids"] = row["source_instruction_ids"]
+    return digest(value)
 
 
 def queue(db, source, review, row, round_no=1, *, manual_profile=None, field=None):

@@ -21,6 +21,7 @@ from .import_audit import (
 )
 from .import_monitor import event
 from .models import Category, Content
+from .pdf_objective import INSTRUCTIONS_MARKER
 from .scheduling import lock
 from .v2_models import QuestionDocumentSource
 
@@ -117,13 +118,17 @@ def queue_source_audit(qid: int, sid: int, data: ReviewSource, db: Session = Dep
         raise HTTPException(409, "题目、来源或答案版本已变化，请重新查看准备发送的内容")
     blocks = read_ir(db, source.import_id, source.document_version)["blocks"]
     positions = {b["id"]: i for i, b in enumerate(blocks)}
-    owned = source.question_block_ids + source.answer_block_ids
+    instructions = [
+        bid for note in source.citations if note["marker"] == INSTRUCTIONS_MARKER for bid in note["block_ids"]
+    ]
+    owned = source.question_block_ids + source.answer_block_ids + instructions
     if not source.question_block_ids or not set(owned) <= positions.keys():
         raise HTTPException(409, "原文范围无法定位，请核对所选来源")
     row = dict(
         id=str(sid),
         question_block_ids=source.question_block_ids,
         answer_block_ids=source.answer_block_ids,
+        source_instruction_ids=instructions,
         category_id=q.category_id,
         tags=q.tags,
     )

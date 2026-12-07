@@ -40,6 +40,8 @@ AUTHORED_POLICY = """
 作者边界复核协议 v2。authored_pair=true 表示程序已经按作者折叠答案或题号核对题答对应关系。逐项检查原文是否被完整保留、主分类是否与内容匹配。
 题目可以由标题、规则、例子和代码共同表述，无须出现问号或“实现”这类指令。源答案中的简化、局限或可疑实现属于原文内容，保留原样。只在能指出缺少或错配的原文块、明显不相关的主分类等实际导入问题时返回 review。
 标签单独核对。若题目和主分类合格，只需去掉没有证据的 AI 标签时返回 accept，omit_tags 按输入 tags 的原始写法列出要去掉的标签，可以为空。不得添加或改写标签。
+instructions 表示作者为多道独立题写下的共用说明，核对题目时应一并阅读。它是题设说明，不属于答案范围。
+numbered_part=true 表示程序已经核对独立编号小题和对应解答，并排除其他已配对小题的原文。编号后的断言可以是完整判断题。公式中的上标可能单列为原文块，应连读连续的题干或答案块。
 正例：循环缓冲区的规则与作者配对的实现均完整，分类正确，尽管无显式命令也选 accept。
 反例：题号 8 的源代码被归到题号 7，选 review 并引用错归块。不要把对代码正确性的评价写成归属问题。
 提交前核对 decision 与 reason 一致。若确有归属疑点且不能确认，返回 review。仍只输出符合 output_schema 的 JSON。
@@ -69,19 +71,21 @@ def draft_fingerprint(draft):
     return digest(state)
 
 
-def audit_input(draft, blocks, positions, starts, *, allowed=None):
+def audit_input(draft, blocks, positions, starts, *, allowed=None, numbered_blocks=None):
     ids = draft["question_block_ids"] + draft["answer_block_ids"]
+    instructions = [bid for bid in draft.get("source_instruction_ids", []) if allowed is None or bid in allowed]
     indexes = sorted(
         {
             j
             for bid in ids
             for j in range(max(0, positions[bid] - 1), min(len(blocks), positions[bid] + 2))
-        }
+        } | {positions[bid] for bid in instructions}
     )
+    other_parts = numbered_blocks.difference(ids, instructions) if numbered_blocks is not None else set()
     raw = [
         [blocks[i]["id"], blocks[i]["raw_text"]]
         for i in indexes
-        if allowed is None or blocks[i]["id"] in allowed
+        if (allowed is None or blocks[i]["id"] in allowed) and blocks[i]["id"] not in other_parts
     ]
     if sum(len(b[1]) for b in raw) > 18000:
         return None, None
@@ -91,6 +95,8 @@ def audit_input(draft, blocks, positions, starts, *, allowed=None):
         id=draft["id"],
         stem=draft["question_block_ids"],
         answer=draft["answer_block_ids"],
+        **({"instructions": instructions} if instructions else {}),
+        **({"numbered_part": True} if numbered_blocks is not None else {}),
         proposed_category=bool(draft.get("new_category")),
         rationale=draft.get("rationale", ""),
         category=draft.get("category_id") or draft.get("new_category"),
@@ -222,6 +228,10 @@ def enqueue_manual_audit(db, *, profile, payload, item, saved, category, contrac
     return job
 
 
+def complete_author_boundaries(source):
+    return bool(source.units) and all(unit.get("source_answer_frames") for unit in source.units)
+
+
 def enqueue_audit(db, source, units, *, revision=None, stream=False):
     request = source.payload["request"]
     model = request["audit_model"]
@@ -256,7 +266,7 @@ def enqueue_audit(db, source, units, *, revision=None, stream=False):
         units=units,
         token_budget=request.get("token_limit") if source.token_budget else None,
     )
-    authored = stream or bool(replay_prompts)
+    authored = stream or bool(replay_prompts) or complete_author_boundaries(source)
     job.prompt_snapshot = {
         **job.prompt_snapshot,
         "audit_protocol": 2 if authored else 1,
@@ -317,7 +327,7 @@ def schedule(db, source, review, ir, *, candidate_ids=None):
     rows = []
     units = []
     starts = known_starts(db, review) if replay else {d["id"] for d in review.drafts}
-    authored = stream or replay
+    authored = stream or replay or complete_author_boundaries(source)
     if authored:
         starts.update(authored_starts(source))
     allowed = (
@@ -325,11 +335,24 @@ def schedule(db, source, review, ir, *, candidate_ids=None):
         if replay
         else None
     )
+    numbered = {
+        f["stem"][0]: f for unit in source.units for f in unit.get("source_answer_frames", [])
+        if "instructions" in f
+    }
+    numbered_blocks = {
+        bid for f in numbered.values() for bid in f["stem"] + f["answer"] + f["layout"]
+    }
     following = {}
     for draft in review.drafts:
         if candidate_ids is not None and draft["id"] not in candidate_ids:
             continue
-        item, after = audit_input(draft, blocks, positions, starts, allowed=allowed)
+        part = numbered.get(draft["id"])
+        checked = part is not None and part["stem"] == draft["question_block_ids"] and (
+            part["answer"] == draft["answer_block_ids"]
+        )
+        item, after = audit_input(
+            draft, blocks, positions, starts, allowed=allowed, numbered_blocks=numbered_blocks if checked else None
+        )
         if item is None:
             continue
         following[draft["id"]] = after
@@ -518,6 +541,11 @@ def apply(db, job, index, result):
             "certainty": d.get("certainty")
             if verdicts.get(d["id"], {}).get("decision") == "accept"
             else "review",
+            **(
+                {"tags": [tag for tag in d["tags"] if tag not in omitted]}
+                if (omitted := verdicts.get(d["id"], {}).get("omit_tags"))
+                else {}
+            ),
         }
         for d in review.drafts
     ]

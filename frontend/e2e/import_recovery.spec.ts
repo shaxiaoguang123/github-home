@@ -1003,7 +1003,9 @@ test("open the exact failed extraction segment and replay only its source", asyn
       page.getByRole("button", { name: "第 2 段，已保存" }),
     ).toBeVisible();
     const panel = page.locator(".trace-unit");
-    await expect(panel.getByRole("status")).toContainText("返回结果未通过校验");
+    await expect(
+      panel.getByRole("status").filter({ hasText: "返回结果未通过校验" }),
+    ).toBeVisible();
     await panel.scrollIntoViewIfNeeded();
     await page.screenshot({ path: info.outputPath("retained-source.png") });
     expect(
@@ -1017,7 +1019,9 @@ test("open the exact failed extraction segment and replay only its source", asyn
     await panel.getByRole("button", { name: "仅重拆此段" }).click();
     expect((await replayed).ok()).toBeTruthy();
     await expect.poll(async () => (await review()).unassigned?.length).toBe(0);
-    await expect(panel.getByRole("status")).toContainText("本段原文已归属");
+    await expect(
+      panel.getByRole("status").filter({ hasText: "本段原文已归属" }),
+    ).toBeVisible();
     expect(
       (await review()).drafts.map((d: { title: string }) => d.title),
     ).toEqual(titles);

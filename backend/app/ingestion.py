@@ -218,7 +218,7 @@ def finish_extraction(db, job, results, *, part=None):
                 rows[rid]["flags"] = list(dict.fromkeys(rows[rid]["flags"] + row["flags"]))
             else:
                 rows[rid] = row
-    from .markdown_checks import source_title
+    from .markdown_checks import pdf_exponent, question_title
 
     notes = ir.get("footnotes", [])
     citations = collect_citations(list(rows.values()), blocks, notes, covered)
@@ -240,7 +240,15 @@ def finish_extraction(db, job, results, *, part=None):
                 detached[row["id"]] = extra
         next_start = blocks[row["question_block_ids"][0]]["order"]
         row["source_title_ids"] = list(row["title_block_ids"])
-        row["title"] = " ".join(source_title(blocks[b]) for b in row.pop("title_block_ids"))[:500]
+        del row["title_block_ids"]
+        prefix = row["question_block_ids"][:3]
+        if (
+            len(row["source_title_ids"]) == 1
+            and len(prefix) == 3
+            and pdf_exponent(*(blocks[bid] for bid in prefix))
+        ):
+            row["source_title_ids"] = prefix
+        row["title"] = question_title(row["source_title_ids"], blocks)[:500]
         frame = frames.get(row["id"])
         if frame and row["question_block_ids"] == frame["stem"]:
             row["title"] = worked_example_title(frame, blocks) or row["title"]
@@ -431,6 +439,8 @@ def queue_extraction(db, jid, data, *, replay_prompts=None):
         raise HTTPException(422, "请指定生成缺失答案的模型")
     model = next((m for m in registry.models if m.id == (data.model_id or registry.roles.get("text"))), None)
     if replay_prompts:
+        from .pdf_objective import objective_frames
+
         approved = [
             {**block, "chapter_path": []}
             for block in ir["blocks"]
@@ -439,6 +449,7 @@ def queue_extraction(db, jid, data, *, replay_prompts=None):
         ids = {block["id"] for block in approved}
         ir = {
             **ir,
+            "objective_frames": objective_frames(ir["blocks"]),
             "blocks": approved,
             "footnotes": [
                 note for note in ir.get("footnotes", [])
@@ -697,6 +708,8 @@ def revise(jid: int, data: ReviewEdits, db: Session = Depends(get_db)):
             for k in ("source_title_ids", "format_id", "format_state", "formatted_stem", "format_job")
             if unchanged and k in prior
         }
+        if prior.get("question_block_ids") == d.question_block_ids and prior.get("source_instruction_ids"):
+            retained["source_instruction_ids"] = prior["source_instruction_ids"]
         if not unchanged and prior.get("format_id"):
             retained["previous_format"] = prior["format_id"]
             if prior["question_block_ids"] == d.question_block_ids and prior["title"] == d.title:
@@ -865,6 +878,21 @@ def confirm(db, jid, data, *, commit=True, automatic=False, source_order=False):
         if revision:
             revision.question_id = q.id
         linked.append(q.id)
+        citations = [
+            dict(
+                block_ids=[item["id"] for item in note],
+                marker=note[0]["marker"],
+                text="\n".join(blocks[item["id"]]["raw_text"] for item in note),
+            )
+            for bid in d["question_block_ids"]
+            if (note := citations_by_ref.get(bid))
+        ]
+        if instructions := d.get("source_instruction_ids"):
+            from .pdf_objective import INSTRUCTIONS_MARKER
+
+            citations.insert(0, dict(
+                block_ids=instructions, marker=INSTRUCTIONS_MARKER, text=md.join_blocks(instructions, blocks)
+            ))
         db.add(
             QuestionDocumentSource(
                 question_id=q.id,
@@ -872,15 +900,7 @@ def confirm(db, jid, data, *, commit=True, automatic=False, source_order=False):
                 document_version=row.document_version,
                 question_block_ids=d["question_block_ids"],
                 answer_block_ids=d["answer_block_ids"],
-                citations=[
-                    dict(
-                        block_ids=[item["id"] for item in note],
-                        marker=note[0]["marker"],
-                        text="\n".join(blocks[item["id"]]["raw_text"] for item in note),
-                    )
-                    for bid in d["question_block_ids"]
-                    if (note := citations_by_ref.get(bid))
-                ],
+                citations=citations,
             )
         )
         ids = d["answer_block_ids"]

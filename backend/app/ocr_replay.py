@@ -10,6 +10,7 @@ from .document_ir import fork_source, read_ir
 from .import_monitor import event
 from .ingestion import Analyze, draft_blocks, queue_extraction, source_claims
 from .models import Attachment, ImportJob
+from .pdf_objective import objective_frames
 from .v2_models import ImportReview
 
 PROMPT_GROUPS = ("qa_extraction", "import_quality", "markdown_repair")
@@ -45,6 +46,7 @@ def affected_range(ir, page, failed, drafts, claims):
         *drafts,
         *(ids for _, ids in claims),
         *(frame["stem"] + frame["answer"] for frame in ir.get("worked_examples", [])),
+        *(f["stem"] + f["answer"] + f["instructions"] for f in objective_frames(ir["blocks"])),
         *([note["reference"], *note["nearby_note_blocks"]] for note in ir.get("footnotes", [])),
     ]
     intervals = [

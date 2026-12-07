@@ -11,7 +11,10 @@ from .config import ROOT
 
 FENCE = re.compile(r"^[ ]{0,3}(`{3,}|~{3,})(.*)$")
 CODE = re.compile(
-    r"^\s*(?:#include\s*[<\"]|(?:int|void|double|float|char|bool|auto|const)\s*\*?\s+\w+\s*[(=;]|(?:std::)?(?:cout|cin)\s*[<>]{2}|delete\s+\w+;|(?:async )?def\s+\w+\(|(?:from\s+[\w.]+\s+)?import\s+[\w.]+\s*$|print\(|(?:public |private )?(?:static )?class\s+\w+\s*[:{]|(?:let|const|var)\s+\w+\s*=|function\s+\w+\(|(?:SELECT|INSERT INTO|CREATE TABLE)\s+\w+\s+)",
+    r"^\s*(?:#include\s*[<\"]|(?:int|void|double|float|char|bool|auto|const)\s*\*?\s+\w+\s*[(=;]|(?:std::)?(?:cout|cin)\s*[<>]{2}|delete\s+\w+;|(?:async )?def\s+\w+\(|(?:from\s+[\w.]+\s+)?import\s+[\w.]+\s*$|print\(|(?:public |private )?(?:static )?class\s+\w+\s*[:{]|(?:let|const|var)\s+\w+\s*=|function\s+\w+\("
+    r"|(?:INSERT INTO|CREATE TABLE)[ \t]+\w+"
+    r"|SELECT[ \t]+(?:DISTINCT[ \t]+)?(?:\*|[-+]?\d|[\w.]+[(,;]|"
+    r"[\w.]+[ \t]+FROM[ \t]+(?:[\"\x60\[]|[\w.]+[ \t]*(?:$|[,;]|(?:WHERE|JOIN|GROUP|ORDER|LIMIT|AS)\b))))",
     re.I,
 )
 COMPLEX = re.compile(r"[`~$|<>\\*\[\]]|^\s*(?:#|[-+] |\d+\. |    |\t)", re.M)
@@ -33,15 +36,50 @@ def display_text(block):
     return "".join((" " if i in positions else "") + ch for i, ch in enumerate(text)) if positions else text
 
 
+def pdf_exponent(before, number, after):
+    digits = number["raw_text"].strip()
+    if (
+        not re.fullmatch(r"[0-9]{1,3}", digits)
+        or not re.search(r"[OΘΩ]\([^()\n]+$", before["raw_text"])
+        or not after["raw_text"].lstrip().startswith(")")
+        or number["order"] != before["order"] + 1
+        or after["order"] != number["order"] + 1
+        or any(b["page"] != number["page"] or b.get("extraction_method") != "native-pdf"
+               or len(b.get("regions", [])) != 1 for b in (before, number, after))
+    ):
+        return ""
+    from .pdf_examples import bounds
+
+    (_, y, x, bottom), (left, top, _, lower), (_, next_y, _, _) = (
+        bounds(b["regions"][0]["polygon"]) for b in (before, number, after)
+    )
+    height = bottom - y
+    if (
+        not height
+        or not -0.18 * height <= left - x <= 0.6 * height
+        or not 0 < lower - top < 0.8 * height
+        or not y - height * 0.6 <= top <= y + height * 0.2
+        or lower >= bottom - height * 0.25
+        or abs(next_y - y) > height * 0.3
+    ):
+        return ""
+    return digits.translate(str.maketrans("0123456789", "⁰¹²³⁴⁵⁶⁷⁸⁹"))
+
+
 def join_blocks(ids, blocks, display=False):
     parts = []
     prev = None
     skip = 0
+    exponents = {
+        i: value
+        for i in range(1, len(ids) - 1)
+        if display and (value := pdf_exponent(*(blocks[k] for k in ids[i - 1 : i + 2])))
+    }
     for offset, bid in enumerate(ids):
         if offset < skip:
             continue
         b = blocks[bid]
-        if prev:
+        if prev and offset not in exponents and offset - 1 not in exponents:
             gap = 2 if (
                 "image" in (b.get("kind"), prev.get("kind"))
                 or (display and b.get("extraction_method") == "docx")
@@ -54,7 +92,9 @@ def join_blocks(ids, blocks, display=False):
             ):
                 gap = max(1, b["line"] - prev["line"])
             parts.append("\n" * gap)
-        if display and (listing := b.get("adoc_listing")):
+        if offset in exponents:
+            parts.append(exponents[offset])
+        elif display and (listing := b.get("adoc_listing")):
             first, last = listing
             if bid == first and last:
                 length = blocks[last]["order"] - b["order"] + 1
@@ -105,12 +145,18 @@ def source_title(block):
     return block.get("adoc_title") or display_text(block).strip()
 
 
+def question_title(ids, blocks):
+    if any(pdf_exponent(*(blocks[i] for i in ids[j : j + 3])) for j in range(len(ids) - 2)):
+        return " ".join(line.strip() for line in join_blocks(ids, blocks, display=True).splitlines() if line.strip())
+    return " ".join(source_title(blocks[i]) for i in ids)
+
+
 def source_of(row, blocks, display=False):
     ids = row["question_block_ids"]
     title_ids = row.get("source_title_ids") or (
         [ids[0]] if source_title(blocks[ids[0]]) == row["title"].strip() else []
     )
-    full = " ".join(source_title(blocks[i]) for i in title_ids)
+    full = question_title(title_ids, blocks)
     if (
         full != row["title"]
         or len(full) >= 500
@@ -119,11 +165,24 @@ def source_of(row, blocks, display=False):
     ):
         title_ids = []
     stem = ids[len(title_ids) :] if ids[: len(title_ids)] == title_ids else ids
+    split = len(title_ids)
+    if stem is not ids and 0 < split < len(ids) - 1 and pdf_exponent(
+        *(blocks[i] for i in ids[split - 1 : split + 2])
+    ):
+        stem = ids
     answer = row["answer_block_ids"]
+    instructions = row.get("source_instruction_ids", [])
+    if instructions and stem and stem is not ids:
+        from .pdf_objective import OPTION
+
+        if not OPTION.match(blocks[stem[0]]["raw_text"].strip()):
+            stem = ids
     scan_spaces = sum(len(blocks[i].get("scan_spaces", ())) for i in ids + answer)
     return dict(
         title=row["title"],
-        stem=join_blocks(stem, blocks, display),
+        stem="\n\n".join(
+            text for text in (join_blocks(instructions, blocks, display), join_blocks(stem, blocks, display)) if text
+        ),
         answer=join_blocks(answer, blocks, display),
         **({"scan_spaces": scan_spaces} if scan_spaces else {}),
         table_crops=[
@@ -142,7 +201,7 @@ def source_of(row, blocks, display=False):
         declared_answer_boundary=bool(row.get("declared_answer_boundary")),
         answer_follows_stem=not answer
         or max(blocks[i]["order"] for i in ids) < min(blocks[i]["order"] for i in answer),
-        pages=sorted({blocks[i]["page"] for i in ids + answer}),
+        pages=sorted({blocks[i]["page"] for i in ids + answer + instructions}),
     )
 
 

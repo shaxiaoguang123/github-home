@@ -129,6 +129,39 @@ def test_unknown_resend_is_scoped(admin_client, db, monkeypatch):
     assert j.status == "completed" and len(j.runs) == 2
 
 
+@pytest.mark.parametrize("invalid_at_provider", [False, True])
+def test_unknown_response_does_not_consume_format_repair(admin_client, db, monkeypatch, invalid_at_provider):
+    install(db)
+    job = queue(db)
+    outcomes = []
+
+    def respond(*_args, **_kwargs):
+        outcomes.append(1)
+        if len(outcomes) == 1:
+            raise ai.ai_provider.ProviderError("http_502")
+        if len(outcomes) == 2:
+            if invalid_at_provider:
+                raise ai.ai_provider.ProviderError("invalid_output")
+            return {"body_md": []}, {}
+        return {"body_md": "repaired"}, {}
+
+    monkeypatch.setattr(ai.ai_provider, "generate", respond)
+    assert ai.run_next() and not ai.run_next()
+    db.refresh(job)
+    assert job.error_code == "result_unknown"
+    admin_client.post(
+        f"/api/v3/ai/jobs/{job.id}/resend",
+        json=dict(attempt=job.attempt, confirm_possible_charge=True),
+    ).raise_for_status()
+    assert ai.run_next()
+    db.refresh(job)
+    assert job.status == "queued" and len(job.results) == 0
+    assert ai.run_next() and not ai.run_next()
+    db.refresh(job)
+    assert job.status == "completed" and job.results == [{"body_md": "repaired"}]
+    assert len(outcomes) == 3
+
+
 def test_cooldown_isolated_and_shared_cap(admin_client, db, monkeypatch):
     install(db)
     c = admin_client

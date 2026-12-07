@@ -360,11 +360,7 @@ def apply_unit(db, job, index, result):
                 and (row["question_block_ids"] != frame["stem"] or row["answer_block_ids"] != frame["answer"])
                 for frame in unit.get("worked_examples", [])
             )
-            # A transport retry also consumes the second attempt.
-            prior = any(
-                r["index"] == index and not r.get("before_split") and r.get("error_code") for r in job.runs
-            )
-            if not prior:
+            if not rejected_assignment(job, index):
                 if missed:
                     raise ValueError("missed_example")
                 if gaps:
