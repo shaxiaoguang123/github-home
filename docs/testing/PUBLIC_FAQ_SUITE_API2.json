@@ -1665,5 +1665,62 @@
     "revision": "1c53c98",
     "original_revision": "97c6201",
     "scope": "stored extraction outputs only"
+  },
+  "rust_reference_rerun": {
+    "frozen": {
+      "expected": 126,
+      "extracted": 126,
+      "stem_exact": 126,
+      "answer_exact": 106,
+      "category_exact": 121,
+      "stored_exact": 101,
+      "stored_inexact": 19,
+      "stored_duplicates": 0,
+      "reference_leaks": 0,
+      "strict_gate": false,
+      "seconds": 170.91,
+      "calls": 116,
+      "calls_with_usage": 116,
+      "reported_tokens": 308550,
+      "peak_in_flight": 4,
+      "held_reasons": {
+        "format_review": 3,
+        "duplicate_candidate": 2,
+        "same_batch_similar": 2
+      },
+      "errors": {
+        "invalid_result": 1
+      }
+    },
+    "ignore_spacing_only": {
+      "expected": 126,
+      "extracted": 126,
+      "stem_exact": 126,
+      "answer_exact": 126,
+      "category_exact": 121,
+      "stored_exact": 120,
+      "stored_inexact": 0,
+      "stored_duplicates": 0,
+      "reference_leaks": 0
+    },
+    "checked_private_answers": 120,
+    "exact_fenced_code_blocks": 21,
+    "checked_markdown_fields_with_links": 35,
+    "required_reference_lines": 93,
+    "rendered_reference_occurrences": 148,
+    "problems": [],
+    "revision": "a2c1367",
+    "date": "2026-12-08",
+    "provider": "local-api2",
+    "model": "gpt-6-luna",
+    "workers": 4,
+    "old_response_replay": {
+      "replayed_units": 37,
+      "answers_exact": 126,
+      "marked_definition_and_editor_blocks": 89,
+      "candidate_answers_with_references": 36,
+      "resolved_reference_occurrences": 176,
+      "copied_source_definition_lines": 119
+    }
   }
 }
