@@ -1,3 +1,5 @@
+import pytest
+
 from app.markdown_checks import (
     inspect,
     join_blocks,
@@ -6,7 +8,7 @@ from app.markdown_checks import (
     split_pdf_math,
     unverified_pdf_code,
 )
-from app.parallel_import import smaller_unit
+from app.parallel_import import ranges, smaller_unit
 from app.pdf_objective import objective_frames
 from app.question_extraction import assigned, chunk_units
 
@@ -206,6 +208,130 @@ def test_new_premise_applies_to_later_parts_and_ordering_links_to_its_recurrence
     assert second["requires"] == third["requires"] == ["p001-b003"]
     answer_edges[0][0] = answer_edges[3][0] = 0.1
     assert objective_frames(ir["blocks"])[0]["answer"] == ["p001-b004", "p001-b005"]
+
+
+def test_parenthesized_scores_preserve_shared_process_and_hold_ocr_for_review():
+    ir = native_pages(
+        (
+            "Problem 1 (6 points). Sequences",
+            "Choose a starting sequence.",
+            "(a)(2 points)",
+            "Count the possible starting sequences.",
+            "Solution. There are n permutations.",
+            "We now define the following process:",
+            "Remove one element from the sequence each step.",
+        ),
+        (
+            "Solutions to the Final Examination 2",
+            "(b) (2 points) Explain why this process terminates.",
+            "Solution. Each step reduces the length.",
+        ),
+        (
+            "Solutions to the Final Examination 3",
+            "(c) (2 points) Describe the state after the last step.",
+            "Solution.The sequence is empty.",
+        ),
+    )
+    for b in ir["blocks"][5:7]:
+        for point in b["regions"][0]["polygon"]:
+            point[1] += 0.05
+    ir["blocks"][-1]["extraction_method"] = "rapidocr-cpu"
+    first, second, third = objective_frames(ir["blocks"])
+    assert first["stem"] == ["p001-b003", "p001-b004"]
+    assert first["answer"] == ["p001-b005"]
+    assert second["instructions"] == third["instructions"] == ["p001-b001", "p001-b002", "p001-b006", "p001-b007"]
+    assert second["answer"] == ["p002-b003"] and third["answer"] == ["p003-b003"]
+    assert "p002-b001" in first["layout"] and "p003-b001" in second["layout"]
+    assert "source_symbol" in third["review_flags"]
+    (unit,) = chunk_units(ir, [], "standard", align_questions=True)
+    rows, _, _ = assigned(unit, {"questions": []})
+    assert rows[2]["source_instruction_ids"] == third["instructions"]
+    assert "source_symbol" in rows[2]["flags"]
+    ir["blocks"][0]["raw_text"] = "Problem 1 (7 points). Sequences"
+    assert objective_frames(ir["blocks"]) == []
+
+
+def test_exam_identity_is_preserved_as_layout_even_when_a_model_tries_to_extract_it():
+    ir = native_pages((
+        "Problem 1. [2 points] Information (2 parts)",
+        "(a) [1 point] Write your name and email address on the cover page.",
+        "Solution:OK!",
+        "(b)[1 point] Write your name at the top of each page.",
+        "Solution:OK!",
+        "Problem 2.[3 points] Explain what a primary key is.",
+        "It uniquely identifies a row.",
+    ))
+    for block in ir["blocks"]:
+        block["extraction_method"] = "rapidocr-cpu"
+    blocks = [b["id"] for b in ir["blocks"]]
+    unit, technical = chunk_units(ir, [], "standard")
+    _, refs, _ = assigned(unit, {"questions": []})
+    assert [r["id"] for r in refs] == blocks[:5]
+    with pytest.raises(ValueError, match="layout_marker_as_question"):
+        assigned(unit, {"questions": [{"question": blocks[0]}]})
+    assert technical["exam_section_start"] and technical["primary_block_ids"][0] == blocks[5]
+    ir["blocks"][3]["raw_text"] = "(b) [1 point] Define mutual information."
+    assert not any("source_scan_layout_ids" in unit for unit in chunk_units(ir, [], "standard"))
+
+
+def test_unverified_legacy_sections_get_separate_units_without_declaring_their_answers():
+    ir = native_pages((
+        "Problem 1 (2 points). Two explicit parts",
+        "(a) (1 point) Give the base case.",
+        "Solution. Start at zero.",
+        "(b) (1 point) Give the induction step.",
+        "Solution. Advance to the next integer.",
+        "Problem 2 (3 points). Incomplete multipart",
+        "(a) (1 point) Find the next prime.",
+        "Solution. Five.",
+        "Problem 3 (2 points). An unverified section",
+        "What is a composite number?",
+        "Solution. An integer expressible as a product of two smaller positive integers.",
+    ))
+    units = chunk_units(ir, [], "standard", align_questions=True)
+    assert [unit["primary_block_ids"][0] for unit in units] == ["p001-b001", "p001-b006", "p001-b009"]
+    assert len(units[0]["source_answer_frames"]) == 2
+    assert all("source_answer_frames" not in unit for unit in units[1:])
+    assert ranges(units, ir) == [[unit] for unit in units]
+
+
+def test_scanned_linked_choices_preserve_each_target_stem_without_its_solution():
+    ir = native_pages(
+        (
+            "Problem 1. [2 points] Information (2 parts)",
+            "(a) [1 point] Write your name on the cover page.",
+            "Solution: OK!",
+            "(b) [1 point] Write your name at the top of each page.",
+            "Solution: OK!",
+        ),
+        (
+            "Problem 2.[2 points] Running times",
+            "Indicate whether these are polynomial or pseudopolynomial. (1point each)",
+            "(a)Problem 3: Queue Search",
+            "Polynomial",
+            "Pseudopolynomial",
+            "Solution: Polynomial",
+            "(b)Problem4: Range Fit",
+            "Polynomial",
+            "Pseudopolynomial",
+            "Solution:Pseudopolynomial",
+        ),
+        ("Problem 3.[3 points] QueueSearch", "The maximum time is O(n).", "Solution: Use BFS."),
+        ("Problem 4.[3 points] Range Fit", "The maximum time is O(B).", "Solution: Try each bound."),
+    )
+    for block in ir["blocks"]:
+        block["extraction_method"] = "rapidocr-cpu"
+    first, second = objective_frames(ir["blocks"])
+    assert first["answer"] == ["p002-b006"] and second["answer"] == ["p002-b010"]
+    assert first["instructions"] == ["p002-b001", "p002-b002", "p003-b001", "p003-b002"]
+    assert second["instructions"] == ["p002-b001", "p002-b002", "p004-b001", "p004-b002"]
+    declared = next(unit for unit in chunk_units(ir, [], "standard") if unit.get("source_answer_frames"))
+    rows, _, _ = assigned(declared, {"questions": []})
+    assert [r["source_instruction_ids"] for r in rows] == [first["instructions"], second["instructions"]]
+    assert all("source_symbol" in row["flags"] for row in rows)
+    assert not any(unit.get("source_answer_frames") for unit in chunk_units(ir, [], "standard", last_page=2))
+    ir["blocks"][-3]["raw_text"] = "Problem 4.[3 points] Different problem"
+    assert objective_frames(ir["blocks"]) == []
 
 
 def test_pdf_pseudocode_uses_native_instruction_columns_and_preserves_raw_lines():

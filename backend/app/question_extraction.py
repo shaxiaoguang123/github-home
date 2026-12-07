@@ -313,7 +313,7 @@ def chunk_units(
     from .markdown_answers import answer_details, numbered_answer_key
     from .markdown_checks import FENCE
     from .parallel_import import HEAD, has_separate_answers
-    from .pdf_objective import objective_frames
+    from .pdf_objective import LEGACY_SECTION, SCORED_SECTION, exam_identity_layout, objective_frames
 
     # This bound reserves room for both JSON instructions and structured output.
     size = min({"fast": 6500, "standard": 4400, "precise": 2800}[mode], max(500, context_limit // 3))
@@ -329,20 +329,31 @@ def chunk_units(
     semantic_blocks = [b for b in blocks if b["id"] not in markdown_layout]
     keyed = numbered_answer_key(semantic_blocks)
     sections, layout_only = ({}, set()) if keyed else text_question_sections(blocks)
-    scan_layout = {b["id"] for b in blocks if b.get("scan_layout")}
+    exam_layout = exam_identity_layout(ir["blocks"])
+    scan_layout = {b["id"] for b in blocks if b.get("scan_layout")} | exam_layout
     layout_only.update(scan_layout | markdown_layout)
+    for bid in exam_layout:
+        sections.pop(bid, None)
     scoped = {b["id"] for b in blocks}
     native_frames = [] if ir.get("footnotes") else [
         frame
         for frame in (
             ir["objective_frames"] if "objective_frames" in ir else objective_frames(ir["blocks"])
         )
-        if set(frame["stem"] + frame["answer"] + frame["layout"] + frame["instructions"] + frame.get("requires", []))
+        if frame["stem"][0] not in exam_layout
+        and set(frame["stem"] + frame["answer"] + frame["layout"] + frame["instructions"] + frame.get("requires", []))
         <= scoped
     ]
     authored = keyed or answer_details(semantic_blocks) or native_frames or (
         faq_frames(semantic_blocks, sections, layout_only) if not ir.get("footnotes") else []
     )
+    exam_heads = {
+        b["id"] for b in blocks
+        if b["kind"] != "code" and b.get("extraction_method") in {"native-pdf", "rapidocr-cpu"}
+        and b["id"] not in exam_layout
+        and ((native_frames and LEGACY_SECTION.match(b["raw_text"].strip()))
+             or (exam_layout and SCORED_SECTION.match(b["raw_text"].strip())))
+    }
     authored_owner = {}
     source_text = {b["id"]: b["raw_text"] for b in blocks} if native_frames else {}
     for frame in authored:
@@ -399,6 +410,8 @@ def chunk_units(
         )
 
         authorized = set(chunks[-1]["primary_block_ids"])
+        if units[0][0] in exam_heads:
+            chunks[-1]["exam_section_start"] = True
         images = [b["id"] for b in current if b.get("kind") == "image"]
         if images:
             chunks[-1]["source_image_ids"] = images
@@ -418,7 +431,8 @@ def chunk_units(
             if verified_scan:
                 chunks[-1]["source_scan_layout_ids"] = verified_scan
                 chunks[-1]["_contract"] += (
-                    "其中包含扫描层杂点、重复识别和印刷页码。跨页题的答案应连续，已标记的块由服务端排除。"
+                    "其中包含扫描层杂点、重复识别、印刷页码及已确认的试卷身份填写说明。"
+                    "跨页题的答案应连续，已标记的块由服务端排除。"
                 )
             tail = [bid for bid in markers if bid in markdown_layout]
             if tail:
@@ -629,7 +643,10 @@ def chunk_units(
             layout_change = current and (part[0]["id"] in authored_owner) != (
                 current[0]["id"] in authored_owner
             )
-            if current and (aligned or layout_change or chars + n > size or len(current) + len(part) > 100):
+            exam_section = part[0]["id"] in exam_heads
+            if current and (
+                aligned or layout_change or exam_section or chars + n > size or len(current) + len(part) > 100
+            ):
                 finish()
                 current = []
                 chars = 0

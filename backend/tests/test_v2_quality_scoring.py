@@ -71,6 +71,19 @@ def test_import_pilot_reuses_idle_workers_for_new_format_jobs(monkeypatch):
     assert not jobs
 
 
+def test_import_pilot_stops_scheduling_when_only_blocked_work_is_left(monkeypatch):
+    from itertools import count
+    from types import SimpleNamespace
+
+    monkeypatch.syspath_prepend(str(module.parent))
+    import v3_import_pilot as pilot
+
+    times = count(step=45)
+    monkeypatch.setattr(pilot, "time", SimpleNamespace(monotonic=lambda: next(times), sleep=lambda _: None))
+    pilot.drain_queue(lambda: False, lambda: True, workers=4)
+    assert next(times) < 900
+
+
 def test_reviewed_chapter_spacing_keeps_strict_and_adjusted_scores_separate(monkeypatch):
     monkeypatch.syspath_prepend(str(module.parent))
     from public_faq_fixture import bind_reference, faq_passed, score_faq, without_chapter_spacing

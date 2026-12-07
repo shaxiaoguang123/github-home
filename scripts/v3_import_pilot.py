@@ -37,6 +37,7 @@ PDF_PROFILES = {
     "loc-scan": "LOC_CRAIG_SCAN.json",
     "stilwell-scan": "LOC_STILWELL_SCAN.json",
     "mit-math-2005": "MIT_MATH_2005_COLD.json",
+    "mit-math-2005-upright": "MIT_MATH_2005_COLD.json",
     "mit-quiz3-raster": "MIT_QUIZ3_RASTER_COLD.json",
 }
 
@@ -158,6 +159,8 @@ def textbook(path, profile="tables"):
 
     filename = PDF_PROFILES[profile]
     gold = json.loads((Path(__file__).resolve().parents[1] / "docs/testing" / filename).read_text())
+    if profile == "mit-math-2005-upright":
+        gold["ir_text_sha256"] = gold["upright_ir_text_sha256"]
     raw = path.read_bytes()
     if hashlib.sha256(raw).hexdigest() != gold["source_sha256"]:
         raise ValueError("Only the pinned public textbook is allowed")
@@ -234,7 +237,7 @@ def drain_queue(run_next, has_queued, workers):
     active = set()
     with ThreadPoolExecutor(max_workers=workers) as pool:
         while True:
-            if has_queued():
+            if time.monotonic() - idle_since < 180 and has_queued():
                 active.update(pool.submit(run_next) for _ in range(workers - len(active)))
             if not active:
                 return
@@ -242,9 +245,7 @@ def drain_queue(run_next, has_queued, workers):
             progressed = [task.result() for task in completed]
             if any(progressed):
                 idle_since = time.monotonic()
-            elif not active and time.monotonic() - idle_since >= 180:
-                return
-            else:
+            elif time.monotonic() - idle_since < 180:
                 time.sleep(0.35)
 
 
@@ -423,10 +424,10 @@ def main():
 
             def has_queued():
                 with SessionLocal() as db:
-                    jobs = db.execute(select(AIJob.status, AIJob.model_snapshot)).all()
-                    if any(snapshot["provider"]["id"] != "local-api2" for _, snapshot in jobs):
+                    jobs = db.execute(select(AIJob.status, AIJob.model_snapshot, AIJob.payload["joining"].as_boolean())).all()
+                    if any(snapshot["provider"]["id"] != "local-api2" for _, snapshot, _ in jobs):
                         raise RuntimeError("Unexpected provider")
-                    return any(status == "queued" for status, _ in jobs)
+                    return any(status == "queued" and not joining for status, _, joining in jobs)
 
             def drain():
                 drain_queue(ai.run_next, has_queued, args.workers)

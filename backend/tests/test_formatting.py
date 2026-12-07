@@ -36,6 +36,28 @@ def test_shared_renderer_and_code_preservation():
         assert code in {e["code"] for e in row}
 
 
+def test_one_saved_response_can_render_more_than_four_import_groups(monkeypatch):
+    groups = [dict(stem=f"<em>Group {n}</em>", answer="") for n in range(6)]
+    rendered = []
+    render = md.render_groups
+
+    def capture(key):
+        rendered.append(key)
+        return render(key)
+
+    def publish(_dispatch):
+        for n, group in enumerate(groups):
+            drafts, issues = md.normalize_and_check([group])
+            assert drafts[0]["stem"] == f"*Group {n}*"
+            assert not issues[0]
+
+    monkeypatch.setattr(ai, "_apply_saved", publish)
+    monkeypatch.setattr(md, "render_groups", capture)
+    ai.apply_saved(123)
+    assert len(rendered) == len(set(rendered)) == 6
+    assert md.render_cache.get() is None
+
+
 def test_renderer_preserves_source_comments_and_holds_html():
     drafts = [
         dict(stem="", answer="A paragraph.\n\n<!-- Editorial note -->\n\nAnother paragraph."),

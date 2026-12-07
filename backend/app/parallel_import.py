@@ -49,6 +49,7 @@ def ranges(units, ir):
             and (
                 unit.get("source_answer_frames")
                 or groups[-1][-1].get("source_answer_frames")
+                or unit.get("exam_section_start")
                 or (first["kind"] != "code" and HEAD.match(first["raw_text"]))
             )
         ):

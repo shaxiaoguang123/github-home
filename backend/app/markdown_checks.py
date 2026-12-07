@@ -550,8 +550,7 @@ def _check_many(drafts, allowed, *, normalize):
         key = (tuple((text, fix) for _, _, text, fix in targets), tuple(sorted(allowed)))
         cache = render_cache.get()
         if cache is not None and key not in cache:
-            if len(cache) >= 4:
-                raise RuntimeError("render inputs repeatedly changed")
+            # A join can publish several groups of source questions from the same saved response.
             raise RenderPending(key)
         results = render_groups(key) if cache is None else cache[key]
         for (i, field, _, fix), result in zip(targets, results, strict=True):
