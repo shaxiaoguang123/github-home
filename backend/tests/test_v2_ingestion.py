@@ -751,6 +751,51 @@ def test_authored_faq_uses_only_confirmed_question_and_answer_blocks():
         assert not any(u.get("source_answer_frames") for u in units(ambiguous))
 
 
+@pytest.mark.parametrize("troubleshooting", [False, True])
+def test_rst_declared_answers_preserve_reference_targets_and_code(troubleshooting):
+    from app.document_ir import build_ir
+    from app.question_extraction import chunk_units
+
+    title = "Troubleshooting" if troubleshooting else "FAQ: Configuration"
+    top = "=" * len(title)
+    chapter = "Environment\n===========\n\n" if troubleshooting else ""
+    second_chapter = "Permissions\n===========\n\n" if troubleshooting else ""
+    underline = "-" * 21 if troubleshooting else "=" * 21
+    first_answer = [
+        "Read the `setup guide`_.",
+        ".. _setup guide: https://example.org/guide",
+        ".. code-block:: sql",
+        "    SELECT 1;",
+    ]
+    text = (
+        f"{top}\n{title}\n{top}\n\n{chapter}Command is missing\n{underline}\n\n"
+        + "\n\n".join(first_answer)
+        + f"\n\n{second_chapter}.. _file-permission:\n\nFile permissions\n{underline}\n\nCheck access."
+    )
+
+    def units(source):
+        pages = [dict(number=1, method="text", text=source)]
+        return chunk_units(build_ir(1, "0" * 32, "hash", pages, 1), [(1, "Python")], "standard")
+
+    unit, = units(text)
+    a, b = unit["source_question_ids"]
+    parts = dict(unit["blocks"])
+    rows, ignored, unassigned = assigned(unit, dict(questions=[dict(
+        question=a, new_category="Example", rationale="About Example", certainty="high",
+    )]))
+    assert [parts[r["id"]] for r in rows] == ["Command is missing", "File permissions"]
+    assert [r["id"] for r in rows] == [a, b]
+    assert [[parts[bid] for bid in r["answer_block_ids"]] for r in rows] == [first_answer, ["Check access."]]
+    assert ".. _file-permission:" in {parts[item["id"]] for item in ignored}
+    assert not unassigned
+    for unclear in (
+        text.replace(".. code-block:: sql", ".. include:: private.txt"),
+        text.replace(f"File permissions\n{underline}", f"Which of the following is valid?\n{underline}"),
+        text.replace(title, "Installation"),
+    ):
+        assert not any(u.get("source_answer_frames") for u in units(unclear))
+
+
 def test_closed_asciidoc_list_uses_authored_ranges_for_classification():
     from app.document_ir import build_ir
     from app.question_extraction import chunk_units
