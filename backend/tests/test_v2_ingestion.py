@@ -767,6 +767,37 @@ def test_static_mdx_tabs_keep_code_intact_and_do_not_promote_nested_headings(adm
     assert unit["source_answer_frames"] == [first, second]
 
 
+def test_faq_static_details_are_projected_only_for_complete_source_ranges():
+    from app.document_ir import build_ir
+    from app.markdown_checks import join_blocks, normalize_and_check
+    from app.question_extraction import markdown_faq_frames
+
+    code = "```html\n  <details>Literal example</details>\n```"
+    text = (
+        "# Tool FAQ\n\n## Which version is supported?\n\n"
+        "<details>\n<summary>Version requirements</summary>\n\n"
+        f"{code}\n\nRequires version 5.\n\n</details>\n\n"
+        "## Which examples need review?\n\n"
+        "<details open={enabled}>\n<summary>Dynamic</summary>\n\n- A variant.\n\n</details>\n"
+    )
+    ir = build_ir(1, "0" * 32, "hash", [dict(number=1, method="text", text=text)], 1)
+    blocks = {b["id"]: b for b in ir["blocks"]}
+    first, second = markdown_faq_frames(ir["blocks"])
+    ids = first["answer"]
+    raw = join_blocks(ids, blocks)
+    display = join_blocks(ids, blocks, display=True)
+    assert "<summary>Version requirements</summary>" in raw
+    assert "**Version requirements**" in display
+    assert code in display
+    assert "Requires version 5." in display and "<summary>" not in display
+    assert "<summary>" in join_blocks(ids[:-1], blocks, display=True)
+    reordered = [*ids[:-3], ids[-2], ids[-3], ids[-1]]
+    assert "<summary>" in join_blocks(reordered, blocks, display=True)
+    assert join_blocks(second["answer"], blocks, display=True) == join_blocks(second["answer"], blocks)
+    _, issues = normalize_and_check([dict(stem="", answer=display)], set())
+    assert issues == [[]]
+
+
 def test_authored_faq_uses_only_confirmed_question_and_answer_blocks():
     from app.document_ir import build_ir
     from app.question_extraction import chunk_units

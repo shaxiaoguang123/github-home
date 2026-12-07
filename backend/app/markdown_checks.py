@@ -172,7 +172,8 @@ def join_blocks(ids, blocks, display=False):
     prev = None
     skip = 0
     pdf_code = numbered_pdf_code(ids, blocks) if display else {}
-    positions = {bid: i for i, bid in enumerate(ids)} if display and any(blocks[bid].get("mdx_tabs") for bid in ids) else {}
+    positions = {bid: i for i, bid in enumerate(ids)} if display else {}
+    checked_wrappers = {}
     exponents = {
         i: value
         for i in range(1, len(ids) - 1)
@@ -203,14 +204,18 @@ def join_blocks(ids, blocks, display=False):
             skip = offset + length
             prev = blocks[ids[skip - 1]]
             continue
-        elif display and (tabs := b.get("mdx_tabs")):
-            first, last = tabs
-            if first in positions and last in positions and positions[last] - positions[first] == (
-                blocks[last]["order"] - blocks[first]["order"]
-            ):
-                parts.append(b["mdx_tab_markdown"])
-            else:
-                parts.append(b["raw_text"])
+        elif display and (span := b.get("markdown_wrapper") or b.get("mdx_tabs")):
+            first, last = span
+            key = (first, last)
+            if key not in checked_wrappers:
+                start, end = positions.get(first), positions.get(last)
+                first_order, last_order = blocks[first]["order"], blocks[last]["order"]
+                checked_wrappers[key] = (
+                    start is not None and end is not None and end - start == last_order - first_order
+                    and all(blocks[k]["order"] == i for i, k in enumerate(ids[start : end + 1], first_order))
+                )
+            replacement = b.get("wrapper_markdown", b.get("mdx_tab_markdown", ""))
+            parts.append(replacement if checked_wrappers[key] else b["raw_text"])
         elif display and (listing := b.get("adoc_listing")):
             first, last = listing
             if bid == first and last:

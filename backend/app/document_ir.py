@@ -421,11 +421,12 @@ def build_ir(job_id, version, file_hash, pages, attachment_id):
         mark_scan_folios(meta, blocks)
     annotate(blocks)
     if len(pages) == 1 and pages[0]["method"] == "text":
-        from .mdx_tabs import annotate_tabs
+        from .markdown_wrappers import annotate_details, annotate_tabs
         from .question_extraction import annotate_faq_headings
 
-        annotate_faq_headings(blocks)
+        faq_frames = annotate_faq_headings(blocks)
         annotate_tabs(blocks)
+        annotate_details(blocks, faq_frames)
         annotate_references(pages[0].get("text", ""), blocks)
     return {
         "schema_version": 1,

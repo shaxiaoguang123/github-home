@@ -115,10 +115,12 @@ def markdown_faq_frames(blocks):
 
 
 def annotate_faq_headings(blocks):
-    titles = {f["stem"][0] for f in markdown_faq_frames(blocks)}
+    frames = markdown_faq_frames(blocks)
+    titles = {f["stem"][0] for f in frames}
     for block in blocks:
         if block["id"] in titles:
             block["faq_title"] = ATX_HEADING.fullmatch(block["raw_text"])[2]
+    return frames
 
 
 def text_question_sections(blocks):
