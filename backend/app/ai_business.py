@@ -275,6 +275,11 @@ def prepare_unit(db, job, index):
 
         if not manual_audit_current(db, job):
             raise HTTPException(409, "题目或原文归属已改变")
+    if job.kind == "format" and job.payload.get("published_revision"):
+        from .published_format import current
+
+        if not current(db, job):
+            raise HTTPException(409, "正文或答案版本已变化，请重新确认")
     if job.kind == "format" and job.payload.get("send_tables"):
         from .formatting import table_input
 
@@ -331,6 +336,10 @@ def apply_unit(db, job, index, result):
 
         validate_suggestion(job, result)
         return
+    if job.kind == "format" and job.payload.get("published_revision"):
+        from .published_format import apply
+
+        return apply(db, job, result)
     if job.kind == "format":
         from .formatting import apply
 

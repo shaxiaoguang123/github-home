@@ -180,6 +180,8 @@ const verbs: Record<string, string> = {
   "audit.source_queued": "已入库题的来源复核已排队",
   "parts.joined": "已按原文顺序合并",
   "unit.replay": "已单独重跑原文片段",
+  "format.published_queued": "已提交入库后排版复查",
+  "format.published_adopted": "已采用复查排版",
   "replay.audit_unavailable": "独立复核未启动，重拆草稿已保留",
   "unit.split": "已缩小本段处理范围",
   "unit.deferred": "保留原文转人工",

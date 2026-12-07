@@ -937,3 +937,103 @@ def test_existing_question_preview_private_and_versioned(admin_client, db):
     assert c.get(path, params={"entry": private["id"]}).status_code == 404
     assert next(r for r in rows if r["id"] == eid)["current_revision"] == 2
     assert not db.scalar(select(AIJob))
+
+
+@pytest.mark.parametrize("outcome", ["adopt", "edited_before", "edited_during", "manual"])
+def test_published_format_replays_one_saved_field_without_overwriting(admin_client, db, monkeypatch, outcome):
+    from app.answer_models import AnswerEntry, AnswerRevision
+    from app.v2_models import FormatRevision, QuestionDocumentSource
+
+    c = admin_client
+    jid = import_example(c, db, "What does the function do?\nIt returns a value.")
+    seen = []
+    raw = "def result():\n    return 1"
+    other = "My edited source answer"
+    changed = "I edited this on another device."
+
+    def extract(profile, prompt, unit, **kwargs):
+        first, second = unit["primary_block_ids"]
+        return dict(questions=[dict(
+            question=first, answers=[dict(start=second, end=second)], new_category="Python",
+            certainty="high", rationale="Source-backed example",
+        )]), {}
+
+    monkeypatch.setattr(ai.ai_provider, "generate", extract)
+    assert ai.run_next()
+    db.expire_all()
+    qid, = db.get(ImportJob, jid).result_ids
+    revision = db.scalar(select(FormatRevision).where(FormatRevision.question_id == qid))
+    path = f"/api/v3/imports/{jid}/format/{revision.id}/published-recheck"
+    question_path = f"/api/content/{qid}"
+    source_id = db.scalar(select(QuestionDocumentSource.id).where(QuestionDocumentSource.question_id == qid))
+    entry = db.scalar(select(AnswerEntry).where(AnswerEntry.question_id == qid))
+    assert entry and entry.answer_type == "source"
+    assert len(db.scalars(select(AnswerRevision)).all()) == 1
+
+    def edit_question(session, body):
+        from app.content import update_content
+        from app.schemas import ContentPatch
+
+        q = session.get(Content, qid)
+        update_content(session, q, ContentPatch(body=body, version=q.version))
+        session.commit()
+
+    edit_question(db, other)
+    response = c.post(
+        f"/api/answers/{qid}/entries/{entry.id}/revisions",
+        json=dict(expected_revision=entry.current_revision, body_md=raw),
+    )
+    response.raise_for_status()
+    plan = c.get(path + "?field=answer").json()
+    assert plan["saved"]["source"] == raw and not plan["history"]
+    params = dict(field="answer", expected=plan["expected"], profile=plan["model"]["profile"], operation="manual-check-001")
+    check = c.post(path, json=params)
+    check.raise_for_status()
+    task = check.json()["job_id"]
+    assert c.post(path, json=params).json() == check.json()
+    assert c.post(path, json={**params, "operation": "another-request"}).status_code == 409
+
+    def replace_answer():
+        with ai.SessionLocal() as tx:
+            from app.answers import edit_revision, get_entry
+
+            e, r = get_entry(tx, qid, entry.id)
+            edit_revision(tx, e, r, e.current_revision, dict(body_md=changed))
+            tx.commit()
+
+    if outcome == "edited_before":
+        replace_answer()
+
+    def format_only(profile, prompt, unit, **kwargs):
+        assert unit["fields"] == {"answer": raw} and other not in str(unit)
+        assert "send_tables" not in unit
+        seen.append("format")
+        if outcome == "edited_during":
+            replace_answer()
+        edit = dict(field="answer", start=1, end=2, operation="wrap_code", language="python")
+        if outcome == "manual":
+            edit.update(operation="suggest", replacement="def result():\n    return 2")
+        return dict(decision="repair", reason="Review supplied answer only", edits=[edit]), {}
+
+    monkeypatch.setattr(ai.ai_provider, "generate", format_only)
+    assert ai.run_next() and not ai.run_next()
+    history, = c.get(path + "?field=answer").json()["history"]
+    assert history["superseded"] == (outcome.startswith("edited"))
+    assert history["status"] == ("failed" if outcome == "edited_before" else "completed")
+    assert seen == ([] if outcome == "edited_before" else ["format"])
+    assert c.get(question_path).json()["body"] == other
+    assert c.get(path + "?field=answer").json()["saved"]["source"] == (changed if outcome.startswith("edited") else raw)
+    result_path = path + f"/{task}/adopt"
+    if outcome == "adopt":
+        assert history["proposal"]["applicable"]
+        assert c.post(result_path, json={}).json() == {"saved": True}
+        assert c.post(result_path, json={}).json() == {"saved": True}
+        saved = c.get(path + "?field=answer").json()
+        assert saved["saved"]["source"] == md.wrap(raw, "python")
+        assert saved["history"][0]["applied"]
+        assert saved["saved"]["version"] == 3
+    else:
+        assert c.post(result_path, json={}).status_code == 409
+    db.expire_all()
+    assert db.get(QuestionDocumentSource, source_id).answer_block_ids == revision.source["answer_blocks"]
+    assert c.get(f"/api/v3/imports/{jid}/format").json()["counts"] == dict(passed=1, review=0, waiting=0)

@@ -7,6 +7,7 @@ import { errorToast, toast } from "../lib/store";
 import { Button, ErrorState, Loading, Modal } from "./ui";
 import { Markdown } from "./markdown/Deferred";
 import { changedLines } from "./RevisionChanges";
+import { PublishedFormatCheck } from "./PublishedFormatCheck";
 import "./ImportMonitor.css";
 type Pair = { stem: string; answer: string };
 type Row = {
@@ -497,6 +498,16 @@ function Check({
           </Button>
         )}
       </div>
+      {initial.question_id && initial.state === "passed" && !initial.generated &&
+        (field === "stem" || initial.source.answer_blocks.length > 0) && (
+          <PublishedFormatCheck
+            key={field}
+            jid={jid}
+            rid={initial.id}
+            field={field}
+            issueLabel={(code) => labels[code] || code}
+          />
+        )}
     </div>
   );
 }

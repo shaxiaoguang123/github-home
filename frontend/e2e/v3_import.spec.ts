@@ -1488,3 +1488,98 @@ test("format review keeps intentionally broken C++ and exposes the rejected edit
     server.close();
   }
 });
+
+test("a published import field can be rechecked and adopted as a new version", async ({
+  page,
+  browserName,
+}, info) => {
+  const fields: Record<string, string>[] = [];
+  const raw = "def explain():\n    return 7";
+  const fence = String.fromCharCode(96).repeat(3);
+  const server = createServer(async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const input = JSON.parse(JSON.parse(Buffer.concat(chunks).toString()).messages.at(-1).content[0].text);
+    if (input.fields) fields.push(input.fields);
+    const ids = input.primary_block_ids;
+    const output = ids
+      ? { questions: [{
+          question: ids[0], answers: [{ start: ids[1], end: ids[1] }],
+          certainty: "high", new_category: "Python", rationale: "Author answer",
+        }] }
+      : { decision: "repair", reason: "为保留缩进添加代码围栏",
+          edits: [{ field: "stem", start: 1, end: 2, operation: "wrap_code", language: "python" }] };
+    res.setHeader("Content-Type", "application/json");
+    res.end(JSON.stringify({
+      id: "published-format", object: "chat.completion", created: 1, model: "sample",
+      choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content: JSON.stringify(output) } }],
+    }));
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  if (!address || typeof address === "string") throw Error("provider unavailable");
+  const mobile = browserName === "webkit";
+  await page.setViewportSize(mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 });
+  await page.emulateMedia({ colorScheme: mobile ? "dark" : "light", reducedMotion: "reduce" });
+  await page.addInitScript((theme) => localStorage.setItem("margin-theme", theme), mobile ? "dark" : "light");
+  await login(page);
+  const original = await (await page.request.get("/api/ai/config")).json();
+  const id = "saved-format-" + Date.now();
+  try {
+    const config = {
+      source: "json", conflict: "update",
+      text: JSON.stringify({
+        providers: [{ id, name: id, protocol: "openai_compatible",
+          base_url: "http://127.0.0.1:" + address.port + "/v1", credential_ref: "none" }],
+        models: [{ id, provider_id: id, model_id: "sample" }], roles: { text: id },
+      }),
+    };
+    const preview = await (await mutate(page, "/ai/config/preview", "POST", config)).json();
+    await mutate(page, "/ai/config/confirm", "POST", { ...config, preview_hash: preview.preview_hash });
+    const profile = (await (await page.request.get("/api/ai/config")).json()).active_profiles[id];
+    const title = mobile
+      ? unique("如何读取文件中的一行") + "？"
+      : unique("这个函数执行后返回什么整数") + "？";
+    const upload = await page.request.post("/api/v3/imports", {
+      params: { batch: randomUUID(), model: id, profile, format_ai: false },
+      headers: { "X-CSRF-Token": await csrf(page) },
+      multipart: { file: { name: "one.md", mimeType: "text/markdown", buffer: Buffer.from(title + "\n保留原参考答案。") } },
+    });
+    expect(upload.ok(), await upload.text()).toBe(true);
+    const jid = (await upload.json()).id;
+    await expect.poll(async () =>
+      (await (await page.request.get("/api/import/" + jid)).json()).result_items?.length,
+    ).toBe(1);
+    const current = (await (await page.request.get("/api/import/" + jid)).json()).result_items[0];
+    const contentPath = "/content/" + current.id;
+    const before = await (await page.request.get("/api" + contentPath)).json();
+    await mutate(page, contentPath, "PATCH", { version: before.version, body: raw });
+    const editsBefore = await (await page.request.get("/api" + contentPath + "/revisions")).json();
+    await page.goto("/workspace/import/" + jid);
+    await page.getByRole("button", { name: "逐题核对" }).click();
+    await page.locator(".format-item").filter({ hasText: title }).click();
+    const dialog = page.getByRole("dialog", { name: "原文与整理稿" });
+    await dialog.getByRole("button", { name: "复查已入库题干排版" }).click();
+    await dialog.getByText("查看将发送的内容").click();
+    await expect(dialog).toContainText("def explain():");
+    expect(fields).toEqual([]);
+    await dialog.getByRole("button", { name: "确认发送复查" }).click();
+    await expect(dialog).toContainText("为保留缩进添加代码围栏");
+    expect(fields).toEqual([{ stem: raw }]);
+    expect((await (await page.request.get("/api" + contentPath)).json()).body).toBe(raw);
+    await dialog.screenshot({ path: info.outputPath("published-format-recheck.png") });
+    await dialog.getByRole("button", { name: "采用排版并保存新版本" }).click();
+    await expect(dialog).toContainText("已保存为新版本");
+    const after = await (await page.request.get("/api" + contentPath)).json();
+    expect(after.body).toBe(fence + "python\n" + raw + "\n" + fence);
+    const editsAfter = await (await page.request.get("/api" + contentPath + "/revisions")).json();
+    expect(editsAfter.items).toHaveLength(editsBefore.items.length + 1);
+    expect(editsAfter.items[0].reason).toBe("format");
+    expect(editsAfter.items[1].snapshot.body).toBe(raw);
+    await expect(dialog.getByRole("button", { name: "采用排版并保存新版本" })).toHaveCount(0);
+  } finally {
+    await mutate(page, "/ai/config/roles", "PUT", { roles: original.roles });
+    server.closeAllConnections();
+    server.close();
+  }
+});
