@@ -115,6 +115,24 @@ uv run --locked python scripts/v3_faq_suite.py --api-file "$PRIVATE_API" \
 
 独立复检 284 道已入库题。每道题与来源答案均为私有且和通过审查的 Markdown 一致，原文定位与冻结标注逐块匹配，未发现错配写入、重复题或版式块误入。此次扩展代码核对覆盖明确的 RST 缩进文本块、AsciiDoc listing、Markdown 围栏和 Word 原生代码样式，282 段代码的文字、空行及缩进都与原文一致。该套件启用 Markdown 审查，独立模型复核使用此前的混合样本。证据位于 Git 忽略的 `tmp/authored-faq-gate`。 [逐项核对结果](PUBLIC_FAQ_SUITE_API2.json)
 
+### 分类修复后完整复测
+
+干净版本 `9dd3c73` 使用 `http://localhost:52011/v1`、`local-api2` 和 `gpt-6-luna` 从头处理六份冻结公开资料。每份最多 4 路，均达到 4 路在途。启用默认的 Markdown 审查。独立模型复核另行计量。此次运行在只读故障补丁 `efd2040` 之前。 [完整回执汇总](PUBLIC_FAQ_SUITE_API2.json)
+
+| 资料 | 题干与答案精确 | 主分类正确 | 自动私有入库 | 耗时（秒） |
+| --- | ---: | ---: | ---: | ---: |
+| Go FAQ | 35/36 | 35/36 | 34/36 | 173.43 |
+| Python FAQ | 28/28 | 28/28 | 26/28 | 40.75 |
+| Git FAQ | 22/22 | 21/22 | 20/22 | 29.22 |
+| SQLite FAQ | 28/28 | 28/28 | 26/28 | 31.33 |
+| 中文 JavaScript | 155/155 | 155/155 | 146/155 | 158.87 |
+| Exercism 文末答案 | 32/32 | 31/32 | 32/32 | 51.95 |
+| 合计 | 300/301 | 298/301 | 284/301 | 485.55 |
+
+六份资料分别通过各自的题答及自动入库门槛。精确率、召回率、答案匹配准确率均为 300/301（99.7%），正确自动入库率为 284/301（94.4%）。共 137 次实际请求，均有用量回执，供应商报告 671,943 Token。Go 的 `t_and_equal_interface` 因题答边界偏差留审。Git 的多账号 SSH 题分类不符固定参考且留审。Exercism 的 circular-buffer 题题答准确、已私有入库，主分类偏离固定参考。
+
+逐条核对 284 道已入库题、来源答案和通过审查的 Markdown 版本。原文范围与标注相符，未发现题答错配、重复入库、版式块误入或意外公开。281 段代码和示例逐行核对一致。核对覆盖 Markdown 围栏、RST 显式引入的缩进代码、AsciiDoc listing 和 Word 原生代码样式。文件及原始回执在 Git 忽略的 `tmp/release-audit`。这套资料已用于开发和回归，独立盲评仍需新增冻结样本。 [Markdown 核对分文件结果](PUBLIC_FAQ_SUITE_API2.json)
+
 ### 中文 JavaScript 和题后答案样本
 
 - Lydia Hallie 的中文 JavaScript 问答固定原始 Markdown 和作者题号，共 155 题。作者把参考答案放入折叠区。记录题干与代码、选项、答案标题及完整解说，把折叠标签和分隔线标为版式。前 24 道是开发对照，完整文档实测时不重复计数。 [固定中文原文](https://github.com/lydiahallie/javascript-questions/blob/a8b427b9f7f94f1a2965144ba544b475c5f65829/zh-CN/README-zh_CN.md) · [MIT 许可](https://github.com/lydiahallie/javascript-questions/blob/a8b427b9f7f94f1a2965144ba544b475c5f65829/LICENSE)

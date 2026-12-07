@@ -1050,5 +1050,241 @@
       "git_stored_as_version_control": 1,
       "git_held_as_system_administration": 1
     }
+  },
+  "classification_release_rerun": {
+    "revision": "9dd3c739b21f8220ff5e3e5888b5bc7202e5bd31",
+    "clean_checkout": true,
+    "workers": 4,
+    "files": {
+      "go": {
+        "extracted": 36,
+        "stem_exact": 35,
+        "answer_exact": 35,
+        "category_exact": 35,
+        "stored_exact": 34,
+        "stored_inexact": 0,
+        "stored_duplicates": 0,
+        "reference_leaks": 0,
+        "calls": 40,
+        "reported_tokens": 116637,
+        "calls_with_usage": 40,
+        "strict_gate": true,
+        "seconds": 173.43,
+        "held_reasons": {
+          "code_truncated": 1,
+          "uncertain_boundary": 1,
+          "format_review": 1,
+          "duplicate_candidate": 1
+        },
+        "peak_in_flight": 4,
+        "errors": {},
+        "expected": 36,
+        "exit_code": 0
+      },
+      "python": {
+        "extracted": 28,
+        "stem_exact": 28,
+        "answer_exact": 28,
+        "category_exact": 28,
+        "stored_exact": 26,
+        "stored_inexact": 0,
+        "stored_duplicates": 0,
+        "reference_leaks": 0,
+        "calls": 14,
+        "reported_tokens": 70151,
+        "calls_with_usage": 14,
+        "strict_gate": true,
+        "seconds": 40.75,
+        "held_reasons": {
+          "page_unassigned": 1,
+          "format_review": 1
+        },
+        "peak_in_flight": 4,
+        "errors": {},
+        "expected": 28,
+        "exit_code": 0
+      },
+      "git": {
+        "extracted": 22,
+        "stem_exact": 22,
+        "answer_exact": 22,
+        "category_exact": 21,
+        "stored_exact": 20,
+        "stored_inexact": 0,
+        "stored_duplicates": 0,
+        "reference_leaks": 0,
+        "calls": 11,
+        "reported_tokens": 57804,
+        "calls_with_usage": 11,
+        "strict_gate": true,
+        "seconds": 29.22,
+        "held_reasons": {
+          "same_batch_similar": 2
+        },
+        "peak_in_flight": 4,
+        "errors": {},
+        "expected": 22,
+        "exit_code": 0
+      },
+      "sqlite": {
+        "extracted": 28,
+        "stem_exact": 28,
+        "answer_exact": 28,
+        "category_exact": 28,
+        "stored_exact": 26,
+        "stored_inexact": 0,
+        "stored_duplicates": 0,
+        "reference_leaks": 0,
+        "calls": 11,
+        "reported_tokens": 44377,
+        "calls_with_usage": 11,
+        "strict_gate": true,
+        "seconds": 31.33,
+        "held_reasons": {
+          "page_unassigned": 2
+        },
+        "peak_in_flight": 4,
+        "errors": {},
+        "expected": 28,
+        "exit_code": 0
+      },
+      "js-zh": {
+        "extracted": 155,
+        "stem_exact": 155,
+        "answer_exact": 155,
+        "category_exact": 155,
+        "stored_exact": 146,
+        "stored_inexact": 0,
+        "stored_duplicates": 0,
+        "reference_leaks": 0,
+        "calls": 42,
+        "reported_tokens": 278668,
+        "calls_with_usage": 42,
+        "strict_gate": true,
+        "seconds": 158.87,
+        "held_reasons": {
+          "format_review": 7,
+          "unresolved_image": 3,
+          "same_batch_similar": 2
+        },
+        "peak_in_flight": 4,
+        "errors": {},
+        "expected": 155,
+        "exit_code": 0
+      },
+      "exercism-key": {
+        "extracted": 32,
+        "stem_exact": 32,
+        "answer_exact": 32,
+        "category_exact": 31,
+        "stored_exact": 32,
+        "stored_inexact": 0,
+        "stored_duplicates": 0,
+        "reference_leaks": 0,
+        "calls": 19,
+        "reported_tokens": 104306,
+        "calls_with_usage": 19,
+        "strict_gate": true,
+        "seconds": 51.95,
+        "held_reasons": {},
+        "peak_in_flight": 4,
+        "errors": {},
+        "expected": 32,
+        "exit_code": 0
+      }
+    },
+    "totals": {
+      "extracted": 301,
+      "stem_exact": 300,
+      "answer_exact": 300,
+      "category_exact": 298,
+      "stored_exact": 284,
+      "stored_inexact": 0,
+      "stored_duplicates": 0,
+      "reference_leaks": 0,
+      "calls": 137,
+      "reported_tokens": 671943,
+      "calls_with_usage": 137,
+      "expected": 301,
+      "evaluated": 301,
+      "precision": 0.9966777408637874,
+      "recall": 0.9966777408637874,
+      "answer_accuracy": 0.9966777408637874,
+      "automatic_rate": 0.9435215946843853,
+      "strict_gate": true
+    },
+    "provider": "local-api2",
+    "model": "gpt-6-luna",
+    "independent_audit": false,
+    "markdown_verification": {
+      "go": {
+        "counts": {
+          "questions": 34,
+          "private_source_answers": 34,
+          "checked_code_blocks": 18,
+          "exact_code_blocks": 18,
+          "exact_formatted_questions": 34
+        },
+        "problems": []
+      },
+      "python": {
+        "counts": {
+          "questions": 26,
+          "private_source_answers": 26,
+          "checked_code_blocks": 27,
+          "exact_code_blocks": 27,
+          "exact_formatted_questions": 26
+        },
+        "problems": []
+      },
+      "git": {
+        "counts": {
+          "questions": 20,
+          "private_source_answers": 20,
+          "checked_code_blocks": 8,
+          "exact_code_blocks": 8,
+          "exact_formatted_questions": 20
+        },
+        "problems": []
+      },
+      "sqlite": {
+        "counts": {
+          "questions": 26,
+          "private_source_answers": 26,
+          "checked_code_blocks": 4,
+          "exact_code_blocks": 4,
+          "exact_formatted_questions": 26
+        },
+        "problems": []
+      },
+      "js-zh": {
+        "counts": {
+          "questions": 146,
+          "private_source_answers": 146,
+          "checked_code_blocks": 157,
+          "exact_code_blocks": 157,
+          "exact_formatted_questions": 146
+        },
+        "problems": []
+      },
+      "exercism-key": {
+        "counts": {
+          "questions": 32,
+          "private_source_answers": 32,
+          "checked_code_blocks": 67,
+          "exact_code_blocks": 67,
+          "exact_formatted_questions": 32
+        },
+        "problems": []
+      }
+    }
+  },
+  "restore_after_storage_fix": {
+    "revision": "efd2040",
+    "fixture": "js-zh",
+    "restored_tables": 14,
+    "uploads": 2,
+    "schema": "0019_citations",
+    "sessions_reset": true
   }
 }
