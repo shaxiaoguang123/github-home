@@ -367,7 +367,7 @@ def test_scored_nested_judgments_keep_source_rubric_but_show_verdict_only_in_ans
     raw = source_of(true_row, blocks)
     display = source_of(true_row, blocks, display=True)
     assert "• T Two draws" in raw["stem"] and "判断" not in raw["answer"]
-    assert "Two draws" in display["stem"] and "• T" not in display["stem"]
+    assert "Two draws" in display["title"] and "Two draws" not in display["stem"] and "• T" not in display["stem"]
     assert display["answer"].startswith("**判断：正确**\n\nSolution.")
     assert "−an Each sample" in source_of(false_row, blocks, display=True)["stem"]
     assert source_of(false_row, blocks, display=True)["answer"].startswith("**判断：错误**")

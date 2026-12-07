@@ -721,7 +721,7 @@ def test_pdf_inline_verdict_is_saved_as_an_answer_and_can_be_rechecked(admin_cli
     rows = [c.get(f"/api/content/{ident}").json() for ident in c.get(f"/api/import/{jid}").json()["result_ids"]]
     assert len(rows) == 3
     true = next(q for q in rows if q["title"] == "The same object can be chosen twice.")
-    assert "• T" not in true["body"] and true["visibility"] == "private"
+    assert "same object can be chosen twice" not in true["body"] and true["visibility"] == "private"
     answer = next(r for r in db.scalars(select(AnswerRevision)) if r.provenance.get("inline_verdict") == "T")
     assert answer.body_md.startswith("**判断：正确**") and answer.provenance["verdict_block_id"] == "p001-b006"
     (source,) = c.get(f"/api/answers/{true['id']}/document-sources").json()["items"]

@@ -314,7 +314,12 @@ def source_of(row, blocks, display=False):
         head = blocks[ids[0]]
         if (match := VERDICT_BULLET.fullmatch(head["raw_text"].strip())) and match["verdict"] == row["inline_verdict"]:
             verdict = "正确" if match["verdict"] == "T" else "错误"
-            blocks = ChainMap({ids[0]: {**head, "markdown": binary_statement(match)}}, blocks)
+            statement = binary_statement(match)
+            full_statement = " ".join([statement, *(blocks[bid]["raw_text"].strip() for bid in ids[1:])])
+            if full_statement == row["title"] and not match["fragment"] and not split_pdf_math(ids, blocks):
+                stem = []
+            else:
+                blocks = ChainMap({ids[0]: {**head, "markdown": statement}}, blocks)
     stem_text = "\n\n".join(
         text for text in (join_blocks(instructions, blocks, display), join_blocks(stem, blocks, display)) if text
     )
