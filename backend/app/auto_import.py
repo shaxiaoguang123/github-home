@@ -71,17 +71,20 @@ def category_context(units, blocks):
     hints = {}
     for unit in units:
         groups = defaultdict(list)
-        for bid in unit.get("source_question_ids", []):
+        parents = []
+        heads = set(unit.get("source_question_ids", []))
+        if not heads:
+            continue
+        for bid in unit["primary_block_ids"]:
             block = blocks[bid]
-            head = ATX_HEADING.fullmatch(block["raw_text"])
-            if not head:
+            if block["kind"] != "heading" or not (head := ATX_HEADING.fullmatch(block["raw_text"])):
                 continue
             level = len(head[1])
-            parents = tuple(
-                title for title in block["chapter_path"] if (match := ATX_HEADING.fullmatch(title)) and len(match[1]) < level
-            )
-            if parents:
-                groups[parents, level].append((bid, head[2]))
+            while parents and parents[-1][0] >= level:
+                parents.pop()
+            if bid in heads and parents:
+                groups[tuple(parents), level].append((bid, head[2]))
+            parents.append((level, bid))
         for questions in groups.values():
             named = [[bid, text, name] for bid, text in questions if (name := title_language(text))]
             if len(named) < 2:

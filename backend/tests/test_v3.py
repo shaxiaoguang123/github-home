@@ -495,7 +495,7 @@ def test_category_repair_uses_author_headings_without_crossing_languages_or_chap
         "### How are methods dispatched?\nInterfaces perform dispatch.\n"
         "### How do I copy a list?\nIn Python, use list.copy().\n"
         "### Does Go allow operator overloading?\nGo explicitly omits it.\n"
-        "## Other\n### What is a callable?\nIt can be called."
+        "## Types\n### What is a callable?\nIt can be called."
     )
 
     def context_for(text):
