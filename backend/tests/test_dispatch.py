@@ -701,11 +701,16 @@ def test_numbered_code_line_is_not_a_split_boundary():
     assert smaller_unit(unit, ir) is None
 
 
-def test_replay_includes_dependent_answer_and_preserves_existing_review(admin_client, db, monkeypatch):
+@pytest.mark.parametrize("followup", [False, True])
+def test_replay_includes_dependent_answer_and_preserves_existing_review(admin_client, db, monkeypatch, followup):
     from app.ocr_worker import process_job
     from app.v2_models import ImportReview
 
     install(db)
+    conf = ai_config.current(db)
+    conf.roles["review"] = "local-api"
+    ai_config.put_private(db, "ai_registry", conf.model_dump())
+    db.commit()
     c = admin_client
     lines = [
         "1. What is paging?",
@@ -726,8 +731,20 @@ def test_replay_includes_dependent_answer_and_preserves_existing_review(admin_cl
     job = db.get(ai.AIJob, launch.json()["job_id"])
     assert len(job.units) == 3
     sent = []
+    audits = []
 
     def respond(profile, prompt, u, **kwargs):
+        if "candidates" in u:
+            assert profile["provider"]["id"] == "local-api"
+            assert prompt["audit_protocol"] == 2
+            allowed = {
+                b for chunk in job.units[:2]
+                for b in chunk["primary_block_ids"] + chunk["context_block_ids"]
+            }
+            for item in u["candidates"]:
+                assert {b for b, _ in item["blocks"]} <= allowed
+            audits.extend(x["id"] for x in u["candidates"])
+            return dict(verdicts=[dict(id=ident, decision="accept", reason="Source checked") for ident in audits]), {}
         ids = u["primary_block_ids"]
         sent.append(ids)
         if len(ids) == 3:
@@ -753,19 +770,32 @@ def test_replay_includes_dependent_answer_and_preserves_existing_review(admin_cl
         (2, 2, 2, 1),
     }
     assert second["separate"]
-    body = {"expected": second["expected"]}
+    approval = second["followup"] if followup else second
+    body = {"expected": approval["expected"], "followup": followup}
+    if followup:
+        conf.models[0].model_id = "new reviewer"
+        ai_config.put_private(db, "ai_registry", conf.model_dump())
+        db.commit()
+        assert c.post(start + "/1/replay", json=body).status_code == 409
+        conf.models[0].model_id = "sample"
+        ai_config.put_private(db, "ai_registry", conf.model_dump())
+        db.commit()
     replay = c.post(start + "/1/replay", json=body)
     replay.raise_for_status()
     copy = replay.json()["import_id"]
     assert copy != jid
     assert c.post(start + "/1/replay", json=body).json() == replay.json()
-    assert ai.run_next() and ai.run_next() and not ai.run_next()
+    assert all(ai.run_next() for _ in range(3 if followup else 2)) and not ai.run_next()
     db.expire_all()
     assert sent[3:] == sent[:2]
     copied = db.get(ImportReview, copy)
     assert [(r["title"], r["answer"]) for r in copied.drafts] == [
         (r["title"], r["answer"]) for r in original["drafts"][:2]
     ]
+    assert audits == ([r["id"] for r in copied.drafts] if followup else [])
+    if followup:
+        assert all(r["audit"]["decision"] == "accept" for r in copied.drafts)
+        assert c.get(f"/api/import/{copy}").json()["result_ids"] == []
     assert c.get(review_url).json() == original
 
 

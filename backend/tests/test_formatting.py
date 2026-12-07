@@ -690,6 +690,96 @@ def test_model_wrap_preserves_python_indentation_and_records_reason(admin_client
     assert detail["source"]["stem"] == expected and detail["reason"] == verdict["reason"]
 
 
+def test_replayed_review_resumes_and_formats_only_current_draft(admin_client, db, monkeypatch):
+    from sqlalchemy import update
+
+    from app import ai_prompts
+    from app.ai_models import Dispatch
+    from app.v2_models import ImportReview
+
+    c = admin_client
+    jid = start(c, db, monkeypatch, python=True)
+    original = c.get(f"/api/v2/import/{jid}/review").json()
+    original_drafts = db.get(ImportReview, jid).drafts
+    (protected,) = db.get(ImportJob, jid).result_ids
+    original_content = c.get(f"/api/content/{protected}").json()
+    original_format = db.scalar(select(AIJob).where(AIJob.kind == "format"))
+    c.post(f"/api/ai/jobs/{original_format.id}/pause").raise_for_status()
+    source = db.scalar(select(AIJob).where(AIJob.kind == "extract"))
+    at = f"/api/v3/imports/{jid}/units/{source.id}/0"
+    plan = c.get(at).json()["replay"]["followup"]
+    receipt = c.post(at + "/replay", json=dict(expected=plan["expected"], followup=True))
+    receipt.raise_for_status()
+    target = receipt.json()["import_id"]
+    review_url = f"/api/v2/import/{target}/review"
+    assert target != jid and ai.run_next()
+    version = ai_config.read_private(db, "ai_prompt_active", {})
+    change = ai_prompts.save_version(db, "markdown_repair", "Updated prompt", [])
+    ai_config.put_private(db, "ai_prompt_active", {**version, "markdown_repair": change.id})
+    db.commit()
+    audit = db.scalar(select(AIJob).where(AIJob.kind == "import_audit"))
+    calls = []
+    snippet = "def f():\n    if True:\n        return 1"
+
+    def respond(profile, prompt, unit, **kwargs):
+        if "candidates" in unit:
+            calls.append("audit")
+            if len(calls) == 1:
+                raise ai.ai_provider.ProviderError("http_502")
+            return dict(verdicts=[
+                dict(id=row["id"], decision="accept", reason="Source matches") for row in unit["candidates"]
+            ]), {}
+        assert unit["fields"]["stem"] == snippet
+        assert prompt["id"] == version["markdown_repair"] != change.id
+        calls.append("format")
+        return dict(
+            decision="repair",
+            reason="Preserve Python indentation",
+            edits=[dict(field="stem", start=1, end=3, operation="wrap_code", language="python")],
+        ), {}
+
+    monkeypatch.setattr(ai.ai_provider, "generate", respond)
+    assert ai.run_next()
+    db.refresh(audit)
+    assert audit.error_code == "result_unknown"
+    ready = c.get(review_url).json()
+    rows = [
+        {key: row[key] for key in ("id", "title", "question_block_ids", "answer_block_ids", "answer", "tags")}
+        for row in ready["drafts"]
+    ]
+    rows[1]["title"] = "Owner edited the second question"
+    c.patch(review_url, json=dict(expected_draft_revision=ready["version"], drafts=rows)).raise_for_status()
+    c.post(
+        f"/api/v3/ai/jobs/{audit.id}/resend",
+        json=dict(attempt=audit.attempt, confirm_possible_charge=True),
+    ).raise_for_status()
+    assert not ai.run_next()
+    db.execute(update(Dispatch).where(Dispatch.job_id == audit.id).values(expires=0))
+    db.commit()
+    assert ai.run_next() and ai.run_next() and not ai.run_next()
+    assert calls == ["audit", "audit", "format"]
+    finished = c.get(review_url).json()
+    checked, edited = finished["drafts"]
+    assert checked["audit"]["decision"] == "accept" and checked["format_state"] == "passed"
+    assert checked["formatted_stem"] == md.wrap(snippet, "python")
+    assert edited["title"] == rows[1]["title"] and not edited.get("audit")
+    assert c.get(f"/api/import/{target}").json()["result_ids"] == []
+    assert c.get(f"/api/v2/import/{jid}/review").json() == original
+    committed = c.post(
+        f"/api/import/{target}/confirm",
+        json=dict(
+            expected_draft_revision=finished["version"],
+            idempotency_key=str(uuid4()),
+            items=[dict(draft_id=checked["id"], action="create_question")],
+        ),
+    )
+    committed.raise_for_status()
+    (saved,) = committed.json()["created_question_ids"]
+    assert c.get(f"/api/content/{saved}").json()["body"] == md.wrap(snippet, "python")
+    assert db.get(ImportReview, jid, populate_existing=True).drafts == original_drafts
+    assert c.get(f"/api/content/{protected}").json() == original_content
+
+
 def test_page_reanalysis_keeps_owner_edits_and_never_auto_commits(admin_client, db, monkeypatch):
     c = admin_client
     jid = start(c, db, monkeypatch)

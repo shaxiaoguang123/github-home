@@ -282,7 +282,17 @@ def finish_extraction(db, job, results, *, part=None):
     review.ignored = ignored
     review.unassigned = sorted(unassigned, key=lambda bid: blocks[bid]["order"])
     db.flush()
-    if payload.get("request", {}).get("automatic"):
+    if payload.get("replay_prompts"):
+        from .import_audit import schedule
+        from .import_monitor import event
+
+        try:
+            with db.begin_nested():
+                schedule(db, job, review, ir, candidate_ids=rows.keys())
+        except (HTTPException, ValueError):
+            original.error = "独立复核未启动，本次重拆的草稿可继续校对"
+            event(db, jid, "replay.audit_unavailable", job=job.id)
+    elif payload.get("request", {}).get("automatic"):
         if part is not None:
             finalize_automatic(
                 db, job, review, ir, candidate_ids=rows.keys(), receipt_suffix=f"part-{part.id}"

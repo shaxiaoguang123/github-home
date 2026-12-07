@@ -54,7 +54,7 @@ def draft_fingerprint(draft):
     return digest(state)
 
 
-def audit_input(draft, blocks, positions, starts):
+def audit_input(draft, blocks, positions, starts, *, allowed=None):
     ids = draft["question_block_ids"] + draft["answer_block_ids"]
     indexes = sorted(
         {
@@ -63,7 +63,11 @@ def audit_input(draft, blocks, positions, starts):
             for j in range(max(0, positions[bid] - 1), min(len(blocks), positions[bid] + 2))
         }
     )
-    raw = [[blocks[i]["id"], blocks[i]["raw_text"]] for i in indexes]
+    raw = [
+        [blocks[i]["id"], blocks[i]["raw_text"]]
+        for i in indexes
+        if allowed is None or blocks[i]["id"] in allowed
+    ]
     if sum(len(b[1]) for b in raw) > 18000:
         return None, None
     end = max(positions[b] for b in ids) + 1
@@ -214,6 +218,9 @@ def enqueue_audit(db, source, units, *, revision=None, stream=False):
         version=revision,
         document_version=source.payload["document_version"],
     )
+    replay_prompts = source.payload.get("replay_prompts", {})
+    if replay_prompts:
+        payload["replay_review"] = True
     if stream:
         payload.update(
             source_stream=True,
@@ -229,14 +236,16 @@ def enqueue_audit(db, source, units, *, revision=None, stream=False):
         role="review",
         model_id=model,
         prompt_group="import_quality",
+        prompt_version_id=replay_prompts.get("import_quality"),
         payload=payload,
         units=units,
         token_budget=request.get("token_limit") if source.token_budget else None,
     )
+    authored = stream or bool(replay_prompts)
     job.prompt_snapshot = {
         **job.prompt_snapshot,
-        "audit_protocol": 2 if stream else 1,
-        "system_prompt": job.prompt_snapshot["system_prompt"] + ("\n" + AUTHORED_POLICY if stream else ""),
+        "audit_protocol": 2 if authored else 1,
+        "system_prompt": job.prompt_snapshot["system_prompt"] + ("\n" + AUTHORED_POLICY if authored else ""),
     }
     source.payload = {**source.payload, "audit_job": job.id}
     return job
@@ -253,11 +262,12 @@ def authored_starts(source):
 def schedule(db, source, review, ir, *, candidate_ids=None):
     from .parallel_import import append_groups, split
 
-    stream = candidate_ids is not None
+    replay = bool(source.payload.get("replay_prompts"))
+    stream = candidate_ids is not None and not replay
+    if candidate_ids is not None and not candidate_ids:
+        return
     job = None
     if stream:
-        if not candidate_ids:
-            return
         job = (
             db.get(AIJob, source.payload["audit_job"])
             if source.payload.get("audit_job")
@@ -291,18 +301,24 @@ def schedule(db, source, review, ir, *, candidate_ids=None):
     positions = {b["id"]: i for i, b in enumerate(blocks)}
     rows = []
     units = []
-    starts = {d["id"] for d in review.drafts}
-    if stream:
+    starts = known_starts(db, review) if replay else {d["id"] for d in review.drafts}
+    authored = stream or replay
+    if authored:
         starts.update(authored_starts(source))
+    allowed = (
+        {bid for u in source.units for bid in u["primary_block_ids"] + u.get("context_block_ids", [])}
+        if replay
+        else None
+    )
     following = {}
     for draft in review.drafts:
-        if stream and draft["id"] not in candidate_ids:
+        if candidate_ids is not None and draft["id"] not in candidate_ids:
             continue
-        item, after = audit_input(draft, blocks, positions, starts)
+        item, after = audit_input(draft, blocks, positions, starts, allowed=allowed)
         if item is None:
             continue
         following[draft["id"]] = after
-        if stream:
+        if authored:
             item["authored_pair"] = bool(draft.get("declared_answer_boundary"))
         rows.append(item)
     for i in range(0, len(rows), 4):
@@ -310,17 +326,32 @@ def schedule(db, source, review, ir, *, candidate_ids=None):
             dict(
                 candidates=rows[i : i + 4],
                 categories=source.units[0]["categories"],
-                output_schema=(AuthoredAudit if stream else Audit).model_json_schema(),
+                output_schema=(AuthoredAudit if authored else Audit).model_json_schema(),
             )
         )
+    if replay:
+        skipped = set(candidate_ids) - following.keys()
+        if skipped:
+            from .formatting import queue_needed
+
+            review.drafts = [
+                {
+                    **d,
+                    "certainty": "review",
+                    "audit": dict(id=d["id"], decision="review", reason="候选原文超出单次复核范围，请人工核对"),
+                }
+                if d["id"] in skipped else d
+                for d in review.drafts
+            ]
+            queue_needed(db, source, review, candidate_ids=skipped)
     if not units:
         return
     groups = [[u] for u in units]
     if not stream:
         job = enqueue_audit(db, source, units, revision=review.version)
-        if source.payload["request"].get("parallel"):
+        if replay or source.payload["request"].get("parallel"):
             split(db, job, groups)
-        if not job.payload.get("joining"):
+        if not replay and not job.payload.get("joining"):
             return
     states = {
         d["id"]: dict(
@@ -332,7 +363,7 @@ def schedule(db, source, review, ir, *, candidate_ids=None):
             position=positions[d["question_block_ids"][0]],
         )
         for d in review.drafts
-        if not stream or d["id"] in following
+        if not authored or d["id"] in following
     }
     payload = {
         **job.payload,
@@ -350,6 +381,10 @@ def schedule(db, source, review, ir, *, candidate_ids=None):
 
 
 def publish_group(db, job, part):
+    publish_verdicts(db, job, part.id, zip(part.units, part.results, strict=True))
+
+
+def publish_verdicts(db, job, work_id, entries):
     from .import_monitor import event
 
     p = job.payload
@@ -366,15 +401,16 @@ def publish_group(db, job, part):
         or original.options.get("document_version") != version
         or source.payload.get("audit_job") != job.id
     ):
-        event(db, jid, "audit.superseded", job=part.id)
+        event(db, jid, "audit.superseded", job=work_id)
         return
     rows = {d["id"]: dict(d) for d in review.drafts}
     starts = known_starts(db, review)
-    if p.get("source_stream"):
+    authored = job.prompt_snapshot.get("audit_protocol") == 2
+    if authored:
         starts.update(authored_starts(source))
     matched = set()
     skipped = 0
-    for unit, result in zip(part.units, part.results, strict=True):
+    for unit, result in entries:
         inputs = {r["id"]: r for r in unit["candidates"]}
         for verdict in result["verdicts"]:
             ident = verdict["id"]
@@ -390,16 +426,21 @@ def publish_group(db, job, part):
             draft["audit"] = verdict
             if verdict["decision"] != "accept":
                 draft["certainty"] = "review"
-            elif p.get("source_stream") and verdict.get("omit_tags"):
+            elif authored and verdict.get("omit_tags"):
                 omitted = set(verdict["omit_tags"])
                 draft["tags"] = [tag for tag in draft["tags"] if tag not in omitted]
             matched.add(ident)
     if skipped:
-        event(db, jid, "audit.superseded", job=part.id, candidates=skipped)
+        event(db, jid, "audit.superseded", job=work_id, candidates=skipped)
     if matched:
         review.drafts = list(rows.values())
         db.flush()
-        apply_safe(db, source, review, candidate_ids=matched, receipt_suffix=f"audit-{part.id}")
+        if p.get("replay_review"):
+            from .formatting import queue_needed
+
+            queue_needed(db, source, review, candidate_ids=matched)
+        else:
+            apply_safe(db, source, review, candidate_ids=matched, receipt_suffix=f"audit-{work_id}")
 
 
 def apply(db, job, index, result):
@@ -421,7 +462,12 @@ def apply(db, job, index, result):
             event(db, job.payload.get("import_id") or job.payload.get("document_id"), "audit.superseded",
                   job=job.id, candidates=1)
         return
-    if job.kind == "import_audit_part" or index + 1 != len(job.units):
+    if job.kind == "import_audit_part":
+        return
+    if job.payload.get("replay_review"):
+        publish_verdicts(db, job, job.id, [(job.units[index], result)])
+        return
+    if index + 1 != len(job.units):
         return
     p = job.payload
     review = db.get(ImportReview, p["import_id"])

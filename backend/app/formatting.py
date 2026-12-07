@@ -181,6 +181,7 @@ def queue(db, source, review, row, round_no=1, *, manual_profile=None, field=Non
         kind="format",
         role="vision" if send_tables else "text",
         prompt_group="markdown_repair",
+        prompt_version_id=source.payload.get("replay_prompts", {}).get("markdown_repair") if source else None,
         model_id=model,
         import_unlimited=True,
         payload=dict(
@@ -327,7 +328,7 @@ def apply(db, job, result):
             pass
     review.drafts = rows
     db.flush()
-    if source and row["format_state"] == "passed":
+    if source and source.payload["request"].get("automatic") and row["format_state"] == "passed":
         apply_safe(db, source, review, only=row["id"], receipt_suffix=str(job.id))
 
 

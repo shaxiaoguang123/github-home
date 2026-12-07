@@ -446,7 +446,11 @@ def unit(jid: int, job_id: int, index: int, db: Session = Depends(get_db)):
     if not job or job.payload.get("import_id") != jid or not 0 <= index < len(job.units):
         raise HTTPException(404, "分片不存在")
     item = job.units[index]
-    blocks = item["candidates"][0]["blocks"] if job.payload.get("manual_candidate") else item.get("blocks", [])
+    blocks = (
+        list({bid: raw for candidate in item["candidates"] for bid, raw in candidate["blocks"]}.items())
+        if job.kind in ("import_audit", "import_audit_part")
+        else item.get("blocks", [])
+    )
     result = job.results[index] if index < len(job.results) else None
     recovery = split_scope(db, job, index)
     retired = {r["attempt"] for r in job.runs if r.get("before_split")}
@@ -464,8 +468,11 @@ def unit(jid: int, job_id: int, index: int, db: Session = Depends(get_db)):
             ),
             None,
         )
+    replay = replay_scope(db, job, index)
+    if replay:
+        replay["followup"] = replay_followup(db, job, replay)[0]
     return dict(
-        replay=replay_scope(db, job, index),
+        replay=replay,
         review=retained,
         split=recovery[0] if recovery else None,
         split_needed=(
@@ -711,12 +718,41 @@ def replay_scope(db, job, index):
         locked=len(protected),
         drafts=sum(bool(ids.intersection(blocks)) for blocks in drafts),
         blocks=len(ids),
-        context=len({bid for item in items for bid in item.get("context_block_ids", [])}),
+        context=len({bid for item in items for bid in item.get("context_block_ids", [])} - ids),
     )
 
 
 class Replay(Strict):
     expected: str = Field(pattern=r"^[0-9a-f]{64}$")
+    followup: bool = False
+
+
+def replay_followup(db, job, scope):
+    from .ai import profile_for
+    from .ai_config import current, read_private
+
+    original = (db.get(AIJob, job.payload["parent"]) or job) if job.payload.get("parent") else job
+    review_model = original.payload.get("request", {}).get("audit_model") or current(db).roles.get("review")
+    try:
+        reviewer = profile_for(db, "review", review_model or job.model_snapshot["id"])
+    except HTTPException:
+        return None, None
+    active = read_private(db, "ai_prompt_active", {})
+    if not {"import_quality", "markdown_repair"} <= active.keys():
+        return None, None
+    prompts = {group: active[group] for group in ("import_quality", "markdown_repair")}
+    request = {
+        "automatic": False,
+        "audit_model": reviewer["id"],
+        "audit_profile": digest(reviewer),
+        "format_ai": True,
+    }
+    preview = dict(
+        expected=digest([scope["expected"], reviewer, prompts]),
+        destination=reviewer["provider"]["base_url"],
+        model=reviewer["model_id"],
+    )
+    return preview, dict(request=request, replay_prompts=prompts)
 
 
 def split_scope(db, job, index):
@@ -839,18 +875,22 @@ def replay(jid: int, job_id: int, index: int, data: Replay, db: Session = Depend
 
     lock(db)
     old = db.get(AIJob, job_id)
-    if not old or old.payload.get("import_id") != jid or not 0 <= index < len(old.units):
+    f = db.get(ImportJob, jid)
+    if not f or not old or old.payload.get("import_id") != jid or not 0 <= index < len(old.units):
         raise HTTPException(404, "分片不存在")
     scope = replay_scope(db, old, index)
-    f = db.get(ImportJob, jid)
     version = f.options.get("document_version")
+    approved = scope
+    followup = None
+    if scope and data.followup:
+        approved, followup = replay_followup(db, old, scope)
     if (
-        not scope
-        or scope["expected"] != data.expected
+        not approved
+        or approved["expected"] != data.expected
         or f.status not in ("ready", "imported")
         or version != old.payload.get("document_version")
     ):
-        raise HTTPException(409, "原文或归属已改变，请刷新后重新确认范围")
+        raise HTTPException(409, "原文、归属或模型已经改变，请刷新后重新确认范围")
     model = old.model_snapshot["id"]
     if profile_for(db, "text", model) != old.model_snapshot:
         raise HTTPException(409, "原模型配置已变化，请重新选择页面分析")
@@ -865,7 +905,8 @@ def replay(jid: int, job_id: int, index: int, data: Replay, db: Session = Depend
             return {"job": active, "import_id": jid}
         raise HTTPException(409, "请先处理现有拆题任务")
     target = f
-    if scope["separate"]:
+    separate = scope["separate"] or data.followup
+    if separate:
         from .document_ir import fork_source
 
         previous = db.scalar(select(AIJob).where(AIJob.payload["replay_key"].as_string() == data.expected))
@@ -884,10 +925,10 @@ def replay(jid: int, job_id: int, index: int, data: Replay, db: Session = Depend
         payload=dict(
             import_id=target.id,
             document_version=version,
-            expected_revision=0 if scope["separate"] else db.get(ImportReview, jid).version,
-            request={"automatic": False},
+            expected_revision=0 if separate else db.get(ImportReview, jid).version,
             replay_key=data.expected,
             replay_of=[job_id, index],
+            **(followup or {"request": {"automatic": False}}),
         ),
     )
     job.prompt_snapshot = old.prompt_snapshot
@@ -901,6 +942,7 @@ def replay(jid: int, job_id: int, index: int, data: Replay, db: Session = Depend
         from_unit=scope["first"] + 1,
         to_unit=scope["last"] + 1,
         locked=scope["locked"],
+        followup=data.followup,
     )
     db.commit()
     return {"job": job.id, "import_id": target.id}

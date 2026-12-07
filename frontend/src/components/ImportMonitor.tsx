@@ -81,6 +81,7 @@ type Unit = {
     last: number;
     locked: number;
     drafts: number;
+    followup: { expected: string; destination: string; model: string } | null;
   } | null;
   split: {
     expected: string;
@@ -164,6 +165,7 @@ const verbs: Record<string, string> = {
   "audit.source_queued": "已入库题的来源复核已排队",
   "parts.joined": "已按原文顺序合并",
   "unit.replay": "已单独重跑原文片段",
+  "replay.audit_unavailable": "独立复核未启动，重拆草稿已保留",
   "unit.split": "已缩小本段处理范围",
   "unit.deferred": "保留原文转人工",
   "unit.needs_review": "拆题结果未通过校验，原文待处理",
@@ -377,6 +379,43 @@ function UnitPanel({
       setSplitting(false);
     }
   }
+  async function replay(followup: boolean) {
+    const plan = u.replay;
+    const approval = followup ? plan?.followup : plan;
+    if (!plan || !approval) return;
+    const from = plan.first + 1;
+    const to = plan.last + 1;
+    const range = from === to ? String(from) : from + " 至 " + to;
+    const review = plan.followup;
+    if (
+      !confirm(
+        `复用第 ${range} 段已识别的原文。将 ${plan.blocks} 个原文块、${plan.context} 个相邻上下文块和分类信息发送至 ${plan.destination} / ${plan.model}，预计 ${to - from + 1} 次拆题调用。` +
+          (followup && review
+            ? `\n候选及上述范围内的相关原文会发送至 ${review.destination} / ${review.model} 独立复核。需要模型排版时，只将该候选的 Markdown 发送至拆题模型。`
+            : "") +
+          (plan.separate || followup
+            ? `\n结果进入独立校对副本。原文件中受此范围影响的 ${plan.drafts} 份候选和 ${plan.locked} 道关联题目会保留。由你确认入库。`
+            : "\n结果进入当前校对区。") +
+          "\n本次可能计费，确认继续？",
+      )
+    )
+      return;
+    setReplaying(true);
+    try {
+      const result = await post<{ import_id: number }>(
+        base + "/" + jid + "/units/" + job.id + "/" + index + "/replay",
+        { expected: approval.expected, followup },
+      );
+      if (result.import_id !== jid)
+        navigate("/workspace/import/" + result.import_id);
+      toast(followup ? "已排队重拆并复核" : "已排队重新分析确认的原文范围");
+      await sync();
+    } catch (e) {
+      errorToast(e);
+    } finally {
+      setReplaying(false);
+    }
+  }
   return (
     <div className="trace-unit">
       <strong>第 {index + 1} 段</strong>
@@ -499,79 +538,38 @@ function UnitPanel({
         </details>
       )}
       {u.replay && (
-        <div className="trace-recovery">
+        <section className="trace-recovery" aria-label="重跑原文分片">
           {u.replay.first !== u.replay.last && (
             <p>
               题干与答案涉及第 {u.replay.first + 1} 至 {u.replay.last + 1}{" "}
               段，重拆时会一起核对。
             </p>
           )}
-          <Button
-            variant="secondary"
-            disabled={replaying}
-            onClick={async () => {
-              const scope = u.replay!;
-              if (
-                !confirm(
-                  "发送第 " +
-                    (scope.first === scope.last
-                      ? String(scope.first + 1)
-                      : scope.first + 1 + " 至 " + (scope.last + 1)) +
-                    " 段，共 " +
-                    scope.blocks +
-                    " 个原文块、" +
-                    scope.context +
-                    " 个相邻上下文块及分类信息至 " +
-                    scope.destination +
-                    " / " +
-                    scope.model +
-                    "。预计 " +
-                    (scope.last - scope.first + 1) +
-                    " 次拆题调用，复用已识别的原文。" +
-                    (scope.separate
-                      ? "结果进入独立校对副本，保留 " +
-                        scope.drafts +
-                        " 份已有候选及 " +
-                        scope.locked +
-                        " 道已关联题目。"
-                      : "结果进入当前校对区。") +
-                    "本次可能计费，确认继续？",
-                )
-              )
-                return;
-              setReplaying(true);
-              try {
-                const result = await post<{ import_id: number }>(
-                  base +
-                    "/" +
-                    jid +
-                    "/units/" +
-                    job.id +
-                    "/" +
-                    index +
-                    "/replay",
-                  { expected: scope.expected },
-                );
-                if (result.import_id !== jid)
-                  navigate("/workspace/import/" + result.import_id);
-                toast("已排队重新分析确认的原文范围");
-                await sync();
-              } catch (e) {
-                errorToast(e);
-              } finally {
-                setReplaying(false);
-              }
-            }}
-          >
-            {replaying
-              ? "正在排队"
-              : u.replay.first !== u.replay.last
+          {u.replay.followup && (
+            <p>
+              局部重拆后可继续独立复核并按需整理 Markdown，在副本里确认入库。
+            </p>
+          )}
+          <div className="trace-actions" aria-busy={replaying}>
+            {u.replay.followup && (
+              <Button disabled={replaying} onClick={() => void replay(true)}>
+                重拆并复核
+              </Button>
+            )}
+            <Button
+              variant="secondary"
+              disabled={replaying}
+              onClick={() => void replay(false)}
+            >
+              {u.replay.first !== u.replay.last
                 ? "核对关联分片并重拆"
                 : u.replay.separate
                   ? "另建副本重拆此段"
                   : "仅重拆此段"}
-          </Button>
-        </div>
+            </Button>
+            {replaying && <span role="status">正在排队</span>}
+          </div>
+        </section>
       )}
       {u.result != null && (
         <details>
@@ -616,7 +614,9 @@ function Events({ jid }: { jid: number }) {
           {e.details.unit && "· 第 " + e.details.unit + " 段"}{" "}
           {e.details.page && "· 第 " + e.details.page + " 页"}{" "}
           {e.details.pages && "· " + e.details.pages + " 页"}{" "}
-          {e.action === "ocr.done" && !!e.details.failed && "· " + e.details.failed + " 页失败"}{" "}
+          {e.action === "ocr.done" &&
+            !!e.details.failed &&
+            "· " + e.details.failed + " 页失败"}{" "}
           {e.details.reason && (problems[e.details.reason] || e.details.reason)}
         </li>
       ))}
@@ -755,7 +755,8 @@ export function ImportMonitor({ jid }: { jid: number }) {
                     pick(null);
                   }}
                 >
-                  {j.manual_audit ? "单题独立复核" : kinds[j.kind] || j.kind} #{j.id}
+                  {j.manual_audit ? "单题独立复核" : kinds[j.kind] || j.kind} #
+                  {j.id}
                   <small>
                     {j.joining
                       ? "等待合并"
@@ -773,7 +774,9 @@ export function ImportMonitor({ jid }: { jid: number }) {
               {job ? (
                 <>
                   <h3>
-                    {job.manual_audit ? "单题独立复核" : kinds[job.kind] || job.kind}
+                    {job.manual_audit
+                      ? "单题独立复核"
+                      : kinds[job.kind] || job.kind}
                     {job.format_field &&
                       (job.format_field === "stem" ? " · 题干" : " · 来源答案")}
                     {job.send_tables && "（含本题表格裁图）"} · {job.done}/
@@ -1081,8 +1084,8 @@ export function ImportIssues() {
               >
                 文件 #{r.file} {r.provider}{" "}
                 {r.job && "任务 #" + r.job + " · 第 " + r.unit + " 段"}{" "}
-                {r.page && "第 " + r.page + " 页"}{" "}
-                {r.title || r.candidate} {r.blocks && r.blocks + " 个原文块"} →
+                {r.page && "第 " + r.page + " 页"} {r.title || r.candidate}{" "}
+                {r.blocks && r.blocks + " 个原文块"} →
               </Link>
               {!!r.reasons?.length && (
                 <small>

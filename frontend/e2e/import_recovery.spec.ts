@@ -290,7 +290,10 @@ test("a corrupt PDF page stays local while later pages and targeted recovery rem
       file: {
         name: "failed-middle.pdf",
         mimeType: "application/pdf",
-        buffer: Buffer.concat([pdf, Buffer.from("\n% " + unique(info.project.name) + "\n")]),
+        buffer: Buffer.concat([
+          pdf,
+          Buffer.from("\n% " + unique(info.project.name) + "\n"),
+        ]),
       },
     },
   });
@@ -304,33 +307,56 @@ test("a corrupt PDF page stays local while later pages and targeted recovery rem
   await page.goto("/workspace/import");
   await page.getByText(/^需要处理 · /).click();
   await page.getByText(/^页面识别失败 · /).click();
-  await page.getByRole("link", { name: new RegExp("文件 #" + id + ".*第 2 页") }).click();
+  await page
+    .getByRole("link", { name: new RegExp("文件 #" + id + ".*第 2 页") })
+    .click();
   await expect(page).toHaveURL(/ocrPage=2/);
   const detail = page.locator(".import-detail");
-  await expect(detail.getByText("部分页面待重识别", { exact: true })).toBeVisible();
-  await expect(detail.getByText("2/3 页 · 1 页失败", { exact: true })).toBeVisible();
+  await expect(
+    detail.getByText("部分页面待重识别", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    detail.getByText("2/3 页 · 1 页失败", { exact: true }),
+  ).toBeVisible();
   await expect(page.getByLabel("原始资料页码")).toHaveValue("1");
-  await expect(page.getByText("第 2 页识别失败，可从资料详情重试。")).toBeVisible();
+  await expect(
+    page.getByText("第 2 页识别失败，可从资料详情重试。"),
+  ).toBeVisible();
   await expect(page.getByAltText("原始资料第 2 页")).toBeVisible();
   await page.getByRole("button", { name: /展开分片与执行记录/ }).click();
-  await expect(page.getByRole("link", { name: "第 2 页识别失败" })).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "第 2 页识别失败" }),
+  ).toBeVisible();
   await expect(page.getByText(/页面识别结束.*1 页失败/)).toBeVisible();
   await page.getByRole("button", { name: /收起分片与执行记录/ }).click();
-  for (const [width, height] of [[1440, 900], [390, 844]]) {
+  for (const [width, height] of [
+    [1440, 900],
+    [390, 844],
+  ]) {
     await page.setViewportSize({ width, height });
     for (const theme of ["light", "dark"] as const) {
       await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" });
-      await expect(page.getByRole("button", { name: "重试失败页", exact: true })).toBeVisible();
-      await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+      await expect(
+        page.getByRole("button", { name: "重试失败页", exact: true }),
+      ).toBeVisible();
+      await expect
+        .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
         .toBeLessThanOrEqual(width);
-      await page.screenshot({ path: info.outputPath(`partial-ocr-${width}-${theme}.png`) });
+      await page.screenshot({
+        path: info.outputPath(`partial-ocr-${width}-${theme}.png`),
+      });
     }
   }
   await page.getByRole("button", { name: "重试失败页", exact: true }).click();
-  await expect.poll(async () => {
-    const job = await read();
-    return job.status === "ready" && job.options.document_version !== before.options.document_version;
-  }).toBe(true);
+  await expect
+    .poll(async () => {
+      const job = await read();
+      return (
+        job.status === "ready" &&
+        job.options.document_version !== before.options.document_version
+      );
+    })
+    .toBe(true);
   const after = await read();
   expect(after.options.retry_count).toBe(1);
   expect(after.failed_pages).toEqual([2]);
@@ -382,13 +408,44 @@ test("a truncated result is held until the owner approves smaller question range
   browserName,
 }, info) => {
   const requests: string[][] = [];
+  const followup: string[] = [];
   const server = createServer(async (req, res) => {
     const chunks: Buffer[] = [];
     for await (const chunk of req) chunks.push(chunk);
     const text = JSON.parse(Buffer.concat(chunks).toString()).messages.at(-1)
       .content[0].text;
-    const blocks = JSON.parse(text).blocks as [string, string][];
-    requests.push(blocks.map(([, value]) => value));
+    const unit = JSON.parse(text);
+    const blocks = (unit.blocks || []) as [string, string][];
+    let output;
+    if (unit.candidates) {
+      followup.push("audit");
+      if (followup.length === 1) {
+        res
+          .writeHead(502)
+          .end('{"error":{"message":"Test audit interruption"}}');
+        return;
+      }
+      output = {
+        verdicts: unit.candidates.map(({ id }: { id: string }) => ({
+          id,
+          decision: "accept",
+          reason: "题干与原文答案相符",
+        })),
+      };
+    } else if (unit.fields) {
+      followup.push("format");
+      output = { decision: "pass", edits: [], reason: "已核对行内公式" };
+    } else {
+      requests.push(blocks.map(([, value]) => value));
+      output = {
+        questions: [
+          {
+            question: blocks[0][0],
+            answers: [{ start: blocks[1][0], end: blocks[1][0] }],
+          },
+        ],
+      };
+    }
     res.setHeader("Content-Type", "application/json");
     res.end(
       JSON.stringify({
@@ -401,14 +458,7 @@ test("a truncated result is held until the owner approves smaller question range
             finish_reason: blocks.length === 4 ? "length" : "stop",
             message: {
               role: "assistant",
-              content: JSON.stringify({
-                questions: [
-                  {
-                    question: blocks[0][0],
-                    answers: [{ start: blocks[1][0], end: blocks[1][0] }],
-                  },
-                ],
-              }),
+              content: JSON.stringify(output),
             },
           },
         ],
@@ -416,16 +466,29 @@ test("a truncated result is held until the owner approves smaller question range
     );
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  let priorRoles: Record<string, string> | undefined;
   try {
     const address = server.address();
     if (!address || typeof address === "string")
       throw Error("Missing provider port");
+    await page.addInitScript(() =>
+      localStorage.setItem("margin-theme", "system"),
+    );
     await login(page);
     const provider = "resize-" + browserName;
     await registerProvider(page, provider, address.port);
+    priorRoles = (await (await page.request.get("/api/ai/config")).json())
+      .roles;
+    await mutate(page, "/ai/config/roles", "PUT", {
+      roles: { ...priorRoles, review: provider },
+    });
+    await mutate(page, "/v3/ai/providers/" + provider + "/scheduling", "PUT", {
+      limit: 2,
+      expected_revision: 0,
+    });
     const lines = [
       "1. How does paging work (" + browserName + ")?",
-      "Maps addresses into frames.",
+      "Maps addresses into frames using $p + o$.",
       "2. What does a mutex protect (" + browserName + ")?",
       "A critical section.",
     ];
@@ -510,22 +573,89 @@ test("a truncated result is held until the owner approves smaller question range
       .getByRole("button", { name: /拆题与归属/ })
       .click();
     await expect(page.getByText(/题干与答案涉及第 1 至 2 段/)).toBeVisible();
+    const replayPanel = page.getByRole("region", { name: "重跑原文分片" });
+    const chain = replayPanel.getByRole("button", { name: "重拆并复核" });
+    for (const viewport of [
+      { width: 1440, height: 900 },
+      { width: 390, height: 844 },
+    ]) {
+      await page.setViewportSize(viewport);
+      for (const colorScheme of ["light", "dark"] as const) {
+        await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+        await expect(page.locator("html")).toHaveAttribute(
+          "data-theme",
+          colorScheme,
+        );
+        await chain.scrollIntoViewIfNeeded();
+        expect(
+          await page.evaluate(
+            () => document.documentElement.scrollWidth <= innerWidth,
+          ),
+        ).toBe(true);
+        await replayPanel.screenshot({
+          path: info.outputPath(
+            `replay-chain-${viewport.width}-${colorScheme}.png`,
+          ),
+        });
+      }
+    }
     let grant = "";
     page.once("dialog", async (dialog) => {
       grant = dialog.message();
       await dialog.accept();
     });
     const replayed = page.waitForResponse((r) => r.url().endsWith("/replay"));
-    await page.getByRole("button", { name: "核对关联分片并重拆" }).click();
+    await chain.click();
     const copy = (await (await replayed).json()).import_id;
     expect(copy).not.toBe(id);
     expect(grant).toContain("预计 2 次拆题调用");
+    expect(grant).toContain("独立复核");
+    expect(grant).toContain("由你确认入库");
     await expect(page).toHaveURL(new RegExp("/workspace/import/" + copy + "$"));
-    await expect.poll(() => requests.length).toBe(5);
+    await page.getByRole("button", { name: /展开分片与执行记录/ }).click();
+    const phases = page.getByRole("navigation", { name: "处理阶段" });
+    await phases.getByRole("button", { name: /独立复核/ }).click();
+    await expect(
+      page.getByText("上次请求可能已计费，需确认后才能重发"),
+    ).toBeVisible();
+    await page.locator(".trace-grid").screenshot({
+      path: info.outputPath("replay-chain-audit-interrupted.png"),
+    });
+    page.once("dialog", (dialog) => dialog.accept());
+    await page.getByRole("button", { name: "核对后重发", exact: true }).click();
+    await phases.getByRole("button", { name: /格式审查/ }).click();
+    await expect(page.getByText("第 1 段", { exact: true })).toBeVisible();
+    await expect.poll(() => followup).toEqual(["audit", "audit", "format"]);
+    await expect
+      .poll(async () => {
+        const detail = await (
+          await page.request.get("/api/import/" + copy)
+        ).json();
+        expect(detail.result_ids).toEqual([]);
+        return detail.extraction?.formatting;
+      })
+      .toBe(0);
+    const copied = await (
+      await page.request.get(`/api/v2/import/${copy}/review`)
+    ).json();
+    expect(
+      copied.drafts.map(
+        (row: { audit: { reason: string } }) => row.audit.reason,
+      ),
+    ).toEqual(["题干与原文答案相符", "题干与原文答案相符"]);
+    expect(requests).toEqual([
+      lines,
+      lines.slice(0, 2),
+      lines.slice(2),
+      lines.slice(0, 2),
+      lines.slice(2),
+    ]);
     expect(
       (await (await page.request.get("/api" + path)).json()).drafts[0].answer,
     ).toBe(ownerText);
   } finally {
+    if (priorRoles)
+      await mutate(page, "/ai/config/roles", "PUT", { roles: priorRoles });
     server.closeAllConnections();
     server.close();
   }
