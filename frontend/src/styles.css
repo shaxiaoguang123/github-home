@@ -5843,6 +5843,7 @@ dialog.editor-fullscreen::backdrop { background: #12251d60; }
 .v3-document{min-height:420px;padding:24px;line-height:1.85;outline:none;overflow-wrap:anywhere;overflow-x:auto}
 .v3-document img{max-width:100%;height:auto;cursor:grab}
 .v3-document .tiptap-mathematics-render--editable{cursor:pointer}
+.v3-document [data-type="inline-math"]{display:inline-block;position:relative;padding-inline:.1em}
 .v3-document [data-type="block-math"]{text-align:center;overflow-x:auto;margin-block:1em;padding-block:.3em}
 .v3-formula-preview{overflow-x:auto;padding-block:8px}
 .v3-formula-preview:empty{display:none}
