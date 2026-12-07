@@ -51,6 +51,7 @@ AUTHORED_POLICY = """
 instructions 表示作者为多道独立题写下的共用说明，核对题目时应一并阅读。它是题设说明，不属于答案范围。
 numbered_part=true 表示程序已核对编号小题和对应解答，并排除其他已配对小题的原文。编号后的断言可以是完整判断题。公式中的上标可能单列为原文块，应连读连续的题干或答案块。
 inline_verdict 是作者印在判断题开头的 T 或 F，后面的 Solution 是解释。两者共同组成参考答案。保留原文定位及题干的断言措辞。
+verified_proof_ends 中的原文块，末尾的替换字符已由本地页图核对为证毕方块。块中其余字符仍应按原文核对。
 prerequisite_parts 是本小问提到的前置小问原文位置。核对本小问与自身答案时保留这些引用，题组依赖由校对流程处理。
 正例：循环缓冲区的规则与作者配对的实现均完整，分类正确，尽管无显式命令也选 accept。
 反例：题号 8 的源代码被归到题号 7，选 review 并引用错归块。不要把对代码正确性的评价写成归属问题。
@@ -179,6 +180,7 @@ def audit_input(draft, blocks, positions, starts, *, allowed=None, numbered_bloc
     ]
     if sum(len(b[1]) for b in raw) > 18000:
         return None, None
+    proof_ends = [bid for bid, _ in raw if blocks[positions[bid]].get("pdf_proof_end")]
     end = max(positions[b] for b in ids) + 1
     after = blocks[end]["id"] if end < len(blocks) else None
     return dict(
@@ -189,6 +191,7 @@ def audit_input(draft, blocks, positions, starts, *, allowed=None, numbered_bloc
         **({"prerequisite_parts": prerequisites} if prerequisites else {}),
         **({"numbered_part": True} if numbered_blocks is not None else {}),
         **({"inline_verdict": draft["inline_verdict"]} if draft.get("inline_verdict") else {}),
+        **({"verified_proof_ends": proof_ends} if proof_ends else {}),
         proposed_category=bool(draft.get("new_category")),
         rationale=draft.get("rationale", ""),
         category=draft.get("category_id") or draft.get("new_category"),

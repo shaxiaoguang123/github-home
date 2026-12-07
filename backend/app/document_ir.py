@@ -165,13 +165,42 @@ def pdf_raster_regions(page, image_size):
             yield box
 
 
-def pdf_lines(page, image_size):
+def proof_end_square(page, image, textpage, previous, glyph):
+    def location(index):
+        x0, y0, x1, y1 = textpage.get_charbox(index)
+        return bounds([to_device(page, *image.size, x, y) for x in (x0, x1) for y in (y0, y1)])
+
+    left, top, right, bottom = location(glyph)
+    width, height = right - left, bottom - top
+    if not 0.8 * image.width <= left < right <= 0.96 * image.width or not 8 <= width <= 64:
+        return None
+    if not 0.8 * width <= height <= 1.25 * width:
+        return None
+    _, text_top, text_right, text_bottom = location(previous)
+    if left - text_right < 2 * width or min(bottom, text_bottom) <= max(top, text_top):
+        return None
+    margin = max(2, width // 5)
+    patch = image.crop((left - margin, top - margin, right + margin, bottom + margin)).convert("L")
+    ink = patch.point(lambda value: 255 if value < 96 else 0)
+    if not (box := ink.getbbox()):
+        return None
+    expected = (margin, margin, margin + width, margin + height)
+    if any(abs(actual - target) > max(2, margin - 1) for actual, target in zip(box, expected, strict=True)):
+        return None
+    shape = ink.crop(box)
+    if shape.histogram()[255] < 0.94 * shape.width * shape.height:
+        return None
+    return right, width, top
+
+
+def pdf_lines(page, image_size, *, image=None):
     """Build each line and its ink bounds from the same PDFium character indices."""
     width, height = image_size
     lines = []
     textpage = page.get_textpage()
     chars, rects, indices = [], [], []
     hyphens = set()
+    proof_marks = []
 
     def flush():
         raw = "".join(chars)
@@ -196,6 +225,13 @@ def pdf_lines(page, image_size):
                     instruction_x = to_device(page, width, height, x, y)[0] / width
                     if math.isfinite(instruction_x) and 0 <= instruction_x <= 1:
                         item["pdf_instruction_x"] = round(instruction_x, 7)
+                if image is not None and raw.rstrip().endswith("�"):
+                    terminal = len(raw.rstrip()) - 1
+                    prefix = raw[:terminal].rstrip()
+                    if prefix.endswith((".", "?", "!", "。", "？", "！")) and (
+                        square := proof_end_square(page, image, textpage, indices[len(prefix) - 1], indices[terminal])
+                    ):
+                        proof_marks.append((item, terminal, square))
             lines.append(item)
         chars.clear()
         rects.clear()
@@ -225,6 +261,20 @@ def pdf_lines(page, image_size):
         flush()
     finally:
         textpage.close()
+    columns = {}
+    for _, _, (right, width, top) in proof_marks:
+        first, last = columns.get((right, width), (top, top))
+        columns[right, width] = min(first, top), max(last, top)
+    for item, offset, (right, width, top) in proof_marks:
+        repeats = (
+            columns[x, size]
+            for x in range(right - 2, right + 3)
+            for size in range(width - 2, width + 3)
+            if (x, size) in columns
+        )
+        if any(first <= top - width or last >= top + width for first, last in repeats):
+            visible = item.get("pdf_text", item["text"])
+            item.update(pdf_text=visible[:offset] + "■" + visible[offset + 1:], pdf_proof_end=True)
     try:
         worked_examples(page, image_size, lines, to_device)
     except (PdfiumError, ValueError, OverflowError):
@@ -339,6 +389,7 @@ def build_ir(job_id, version, file_hash, pages, attachment_id):
                             "table_end",
                             "scan_layout",
                             "pdf_instruction_x",
+                            "pdf_proof_end",
                         )
                         if k in item
                     },

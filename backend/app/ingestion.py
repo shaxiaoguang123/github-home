@@ -223,7 +223,7 @@ def finish_extraction(db, job, results, *, part=None):
                 rows[rid]["flags"] = list(dict.fromkeys(rows[rid]["flags"] + row["flags"]))
             else:
                 rows[rid] = row
-    from .markdown_checks import pdf_exponent, question_title
+    from .markdown_checks import pdf_exponent, question_title, unresolved_source_glyph
 
     notes = ir.get("footnotes", [])
     citations = collect_citations(list(rows.values()), blocks, notes, covered)
@@ -278,7 +278,7 @@ def finish_extraction(db, job, results, *, part=None):
             row["flags"].append("code_truncated")
         if any(
             (blocks[b].get("confidence") is not None and blocks[b]["confidence"] < 0.8)
-            or "�" in blocks[b]["raw_text"]
+            or unresolved_source_glyph(blocks[b])
             for b in draft_blocks(row)
         ):
             row["flags"].append("ocr_uncertain")

@@ -45,6 +45,16 @@ def display_text(block):
     return "".join((" " if i in positions else "") + ch for i, ch in enumerate(text)) if positions else text
 
 
+def unresolved_source_glyph(block):
+    raw = block["raw_text"]
+    if (
+        block.get("extraction_method") == "native-pdf" and block.get("pdf_proof_end")
+        and raw.rstrip().endswith("�") and block.get("pdf_text", "").rstrip().endswith("■")
+    ):
+        raw = raw.rstrip()[:-1]
+    return "�" in raw
+
+
 def pdf_exponent(before, number, after):
     digits = number["raw_text"].strip()
     if (

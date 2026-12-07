@@ -334,6 +334,48 @@ def test_scanned_linked_choices_preserve_each_target_stem_without_its_solution()
     assert objective_frames(ir["blocks"]) == []
 
 
+def test_scanned_standalone_solutions_keep_their_tail_before_identified_scratch_paper():
+    ir = native_pages(
+        (
+            "Problem 1. [2 points] Information (2 parts)",
+            "(a) [1 point] Write your name on the cover page.", "Solution: OK!",
+            "(b) [1 point] Write your name at the top of each page.", "Solution: OK!",
+        ),
+        (
+            "Please solve problems (3) and (4) using dynamic programming.",
+            "Provide the recurrence and running time.",
+            "Problem 2.[2 points] Running times",
+            "Indicate the time complexity of each. (1 point each)",
+            "(a)Problem 3: First Problem", "Polynomial", "Pseudopolynomial", "Solution: Polynomial",
+            "(b)Problem 4: Second Problem", "Polynomial", "Pseudopolynomial", "Solution: Polynomial",
+        ),
+        (
+            "Quiz solutions", "Name.", "Problem 3.[4 points] First Problem",
+            "Give an algorithm in O(n) time.", "Solution: Scan the list.",
+        ),
+        (
+            "Quiz solutions", "Name.", "Problem 4.[4 points] Second Problem",
+            "Give an algorithm in O(n²) time.", "Solution:", "Use a table indexed by both endpoints.",
+            "(See scratch S1 for common mistakes.)",
+        ),
+        ("Quiz solutions", "Name.", "SCRATCHPAPER1.DONOTREMOVEFROMTHEEXAM.", "Common mistakes for Problem 4."),
+    )
+    for block in ir["blocks"]:
+        block["extraction_method"] = "rapidocr-cpu"
+        if block["raw_text"] == "Name.":
+            for point in block["regions"][0]["polygon"]:
+                point[1] -= 0.025
+    _, _, first, second = objective_frames(ir["blocks"])
+    assert first["answer"] == ["p003-b005"]
+    assert second["stem"] == ["p004-b003", "p004-b004"]
+    assert second["answer"] == ["p004-b005", "p004-b006", "p004-b007"]
+    assert first["instructions"] == second["instructions"] == ["p002-b001", "p002-b002"]
+    assert all("source_symbol" in frame["review_flags"] for frame in (first, second))
+    assert not any(u.get("source_answer_frames") for u in chunk_units(ir, [], "standard", first_page=3))
+    ir["blocks"][-2]["raw_text"] = "Continuation of the previous solution."
+    assert objective_frames(ir["blocks"])[-1] == first
+
+
 def test_scored_nested_judgments_keep_source_rubric_but_show_verdict_only_in_answer():
     from app.import_audit import audit_input
 
@@ -402,6 +444,54 @@ def test_legacy_scored_parts_require_evidence_for_unlabelled_formula_answers():
     assert standalone["stem"] == ["p001-b008", "p001-b009"] and standalone["answer"] == ["p001-b010"]
     ir["blocks"][4]["raw_text"] = "A(x) = x^3"
     assert objective_frames(ir["blocks"]) == [standalone]
+
+
+def test_repeated_native_proof_squares_are_rendered_without_erasing_other_unknown_glyphs(monkeypatch):
+    from contextlib import closing
+    from io import BytesIO
+
+    import pypdfium2 as pdfium
+    from reportlab.pdfgen.canvas import Canvas
+
+    from app.document_ir import pdf_lines
+    from app.markdown_checks import unresolved_source_glyph
+    from app.ocr_worker import render_scale
+
+    stream = BytesIO()
+    doc = Canvas(stream, pagesize=(650, 650), invariant=True)
+    for y, text, x, mark in (
+        (560, "The first proof is complete.", 557, "■"),
+        (510, "The + term still needs review.", 557, "■"),
+        (460, "The mark is part of the explanation.", 557, "+"),
+        (410, "The middle mark needs inspection.", 370, "■"),
+        (360, "The remaining expression equals", 557, "■"),
+    ):
+        doc.drawString(41, y, text)
+        doc.drawString(x, y, mark)
+    doc.showPage()
+    doc.drawString(41, 560, "The isolated mark needs inspection.")
+    doc.drawString(557, 560, "■")
+    doc.save()
+    unicode_at = pdfium.raw.FPDFText_GetUnicode
+
+    def unreadable(*args):
+        char = unicode_at(*args)
+        return ord("�") if char in (ord("■"), ord("+")) else char
+
+    monkeypatch.setattr(pdfium.raw, "FPDFText_GetUnicode", unreadable)
+    with closing(pdfium.PdfDocument(stream.getvalue())) as document:
+        first, second = document[0], document[1]
+        image = first.render(scale=render_scale(*first.get_size())).to_pil()
+        lines = pdf_lines(first, image.size, image=image)
+        image2 = second.render(scale=render_scale(*second.get_size())).to_pil()
+        (isolated,) = pdf_lines(second, image2.size, image=image2)
+    assert [bool(line.get("pdf_proof_end")) for line in lines] == [True, True, False, False, False]
+    assert not isolated.get("pdf_proof_end")
+    assert all(line["text"].endswith("�") for line in lines)
+    assert lines[0]["pdf_text"].endswith("■")
+    assert "The � term" in lines[1]["pdf_text"] and lines[1]["pdf_text"].endswith("■")
+    blocks = [{**line, "raw_text": line["text"], "extraction_method": "native-pdf"} for line in lines]
+    assert [unresolved_source_glyph(block) for block in blocks] == [False, True, True, True, True]
 
 
 def test_pdf_pseudocode_uses_native_instruction_columns_and_preserves_raw_lines():

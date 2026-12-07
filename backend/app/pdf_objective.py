@@ -14,6 +14,11 @@ LEGACY_PART = re.compile(r"^\(([a-z])\)\s*\((\d+(?:\.\d+)?)\s*points?\)(?=\s|$)"
 SCORED_SECTION = re.compile(r"^(?:problem|question)\s+(\d+)[.:]\s*\[(\d+(?:\.\d+)?)\s*points?\]\s*(\S.*)$", re.I)
 LINKED_CHOICE = re.compile(r"^\(([a-z])\)\s*(?:problem|question)\s*(\d+)\s*:\s*(\S.*)$", re.I)
 EACH_POINT = re.compile(r"\(1\s*point\s+each\)\.?$", re.I)
+SCANNED_RUBRIC = re.compile(
+    r"^(?:please\s+)?(?:solve|answer|complete)\s+(?:problems|questions)\s+"
+    r"(?P<numbers>\(\d+\)(?:\s*,?\s*(?:and\s+)?\(\d+\))+)\s+using\s+\S", re.I
+)
+SCAN_SCRATCH_HEADING = re.compile(r"^scratchpaper\d+\.?donotremovefromthe(?:exam|quiz|test)\.?$", re.I)
 PART_COUNT = re.compile(r"\((\d{1,2})\s+(?:parts|items|subquestions)\)\s*$", re.I)
 PART = re.compile(r"^\(([a-z])\)\s+(?:(T\s+F|True\s+False)\s+)?\S", re.I)
 POINTS = re.compile(r"\[(\d+(?:\.\d+)?)\s+points?\]", re.I)
@@ -222,7 +227,58 @@ def linked_choice_frames(blocks):
             b["page"] == blocks[end]["page"] > section[cutoff - 1]["page"] and row_top(b) < 0.12 for b in tail
         ))):
             frames.extend(attach_layout(section[:cutoff], local))
-    return frames
+    if frames:
+        frames.extend(scanned_standalone_frames(blocks, sections))
+    return sorted(frames, key=lambda frame: frame["stem"][0])
+
+
+def scanned_standalone_frames(blocks, sections):
+    frames = []
+    starts = sorted(i for i, _ in sections.values())
+    for i, block in enumerate(blocks):
+        rubric = SCANNED_RUBRIC.match(block["raw_text"].strip())
+        if not rubric or block.get("extraction_method") != "rapidocr-cpu":
+            continue
+        stop = next((j for j in starts if j > i), len(blocks))
+        guidance = blocks[i:stop]
+        numbers = re.findall(r"\d+", rubric["numbers"])
+        if (
+            not 1 <= len(guidance) <= 6 or not 2 <= len(numbers) == len(set(numbers)) <= 12
+            or any(b["page"] != block["page"] or b["kind"] != "paragraph" for b in guidance)
+            or any(num not in sections or sections[num][0] < stop for num in numbers)
+        ):
+            continue
+        for num in numbers:
+            start = sections[num][0]
+            page = blocks[start]["page"]
+            finish = next((j for j in range(start + 1, len(blocks)) if blocks[j]["page"] != page), len(blocks))
+            if row_top(blocks[start]) >= 0.25 or blocks[start].get("extraction_method") != "rapidocr-cpu" or any(
+                start < j < finish for j in starts
+            ):
+                continue
+            if finish < len(blocks):
+                next_page = blocks[finish]["page"]
+                following = next((b for b in blocks[finish:] if row_top(b) >= 0.13 or b["page"] != next_page), None)
+                if next_page != page + 1 or not following or following["page"] != next_page or not (
+                    SCORED_SECTION.match(following["raw_text"].strip())
+                    or SCAN_SCRATCH_HEADING.fullmatch(re.sub(r"\s+", "", following["raw_text"]))
+                ):
+                    continue
+            visible = blocks[start:finish]
+            openings = [(k, match[1]) for k, b in enumerate(visible) if (match := ANSWER.fullmatch(b["raw_text"].strip()))]
+            if len(openings) != 1:
+                continue
+            answer, first_line = openings[0]
+            if answer < 2 or (not first_line and answer == len(visible) - 1) or any(
+                PART.match(b["raw_text"].strip()) for b in visible[1:answer]
+            ):
+                continue
+            frames.append(dict(
+                stem=[b["id"] for b in visible[:answer]], answer=[b["id"] for b in visible[answer:]],
+                layout=[], instructions=[b["id"] for b in guidance], review_flags=["source_symbol"],
+            ))
+    counts = Counter(frame["stem"][0] for frame in frames)
+    return [frame for frame in frames if counts[frame["stem"][0]] == 1]
 
 
 def words(text):
@@ -418,8 +474,10 @@ def binary_statement(match):
 
 
 def uncertain_legacy_symbols(block):
-    raw = block["raw_text"]
-    return block.get("extraction_method") != "native-pdf" or "�" in raw or re.search(r"=\s*\.|=[ \t]+[<>]", raw)
+    from .markdown_checks import unresolved_source_glyph
+
+    return (block.get("extraction_method") != "native-pdf" or unresolved_source_glyph(block)
+            or re.search(r"=\s*\.|=[ \t]+[<>]", block["raw_text"]))
 
 
 def binary_group(blocks, start, end, instructions, section):

@@ -527,7 +527,7 @@ def read_page(source, pdf, renderer, number, job_id, attempt, *, forced=False, p
                     "render_scale": scale,
                 }
                 if not forced and reliable_text(native_text):
-                    blocks = pdf_lines(page, image.size)
+                    blocks = pdf_lines(page, image.size, image=image)
                     if reliable_text("\n".join(b["text"] for b in blocks)):
                         blocks, confidence, scan_overlay = supplement_pdf_page(
                             page, image, blocks, job_id, attempt, number
