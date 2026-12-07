@@ -1722,5 +1722,346 @@
       "resolved_reference_occurrences": 176,
       "copied_source_definition_lines": 119
     }
+  },
+  "same_revision_independent_rerun": {
+    "revision": "c4d9bf29ab36bc602a5adca536630fb91a06b4b9",
+    "clean_checkout": true,
+    "workers": 4,
+    "cohort": "independent",
+    "files": {
+      "django-general": {
+        "extracted": 14,
+        "stem_exact": 14,
+        "answer_exact": 14,
+        "category_exact": 14,
+        "stored_exact": 13,
+        "stored_inexact": 0,
+        "stored_duplicates": 0,
+        "reference_leaks": 0,
+        "calls": 4,
+        "reported_tokens": 21549,
+        "calls_with_usage": 4,
+        "strict_gate": true,
+        "seconds": 21.2,
+        "held_reasons": {
+          "format_review": 1
+        },
+        "peak_in_flight": 4,
+        "errors": {},
+        "expected": 14,
+        "exit_code": 0
+      },
+      "django-install": {
+        "extracted": 5,
+        "stem_exact": 5,
+        "answer_exact": 5,
+        "category_exact": 5,
+        "stored_exact": 5,
+        "stored_inexact": 0,
+        "stored_duplicates": 0,
+        "reference_leaks": 0,
+        "calls": 2,
+        "reported_tokens": 10568,
+        "calls_with_usage": 2,
+        "strict_gate": true,
+        "seconds": 22.6,
+        "held_reasons": {},
+        "peak_in_flight": 2,
+        "errors": {},
+        "expected": 5,
+        "exit_code": 0
+      },
+      "django-usage": {
+        "extracted": 5,
+        "stem_exact": 5,
+        "answer_exact": 5,
+        "category_exact": 5,
+        "stored_exact": 5,
+        "stored_inexact": 0,
+        "stored_duplicates": 0,
+        "reference_leaks": 0,
+        "calls": 1,
+        "reported_tokens": 6020,
+        "calls_with_usage": 1,
+        "strict_gate": true,
+        "seconds": 20.62,
+        "held_reasons": {},
+        "peak_in_flight": 1,
+        "errors": {},
+        "expected": 5,
+        "exit_code": 0
+      },
+      "django-models": {
+        "extracted": 6,
+        "stem_exact": 6,
+        "answer_exact": 6,
+        "category_exact": 6,
+        "stored_exact": 6,
+        "stored_inexact": 0,
+        "stored_duplicates": 0,
+        "reference_leaks": 0,
+        "calls": 2,
+        "reported_tokens": 10153,
+        "calls_with_usage": 2,
+        "strict_gate": true,
+        "seconds": 17.83,
+        "held_reasons": {},
+        "peak_in_flight": 2,
+        "errors": {},
+        "expected": 6,
+        "exit_code": 0
+      },
+      "django-admin": {
+        "extracted": 11,
+        "stem_exact": 11,
+        "answer_exact": 11,
+        "category_exact": 11,
+        "stored_exact": 11,
+        "stored_inexact": 0,
+        "stored_duplicates": 0,
+        "reference_leaks": 0,
+        "calls": 2,
+        "reported_tokens": 11865,
+        "calls_with_usage": 2,
+        "strict_gate": true,
+        "seconds": 20.26,
+        "held_reasons": {},
+        "peak_in_flight": 2,
+        "errors": {},
+        "expected": 11,
+        "exit_code": 0
+      },
+      "django-troubleshooting": {
+        "extracted": 3,
+        "stem_exact": 3,
+        "answer_exact": 3,
+        "category_exact": 2,
+        "stored_exact": 3,
+        "stored_inexact": 0,
+        "stored_duplicates": 0,
+        "reference_leaks": 0,
+        "calls": 1,
+        "reported_tokens": 5438,
+        "calls_with_usage": 1,
+        "strict_gate": true,
+        "seconds": 16.09,
+        "held_reasons": {},
+        "peak_in_flight": 1,
+        "errors": {},
+        "expected": 3,
+        "exit_code": 0
+      },
+      "rust-faq": {
+        "extracted": 126,
+        "stem_exact": 126,
+        "answer_exact": 106,
+        "category_exact": 122,
+        "stored_exact": 100,
+        "stored_inexact": 19,
+        "stored_duplicates": 0,
+        "reference_leaks": 0,
+        "calls": 115,
+        "reported_tokens": 304575,
+        "calls_with_usage": 115,
+        "strict_gate": false,
+        "seconds": 163.35,
+        "held_reasons": {
+          "format_review": 4,
+          "duplicate_candidate": 2,
+          "code_truncated": 1,
+          "same_batch_similar": 2
+        },
+        "peak_in_flight": 4,
+        "errors": {},
+        "chapter_spacing_adjusted": {
+          "expected": 126,
+          "extracted": 126,
+          "detected": 126,
+          "stem_exact": 126,
+          "answer_exact": 126,
+          "category_exact": 122,
+          "stored": 119,
+          "stored_exact": 119,
+          "stored_inexact": 0,
+          "stored_duplicates": 0,
+          "reference_leaks": 0,
+          "precision": 1.0,
+          "recall": 1.0,
+          "answer_accuracy": 1.0,
+          "automatic_rate": 0.9444444444444444,
+          "strict_gate": true
+        },
+        "expected": 126,
+        "exit_code": 1
+      },
+      "redis-faq": {
+        "extracted": 14,
+        "stem_exact": 14,
+        "answer_exact": 14,
+        "category_exact": 14,
+        "stored_exact": 13,
+        "stored_inexact": 0,
+        "stored_duplicates": 0,
+        "reference_leaks": 0,
+        "calls": 16,
+        "reported_tokens": 40171,
+        "calls_with_usage": 16,
+        "strict_gate": true,
+        "seconds": 24.4,
+        "held_reasons": {
+          "format_review": 1
+        },
+        "peak_in_flight": 4,
+        "errors": {},
+        "expected": 14,
+        "exit_code": 0
+      }
+    },
+    "totals": {
+      "extracted": 184,
+      "stem_exact": 184,
+      "answer_exact": 164,
+      "category_exact": 179,
+      "stored_exact": 156,
+      "stored_inexact": 19,
+      "stored_duplicates": 0,
+      "reference_leaks": 0,
+      "calls": 143,
+      "reported_tokens": 410339,
+      "calls_with_usage": 143,
+      "expected": 184,
+      "evaluated": 184,
+      "precision": 1.0,
+      "recall": 1.0,
+      "answer_accuracy": 0.8913043478260869,
+      "automatic_rate": 0.8478260869565217,
+      "strict_gate": false
+    },
+    "chapter_spacing_adjusted_totals": {
+      "extracted": 184,
+      "stem_exact": 184,
+      "answer_exact": 184,
+      "category_exact": 179,
+      "stored_exact": 175,
+      "stored_inexact": 0,
+      "stored_duplicates": 0,
+      "reference_leaks": 0,
+      "calls": 143,
+      "reported_tokens": 410339,
+      "calls_with_usage": 143,
+      "expected": 184,
+      "evaluated": 184,
+      "precision": 1.0,
+      "recall": 1.0,
+      "answer_accuracy": 1.0,
+      "automatic_rate": 0.9510869565217391,
+      "strict_gate": true
+    },
+    "date": "2026-12-08",
+    "provider": "local-api2",
+    "model": "gpt-6-luna",
+    "elapsed_seconds": 306.35,
+    "model_stages": {
+      "extract": {
+        "calls": 54,
+        "calls_with_usage": 54,
+        "reported_tokens": 289796,
+        "latency_samples": 54,
+        "p50_ms": 9934,
+        "p95_ms": 19544,
+        "errors": {}
+      },
+      "format": {
+        "calls": 89,
+        "calls_with_usage": 89,
+        "reported_tokens": 120543,
+        "latency_samples": 89,
+        "p50_ms": 2746,
+        "p95_ms": 6789,
+        "errors": {}
+      }
+    },
+    "markdown_audit": {
+      "stored_checked": 175,
+      "exact_fenced_code_blocks": 21,
+      "frozen_range_mismatches": 19,
+      "correct_rst_named_code": 5,
+      "rendered_rust_reference_occurrences": 148,
+      "issues": 0
+    },
+    "previous_category_deltas_replayed": {
+      "prepared": [
+        {
+          "line": 179,
+          "former_category": "Computer Science",
+          "evidence": "Rust",
+          "context_lines": []
+        },
+        {
+          "line": 42,
+          "former_category": "Python",
+          "evidence": "Rust",
+          "context_lines": [
+            40
+          ]
+        },
+        {
+          "line": 187,
+          "former_category": "Computer Science",
+          "evidence": "Rust",
+          "context_lines": [
+            179,
+            191
+          ]
+        },
+        {
+          "line": 191,
+          "former_category": "Computer Science",
+          "evidence": "Rust",
+          "context_lines": []
+        },
+        {
+          "line": 195,
+          "former_category": "Computer Science",
+          "evidence": "Rust",
+          "context_lines": []
+        }
+      ],
+      "response": {
+        "replay": "five recorded candidates, only classification sent",
+        "provider": "local-api2",
+        "model": "gpt-6-luna",
+        "results": [
+          {
+            "line": 179,
+            "category": "Rust",
+            "certainty": "high"
+          },
+          {
+            "line": 42,
+            "category": "Rust",
+            "certainty": "high"
+          },
+          {
+            "line": 187,
+            "category": "Rust",
+            "certainty": "high"
+          },
+          {
+            "line": 191,
+            "category": "Rust",
+            "certainty": "high"
+          },
+          {
+            "line": 195,
+            "category": "Rust",
+            "certainty": "high"
+          }
+        ],
+        "model_calls": 1,
+        "reported_tokens": 2669,
+        "latency_ms": 8307
+      }
+    }
   }
 }
