@@ -1,5 +1,6 @@
 """An independent reviewer may veto automatic writes but never rewrite source material."""
 
+import re
 from time import time
 from typing import Literal
 
@@ -43,6 +44,20 @@ AUTHORED_POLICY = """
 反例：题号 8 的源代码被归到题号 7，选 review 并引用错归块。不要把对代码正确性的评价写成归属问题。
 提交前核对 decision 与 reason 一致。若确有归属疑点且不能确认，返回 review。仍只输出符合 output_schema 的 JSON。
 """.strip()
+
+PREMISE = re.compile(r"^(?:(?:assume|suppose|given) that\b|假设|给定|已知)", re.IGNORECASE)
+
+
+def cross_page_premise(candidate):
+    if not candidate["answer"]:
+        return False
+    first, *rest = candidate["answer"]
+    page = candidate["stem"][0].split("-", 1)[0] + "-"
+    return (
+        first.startswith(page)
+        and any(not block.startswith(page) for block in rest)
+        and bool(PREMISE.match(dict(candidate["blocks"]).get(first, "").lstrip()))
+    )
 
 
 def draft_fingerprint(draft):
@@ -320,15 +335,22 @@ def schedule(db, source, review, ir, *, candidate_ids=None):
         following[draft["id"]] = after
         if authored:
             item["authored_pair"] = bool(draft.get("declared_answer_boundary"))
+        if replay and source.payload["replay_prompts"].get("qa_extraction") and cross_page_premise(item):
+            item["cross_page_premise"] = True
         rows.append(item)
     for i in range(0, len(rows), 4):
-        units.append(
-            dict(
-                candidates=rows[i : i + 4],
-                categories=source.units[0]["categories"],
-                output_schema=(AuthoredAudit if authored else Audit).model_json_schema(),
-            )
+        group = rows[i : i + 4]
+        unit = dict(
+            candidates=group,
+            categories=source.units[0]["categories"],
+            output_schema=(AuthoredAudit if authored else Audit).model_json_schema(),
         )
+        if any(item.get("cross_page_premise") for item in group):
+            unit["_contract"] = (
+                "cross_page_premise 表示答案以题干同页的假设或输入条件开头，后面还有跨页解答。"
+                "请区分题干中的题设与解题过程提出的假设。若题设在答案中或归属不明，返回 review。"
+            )
+        units.append(unit)
     if replay:
         skipped = set(candidate_ids) - following.keys()
         if skipped:
@@ -423,6 +445,12 @@ def publish_verdicts(db, job, work_id, entries):
             ):
                 skipped += 1
                 continue
+            if inputs[ident].get("cross_page_premise") and verdict["decision"] == "accept":
+                verdict = {
+                    "id": ident,
+                    "decision": "review",
+                    "reason": "题干同页的假设或输入条件出现在跨页答案开头，请核对题答归属",
+                }
             draft["audit"] = verdict
             if verdict["decision"] != "accept":
                 draft["certainty"] = "review"

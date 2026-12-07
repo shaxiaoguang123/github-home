@@ -412,6 +412,10 @@ def _checkpoint(
                 event(db, job_id, "ocr.page_failed", page=pages[-1]["number"])
             else:
                 event(db, job_id, "ocr.done" if done else "ocr.page", pages=len(pages), failed=len(failed_pages))
+            if done and values["options"].get("ocr_replay"):
+                from .ocr_replay import after_recognition
+
+                after_recognition(db, job)
         db.commit()
         return bool(changed.rowcount) and not pause
 

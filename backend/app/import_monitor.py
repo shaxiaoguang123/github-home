@@ -103,10 +103,11 @@ class Command(Strict):
 
 def page_retry_targets(db, rows):
     from .imports import needs_copy
+    from .ocr_replay import failed_in_scope
 
     targets, protected = [], 0
     for f in rows:
-        pages = f.options.get("failed_pages", [])
+        pages = failed_in_scope(f)
         if not pages or f.status not in ("failed", "ready", "imported") or f.options.get("retry_job_id"):
             continue
         if needs_copy(db, f):
@@ -645,8 +646,8 @@ def defer(jid: int, job_id: int, data: Skip, db: Session = Depends(get_db)):
 
 
 def replay_scope(db, job, index):
-    from .ingestion import draft_blocks
-    from .v2_models import ImportReview, QuestionDocumentSource
+    from .ingestion import draft_blocks, source_claims
+    from .v2_models import ImportReview
 
     if job.kind not in ("extract", "extract_part") or index >= len(job.results):
         return None
@@ -665,26 +666,14 @@ def replay_scope(db, job, index):
     ):
         return None
     owner = {bid: i for i, u in enumerate(job.units) for bid in u.get("primary_block_ids", [])}
-    sources = db.scalars(
-        select(QuestionDocumentSource).where(
-            QuestionDocumentSource.import_id == jid, QuestionDocumentSource.document_version == version
-        )
-    ).all()
-    source_blocks = [
-        [
-            *s.question_block_ids,
-            *s.answer_block_ids,
-            *(bid for citation in s.citations for bid in citation["block_ids"]),
-        ]
-        for s in sources
-    ]
+    claims = source_claims(db, jid, version)
     drafts = [draft_blocks(d) for d in review.drafts]
     dependencies = []
     for i, result in enumerate(job.results):
         for q in result.get("questions", []):
             if q["question"] in owner:
                 dependencies.append((min(i, owner[q["question"]]), max(i, owner[q["question"]]), True))
-    for group in [*drafts, *source_blocks]:
+    for group in [*drafts, *(blocks for _, blocks in claims)]:
         positions = {owner[b] for b in group if b in owner}
         if positions:
             dependencies.append((min(positions), max(positions), all(b in owner for b in group)))
@@ -703,9 +692,7 @@ def replay_scope(db, job, index):
     if last >= len(job.results) or any(not item.get("primary_block_ids") for item in items):
         return None
     ids = {bid for item in items for bid in item["primary_block_ids"]}
-    protected = sorted(
-        {s.question_id for s, blocks in zip(sources, source_blocks, strict=True) if ids.intersection(blocks)}
-    )
+    protected = sorted({qid for qid, blocks in claims if ids.intersection(blocks)})
     separate = bool(protected) or not ids <= set(review.unassigned)
     p = job.model_snapshot
     return dict(

@@ -1,0 +1,21 @@
+.ocr-replay-stages {
+  display: grid;
+  gap: 0.75rem;
+  padding-inline-start: 1.4rem;
+  margin-bottom: 1rem;
+  list-style: decimal;
+}
+
+.ocr-replay-stages li {
+  padding-inline-start: 0.25rem;
+  overflow-wrap: anywhere;
+}
+
+.ocr-replay-stages span,
+.ocr-replay-stages small {
+  display: block;
+}
+
+.ocr-replay-stages small {
+  color: var(--text-muted);
+}

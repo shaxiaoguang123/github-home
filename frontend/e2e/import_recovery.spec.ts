@@ -403,6 +403,210 @@ async function prepare(page: Page, titles: string[], answer?: string) {
   return id;
 }
 
+test("fresh OCR replays the approved cross-page question in a separate review", async ({
+  page,
+  browserName,
+}, info) => {
+  const calls: string[] = [];
+  const server = createServer(async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const input = JSON.parse(
+      JSON.parse(Buffer.concat(chunks).toString()).messages.at(-1).content[0]
+        .text,
+    );
+    let output;
+    if (input.candidates) {
+      calls.push("review");
+      output = {
+        verdicts: input.candidates.map(({ id }: { id: string }) => ({
+          id,
+          decision: "accept",
+          reason: "已核对两页的题干和答案",
+        })),
+      };
+    } else {
+      calls.push("extract");
+      const [head, continuation, answer] = input.primary_block_ids;
+      output = {
+        questions: [
+          {
+            question: head,
+            title_end: continuation,
+            answers: [{ start: answer, end: answer }],
+            certainty: "high",
+            new_category: "Study tools",
+            rationale: "Recover a document",
+          },
+        ],
+      };
+    }
+    res.setHeader("Content-Type", "application/json");
+    res.end(
+      JSON.stringify({
+        id: "ocr-replay-e2e",
+        object: "chat.completion",
+        model: "sample",
+        choices: [
+          {
+            index: 0,
+            finish_reason: "stop",
+            message: {
+              role: "assistant",
+              content: JSON.stringify(output),
+            },
+          },
+        ],
+      }),
+    );
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  let roles: Record<string, string> | undefined;
+  try {
+    await page.addInitScript(() =>
+      localStorage.setItem("margin-theme", "system"),
+    );
+    await login(page);
+    const address = server.address();
+    if (!address || typeof address === "string")
+      throw Error("Missing provider port");
+    const model = "fresh-ocr-" + browserName;
+    await registerProvider(page, model, address.port);
+    roles = (await (await page.request.get("/api/ai/config")).json()).roles;
+    await mutate(page, "/ai/config/roles", "PUT", {
+      roles: { ...roles, text: model, review: model },
+    });
+    const pdf = await readFile("../tests/fixtures/generated/review-spread.pdf");
+    const upload = await page.request.post("/api/import", {
+      headers: { "X-CSRF-Token": await csrf(page) },
+      multipart: {
+        file: {
+          name: "ocr-replay.pdf",
+          mimeType: "application/pdf",
+          buffer: Buffer.concat([
+            pdf,
+            Buffer.from("\n% " + unique(browserName) + "\n"),
+          ]),
+        },
+      },
+    });
+    expect(upload.ok()).toBeTruthy();
+    const { id } = await upload.json();
+    const read = async (ident: number) =>
+      await (await page.request.get("/api/import/" + ident)).json();
+    await expect.poll(async () => (await read(id)).status).toBe("ready");
+    const before = await read(id);
+    const ir = await (
+      await page.request.get("/api/import/" + id + "/ir")
+    ).json();
+    const review = "/v2/import/" + id + "/review";
+    const created = await (
+      await mutate(page, review, "POST", {
+        document_version: ir.document_version,
+      })
+    ).json();
+    const [start, continuation, answer, other] = ir.blocks;
+    const title = unique("已核对的跨页题");
+    const saved = await (
+      await mutate(page, review, "PATCH", {
+        expected_draft_revision: created.version,
+        ignored_block_ids: [other.id],
+        drafts: [
+          {
+            id: start.id,
+            title,
+            question_block_ids: [start.id, continuation.id],
+            answer_block_ids: [answer.id],
+            answer: answer.raw_text,
+          },
+        ],
+      })
+    ).json();
+    const confirmed = await (
+      await mutate(page, "/import/" + id + "/confirm", "POST", {
+        expected_draft_revision: saved.version,
+        idempotency_key: randomUUID(),
+        items: [{ draft_id: start.id, action: "create_question" }],
+      })
+    ).json();
+    const [question] = confirmed.created_question_ids;
+    await page.goto(
+      "/workspace/import/" + id + "?version=" + ir.document_version,
+    );
+    const action = page.getByRole("button", {
+      name: "重识别并复核",
+      exact: true,
+    });
+    await action.click();
+    const dialog = page.getByRole("dialog", { name: "重识别并复核" });
+    await expect(dialog).toContainText("重识别第 1 页，复用其余页");
+    await expect(dialog).toContainText("发送第 1 至 2 页");
+    await expect(dialog).toContainText("关联这段原文的 1 道题");
+    for (const viewport of [
+      { width: 1440, height: 900 },
+      { width: 390, height: 844 },
+    ]) {
+      await page.setViewportSize(viewport);
+      for (const colorScheme of ["light", "dark"] as const) {
+        await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+        await expect(page.locator("html")).toHaveAttribute(
+          "data-theme",
+          colorScheme,
+        );
+        expect(
+          await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth),
+        ).toBe(true);
+        await dialog.screenshot({
+          path: info.outputPath(
+            `ocr-replay-${viewport.width}-${colorScheme}.png`,
+          ),
+        });
+      }
+    }
+    await page.keyboard.press("Escape");
+    await expect(action).toBeFocused();
+    expect(calls).toEqual([]);
+    await action.click();
+    const launch = page.waitForResponse(
+      (r) =>
+        r.request().method() === "POST" && r.url().endsWith("/page-replay"),
+    );
+    await dialog.getByRole("button", { name: "新建副本并继续" }).click();
+    const receipt = await launch;
+    expect(receipt.ok()).toBeTruthy();
+    const { import_id: copy } = await receipt.json();
+    expect(copy).not.toBe(id);
+    await expect(page).toHaveURL(new RegExp("/workspace/import/" + copy + "$"));
+    await expect(
+      page.getByRole("region", { name: "按页重识别与复核" }),
+    ).toContainText("拆题与复核第 1 至 2 页");
+    await expect
+      .poll(async () => {
+        const record = await (
+          await page.request.get("/api/v2/import/" + copy + "/review")
+        ).json();
+        return record.drafts?.[0]?.audit?.reason;
+      })
+      .toBe("已核对两页的题干和答案");
+    expect(calls).toEqual(["extract", "review"]);
+    const after = await read(copy);
+    expect(after.pages[0].method).toBe("rapidocr-cpu");
+    expect(after.pages[1]).toEqual({
+      ...before.pages[1],
+      preview_url: "/api/import/" + copy + "/pages/2",
+    });
+    expect(after.result_ids).toEqual([]);
+    expect((await read(id)).result_ids).toEqual([question]);
+    expect(
+      (await (await page.request.get("/api/content/" + question)).json()).title,
+    ).toBe(title);
+  } finally {
+    if (roles) await mutate(page, "/ai/config/roles", "PUT", { roles });
+    server.closeAllConnections();
+    server.close();
+  }
+});
+
 test("a truncated result is held until the owner approves smaller question ranges", async ({
   page,
   browserName,

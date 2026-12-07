@@ -581,3 +581,176 @@ def test_retry_confirmed_pdf_page_forks_and_carries_other_preview(admin_client, 
     assert copied == {**first_page, "preview_url": f"/api/import/{child}/pages/1"}
     assert c.get(copied["preview_url"]).content == c.get(first_page["preview_url"]).content
     assert c.get(base).json()["pages"] == before["pages"]
+
+
+def test_ocr_replay_scope_closes_cross_page_claims_and_missing_ranges():
+    from app.ocr_replay import affected_range
+
+    ir = {"pages": [{}] * 8, "blocks": [{"page": i, "id": f"b{i}"} for i in (1, 2, 4, 5, 6, 7, 8)]}
+    claims = [(31, ["b4", "b6"]), (95, ["b8"])]
+    assert affected_range(ir, 3, {3}, [["b6", "b7"]], claims) == (2, 7, [31])
+
+
+@pytest.mark.ocr
+@pytest.mark.parametrize("interrupted", [False, True])
+def test_page_replay_runs_on_new_ocr_and_keeps_original(
+    admin_client, db, monkeypatch, text_model, interrupted,
+):
+    from cv2 import error as CvError
+    from fastapi.testclient import TestClient
+    from reportlab.pdfgen.canvas import Canvas
+
+    from app import ai, ai_config, ocr_worker
+    from app.main import app
+
+    c = admin_client
+    pdf = io.BytesIO()
+    document = Canvas(pdf, pagesize=(640, 450), invariant=True)
+    for lines in (
+        ("# Private outside header",),
+        ("1. What does this Python function return?", "Assume that the function only returns the integer one."),
+        ("The original result is written as $x = 1$ and matches the constant.",),
+        ("4. What happens if we reopen an unrelated network socket?",),
+    ):
+        document.setFont("Helvetica", 18)
+        for i, line in enumerate(lines):
+            document.drawString(32, 370 - i * 48, line)
+        document.showPage()
+    document.save()
+    uploaded = c.post("/api/import", files={"file": ("page-replay.pdf", pdf.getvalue(), "application/pdf")})
+    uploaded.raise_for_status()
+    jid = uploaded.json()["id"]
+    process_job(jid)
+    original_url = f"/api/import/{jid}"
+    original_review = f"/api/v2/import/{jid}/review"
+    ir = c.get(original_url + "/ir").json()
+    front = [b for b in ir["blocks"] if b["page"] == 2]
+    answer, = [b for b in ir["blocks"] if b["page"] == 3]
+    outside, = [b for b in ir["blocks"] if b["page"] == 4]
+    started = c.post(original_review, json={"document_version": ir["document_version"]}).json()
+    before = c.patch(original_review, json=dict(expected_draft_revision=started["version"], drafts=[
+        dict(id=front[0]["id"], title=front[0]["raw_text"], question_block_ids=[b["id"] for b in front],
+             answer_block_ids=[answer["id"]], answer=answer["raw_text"]),
+        dict(id=outside["id"], title="My unrelated draft", question_block_ids=[outside["id"]], answer_block_ids=[]),
+    ]))
+    assert before.is_success, before.text
+    committed = c.post(original_url + "/confirm", json=dict(
+        expected_draft_revision=before.json()["version"], idempotency_key=str(uuid4()),
+        items=[dict(draft_id=front[0]["id"], action="create_question")],
+    ))
+    committed.raise_for_status()
+    question, = committed.json()["created_question_ids"]
+    protected = c.get(f"/api/answers/{question}").json()
+    untouched = c.get(original_review).json()
+    original = c.get(original_url).json()
+    route = f"/api/v3/imports/{jid}/page-replay"
+    proposal = c.get(route, params={"page": 2}).json()
+    assert (proposal["first_page"], proposal["last_page"], proposal["reidentify"], proposal["protected"]) == (
+        2, 3, [2], 1
+    )
+    body = dict(page=2, expected=proposal["expected"])
+    guest = TestClient(app)
+    try:
+        assert guest.get(route, params={"page": 2}).status_code == 401
+        assert guest.post(route, json=body).status_code == 401
+    finally:
+        guest.close()
+    assert c.post(route, json=body, headers={"X-CSRF-Token": "incorrect"}).status_code == 403
+    assert c.post(route, json={**body, "expected": "0" * 64}).status_code == 409
+    receipt = c.post(route, json=body)
+    receipt.raise_for_status()
+    target = receipt.json()["import_id"]
+    assert target != jid and c.post(route, json=body).json() == receipt.json()
+    target_url = f"/api/import/{target}"
+    seed = c.get(target_url).json()["options"]["document_version"]
+    assert not ai.run_next()
+    called = []
+    read_page = ocr_worker.read_page
+
+    def trace(source, pdf, renderer, number, *args, **kwargs):
+        called.append(number)
+        assert kwargs["forced"]
+        return read_page(source, pdf, renderer, number, *args, **kwargs)
+
+    monkeypatch.setattr(ocr_worker, "read_page", trace)
+    if interrupted:
+        def fail(_image):
+            raise CvError("test-only OCR failure")
+
+        with monkeypatch.context() as fault:
+            fault.setattr(ocr_worker, "orient_page", fail)
+            process_job(target)
+        failed = c.get(target_url).json()
+        assert failed["failed_pages"] == [2] and not ai.run_next()
+        c.post(target_url + "/retry", json={"failed_version": failed["options"]["document_version"]}).raise_for_status()
+        assert c.get(target_url).json()["options"]["force_pages"] == [2]
+        config = ai_config.current(db)
+        config.models[0].model_id = "changed-model"
+        put_private(db, "ai_registry", config.model_dump())
+        db.commit()
+    process_job(target)
+
+    copy = c.get(target_url).json()
+    version = copy["options"]["document_version"]
+    assert version != seed and copy["pages"][1]["method"] == "rapidocr-cpu"
+    assert called == ([2, 2] if interrupted else [2])
+    for index in (0, 2, 3):
+        expected_page = {**original["pages"][index], "preview_url": f"/api/import/{target}/pages/{index + 1}"}
+        assert copy["pages"][index] == expected_page
+    if interrupted:
+        assert not ai.run_next() and "模型配置有变更" in copy["error"]
+        resume = f"/api/v3/imports/{target}/page-replay"
+        new = c.get(resume, params={"page": 2}).json()
+        assert (new["reidentify"], new["first_page"], new["last_page"]) == ([], 2, 3)
+        request = dict(page=2, expected=new["expected"])
+        assert c.post(resume, json=request).json() == receipt.json()
+        assert c.post(resume, json=request).json() == receipt.json()
+        assert c.get(target_url).json()["options"]["document_version"] == version
+    sent = []
+
+    def provider(_profile, prompt, unit, **_options):
+        payload = str(unit)
+        assert "Private outside header" not in payload and "unrelated network socket" not in payload
+        assert "p001-" not in payload and "p004-" not in payload
+        group = prompt["group"]
+        sent.append(group)
+        if group == "qa_extraction":
+            assert unit["document_version"] == version
+            blocks = unit["primary_block_ids"]
+            return dict(questions=[dict(
+                question=blocks[0], stem=[] if interrupted else [dict(start=blocks[1], end=blocks[1])],
+                answers=[dict(start=blocks[1] if interrupted else blocks[-1], end=blocks[-1])],
+                new_category="Python", certainty="high", rationale="Python question",
+            )]), {}
+        if group == "import_quality":
+            candidate, = unit["candidates"]
+            assert candidate["stem"][0].startswith("p002-") and candidate["answer"][-1].startswith("p003-")
+            assert bool(candidate.get("cross_page_premise")) == interrupted
+            return dict(verdicts=[dict(id=candidate["id"], decision="accept", reason="Verified cross-page")]), {}
+        assert group == "markdown_repair" and "$x = 1$" in unit["fields"]["answer"]
+        return dict(decision="pass", edits=[], reason="Formula preserved"), {}
+
+    monkeypatch.setattr(ai.ai_provider, "generate", provider)
+    assert all(ai.run_next() for _ in range(3)) and not ai.run_next()
+    assert sent == ["qa_extraction", "import_quality", "markdown_repair"]
+    review = c.get(f"/api/v2/import/{target}/review").json()
+    draft, = review["drafts"]
+    assert draft["format_state"] == "passed"
+    if interrupted:
+        assert draft["audit"]["decision"] == "review" and "核对题答归属" in draft["audit"]["reason"]
+    else:
+        assert draft["audit"]["reason"] == "Verified cross-page"
+    assert c.get(target_url).json()["result_ids"] == []
+    assert c.get(original_url + "/ir").json() == ir
+    assert c.get(original_review).json() == untouched
+    assert c.get(f"/api/answers/{question}").json() == protected
+    if not interrupted:
+        adopted = c.post(target_url + "/confirm", json=dict(
+            expected_draft_revision=review["version"], idempotency_key=str(uuid4()),
+            items=[dict(draft_id=draft["id"], action="link_existing", target_question_id=question)],
+        ))
+        assert adopted.is_success, adopted.text
+        assert adopted.json()["created_question_ids"] == [] and adopted.json()["result_ids"] == [question]
+        sources = c.get(f"/api/answers/{question}/document-sources").json()["items"]
+        assert {source["document_id"] for source in sources} == {jid, target}
+        assert c.get(f"/api/answers/{question}").json() == protected

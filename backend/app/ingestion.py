@@ -120,6 +120,19 @@ def draft_blocks(draft):
     return draft["question_block_ids"] + draft["answer_block_ids"]
 
 
+def source_claims(db, jid, version):
+    return [
+        (source.question_id, [
+            *source.question_block_ids,
+            *source.answer_block_ids,
+            *(bid for citation in source.citations for bid in citation["block_ids"]),
+        ])
+        for source in db.scalars(select(QuestionDocumentSource).where(
+            QuestionDocumentSource.import_id == jid, QuestionDocumentSource.document_version == version
+        ))
+    ]
+
+
 def check_scope(review, covered, confirmed):
     if not review:
         return
@@ -357,7 +370,7 @@ def analyze(jid: int, data: Analyze, db: Session = Depends(get_db)):
     return result
 
 
-def queue_extraction(db, jid, data):
+def queue_extraction(db, jid, data, *, replay_prompts=None):
     from .ai import enqueue
     from .ai_config import current
 
@@ -397,7 +410,8 @@ def queue_extraction(db, jid, data):
         .limit(1)
     )
     if active:
-        if db.get(AIJob, active).payload.get("request") == request:
+        running = db.get(AIJob, active).payload
+        if running.get("request") == request and running.get("replay_prompts") == replay_prompts:
             return {"job_id": active}
         raise HTTPException(409, "已有提取任务，请先完成或取消后再更改分析范围")
     confirmed = has_confirmed_review(db, jid)
@@ -416,6 +430,21 @@ def queue_extraction(db, jid, data):
     ):
         raise HTTPException(422, "请指定生成缺失答案的模型")
     model = next((m for m in registry.models if m.id == (data.model_id or registry.roles.get("text"))), None)
+    if replay_prompts:
+        approved = [
+            {**block, "chapter_path": []}
+            for block in ir["blocks"]
+            if request["first_page"] <= block["page"] <= request["last_page"]
+        ]
+        ids = {block["id"] for block in approved}
+        ir = {
+            **ir,
+            "blocks": approved,
+            "footnotes": [
+                note for note in ir.get("footnotes", [])
+                if {note["reference"], note["label"], *note["nearby_note_blocks"]} <= ids
+            ],
+        }
     units = chunk_units(
         ir,
         [
@@ -432,6 +461,14 @@ def queue_extraction(db, jid, data):
         (model.context_limit if model else None) or 32000,
         align_questions=data.parallel,
     )
+    if replay_prompts:
+        for unit in units:
+            unit["_contract"] += (
+                "跨页题目先按语义确认题设，再找解答。题名后要求假设、给定输入或约束的句子仍属于 stem，"
+                "不能仅因为出现在问号后就算答案。例：题名问函数返回值，下一行 Assume that the function only "
+                "executes return 1. 是题干条件，后页 The function returns the integer one. 才是来源答案。"
+                "若题名之前或之后缺少关键题设，保持未分配或降低确定性。"
+            )
     if data.automatic:
         from . import ai_prompts
         from .ai_models import PromptVersion
@@ -481,6 +518,7 @@ def queue_extraction(db, jid, data):
         kind="extract",
         role="text",
         prompt_group="qa_extraction",
+        prompt_version_id=replay_prompts["qa_extraction"] if replay_prompts else None,
         model_id=data.model_id,
         payload={
             "import_id": jid,
@@ -488,6 +526,7 @@ def queue_extraction(db, jid, data):
             "expected_revision": data.expected_revision,
             "mode": data.mode,
             "request": request,
+            **({"replay_prompts": replay_prompts} if replay_prompts else {}),
         },
         units=units,
         token_budget=data.token_limit,

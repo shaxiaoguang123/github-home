@@ -18,6 +18,11 @@ import { useRecoverableChanges } from "../components/DraftNavigation";
 import { readDraft, clearDraft, writeDraft } from "../lib/privateDrafts";
 import { invalidateContent } from "../lib/contentApi";
 import { PageImageReview } from "../components/PageImageReview";
+import {
+  OcrReplayAction,
+  pageRange,
+  type OcrReplayState,
+} from "../components/OcrReplay";
 import { ImportReview } from "../components/ImportReview";
 import { Fragment, useState, useRef, useEffect } from "react";
 import {
@@ -1102,6 +1107,9 @@ export default function ImportPage() {
     pageImages = page?.blocks?.filter((block: { kind?: string }) => block.kind === "image").length || 0,
     editable = ["ready", "failed", "cancelled"].includes(j.status);
   const failedPages: number[] = j.failed_pages || [];
+  const retriablePages: number[] = j.retriable_failed_pages || failedPages;
+  const replay: OcrReplayState | undefined = j.options?.ocr_replay;
+  const replayPending = replay && !replay.job_id;
   const unassignedSources = j.extraction?.unassigned || 0;
   const pendingQuestions = Math.max(
     0,
@@ -1155,6 +1163,11 @@ export default function ImportPage() {
               </select>
             </Field>
           )}
+          {citationVersion === version &&
+            j.ocr_replay_available &&
+            !replayPending && (
+              <OcrReplayAction jid={j.id} page={sourcePage.page} busy={busy} />
+            )}
           <DocumentPage
             page={sourcePage}
             blocks={ir.data.blocks}
@@ -1260,10 +1273,15 @@ export default function ImportPage() {
               <Button
                 variant="secondary"
                 disabled={busy}
-                onClick={() => void action("retry", failedPages.length ? { failed_version: version } : {})}
+                onClick={() =>
+                  void action(
+                    "retry",
+                    retriablePages.length ? { failed_version: version } : {},
+                  )
+                }
               >
                 <RotateCcw size={15} />
-                {failedPages.length
+                {retriablePages.length
                   ? "重试失败页"
                   : j.retry_as_new
                     ? "新建识别任务"
@@ -1311,6 +1329,22 @@ export default function ImportPage() {
         >
           查看原任务 #{j.options.retry_source_id} 的校对与入库记录
         </Link>
+      )}
+      {replay && (
+        <section className="trace-recovery" aria-label="按页重识别与复核">
+          <p>
+            重识别第 {replay.reidentify.join("、")} 页 · 拆题与复核{pageRange(replay.first_page, replay.last_page)}
+          </p>
+          {replayPending && retriablePages.length > 0 && (
+            <p role="status">关联页面待重试，识别完成后继续拆题。</p>
+          )}
+          {replayPending &&
+            j.status === "ready" &&
+            version !== replay.seed_version &&
+            retriablePages.length === 0 && (
+              <OcrReplayAction jid={j.id} page={replay.page} busy={busy} resume />
+            )}
+        </section>
       )}
       {j.error && <div className="inline-error">{j.error}</div>}
       {!!failedPages.length && (
@@ -1750,6 +1784,9 @@ export default function ImportPage() {
                           ? "在新任务中重新识别本页"
                           : "重新识别本页"}
                       </Button>
+                    )}
+                    {page && j.ocr_replay_available && !replayPending && (
+                      <OcrReplayAction jid={j.id} page={pageNumber} busy={busy} />
                     )}
                   </div>
                   <div className="form-row">

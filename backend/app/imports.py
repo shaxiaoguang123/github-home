@@ -21,6 +21,7 @@ from .document_ir import preview_path
 from .ingestion import Confirm as ReviewConfirm
 from .ingestion import confirm, has_confirmed_review
 from .models import Attachment, AttachmentReference, Category, Content, ImportJob
+from .schemas import StrictModel
 
 router = APIRouter(prefix="/api/import", tags=["import"], dependencies=[Depends(require_admin)])
 
@@ -298,6 +299,10 @@ def job_out(job: ImportJob, db: Session, *, detail: bool = True) -> dict:
                 for key, d in decisions.items()
             }
     if detail:
+        from .ocr_replay import available, failed_in_scope
+
+        result["ocr_replay_available"] = available(job, attachment)
+        result["retriable_failed_pages"] = failed_in_scope(job)
         result["analysis_copies"] = list(
             db.scalars(
                 select(ImportJob.id)
@@ -750,6 +755,7 @@ def cancel_import(job_id: int, db: Session = Depends(get_db)):
 
 @router.post("/{job_id}/retry")
 def retry_import(job_id: int, data: RetryIn | None = None, db: Session = Depends(get_db)):
+    from .ocr_replay import failed_in_scope
     from .scheduling import lock
 
     lock(db)
@@ -760,7 +766,11 @@ def retry_import(job_id: int, data: RetryIn | None = None, db: Session = Depends
         job.options.get("document_version") != data.failed_version or not job.options.get("failed_pages")
     ):
         raise HTTPException(409, "失败页已变化，请刷新后重试")
-    pages = sorted(set(data.pages)) if data and data.pages else job.options.get("failed_pages", [])
+    plan = job.options.get("ocr_replay", {})
+    defaults = failed_in_scope(job)
+    if not defaults and plan and not plan.get("job_id"):
+        defaults = plan["reidentify"]
+    pages = sorted(set(data.pages)) if data and data.pages else defaults
     if any(page < 1 or page > MAX_PDF_PAGES for page in pages):
         raise HTTPException(422, "页码超出允许范围")
     if pages and job.pages and any(page > len(job.pages) for page in pages):
@@ -768,6 +778,29 @@ def retry_import(job_id: int, data: RetryIn | None = None, db: Session = Depends
     target = retry_recognition(db, job, pages)
     db.commit()
     return job_out(target, db)
+
+
+class PageReplayIn(StrictModel):
+    page: int = Field(ge=1, le=MAX_PDF_PAGES)
+    expected: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+@v3.get("/{jid}/page-replay")
+def preview_page_replay(jid: int, page: int = Query(ge=1, le=MAX_PDF_PAGES), db: Session = Depends(get_db)):
+    from .ocr_replay import offer
+
+    return offer(db, _job(db, jid), page)[0]
+
+
+@v3.post("/{jid}/page-replay")
+def confirm_page_replay(jid: int, data: PageReplayIn, db: Session = Depends(get_db)):
+    from .ocr_replay import start
+    from .scheduling import lock
+
+    lock(db)
+    receipt = start(db, _job(db, jid), data.page, data.expected)
+    db.commit()
+    return receipt
 
 
 def retry_recognition(db, job, pages):
