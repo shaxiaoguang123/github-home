@@ -172,6 +172,7 @@ def join_blocks(ids, blocks, display=False):
     prev = None
     skip = 0
     pdf_code = numbered_pdf_code(ids, blocks) if display else {}
+    positions = {bid: i for i, bid in enumerate(ids)} if display and any(blocks[bid].get("mdx_tabs") for bid in ids) else {}
     exponents = {
         i: value
         for i in range(1, len(ids) - 1)
@@ -202,6 +203,14 @@ def join_blocks(ids, blocks, display=False):
             skip = offset + length
             prev = blocks[ids[skip - 1]]
             continue
+        elif display and (tabs := b.get("mdx_tabs")):
+            first, last = tabs
+            if first in positions and last in positions and positions[last] - positions[first] == (
+                blocks[last]["order"] - blocks[first]["order"]
+            ):
+                parts.append(b["mdx_tab_markdown"])
+            else:
+                parts.append(b["raw_text"])
         elif display and (listing := b.get("adoc_listing")):
             first, last = listing
             if bid == first and last:
@@ -250,7 +259,13 @@ def join_blocks(ids, blocks, display=False):
 
 
 def source_title(block):
-    return block.get("adoc_title") or display_text(block).strip()
+    title = block.get("adoc_title") or display_text(block).strip()
+    if block.get("kind") == "heading" and block.get("extraction_method") == "text":
+        from .question_extraction import ATX_HEADING
+
+        if heading := ATX_HEADING.fullmatch(title):
+            return heading[2]
+    return title
 
 
 def question_title(ids, blocks):

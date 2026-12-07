@@ -716,6 +716,54 @@ def test_numbered_example_rechecks_skipped_premises_without_inventing_ownership(
     assert assigned(unit, result)[2] == [a, b]
 
 
+def test_markdown_faq_keeps_plain_titles_and_the_original_editor_notes(admin_client, db):
+    from app.markdown_checks import question_title
+    from app.question_extraction import markdown_faq_frames
+
+    text = "# 常见问题 {#faq}\n\n## 谁在维护这个项目？ {#maintainers}\n\n维护团队。\n\n"
+    text += "## 代码为什么需要测试？ {#tests}\n\n测试可以发现回归。\n\n<!-- ## TODO Plan another question -->\n"
+    upload = admin_client.post("/api/import", files={"file": ("faq.md", text.encode(), "text/markdown")})
+    upload.raise_for_status()
+    jid = upload.json()["id"]
+    process_job(jid)
+    ir = read_ir(db, jid)
+    blocks = {b["id"]: b for b in ir["blocks"]}
+    first, last = markdown_faq_frames(ir["blocks"])
+    assert question_title(first["stem"], blocks) == "谁在维护这个项目？"
+    assert [blocks[bid]["raw_text"] for bid in last["answer"]] == ["测试可以发现回归。"]
+    assert [blocks[bid]["raw_text"] for bid in last["layout"]] == ["<!-- ## TODO Plan another question -->"]
+
+
+def test_static_mdx_tabs_keep_code_intact_and_do_not_promote_nested_headings(admin_client, db):
+    from app.markdown_checks import join_blocks
+    from app.question_extraction import markdown_faq_frames
+
+    rows = [
+        "---", 'description: "Frequently asked questions about testing."', "title: Testing", "---", "",
+        "import Tabs from '@theme/Tabs';", "import TabItem from '@theme/TabItem';", "",
+        "## The setup command cannot find the module", "", '<Tabs groupId="mode">', '<TabItem value="Local">',
+        "```js", "  const x = 'local';", "```", "</TabItem>",
+        '<TabItem value="Managed">', "```js", "  const x = 'managed';", "```", "</TabItem>", "</Tabs>", "",
+        "### Why does this happen?", "", "The paths can differ.", "",
+        "## How do I check the version?", "", "Use the command from the installation.", "",
+        '<Tabs><TabItem onClick={run}>Example</TabItem></Tabs>',
+    ]
+    upload = admin_client.post("/api/import", files={"file": ("faq.md", "\n".join(rows).encode(), "text/markdown")})
+    upload.raise_for_status()
+    jid = upload.json()["id"]
+    process_job(jid)
+    ir = read_ir(db, jid)
+    blocks = {b["id"]: b for b in ir["blocks"]}
+    first, second = markdown_faq_frames(ir["blocks"])
+    raw = join_blocks(first["answer"], blocks)
+    converted = join_blocks(first["answer"], blocks, display=True)
+    assert '<TabItem value="Local">' in raw and "### Why does this happen?" in converted
+    assert "**Local**" in converted and "**Managed**" in converted and "<TabItem" not in converted
+    assert "```js\n  const x = 'local';\n```" in converted and "```js\n  const x = 'managed';\n```" in converted
+    assert join_blocks(first["answer"][:2], blocks, display=True) == "\n".join(rows[10:12])
+    assert '<TabItem onClick={run}>' in join_blocks(second["answer"], blocks, display=True)
+
+
 def test_authored_faq_uses_only_confirmed_question_and_answer_blocks():
     from app.document_ir import build_ir
     from app.question_extraction import chunk_units

@@ -421,6 +421,9 @@ def build_ir(job_id, version, file_hash, pages, attachment_id):
         mark_scan_folios(meta, blocks)
     annotate(blocks)
     if len(pages) == 1 and pages[0]["method"] == "text":
+        from .mdx_tabs import annotate_tabs
+
+        annotate_tabs(blocks)
         annotate_references(pages[0].get("text", ""), blocks)
     return {
         "schema_version": 1,

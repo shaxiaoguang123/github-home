@@ -51,12 +51,79 @@ TITLE_UNDERLINE = re.compile(r"(?:={3,}|-{3,})\s*$")
 SOURCE_ANCHOR = re.compile(r"\.\. _[\w.-]+:\s*$")
 CHAPTER_SPACER = re.compile(r" {0,3}(?:<br[ \t]*/?>[ \t]*)+", re.I)
 UNASSIGNED_OUTPUT = "unassigned_invalid_output"
+FAQ_MARKDOWN_TITLE = re.compile(r"(?:faq[s]?|frequently asked questions|常见问题)$", re.I)
+FAQ_METADATA = re.compile(r"^(?:title|description):\s*.*\b(?:FAQ[s]?|frequently asked questions)\b", re.I)
+DOC_WIDGET_IMPORT = re.compile(r"^import (Tabs|TabItem) from ['\"]@theme/\1['\"];?$")
+FAQ_TODO = re.compile(r"^<!--\s*(?:#+\s*)?TODO\b[^<>]*-->\s*$", re.I)
+
+
+def markdown_faq_preamble(blocks):
+    if not blocks or not all(b.get("extraction_method") == "text" for b in blocks):
+        return 0
+    first = blocks[0]["raw_text"]
+    if (heading := ATX_HEADING.fullmatch(first)) and heading[1] == "#" and FAQ_MARKDOWN_TITLE.search(heading[2]):
+        return 1
+    if first != "---":
+        return 0
+    close = next((i for i, b in enumerate(blocks[1:20], 1) if b["raw_text"] == "---"), 0)
+    if not close or not any(FAQ_METADATA.match(b["raw_text"]) for b in blocks[1:close]):
+        return 0
+    start = close + 1
+    while start < len(blocks) and DOC_WIDGET_IMPORT.fullmatch(blocks[start]["raw_text"]):
+        start += 1
+    return start
+
+
+def markdown_faq_frames(blocks):
+    from .markdown_checks import FENCE
+
+    preamble = markdown_faq_preamble(blocks)
+    if not preamble:
+        return []
+    headings = []
+    fence = None
+    end = len(blocks)
+    while end > preamble and FAQ_TODO.fullmatch(blocks[end - 1]["raw_text"]):
+        end -= 1
+    for i, block in enumerate(blocks[preamble:end], preamble):
+        text = block["raw_text"]
+        if marker := FENCE.fullmatch(text):
+            if not fence:
+                fence = marker[1]
+            elif marker[1][0] == fence[0] and len(marker[1]) >= len(fence) and not marker[2].strip():
+                fence = None
+            continue
+        if fence or not (heading := ATX_HEADING.fullmatch(text)):
+            continue
+        if heading[1] == "#":
+            return []
+        if heading[1] == "##":
+            if preamble == 1 and not heading[2].rstrip().endswith(("?", "？")):
+                return []
+            headings.append(i)
+    if fence or len(headings) < 2 or headings[0] != preamble:
+        return []
+    frames = []
+    for i, stop in zip(headings, [*headings[1:], end], strict=True):
+        answer = [b["id"] for b in blocks[i + 1:stop]]
+        if not answer:
+            return []
+        frames.append(dict(stem=[blocks[i]["id"]], answer=answer, layout=[]))
+    frames[0]["layout"] = [b["id"] for b in blocks[:preamble]]
+    frames[-1]["layout"].extend(b["id"] for b in blocks[end:])
+    return frames
 
 
 def text_question_sections(blocks):
     """Use author-written headings to bound prose without removing anything from the document."""
     from .markdown_checks import FENCE
     from .parallel_import import has_separate_answers
+
+    if (frames := markdown_faq_frames(blocks)) and not has_separate_answers(blocks):
+        return (
+            {f["stem"][0]: set(f["stem"] + f["answer"]) for f in frames},
+            {bid for f in frames for bid in f["layout"]},
+        )
 
     methods = {b.get("extraction_method") for b in blocks}
     if methods not in ({"text"}, {"docx"}):
@@ -237,6 +304,8 @@ def faq_frames(blocks, sections, layout):
 
     if has_separate_answers(blocks):
         return []
+    if markdown := markdown_faq_frames(blocks):
+        return markdown
     if rst := rst_faq_frames(blocks):
         return rst
     if not sections:
