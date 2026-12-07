@@ -71,6 +71,7 @@ def stored_candidate(db, source, ident):
         answer_block_ids=source.answer_block_ids,
         source_instruction_ids=references(INSTRUCTIONS_MARKER),
         source_dependency_ids=references(DEPENDENCY_MARKER),
+        inline_verdict=answer.provenance.get("inline_verdict") if answer else None,
         category_id=q.category_id,
         tags=q.tags,
     )

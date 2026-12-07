@@ -673,6 +673,63 @@ def test_labeled_pdf_import_reviews_and_stores_verbatim_shared_instructions(
     assert "(a) How should you implement a queue with constant-time removal?" in titles
 
 
+def test_pdf_inline_verdict_is_saved_as_an_answer_and_can_be_rechecked(admin_client, db, monkeypatch, text_model):
+    from reportlab.pdfgen.canvas import Canvas
+
+    from app import ai
+    from app.answer_models import AnswerRevision
+
+    pdf = io.BytesIO()
+    doc = Canvas(pdf, pagesize=(650, 650), invariant=True)
+    for i, line in enumerate((
+        "Problem 1 (3 points). Sampling with replacement",
+        "Choose objects independently and return each object immediately after choosing it.",
+        "(a) (1 point) Explain the sampling rule.",
+        "Solution. Each choice is independent of the previous choices.",
+        "(b) (2 points) Write T or F next to each statement.",
+        "• T The same object can be chosen twice.",
+        "Solution. Each draw can choose any object because it was returned.",
+        "• F The objects in the sample must all differ.",
+        "Solution. Returning an object allows it to occur again.",
+    )):
+        doc.drawString(34, 594 - 32 * i, line)
+    doc.save()
+
+    seen = []
+
+    def provider(_profile, _prompt, unit, **_kwargs):
+        if "candidates" in unit:
+            seen.extend(c["inline_verdict"] for c in unit["candidates"] if c.get("inline_verdict"))
+            return dict(verdicts=[dict(id=c["id"], decision="accept", reason="Complete") for c in unit["candidates"]]), {}
+        return dict(questions=[
+            dict(question=bid, new_category="Probability", rationale="Independent sampling", certainty="high")
+            for bid in unit["source_question_ids"]
+        ]), {}
+
+    monkeypatch.setattr(ai.ai_provider, "generate", provider)
+    c = admin_client
+    response = c.post(
+        "/api/v3/imports",
+        params=dict(batch=str(uuid4()), model="m", profile=text_model, reviewer="m", reviewer_profile=text_model),
+        files={"file": ("sampling.pdf", pdf.getvalue(), "application/pdf")},
+    )
+    response.raise_for_status()
+    jid = response.json()["id"]
+    process_job(jid)
+    assert ai.run_next() and ai.run_next() and not ai.run_next()
+    assert seen == ["T", "F"]
+    rows = [c.get(f"/api/content/{ident}").json() for ident in c.get(f"/api/import/{jid}").json()["result_ids"]]
+    assert len(rows) == 3
+    true = next(q for q in rows if q["title"] == "The same object can be chosen twice.")
+    assert "• T" not in true["body"] and true["visibility"] == "private"
+    answer = next(r for r in db.scalars(select(AnswerRevision)) if r.provenance.get("inline_verdict") == "T")
+    assert answer.body_md.startswith("**判断：正确**") and answer.provenance["verdict_block_id"] == "p001-b006"
+    (source,) = c.get(f"/api/answers/{true['id']}/document-sources").json()["items"]
+    path = f"/api/v3/answers/{true['id']}/document-sources/{source['id']}/audit"
+    c.post(path, json=dict(expected=c.get(path).json()["expected"], profile=text_model, operation=str(uuid4()))).raise_for_status()
+    assert ai.run_next() and seen == ["T", "F", "T"]
+
+
 def test_dependent_pdf_part_requires_owner_and_keeps_its_source_links(admin_client, db, monkeypatch, text_model):
     from reportlab.pdfgen.canvas import Canvas
 

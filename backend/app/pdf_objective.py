@@ -21,6 +21,13 @@ GRADED_PART = re.compile(r"^\(([a-z])\)\s+\[\d+(?:\.\d+)?\s+points?\]\s+\S", re.
 BOXED_PART = re.compile(r"\(([a-z])\)\s+(?=\w+\([^)\n]+\)\s*=)", re.I)
 ANSWER = re.compile(r"^(?:solution|answer|答案|解答)\s*[:：]\s*(.*)$", re.I)
 LEGACY_ANSWER = re.compile(r"^solution\s*[.:]\s*(.*)$", re.I)
+TRUE_FALSE_RUBRIC = re.compile(
+    r"\b(?:write|mark|indicate)\s+(?:T or F|true or false)\b.*\b(?:statements?|assertions?)\b", re.I
+)
+VERDICT_BULLET = re.compile(r"^(?:(?P<fragment>[-−][^\W_]{1,6})\s+)?[•●]\s+(?P<verdict>[TF])\s+(?P<statement>\S.*)$")
+FUNCTION_REQUEST = re.compile(r"\b(?:write|give|find|derive)\b[^.!?]{0,70}\bfunction[s]?\b"
+                              r"[^.!?]{0,90}\bfor each of the (two|three|four|five|six|[2-6])\b[^.!?]*:$", re.I)
+FUNCTION_ASSIGNMENT = re.compile(r"\b([A-Za-z])\s*\([A-Za-z]\)\s*=")
 LEGACY_RUNNING_TITLE = re.compile(r"^solutionsto(?:the)?(?:final|midterm)examination(\d*)$", re.I)
 COPYRIGHT = re.compile(r"^copyright\s+(?:©|@|\(c\))?\s*\d{4}\b", re.I)
 IDENTITY_HEADING = re.compile(r"^(?:problem|question)\s+1[.:]\s*\[(\d)\s*points?\]\s+information\s+\((\d) parts\)$", re.I)
@@ -111,7 +118,24 @@ def legacy_layout(blocks):
         elif title[1] != str(page):
             continue
         titles.append((page, ids))
-    return {bid for _, ids in titles for bid in ids} if len({page for page, _ in titles}) >= 2 else set()
+    if len({page for page, _ in titles}) < 2:
+        return set()
+    markers = {bid for _, ids in titles for bid in ids}
+    title_ids = {ids[0] for _, ids in titles}
+    for i, header in enumerate(blocks):
+        if header["id"] not in title_ids:
+            continue
+        # Native text order can put isolated, unreadable glyphs before the heading printed above them.
+        for previous in reversed(blocks[max(0, i - 8):i]):
+            if (
+                previous["page"] != header["page"] or previous.get("extraction_method") != "native-pdf"
+                or not re.fullmatch(r"(?:[�■]\s*){1,8}", previous["raw_text"].strip())
+                or not previous.get("regions")
+            ):
+                break
+            if row_top(previous) >= row_top(header) + 0.07:
+                markers.add(previous["id"])
+    return markers
 
 
 def exam_identity_layout(blocks):
@@ -389,6 +413,69 @@ def process_premise(blocks, answer, end, next_stem):
     return end
 
 
+def binary_statement(match):
+    return " ".join(text for text in (match["fragment"], match["statement"]) if text)
+
+
+def uncertain_legacy_symbols(block):
+    raw = block["raw_text"]
+    return block.get("extraction_method") != "native-pdf" or "�" in raw or re.search(r"=\s*\.|=[ \t]+[<>]", raw)
+
+
+def binary_group(blocks, start, end, instructions, section):
+    lines = [b["raw_text"].strip() for b in blocks[start:end]]
+    graded = LEGACY_PART.match(lines[0])
+    bullets = [(i, match) for i, line in enumerate(lines) if (match := VERDICT_BULLET.fullmatch(line))]
+    if not graded or not 2 <= len(bullets) <= 26 or Decimal(graded[2]) != len(bullets):
+        return []
+    first = bullets[0][0]
+    rubric = " ".join(lines[:first]).replace("\u0002", "")
+    if not 1 <= first <= 6 or not TRUE_FALSE_RUBRIC.search(rubric):
+        return []
+    group = blocks[start:end]
+    if any(b["kind"] != "paragraph" or b.get("extraction_method") != "native-pdf" for b in group):
+        return []
+    shared = instructions + [b["id"] for b in group[:first]]
+    prior = set(shared)
+    uncertain_context = any(uncertain_legacy_symbols(block) for block in blocks[:start + first] if block["id"] in prior)
+    frames = []
+    for (i, mark), (end, _) in zip(bullets, [*bullets[1:], (len(group), None)], strict=True):
+        openings = [j for j in range(i + 1, end) if LEGACY_ANSWER.fullmatch(lines[j])]
+        if len(openings) != 1 or any(re.match(r"^[•●]", line) for line in lines[i + 1:end]):
+            return []
+        answer = openings[0]
+        if not LEGACY_ANSWER.fullmatch(lines[answer])[1] and end == answer + 1:
+            return []
+        uncertain = uncertain_context or mark["fragment"] or any(uncertain_legacy_symbols(b) for b in group[i:end])
+        frames.append(dict(
+            stem=[b["id"] for b in group[i:answer]], answer=[b["id"] for b in group[answer:end]],
+            layout=[], instructions=shared, section=section,
+            display_title=" ".join([binary_statement(mark), *lines[i + 1:answer]]), inline_verdict=mark["verdict"],
+            **({"review_flags": ["source_symbol"]} if uncertain else {}),
+        ))
+    return frames
+
+
+def displayed_functions(blocks, start, end):
+    prompt = blocks[start]["raw_text"].strip()
+    count = FUNCTION_REQUEST.search(prompt) if blocks[start].get("regions") else None
+    if not count or not 2 <= end - start <= 7:
+        return False
+    names = {"two": 2, "three": 3, "four": 4, "five": 5, "six": 6}
+    expected = names[count[1].lower()] if not count[1].isdigit() else int(count[1])
+    x, _, _, bottom = bounds(blocks[start]["regions"][0]["polygon"])
+    symbols = []
+    for block in blocks[start + 1:end]:
+        if block["page"] != blocks[start]["page"] or block["kind"] != "paragraph" or not block.get("regions"):
+            return False
+        left, top, _, _ = bounds(block["regions"][0]["polygon"])
+        line = block["raw_text"].strip()
+        if left - x < 0.10 or top - bottom < 0.004 or not FUNCTION_ASSIGNMENT.match(line) or re.search(r"[A-Za-z]{4,}", line):
+            return False
+        symbols.extend(FUNCTION_ASSIGNMENT.findall(line))
+    return len(symbols) == len(set(symbols)) == expected
+
+
 def numbered_parts(blocks, header_ids):
     legacy = LEGACY_SECTION.match(blocks[0]["raw_text"].strip())
     if not legacy and any(b.get("extraction_method") != "native-pdf" for b in blocks):
@@ -406,16 +493,21 @@ def numbered_parts(blocks, header_ids):
     if legacy:
         parts = [(i, m) for i, text in enumerate(lines) if (m := LEGACY_PART.match(text))
                  and visible[i]["kind"] != "code"]
-        if not 2 <= len(parts) <= 26 or sum(Decimal(m[2]) for _, m in parts) != Decimal(legacy[1]):
-            return []
-        graded = [(i, m[1].casefold()) for i, m in parts]
-        count = len(graded)
+        if parts:
+            if not 2 <= len(parts) <= 26 or sum(Decimal(m[2]) for _, m in parts) != Decimal(legacy[1]):
+                return []
+            graded = [(i, m[1].casefold()) for i, m in parts]
+            count = len(graded)
+        else:
+            opening = next((i for i, line in enumerate(lines) if LEGACY_ANSWER.fullmatch(line)), 0)
+            if opening < 2 or any(map(PART.match, lines[1:opening])) or any(re.fullmatch(r"[�\s]+", line) for line in lines):
+                return []
     boxed = []
     if not graded and count > 1:
         boxed = boxed_starts(visible)
     starts = graded or boxed
-    if not starts and count == 1 and POINTS.search(lines[0]):
-        first_answer = next((i for i, line in enumerate(lines) if ANSWER.fullmatch(line)), len(lines))
+    if not starts and count == 1 and (legacy or POINTS.search(lines[0])):
+        first_answer = next((i for i, line in enumerate(lines) if (LEGACY_ANSWER if legacy else ANSWER).fullmatch(line)), len(lines))
         if not any(map(PART.match, lines[1:first_answer])):
             starts = [(0, "a")]
     if (
@@ -437,14 +529,16 @@ def numbered_parts(blocks, header_ids):
     dependencies = [set() for _ in starts]
     equations = {}
     answer_mark = LEGACY_ANSWER if legacy else ANSWER
+    nested = []
     for n, ((start, label), (end, _)) in enumerate(zip(starts, [*starts[1:], (len(lines), "")], strict=True)):
         openings = [
             (i, m[1]) for i in range(start + 1, end)
             if visible[i]["kind"] != "code" and (m := answer_mark.fullmatch(lines[i]))
         ]
-        if not openings:
+        formulas = not openings and legacy and bool(graded) and n + 1 < count and displayed_functions(visible, start, end)
+        if not openings and not formulas:
             return []
-        answer, first_line = openings[0]
+        answer, first_line = (start + 1, lines[start + 1]) if formulas else openings[0]
         if boxed:
             current_options = choice_list(lines[start:answer])
             if (
@@ -460,6 +554,10 @@ def numbered_parts(blocks, header_ids):
                 return []
             previous_choices.append(chosen)
         if len(openings) > 1:
+            if legacy and n + 1 == count and not dependencies[n]:
+                nested = binary_group(visible, start, end, shared + later_premise, visible[0]["id"])
+                if nested:
+                    break
             if not boxed or n + 1 != count or len(openings) != 2:
                 return []
             summary, first_choice = openings[1]
@@ -502,11 +600,7 @@ def numbered_parts(blocks, header_ids):
         if legacy:
             source = stem_blocks + answer_blocks
             source += [b for b in visible[:start] if b["id"] in part_premise]
-            if any(
-                b.get("extraction_method") != "native-pdf" or "�" in b["raw_text"]
-                or re.search(r"=\s*\.", b["raw_text"])
-                for b in source
-            ):
+            if formulas or any(map(uncertain_legacy_symbols, source)):
                 review.add("source_symbol")
             dependencies[n].update(equations[num] for num in EQUATION_REFERENCE.findall(prompt) if num in equations)
             for line in lines[start:answer]:
@@ -536,10 +630,10 @@ def numbered_parts(blocks, header_ids):
             **({"display_title": f"{lines[0]} ({label})"} if boxed else {}),
             **({"review_flags": sorted(review)} if review else {}),
         ))
-    for frame, parents in zip(frames, dependencies, strict=True):
+    for frame, parents in zip(frames, dependencies[:len(frames)], strict=True):
         if parents:
             frame["requires"] = [frames[i]["stem"][0] for i in sorted(parents)]
-    return frames
+    return frames + nested
 
 
 def publisher_credits(blocks):

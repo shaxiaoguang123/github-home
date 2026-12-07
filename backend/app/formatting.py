@@ -146,7 +146,8 @@ def fingerprint(row):
             "tags",
         )
     }
-    value.update({k: row[k] for k in ("source_instruction_ids", "source_dependency_ids", "source_section_id") if row.get(k)})
+    value.update({k: row[k] for k in ("source_instruction_ids", "source_dependency_ids", "source_section_id",
+                                      "inline_verdict") if row.get(k)})
     return digest(value)
 
 

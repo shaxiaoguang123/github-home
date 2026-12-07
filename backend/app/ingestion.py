@@ -724,7 +724,8 @@ def revise(jid: int, data: ReviewEdits, db: Session = Depends(get_db)):
             if unchanged and k in prior
         }
         if prior.get("question_block_ids") == d.question_block_ids:
-            retained.update({k: prior[k] for k in ("source_instruction_ids", "source_section_id") if k in prior})
+            retained.update({k: prior[k] for k in ("source_instruction_ids", "source_section_id", "inline_verdict")
+                             if k in prior})
             if prior.get("answer_block_ids") == d.answer_block_ids and prior.get("source_dependency_ids"):
                 retained["source_dependency_ids"] = prior["source_dependency_ids"]
         if not unchanged and prior.get("format_id"):
@@ -947,6 +948,8 @@ def confirm(db, jid, data, *, commit=True, automatic=False, source_order=False):
                 "format_revision": revision.id if revision else None,
                 "raw_text": raw,
                 "raw_sha256": hashlib.sha256(raw.encode()).hexdigest(),
+                **({"inline_verdict": d["inline_verdict"], "verdict_block_id": d["question_block_ids"][0]}
+                   if d.get("inline_verdict") else {}),
                 **({"reference_block_ids": definitions["answer"]} if definitions.get("answer") else {}),
             }
             rev = save_answer(

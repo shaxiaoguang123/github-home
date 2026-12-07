@@ -864,6 +864,7 @@ def assigned(unit, result, previous=None, earlier=()):
                 **({"source_dependency_ids": frame["requires"]} if frame.get("requires") else {}),
                 **({"source_section_id": frame["section"]} if frame.get("section") else {}),
                 **({"display_title": frame["display_title"]} if frame.get("display_title") else {}),
+                **({"inline_verdict": frame["inline_verdict"]} if frame.get("inline_verdict") else {}),
             }
         )
     ignored = [

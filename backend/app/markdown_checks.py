@@ -5,6 +5,7 @@ import os
 import re
 import shutil
 import subprocess
+from collections import ChainMap
 from contextvars import ContextVar
 
 from .config import ROOT
@@ -306,10 +307,20 @@ def source_of(row, blocks, display=False):
     scan_spaces = sum(len(blocks[i].get("scan_spaces", ())) for i in ids + answer)
     stem_definitions = definition_ids(instructions + stem, blocks)
     answer_definitions = definition_ids(answer, blocks)
+    verdict = ""
+    if display and row.get("inline_verdict"):
+        from .pdf_objective import VERDICT_BULLET, binary_statement
+
+        head = blocks[ids[0]]
+        if (match := VERDICT_BULLET.fullmatch(head["raw_text"].strip())) and match["verdict"] == row["inline_verdict"]:
+            verdict = "正确" if match["verdict"] == "T" else "错误"
+            blocks = ChainMap({ids[0]: {**head, "markdown": binary_statement(match)}}, blocks)
     stem_text = "\n\n".join(
         text for text in (join_blocks(instructions, blocks, display), join_blocks(stem, blocks, display)) if text
     )
     answer_text = join_blocks(answer, blocks, display)
+    if verdict:
+        answer_text = f"**判断：{verdict}**\n\n{answer_text}"
     return dict(
         title=row["title"],
         stem=stem_text,
@@ -329,6 +340,7 @@ def source_of(row, blocks, display=False):
         ],
         question_blocks=ids,
         answer_blocks=answer,
+        **({"inline_verdict": row["inline_verdict"]} if row.get("inline_verdict") else {}),
         **({"source_section_id": row["source_section_id"]} if row.get("source_section_id") else {}),
         asciidoc=bool(blocks[ids[0]].get("adoc_title") and not blocks[ids[0]].get("adoc_unverified")),
         declared_answer_boundary=bool(row.get("declared_answer_boundary")),

@@ -286,7 +286,7 @@ def test_unverified_legacy_sections_get_separate_units_without_declaring_their_a
         "Solution. Five.",
         "Problem 3 (2 points). An unverified section",
         "What is a composite number?",
-        "Solution. An integer expressible as a product of two smaller positive integers.",
+        "An integer expressible as a product of two smaller positive integers.",
     ))
     units = chunk_units(ir, [], "standard", align_questions=True)
     assert [unit["primary_block_ids"][0] for unit in units] == ["p001-b001", "p001-b006", "p001-b009"]
@@ -332,6 +332,76 @@ def test_scanned_linked_choices_preserve_each_target_stem_without_its_solution()
     assert not any(unit.get("source_answer_frames") for unit in chunk_units(ir, [], "standard", last_page=2))
     ir["blocks"][-3]["raw_text"] = "Problem 4.[3 points] Different problem"
     assert objective_frames(ir["blocks"]) == []
+
+
+def test_scored_nested_judgments_keep_source_rubric_but_show_verdict_only_in_answer():
+    from app.import_audit import audit_input
+
+    ir = native_pages(
+        (
+            "Problem 1 (3 points). Samples",
+            "Draw a random sample with replacement.",
+            "(a) (1 point) Explain the sampling rule.",
+            "Solution. The choices are independent.",
+            "(b) (2 points) Write T or F next to each statement.",
+            "• T Two draws can pick the same sample.",
+        ),
+        (
+            "Solution. Replacement permits repeats.",
+            "−an • F Each sample is distinct",
+            "after two draws.",
+            "Solution. Repeated draws can pick the same sample.",
+        ),
+    )
+    blocks = {b["id"]: b for b in ir["blocks"]}
+    first, true, false = objective_frames(ir["blocks"])
+    assert first["answer"] == ["p001-b004"]
+    assert true["stem"] == ["p001-b006"] and true["answer"] == ["p002-b001"]
+    assert false["stem"] == ["p002-b002", "p002-b003"] and false["answer"] == ["p002-b004"]
+    assert true["instructions"] == false["instructions"] == ["p001-b001", "p001-b002", "p001-b005"]
+    assert "review_flags" not in true and false["review_flags"] == ["source_symbol"]
+    (unit,) = chunk_units(ir, [], "standard")
+    (_, true_row, false_row), _, _ = assigned(unit, {"questions": []})
+    true_row["title"] = true_row["display_title"]
+    false_row["title"] = false_row["display_title"]
+    raw = source_of(true_row, blocks)
+    display = source_of(true_row, blocks, display=True)
+    assert "• T Two draws" in raw["stem"] and "判断" not in raw["answer"]
+    assert "Two draws" in display["stem"] and "• T" not in display["stem"]
+    assert display["answer"].startswith("**判断：正确**\n\nSolution.")
+    assert "−an Each sample" in source_of(false_row, blocks, display=True)["stem"]
+    assert source_of(false_row, blocks, display=True)["answer"].startswith("**判断：错误**")
+    position = {b["id"]: i for i, b in enumerate(ir["blocks"])}
+    item, _ = audit_input(true_row, ir["blocks"], position, {})
+    assert item["inline_verdict"] == "T"
+    assert not any(unit.get("source_answer_frames") for unit in chunk_units(ir, [], "standard", first_page=2))
+    ir["blocks"][4]["raw_text"] = "(b) (2 points) Consider the following paragraphs."
+    assert objective_frames(ir["blocks"]) == []
+
+
+def test_legacy_scored_parts_require_evidence_for_unlabelled_formula_answers():
+    ir = native_pages((
+        "Problem 1 (3 points). Functions",
+        "Use one variable throughout the exercise.",
+        "(a) (2 points) Give a function for each of the two types:",
+        "A(x) = x^2",
+        "B(x) = x^3",
+        "(b) (1 point) Explain why the functions are distinct.",
+        "Solution. Their degrees differ.",
+        "Problem 2 (1 point). Degree",
+        "State the degree of a nonzero constant polynomial.",
+        "Solution. The degree is zero.",
+    ))
+    for block in ir["blocks"][3:5]:
+        for point in block["regions"][0]["polygon"]:
+            point[0] += 0.24 if point[0] < 0.2 else 0
+    first, second, standalone = objective_frames(ir["blocks"])
+    assert first["stem"] == ["p001-b003"] and first["answer"] == ["p001-b004", "p001-b005"]
+    assert first["review_flags"] == ["source_symbol"]
+    assert second["answer"] == ["p001-b007"]
+    assert standalone["stem"] == ["p001-b008", "p001-b009"] and standalone["answer"] == ["p001-b010"]
+    ir["blocks"][4]["raw_text"] = "A(x) = x^3"
+    assert objective_frames(ir["blocks"]) == [standalone]
 
 
 def test_pdf_pseudocode_uses_native_instruction_columns_and_preserves_raw_lines():

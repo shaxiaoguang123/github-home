@@ -129,6 +129,7 @@ def queue_source_audit(qid: int, sid: int, data: ReviewSource, db: Session = Dep
         question_block_ids=source.question_block_ids,
         answer_block_ids=source.answer_block_ids,
         source_instruction_ids=instructions,
+        inline_verdict=answer.provenance.get("inline_verdict") if answer else None,
         category_id=q.category_id,
         tags=q.tags,
     )
