@@ -714,3 +714,70 @@ def test_numbered_example_rechecks_skipped_premises_without_inventing_ownership(
     job.runs = [dict(index=0, error_code="invalid_result")]
     apply_unit(None, job, 0, result)
     assert assigned(unit, result)[2] == [a, b]
+
+
+def test_authored_faq_uses_only_confirmed_question_and_answer_blocks():
+    from app.document_ir import build_ir
+    from app.question_extraction import chunk_units
+
+    text = (
+        "=========\nUsage FAQ\n=========\n\n.. only:: html\n\n   .. contents::\n\n"
+        "What happens first?\n-------------------\n\nThe answer has an example::\n\n    x = \"?\"\n\n"
+        ".. _next-step:\n\nWhat follows?\n-------------\n\nWait for the result."
+    )
+
+    def units(source):
+        pages = [dict(number=1, method="text", text=source)]
+        return chunk_units(build_ir(1, "0" * 32, "hash", pages, 1), [], "standard")
+
+    unit, = units(text)
+    first, second = unit["source_question_ids"]
+    frames = unit["source_answer_frames"]
+    ids = dict(unit["blocks"])
+    assert [ids[b] for b in frames[1]["layout"]] == [".. _next-step:", "-------------"]
+    assert [frames[0]["stem"], frames[1]["stem"]] == [[first], [second]]
+    rows, _, remaining = assigned(unit, dict(questions=[dict(question=first, stem=[{
+        "start": frames[0]["answer"][0], "end": frames[0]["answer"][-1],
+    }])]))
+    assert [r["answer_block_ids"] for r in rows] == [f["answer"] for f in frames]
+    assert [r["question_block_ids"] for r in rows] == [[first], [second]]
+    assert not remaining
+    for ambiguous in (
+        text.replace("Usage FAQ", "Exercises"),
+        text + "\n\nAppendix\n--------\nMore information.",
+        text.replace("The answer has an example::", "See the answer key below."),
+        text.replace("What happens first?", "What does this code print?"),
+    ):
+        assert not any(u.get("source_answer_frames") for u in units(ambiguous))
+
+
+def test_closed_asciidoc_list_uses_authored_ranges_for_classification():
+    from app.document_ir import build_ir
+    from app.question_extraction import chunk_units
+
+    text = "[[one]]\nWhat happens?::\n\tIt starts.\n\n[[two]]\nWhat follows?::\n\tIt stops."
+    (unit,) = chunk_units(build_ir(1, "0" * 32, "hash", [dict(number=1, method="text", text=text)], 1), [], "standard")
+    frames = unit["source_answer_frames"]
+    rows, _, pending = assigned(unit, dict(questions=[dict(question=f["stem"][0]) for f in frames]))
+    assert len(rows) == 2 and not pending
+    assert [r["answer_block_ids"] for r in rows] == [f["answer"] for f in frames]
+
+
+def test_numbered_word_faq_preserves_prose_and_code_ranges():
+    from app.document_ir import build_ir
+    from app.question_extraction import chunk_units
+
+    ir = build_ir(1, "0" * 32, "hash", [dict(number=1, method="text", text=(
+        "SQL FAQ\n(1) How do I run this?\nStart here.\n  select 1;\n(3) The result is missing!\nTry again."
+    ))], 1)
+    blocks = ir["blocks"]
+    for block in blocks:
+        block["extraction_method"] = "docx"
+    for block in (blocks[1], blocks[4]):
+        block["heading_level"] = 1
+    (unit,) = chunk_units(ir, [], "standard")
+    first, second = unit["source_answer_frames"]
+    assert first["answer"] == [b["id"] for b in blocks[2:4]]
+    assert second["answer"] == [blocks[-1]["id"]]
+    blocks[-1]["heading_level"] = 1
+    assert not any(u.get("source_answer_frames") for u in chunk_units(ir, [], "standard"))

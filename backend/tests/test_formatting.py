@@ -427,31 +427,24 @@ def test_asciidoc_answers_preserve_listing_and_hold_incomplete_source(
         f"Evidence\n--------\n\n[[source]]\n{second}::\n"
         "\tThe original text remains available."
     )
+    if incomplete:
+        text = text.replace("\nEvidence\n", "\nDetached material with unclear ownership.\n\nEvidence\n")
     jid = import_example(admin_client, db, text)
     seen = []
 
     def extract(profile, prompt, unit, **kwargs):
         seen.append(unit["chunk_id"])
-        assert unit["source_descriptions_closed"]
-        assert unit["previous_open_question"] is None and unit["context"] == []
-        one, two = unit["source_descriptions"]
-        ids = unit["primary_block_ids"]
-        proposals = [one, two]
+        one, two = unit["source_question_ids"]
+        proposals = [dict(question=q, new_category="Reference", rationale="A source-backed question",
+                          certainty="high") for q in (one, two)]
         if incomplete:
-            last = one["answer"]["end"]
-            proposals[0] = {**one, "answer": {**one["answer"], "end": ids[ids.index(last) - 1]}}
-        return {
-            "questions": [
-                dict(
-                    question=d["question"],
-                    answers=[d["answer"]],
-                    new_category="Reference",
-                    rationale="A source-backed question",
-                    certainty="high",
-                )
-                for d in proposals
-            ]
-        }, {}
+            assert not unit.get("source_descriptions_closed")
+            by_text = {text: bid for bid, text in unit["blocks"]}
+            proposals[0]["answers"] = [dict(start=by_text["\t" + description], end=by_text["\tStill literal."])]
+            proposals[1]["answers"] = [unit["source_descriptions"][0]["answer"]]
+        else:
+            assert unit["source_descriptions_closed"] and not unit["context"]
+        return {"questions": proposals}, {}
 
     monkeypatch.setattr(ai.ai_provider, "generate", extract)
     assert ai.run_next()
