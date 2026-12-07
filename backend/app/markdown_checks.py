@@ -19,6 +19,8 @@ CODE = re.compile(
 )
 COMPLEX = re.compile(r"[`~$|<>\\*\[\]]|^\s*(?:#|[-+] |\d+\. |    |\t)", re.M)
 LITERAL_INTRO = re.compile(r"^(?![#>]|\.\.|[-*+]\s|\d+[.)]\s)(?!\s).*?(?<!:)::[ \t]*$")
+RST_CODE = re.compile(r"^\.\. code-block::[ \t]+([A-Za-z0-9_+#.-]{1,32})[ \t]*$")
+RST_OPTION = re.compile(r"^[ \t]+:[A-Za-z][\w-]*:")
 PDF_CODE_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{2,45}\([^=\n]*\)$")
 PDF_CODE_ROW = re.compile(r"^(\d{1,3})(?:[ \t]+(\S.*))?$")
 PDF_CODE_CONTROL = re.compile(r"^(?:if|else|for|while|repeat|until)\b", re.I)
@@ -322,11 +324,19 @@ def wrap_literals(lines):
     parts = []
     copied = 0
     for i, line in enumerate(lines[:-2]):
-        if i < copied or not LITERAL_INTRO.fullmatch(line) or lines[i + 1].strip():
+        if i < copied or lines[i + 1].strip():
+            continue
+        directive = RST_CODE.fullmatch(line)
+        if directive:
+            if i and lines[i - 1].strip():
+                continue
+        elif not LITERAL_INTRO.fullmatch(line):
             continue
         start = i + 2
         while start < len(lines) and not lines[start].strip():
             start += 1
+        if directive and (start == len(lines) or RST_OPTION.match(lines[start])):
+            continue
         end = start
         while end < len(lines) and (not lines[end].strip() or lines[end].startswith(("  ", "\t"))):
             end += 1
@@ -335,8 +345,8 @@ def wrap_literals(lines):
         while not lines[end - 1].strip():
             end -= 1
         literal = "\n".join(lines[start:end])
-        parts.extend(lines[copied:start])
-        parts.append(wrap(literal, language(literal)))
+        parts.extend(lines[copied:i if directive else start])
+        parts.append(wrap(literal, directive[1] if directive else language(literal)))
         copied = end
     return "\n".join(parts + lines[copied:]) if parts else None
 

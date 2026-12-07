@@ -91,6 +91,25 @@ def test_explicit_literal_blocks_keep_every_code_line_and_return_to_prose():
         assert md.local(unchanged) == unchanged
 
 
+def test_rst_named_code_blocks_preserve_language_and_every_source_line():
+    console = "    >>> count = 2\n    >>> print(count)\n    2"
+    query = "    SELECT id\n      FROM items;"
+    raw = f"Try it.\n\n.. code-block:: pycon\n\n{console}\n\n.. code-block:: sql\n\n{query}\n\nThat is the result."
+    formatted = md.local(raw)
+    assert formatted == (
+        f"Try it.\n\n{md.wrap(console, 'pycon')}\n\n{md.wrap(query, 'sql')}\n\nThat is the result."
+    )
+    assert md.check_many([dict(stem="", answer=formatted)]) == [[]]
+    for uncertain in (
+        ".. literalinclude:: file.py\n\n    secret",
+        ".. code-block:: python\n    :linenos:\n\n    print(1)",
+        ".. code-block:: python\n\n    :emphasize-lines: 1\n\n    print(1)",
+        "Same paragraph.\n.. code-block:: python\n\n    print(1)",
+        ".. code-block:: python\n\n    print(1)\nText glued to the source.",
+    ):
+        assert md.wrap_literals(uncertain.splitlines()) is None
+
+
 def import_example(c, db, text):
     ai_config.put_private(
         db,
@@ -1037,3 +1056,28 @@ def test_published_format_replays_one_saved_field_without_overwriting(admin_clie
     db.expire_all()
     assert db.get(QuestionDocumentSource, source_id).answer_block_ids == revision.source["answer_blocks"]
     assert c.get(f"/api/v3/imports/{jid}/format").json()["counts"] == dict(passed=1, review=0, waiting=0)
+
+
+def test_published_rst_code_keeps_raw_directive_and_markdown_language(admin_client, db, monkeypatch):
+    from app.answer_models import AnswerRevision
+
+    code = "    SELECT id\n      FROM items;"
+    source = f"The query is:\n\n.. code-block:: sql\n\n{code}\n\nIt lists every id."
+    jid = import_example(admin_client, db, "Which query lists every ID?\n\n" + source)
+
+    def extract(profile, prompt, unit, **kwargs):
+        first, second, *remaining = unit["primary_block_ids"]
+        return dict(questions=[dict(
+            question=first, answers=[dict(start=second, end=remaining[-1])],
+            new_category="SQL", certainty="high", rationale="Source-backed example",
+        )]), {}
+
+    monkeypatch.setattr(ai.ai_provider, "generate", extract)
+    assert ai.run_next()
+    db.expire_all()
+    (question_id,) = db.get(ImportJob, jid).result_ids
+    answer = db.scalar(select(AnswerRevision))
+    assert db.get(Content, question_id).visibility == "private"
+    assert answer.body_md == f"The query is:\n\n{md.wrap(code, 'sql')}\n\nIt lists every id."
+    assert ".. code-block:: sql" in answer.provenance["raw_text"]
+    assert code in answer.provenance["raw_text"]
