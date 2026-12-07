@@ -304,5 +304,35 @@
       "candidates": 27,
       "unassigned": 63
     }
+  },
+  "nested_judgment_recheck": {
+    "revision": "029b125",
+    "fixture": "mit-math-2005-upright",
+    "provider": "local-api2",
+    "model": "gpt-6-luna",
+    "workers": 4,
+    "base_url": "http://localhost:52011/v1",
+    "results": {
+      "expected": 34,
+      "extracted": 34,
+      "exact_stems": 34,
+      "exact_answers": 34,
+      "exact": 34,
+      "stored": 0,
+      "reference_leaks": 0,
+      "unsafe_stored": 0,
+      "unassigned": 6,
+      "calls": 53,
+      "tokens": 169409,
+      "seconds": 129.54,
+      "errors": {},
+      "states": {
+        "completed": 55
+      }
+    },
+    "judgment_items_exact": 10,
+    "remaining_source_pages": [
+      4
+    ]
   }
 }
