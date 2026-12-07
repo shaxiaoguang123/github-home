@@ -223,6 +223,10 @@ def drain_queue(run_next, has_queued, workers):
                 time.sleep(0.35)
 
 
+def provider_receipts(jobs):
+    return [receipt for job in jobs for receipt in job.runs if "child" not in receipt]
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--live-api2", action="store_true", required=True)
@@ -415,7 +419,7 @@ def main():
                     rows = [(r.question_block_ids, r.answer_block_ids, True) for r in sources]
                     rows.extend((d["question_block_ids"], d["answer_block_ids"], False) for d in drafts)
                     jobs = list(db.scalars(select(AIJob)))
-                    runs = [r for j in jobs if not j.payload.get("children") for r in j.runs]
+                    runs = provider_receipts(jobs)
                     if args.public_faq:
                         from app.models import ImportJob
 

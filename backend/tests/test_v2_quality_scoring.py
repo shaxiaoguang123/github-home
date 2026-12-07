@@ -88,6 +88,18 @@ def test_reviewed_chapter_spacing_keeps_strict_and_adjusted_scores_separate(monk
     assert frozen["cases"][0]["answer"] == ["2", "3"]
 
 
+def test_usage_counts_parent_classification_retry_once_without_counting_joined_runs(monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.syspath_prepend(str(module.parent))
+    from v3_import_pilot import provider_receipts
+
+    extracted = dict(index=0, receipt=1, tokens=120)
+    corrected = dict(index=1, receipt=2, tokens=40)
+    jobs = [SimpleNamespace(runs=[extracted]), SimpleNamespace(runs=[{**extracted, "child": 7}, corrected])]
+    assert provider_receipts(jobs) == [extracted, corrected]
+
+
 def test_duplicate_questions_and_wrong_source_blocks_are_penalized():
     blocks = [
         {"id": str(i), "page": 1 if i < 2 else 2, "raw_text": raw}
