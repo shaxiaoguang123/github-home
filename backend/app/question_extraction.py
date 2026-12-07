@@ -349,7 +349,8 @@ def chunk_units(
     )
     exam_heads = {
         b["id"] for b in blocks
-        if b["kind"] != "code" and b.get("extraction_method") in {"native-pdf", "rapidocr-cpu"}
+        if (native_frames or exam_layout) and b.get("extraction_method") in {"native-pdf", "rapidocr-cpu"}
+        and b.get("kind") != "code"
         and b["id"] not in exam_layout
         and ((native_frames and LEGACY_SECTION.match(b["raw_text"].strip()))
              or (exam_layout and SCORED_SECTION.match(b["raw_text"].strip())))

@@ -118,14 +118,16 @@ def exam_identity_layout(blocks):
     for i, first in enumerate(blocks):
         if first["page"] > 2:
             break
-        heading = IDENTITY_HEADING.fullmatch(first["raw_text"].strip())
+        if first.get("extraction_method") not in {"rapidocr-cpu", "native-pdf"} or first.get("kind") != "paragraph":
+            continue
+        heading = IDENTITY_HEADING.fullmatch(first.get("raw_text", "").strip())
         if not heading or heading[1] != heading[2] or row_top(first) >= 0.25:
             continue
         count = int(heading[2])
         items = blocks[i + 1:i + 1 + 2 * count]
         if not 2 <= count <= 3 or len(items) != 2 * count or any(
-            b["page"] != first["page"] or b["kind"] != "paragraph"
-            or b.get("extraction_method") not in {"rapidocr-cpu", "native-pdf"} for b in [first, *items]
+            b["page"] != first["page"] or b.get("kind") != "paragraph"
+            or b.get("extraction_method") not in {"rapidocr-cpu", "native-pdf"} for b in items
         ):
             continue
         if all(
