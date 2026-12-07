@@ -906,6 +906,255 @@ test("a batch stays visible during uploads and resumes only unpaused files from 
   }
 });
 
+test("missing references can be recovered with the current answer model and no repeated extraction", async ({
+  page,
+}, info) => {
+  const next = randomUUID().slice(0, 8);
+  const titles = ["元组保存对象引用有什么特点", "TCP 接收端如何表示确认"];
+  const sent: string[] = [];
+  const stages: string[] = [];
+  let release!: () => void;
+  const wait = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const server = createServer(async (req, res) => {
+    const body: Buffer[] = [];
+    for await (const part of req) body.push(part);
+    const text = JSON.parse(Buffer.concat(body).toString())
+      .messages.at(-1)
+      .content.find((item: { type: string }) => item.type === "text").text;
+    const input = JSON.parse(text);
+    if (input.blocks) {
+      stages.push("extract");
+      await wait;
+    } else {
+      stages.push("answer");
+      sent.push(input.question);
+    }
+    const output = input.blocks
+      ? {
+          questions: titles.map((title) => ({
+            question: input.blocks.find((item: string[]) =>
+              item[1].includes(title),
+            )[0],
+            category_id: null,
+            new_category: "计算机基础",
+            tags: ["问答"],
+            certainty: "high",
+            rationale: "原文编号题目",
+          })),
+        }
+      : { body_md: "接收端发送包含确认号的 ACK。" };
+    res.setHeader("Content-Type", "application/json");
+    res.end(
+      JSON.stringify({
+        id: "import-answer-test",
+        object: "chat.completion",
+        created: 1,
+        model: "sample",
+        choices: [
+          {
+            index: 0,
+            finish_reason: "stop",
+            message: { role: "assistant", content: JSON.stringify(output) },
+          },
+        ],
+      }),
+    );
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  if (!address || typeof address === "string")
+    throw Error("missing provider port");
+  const host = "http://127.0.0.1:" + address.port;
+  const textModel = "answer-test-extract-" + next;
+  const answerModel = "answer-test-generate-" + next;
+  await page.addInitScript(() =>
+    localStorage.setItem("margin-theme", "system"),
+  );
+  await login(page);
+  const original = await (await page.request.get("/api/ai/config")).json();
+
+  async function configure(suffix: string) {
+    const settings = {
+      source: "json",
+      conflict: "update",
+      text: JSON.stringify({
+        providers: [
+          {
+            id: textModel,
+            name: textModel,
+            base_url: host + "/v1",
+            protocol: "openai_compatible",
+            credential_ref: "none",
+          },
+          {
+            id: answerModel,
+            name: answerModel,
+            base_url: host + suffix,
+            protocol: "openai_compatible",
+            credential_ref: "none",
+          },
+        ],
+        models: [textModel, answerModel].map((id) => ({
+          id,
+          provider_id: id,
+          model_id: id,
+        })),
+        roles: { ...original.roles, answer: answerModel },
+      }),
+    };
+    const preview = await (
+      await mutate(page, "/ai/config/preview", "POST", settings)
+    ).json();
+    return (
+      await mutate(page, "/ai/config/confirm", "POST", {
+        ...settings,
+        preview_hash: preview.preview_hash,
+      })
+    ).json();
+  }
+
+  try {
+    const old = await configure("/old/v1");
+    const params = new URLSearchParams({
+      batch: randomUUID(),
+      model: textModel,
+      profile: old.active_profiles[textModel],
+      answer: answerModel,
+      answer_profile: old.active_profiles[answerModel],
+    });
+    const res = await page.request.post("/api/v3/imports?" + params, {
+      headers: { "X-CSRF-Token": await csrf(page) },
+      multipart: {
+        file: {
+          name: "需要补参考答案-" + next + ".md",
+          mimeType: "text/markdown",
+          buffer: Buffer.from(
+            titles
+              .map((title, index) => index + 1 + ". " + title + "？" + next)
+              .join("\n\n"),
+          ),
+        },
+      },
+    });
+    expect(res.ok()).toBeTruthy();
+    const { id } = await res.json();
+    await expect.poll(() => stages).toEqual(["extract"]);
+    await configure("/new/v1");
+    release();
+    await page.goto("/workspace/import/" + id);
+    const recover = page.getByRole("button", {
+      name: "重试缺失参考答案",
+      exact: true,
+    });
+    await expect(recover).toBeVisible();
+    await page.getByText("2 道题的参考答案待处理", { exact: true }).click();
+    await expect(
+      page.getByText("补答案任务尚未创建", { exact: true }),
+    ).toHaveCount(2);
+    const snapshot = await (await page.request.get("/api/import/" + id)).json();
+    expect(snapshot.extraction.automatic).toBe(2);
+    expect(snapshot.extraction.completed_answers).toBe(0);
+    expect(stages).toEqual(["extract"]);
+    await recover.click();
+    const dialog = page.getByRole("dialog", {
+      name: "补答案发送确认",
+      exact: true,
+    });
+    await expect(dialog).toContainText("/new/v1");
+    const approve = dialog.getByRole("button", {
+      name: "确认补答案",
+      exact: true,
+    });
+    await expect(approve).toBeEnabled();
+    for (const size of [
+      { width: 1440, height: 900 },
+      { width: 390, height: 844 },
+    ]) {
+      await page.setViewportSize(size);
+      for (const colorScheme of ["light", "dark"] as const) {
+        await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+        await expect(page.locator("html")).toHaveAttribute(
+          "data-theme",
+          colorScheme,
+        );
+        await expect
+          .poll(() =>
+            page.evaluate(
+              () => document.documentElement.scrollWidth <= innerWidth,
+            ),
+          )
+          .toBeTruthy();
+        await dialog.screenshot({
+          path: info.outputPath(
+            "answer-recovery-" + size.width + "-" + colorScheme + ".png",
+          ),
+        });
+      }
+    }
+
+    const saved = snapshot.result_items.find((q: { title: string }) =>
+      q.title.includes(titles[0]),
+    );
+    const missing = snapshot.result_items.find((q: { title: string }) =>
+      q.title.includes(titles[1]),
+    );
+    expect(saved.id).not.toBe(missing.id);
+    await mutate(page, "/v3/answers/" + saved.id, "POST", {
+      kind: "source",
+      label: "原文参考",
+      body_md: "本人核对的参考答案保留。",
+    });
+    const submit = () =>
+      page.waitForResponse(
+        (r) =>
+          r.request().method() === "POST" &&
+          r.url().endsWith("/answer-recovery"),
+      );
+    const stale = submit();
+    await approve.click();
+    expect((await stale).status()).toBe(409);
+    await expect(dialog).toContainText(titles[1]);
+    await expect(dialog).not.toContainText(titles[0]);
+    const resumed = submit();
+    await approve.click();
+    expect((await resumed).ok()).toBeTruthy();
+    await expect(recover).toHaveCount(0);
+    await expect(page.getByText("另有 1 道题已有参考答案。")).toBeVisible();
+    await expect.poll(() => stages).toEqual(["extract", "answer"]);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toContain(titles[1]);
+    await expect
+      .poll(async () => {
+        const now = await (await page.request.get("/api/import/" + id)).json();
+        return now.extraction.completed_answers;
+      })
+      .toBe(1);
+    await expect(
+      page.getByLabel("导入进度", { exact: true }).getByText("2/2 份", { exact: true }),
+    ).toBeVisible();
+    const existingResponse = await page.request.get("/api/answers/" + saved.id);
+    expect(existingResponse.ok()).toBeTruthy();
+    const existing = await existingResponse.json();
+    expect(existing.entries).toHaveLength(1);
+    expect(existing.entries[0].current.body_md).toBe(
+      "本人核对的参考答案保留。",
+    );
+    const generatedResponse = await page.request.get("/api/answers/" + missing.id);
+    expect(generatedResponse.ok()).toBeTruthy();
+    const generated = await generatedResponse.json();
+    expect(generated.entries).toHaveLength(1);
+    expect(generated.entries[0].status).toBe("draft");
+    expect(generated.entries[0].visibility).toBe("private");
+  } finally {
+    release();
+    await mutate(page, "/ai/config/roles", "PUT", { roles: original.roles });
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
 test("format review replaces a selected external image with a private attachment", async ({
   page,
   browser,

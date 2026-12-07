@@ -5,6 +5,7 @@ import {
   type PendingFile,
 } from "../lib/intake";
 import { PendingUploads } from "../components/PendingUploads";
+import { ImportAnswerRecovery } from "../components/ImportAnswerRecovery";
 import { FormatReview } from "../components/FormatReview";
 import {
   transientFailure,
@@ -1574,17 +1575,16 @@ export default function ImportPage() {
               {j.extraction.waiting_answers} 份。
             </p>
           )}
-          {!!j.extraction.failed_answers.length && (
-            <p role="alert">
-              以下题目的答案尚未生成。题目已保留，请在执行记录中检查任务后重试。
-              {j.extraction.failed_answers.map((qid: number) => (
-                <Link key={qid} to={"/workspace/questions/" + qid}>
-                  {" "}
-                  题目 #{qid}{" "}
-                </Link>
-              ))}
-            </p>
+          {!!j.extraction.existing_answers && (
+            <p>另有 {j.extraction.existing_answers} 道题已有参考答案。</p>
           )}
+          <ImportAnswerRecovery
+            jid={j.id}
+            issues={j.extraction.answer_recovery}
+            titles={Object.fromEntries(
+              j.result_items.map((item: { id: number; title: string }) => [item.id, item.title]),
+            )}
+          />
           <details>
             <summary>分类依据与标签</summary>
             {Object.entries(

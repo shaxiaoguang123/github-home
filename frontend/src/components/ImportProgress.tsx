@@ -34,6 +34,7 @@ export type ImportJobProgress = {
     failed_answers: number[];
     waiting_answers: number;
     completed_answers: number;
+    existing_answers?: number;
   };
 };
 type State = "done" | "active" | "waiting" | "attention";
@@ -178,7 +179,7 @@ export function ImportProgress({ job: j }: { job: ImportJobProgress }) {
   );
   const failed = x?.failed_answers.length || 0,
     waiting = x?.waiting_answers || 0,
-    complete = x?.completed_answers || 0;
+    complete = (x?.completed_answers || 0) + (x?.existing_answers || 0);
   if (request?.answer || x?.generate_requested || failed + waiting + complete)
     add(
       "补充答案",

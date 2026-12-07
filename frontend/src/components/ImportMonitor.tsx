@@ -185,6 +185,8 @@ const verbs: Record<string, string> = {
   "scope.resume_safe": "继续安全部分",
   "scope.cancel": "已取消剩余处理",
   "scope.retry_failed": "重试失败项",
+  "answer.recovery_queued": "仅补缺失参考答案已排队",
+  "answer.superseded": "题目已改变或已有参考答案，保留本次回执",
   "scope.limit": "调整并发",
 };
 const sync = () =>

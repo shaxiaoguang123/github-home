@@ -20,6 +20,8 @@ from .common import audit
 from .config import MAX_PDF_PAGES, MAX_UPLOAD_BYTES
 from .db import get_db
 from .document_ir import preview_path
+from .import_answers import answer_progress, automatic_run
+from .import_answers import router as import_answers_router
 from .ingestion import Confirm as ReviewConfirm
 from .ingestion import confirm, has_confirmed_review
 from .models import Attachment, AttachmentReference, Category, Content, ImportJob
@@ -29,6 +31,7 @@ router = APIRouter(prefix="/api/import", tags=["import"], dependencies=[Depends(
 
 
 v3 = APIRouter(prefix="/api/v3/imports", dependencies=[Depends(require_admin)])
+v3.include_router(import_answers_router)
 
 
 @v3.post("/{jid}/withdraw")
@@ -185,22 +188,8 @@ def job_out(job: ImportJob, db: Session, *, detail: bool = True) -> dict:
             ],
         )
         review = db.get(ImportReview, job.id)
-        original = (
-            db.scalar(
-                select(AIJob.payload["automatic_result"])
-                .where(
-                    AIJob.kind == "extract",
-                    AIJob.payload["import_id"].as_integer() == job.id,
-                    AIJob.payload["document_version"].as_string() == version,
-                    AIJob.payload["request"]["automatic"].as_boolean().is_(True),
-                )
-                .order_by(AIJob.id.desc())
-                .limit(1)
-            )
-            if run.payload.get("replay_key")
-            else None
-        )
-        automatic = original or run.payload.get("automatic_result", {})
+        original = automatic_run(db, job.id, version) if run.payload.get("replay_key") else None
+        automatic = (original or run).payload.get("automatic_result", {})
         reviewer = (
             db.get(
                 AIJob,
@@ -225,23 +214,6 @@ def job_out(job: ImportJob, db: Session, *, detail: bool = True) -> dict:
             and run.status not in ("completed", "cancelled")
         )
         stage = run if overlapping or not reviewer else reviewer
-        answer_jobs = automatic.get("answer_jobs", [])
-        failed = list(automatic.get("answer_queue_failed", []))
-        waiting = completed = 0
-        if answer_jobs:
-            for status, qid, held in db.execute(
-                select(
-                    AIJob.status,
-                    AIJob.payload["question_id"].as_integer(),
-                    AIJob.payload["format_hold"].as_boolean(),
-                ).where(AIJob.id.in_(answer_jobs))
-            ):
-                if status == "completed" and not held:
-                    completed += 1
-                elif status in ("queued", "running"):
-                    waiting += 1
-                else:
-                    failed.append(qid)
         from collections import Counter
 
         from .formatting import revision_states
@@ -282,9 +254,7 @@ def job_out(job: ImportJob, db: Session, *, detail: bool = True) -> dict:
             pending=len(review.drafts) + len(review.unassigned) - formatting if review else 0,
             unassigned=len(review.unassigned) if review and review.document_version == version else 0,
             automatic=len(automatic.get("created", [])),
-            failed_answers=failed,
-            waiting_answers=waiting,
-            completed_answers=completed,
+            **answer_progress(db, automatic),
         )
         if detail:
             decisions = automatic.get("decisions", {})

@@ -317,6 +317,7 @@ def apply_safe(db, job, review, *, only=None, candidate_ids=None, receipt_suffix
                         Generate(question_ids=[qid], model_id=request["answer_model"]),
                         from_import=jid,
                         repair_generated=request.get("format_ai", False),
+                        missing_only=True,
                     )
                 jobs.extend(queued)
             except (HTTPException, ValueError):

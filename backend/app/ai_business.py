@@ -58,7 +58,7 @@ class AnswerOutput(Strict):
     questions_for_owner: list[str] = Field(default_factory=list, max_length=30)
 
 
-def queue_answers(db, data, *, from_import=None, repair_generated=False):
+def queue_answers(db, data, *, from_import=None, repair_generated=False, missing_only=False):
     ids = []
     for qid in dict.fromkeys(data.question_ids):
         q = checked_content(db, qid, "question")
@@ -143,6 +143,8 @@ def queue_answers(db, data, *, from_import=None, repair_generated=False):
         if from_import:
             payload["import_id"] = from_import
             payload["repair_generated"] = repair_generated
+        if missing_only:
+            payload["missing_only"] = True
         j = enqueue(
             db,
             kind=data.kind,
@@ -258,6 +260,11 @@ def prepare_unit(db, job, index):
 
         return prepare(db, job, index)
     unit = job.units[index]
+    if job.kind == "ai" and job.payload.get("missing_only"):
+        from .import_answers import still_missing
+
+        if not still_missing(db, job):
+            raise HTTPException(409, "题目已改变或已有参考答案")
     if job.kind == "import_audit" and job.payload.keys() & {"manual_candidate", "document_source_id"}:
         from .import_audit import manual_audit_current
 
@@ -410,6 +417,15 @@ def apply_unit(db, job, index, result):
         return
     if job.kind not in ("ai", "project", "personal_suggestion"):
         raise ValueError("unknown_task")
+    if job.kind == "ai" and p.get("missing_only"):
+        from .import_answers import still_missing
+        from .import_monitor import event
+
+        if not still_missing(db, job):
+            job.payload = {**p, "answer_skipped": True}
+            result["validation"] = "superseded"
+            event(db, p["import_id"], "answer.superseded", job=job.id, question=p["question_id"])
+            return
     q = checked_content(db, p["question_id"], "question")
     if q.version != p["content_version"]:
         raise ValueError("question_changed")

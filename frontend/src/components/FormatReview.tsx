@@ -526,7 +526,7 @@ export function FormatReview({ jid }: { jid: number }) {
   const { counts, total, items } = q.data;
   if (!counts.passed && !counts.waiting && !counts.review && !id) return null;
   return (
-    <section className="panel">
+    <section className="panel" id="import-markdown-review">
       <div className="v3-controls">
         <h2>Markdown 审查</h2>
         <Button

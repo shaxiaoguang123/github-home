@@ -188,6 +188,17 @@ html[data-theme="light"] .intake-progress [data-state="attention"] {
   height: 8px;
   accent-color: var(--accent);
 }
+.import-answer-issues {
+  display: grid;
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+.import-answer-issues p {
+  margin-block: 4px;
+}
+.import-answer-issues .v3-controls {
+  margin-block: 6px;
+}
 .import-batch {
   scroll-margin-top: 72px;
   overflow-wrap: anywhere;
