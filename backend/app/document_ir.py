@@ -422,7 +422,9 @@ def build_ir(job_id, version, file_hash, pages, attachment_id):
     annotate(blocks)
     if len(pages) == 1 and pages[0]["method"] == "text":
         from .mdx_tabs import annotate_tabs
+        from .question_extraction import annotate_faq_headings
 
+        annotate_faq_headings(blocks)
         annotate_tabs(blocks)
         annotate_references(pages[0].get("text", ""), blocks)
     return {

@@ -762,6 +762,9 @@ def test_static_mdx_tabs_keep_code_intact_and_do_not_promote_nested_headings(adm
     assert "```js\n  const x = 'local';\n```" in converted and "```js\n  const x = 'managed';\n```" in converted
     assert join_blocks(first["answer"][:2], blocks, display=True) == "\n".join(rows[10:12])
     assert '<TabItem onClick={run}>' in join_blocks(second["answer"], blocks, display=True)
+    (unit,) = ingestion.chunk_units(ir, [], "standard")
+    assert [text for _, text in unit["document_classification_context"]] == rows[1:3]
+    assert unit["source_answer_frames"] == [first, second]
 
 
 def test_authored_faq_uses_only_confirmed_question_and_answer_blocks():

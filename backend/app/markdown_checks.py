@@ -259,13 +259,7 @@ def join_blocks(ids, blocks, display=False):
 
 
 def source_title(block):
-    title = block.get("adoc_title") or display_text(block).strip()
-    if block.get("kind") == "heading" and block.get("extraction_method") == "text":
-        from .question_extraction import ATX_HEADING
-
-        if heading := ATX_HEADING.fullmatch(title):
-            return heading[2]
-    return title
+    return block.get("adoc_title") or block.get("faq_title") or display_text(block).strip()
 
 
 def question_title(ids, blocks):
