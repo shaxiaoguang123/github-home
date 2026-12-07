@@ -973,6 +973,8 @@ function Workbench({
                             ? "本次重拆范围之外"
                             : v.reason === "citation"
                               ? "参考文献 · 随题入库"
+                              : v.reason === "markdown_reference"
+                                ? "Markdown 链接定义 · 保留原文"
                               : v.reason === "source_layout"
                                 ? (scanLayout ? scanLayoutLabels[scanLayout] : "原文排版标记")
                                 : v.reason}

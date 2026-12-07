@@ -862,8 +862,10 @@ def confirm(db, jid, data, *, commit=True, automatic=False, source_order=False):
         revision = db.get(FormatRevision, d["format_id"]) if d.get("format_id") else None
         if i.action != "link_existing" and d.get("format_state") in ("waiting", "review"):
             raise HTTPException(409, "请先在 Markdown 审查中核对待处理内容，或等待整理完成")
+        source = md.source_of(d, blocks)
+        definitions = source.get("markdown_definition_blocks", {})
         if i.action == "create_question":
-            raw_stem = d.get("formatted_stem", md.source_of(d, blocks)["stem"])
+            raw_stem = d.get("formatted_stem", source["stem"])
             q = create_content(
                 db,
                 ContentIn(
@@ -915,6 +917,12 @@ def confirm(db, jid, data, *, commit=True, automatic=False, source_order=False):
                 dict(block_ids=[bid], marker=DEPENDENCY_MARKER, text=blocks[bid]["raw_text"])
                 for bid in d.get("source_dependency_ids", [])
             )
+        if definitions:
+            ids = sorted(set(definitions["stem"] + definitions["answer"]), key=lambda bid: blocks[bid]["order"])
+            citations.append(dict(
+                block_ids=ids, marker=md.MARKDOWN_REFERENCE_MARKER,
+                text="\n".join(blocks[bid]["raw_text"] for bid in ids),
+            ))
         db.add(
             QuestionDocumentSource(
                 question_id=q.id,
@@ -939,6 +947,7 @@ def confirm(db, jid, data, *, commit=True, automatic=False, source_order=False):
                 "format_revision": revision.id if revision else None,
                 "raw_text": raw,
                 "raw_sha256": hashlib.sha256(raw.encode()).hexdigest(),
+                **({"reference_block_ids": definitions["answer"]} if definitions.get("answer") else {}),
             }
             rev = save_answer(
                 db,

@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session
 from .auth import require_admin
 from .config import UPLOAD_DIR
 from .db import get_db
-from .markdown_checks import FENCE, language, wrap
+from .markdown_checks import FENCE, annotate_references, language, wrap
 from .models import ImportJob
 from .pdf_examples import bounds, worked_examples
 from .pdf_footnotes import page_footnotes, raised_markers
@@ -369,6 +369,8 @@ def build_ir(job_id, version, file_hash, pages, attachment_id):
     if any(p.get("scan_overlay") for p in meta):
         mark_scan_folios(meta, blocks)
     annotate(blocks)
+    if len(pages) == 1 and pages[0]["method"] == "text":
+        annotate_references(pages[0].get("text", ""), blocks)
     return {
         "schema_version": 1,
         "document_id": job_id,

@@ -1081,3 +1081,76 @@ def test_published_rst_code_keeps_raw_directive_and_markdown_language(admin_clie
     assert answer.body_md == f"The query is:\n\n{md.wrap(code, 'sql')}\n\nIt lists every id."
     assert ".. code-block:: sql" in answer.provenance["raw_text"]
     assert code in answer.provenance["raw_text"]
+
+
+def test_shared_markdown_definitions_keep_question_links_and_original_source(admin_client, db, monkeypatch):
+    import io
+    import zipfile
+
+    from app.answer_models import AnswerRevision
+    from app.document_ir import read_ir
+    from app.v2_models import ImportReview, QuestionDocumentSource
+
+    target = '[guide]: <https://example.org/guide>\n  "Original title"'
+    raw = "Read [the guide][guide]."
+    second = "See [guide][] for the details."
+    fence = "```markdown\n[guide]: https://example.org/in-code\n```"
+    source = (
+        f"### How do scopes work?\n\n{raw}\n\n{fence}\n\n"
+        f"### What about nested scopes?\n\n{second}\n\n"
+        f"{target}\n[unused]: https://example.org/unused\n\n<!-- vim: set textwidth=0: -->"
+    )
+    jid = import_example(admin_client, db, source)
+
+    def extract(profile, prompt, unit, **kwargs):
+        ids = unit["primary_block_ids"]
+        texts = {line: bid for bid, line in unit["blocks"]}
+        return dict(questions=[
+            dict(question=ids[0], answers=[dict(start=ids[1], end=texts["```"])],
+                 new_category="Scope", certainty="high", rationale="The question asks about scopes"),
+            dict(question=texts["### What about nested scopes?"], answers=[dict(start=texts[second], end=ids[-1])],
+                 new_category="Scope", certainty="high", rationale="The question asks about scopes"),
+        ]), {}
+
+    monkeypatch.setattr(ai.ai_provider, "generate", extract)
+    assert ai.run_next()
+    db.expire_all()
+    ir = read_ir(db, jid)
+    blocks = {b["id"]: b["raw_text"] for b in ir["blocks"]}
+    ids = db.get(ImportJob, jid).result_ids
+    assert len(ids) == 2, (
+        [(job.kind, job.status, job.error_code) for job in db.scalars(select(AIJob))],
+        db.get(ImportReview, jid).drafts if db.get(ImportReview, jid) else None,
+    )
+    assert [a.body_md for a in db.scalars(select(AnswerRevision).order_by(AnswerRevision.id))] == [
+        raw + "\n\n" + fence + "\n\n" + target, second + "\n\n" + target,
+    ]
+    for a in db.scalars(select(AnswerRevision)):
+        assert target not in a.provenance["raw_text"]
+        assert "\n".join(blocks[i] for i in a.provenance["reference_block_ids"]) == target
+        assert not md.check_many([{"stem": "", "answer": a.body_md}])[0]
+    sources = db.scalars(select(QuestionDocumentSource)).all()
+    assert all(s.citations[0]["text"] == target for s in sources)
+    assert {blocks[r["id"]] for r in db.get(ImportReview, jid).ignored if r["reason"] == "markdown_reference"} == {
+        *target.splitlines(), "[unused]: https://example.org/unused", "<!-- vim: set textwidth=0: -->",
+    }
+    result = admin_client.get(f"/api/v3/imports/{jid}/export")
+    assert result.status_code == 200
+    with zipfile.ZipFile(io.BytesIO(result.content)) as archive:
+        exported = [archive.read(name).decode() for name in archive.namelist() if name.endswith(".md")]
+    assert len(exported) == 2 and all(target in text and "[unused]" not in text for text in exported)
+
+
+def test_reference_layout_respects_actual_markdown_and_security():
+    text = (
+        "[guide]: https://example.org/first\n\nSee [guide].\n\n"
+        "```markdown\n[guide]: https://example.org/fenced\n```\n\n"
+        "[guide]: https://example.org/duplicate\n[two]: https://example.org/two"
+    )
+    result, = md.render([dict(value=text, document_references=True)])
+    assert result == {"layout": [[9, 9], [10, 10]], "uses": []}
+    issues = md.check_many([
+        dict(stem="", answer="[go][doc]\n\n[doc]: javascript:alert"),
+        dict(stem="", answer="![image][doc]\n\n[doc]: https://example.org/image.png"),
+    ])
+    assert ["unsafe_link", "image_source"] == [problems[0]["code"] for problems in issues]

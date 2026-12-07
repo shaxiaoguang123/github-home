@@ -99,7 +99,10 @@ function check(text, allowed) {
         n.type === "imageReference"
       )
         issues.push(["image_source", line]);
-      if (n.type === "link" && /^(?:javascript|data|vbscript):/i.test(n.url))
+      if (
+        (n.type === "link" || n.type === "definition") &&
+        /^(?:javascript|data|vbscript):/i.test(n.url)
+      )
         issues.push(["unsafe_link", line]);
       if (n.type === "code" && n.lang === "mermaid")
         issues.push(["diagram_review", line]);
@@ -132,8 +135,56 @@ function check(text, allowed) {
   return { value: text, issues: issues.slice(0, 100), tree };
 }
 
+function documentReferences(value) {
+  let tree;
+  const capture = () => (root) => {
+    tree = root;
+    return { type: "root", children: [] };
+  };
+  renderToStaticMarkup(
+    createElement(Markdown, { remarkPlugins: [...remarkPlugins, capture] }, value),
+  );
+  const nodes = tree.children;
+  let end = nodes.length;
+  const last = nodes.at(-1);
+  if (last?.type === "html" && /^<!--\s*vim:[^<>\r\n]*-->$/.test(last.value))
+    end--;
+  let start = end;
+  while (start > 0 && nodes[start - 1].type === "definition") start--;
+  if (start === end) return {};
+
+  const range = (node) => [node.position.start.line, node.position.end.line];
+  const tail = new Set(nodes.slice(start, end));
+  const firstDefinitions = new Map();
+  const uses = [];
+  function visit(node) {
+    if (node.type === "definition" && !firstDefinitions.has(node.identifier))
+      firstDefinitions.set(node.identifier, node);
+    if (node.type === "linkReference" || node.type === "imageReference")
+      uses.push(node);
+    node.children?.forEach(visit);
+  }
+  visit(tree);
+  return {
+    layout: nodes.slice(start).map(range),
+    uses: uses.flatMap((node) => {
+      const definition = firstDefinitions.get(node.identifier);
+      return tail.has(definition)
+        ? [[...range(node), ...range(definition)]]
+        : [];
+    }),
+  };
+}
+
 const docs = await json(process.stdin);
-const results = docs.map(({ value, allowed, normalize }) => {
+const results = docs.map(({ value, allowed, normalize, document_references }) => {
+  if (document_references) {
+    try {
+      return documentReferences(value);
+    } catch {
+      return {};
+    }
+  }
   const images = new Set(allowed);
   const original = check(value, images);
   if (normalize && original.tree && /<(?:i|em|b|strong)>/i.test(value)) {

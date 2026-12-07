@@ -1495,6 +1495,7 @@ test("a published import field can be rechecked and adopted as a new version", a
 }, info) => {
   const fields: Record<string, string>[] = [];
   const raw = "def explain():\n    return 7";
+  const guide = "https://example.org/source-guide";
   const fence = String.fromCharCode(96).repeat(3);
   const server = createServer(async (req, res) => {
     const chunks: Buffer[] = [];
@@ -1504,7 +1505,7 @@ test("a published import field can be rechecked and adopted as a new version", a
     const ids = input.primary_block_ids;
     const output = ids
       ? { questions: [{
-          question: ids[0], answers: [{ start: ids[1], end: ids[1] }],
+          question: ids[0], answers: [{ start: ids[1], end: ids.at(-1) }],
           certainty: "high", new_category: "Python", rationale: "Author answer",
         }] }
       : { decision: "repair", reason: "为保留缩进添加代码围栏",
@@ -1543,7 +1544,8 @@ test("a published import field can be rechecked and adopted as a new version", a
     const upload = await page.request.post("/api/v3/imports", {
       params: { batch: randomUUID(), model: id, profile, format_ai: false },
       headers: { "X-CSRF-Token": await csrf(page) },
-      multipart: { file: { name: "one.md", mimeType: "text/markdown", buffer: Buffer.from(title + "\n保留原参考答案。") } },
+      multipart: { file: { name: "one.md", mimeType: "text/markdown",
+        buffer: Buffer.from(title + "\n\n保留原参考答案，参见[来源指南][guide]。\n\n[guide]: " + guide) } },
     });
     expect(upload.ok(), await upload.text()).toBe(true);
     const jid = (await upload.json()).id;
@@ -1551,6 +1553,11 @@ test("a published import field can be rechecked and adopted as a new version", a
       (await (await page.request.get("/api/import/" + jid)).json()).result_items?.length,
     ).toBe(1);
     const current = (await (await page.request.get("/api/import/" + jid)).json()).result_items[0];
+    await page.goto("/workspace/questions/" + current.id);
+    await expect(page.getByRole("link", { name: "来源指南", exact: true })).toHaveAttribute("href", guide);
+    await page.getByText("题目来源", { exact: true }).click();
+    await expect(page.getByRole("link", { name: /Markdown 链接定义/ })).toHaveAttribute("href", /[?&]block=p001-b003/);
+    await page.screenshot({ path: info.outputPath("markdown-reference-source.png") });
     const contentPath = "/content/" + current.id;
     const before = await (await page.request.get("/api" + contentPath)).json();
     await mutate(page, contentPath, "PATCH", { version: before.version, body: raw });

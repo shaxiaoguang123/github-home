@@ -21,6 +21,8 @@ COMPLEX = re.compile(r"[`~$|<>\\*\[\]]|^\s*(?:#|[-+] |\d+\. |    |\t)", re.M)
 LITERAL_INTRO = re.compile(r"^(?![#>]|\.\.|[-*+]\s|\d+[.)]\s)(?!\s).*?(?<!:)::[ \t]*$")
 RST_CODE = re.compile(r"^\.\. code-block::[ \t]+([A-Za-z0-9_+#.-]{1,32})[ \t]*$")
 RST_OPTION = re.compile(r"^[ \t]+:[A-Za-z][\w-]*:")
+MARKDOWN_DEFINITION = re.compile(r"^ {0,3}\[(?!\^)[^\]\r\n]+\]:", re.M)
+MARKDOWN_REFERENCE_MARKER = "Markdown 链接定义"
 PDF_CODE_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{2,45}\([^=\n]*\)$")
 PDF_CODE_ROW = re.compile(r"^(\d{1,3})(?:[ \t]+(\S.*))?$")
 PDF_CODE_CONTROL = re.compile(r"^(?:if|else|for|while|repeat|until)\b", re.I)
@@ -246,6 +248,34 @@ def question_title(ids, blocks):
     return " ".join(source_title(blocks[i]) for i in ids)
 
 
+def annotate_references(text, blocks):
+    if not MARKDOWN_DEFINITION.search(text):
+        return
+    result, = render([dict(value="\n".join(text.splitlines()), document_references=True)])
+    by_line = {b["line"]: b for b in blocks}
+    for first, last in result.get("layout", []):
+        for line in range(first, last + 1):
+            if b := by_line.get(line):
+                b["markdown_reference_layout"] = True
+    for start, end, first, last in result.get("uses", []):
+        definitions = [by_line[n]["id"] for n in range(first, last + 1) if n in by_line]
+        for line in range(start, end + 1):
+            if line in by_line and definitions:
+                by_line[line].setdefault("markdown_definition_ids", []).extend(definitions)
+
+
+def definition_ids(ids, blocks):
+    present = set(ids)
+    return sorted(
+        {definition for bid in ids for definition in blocks[bid].get("markdown_definition_ids", [])} - present,
+        key=lambda bid: blocks[bid]["order"],
+    )
+
+
+def with_definitions(text, ids, blocks):
+    return text + "\n\n" + "\n".join(blocks[bid]["raw_text"] for bid in ids) if ids else text
+
+
 def source_of(row, blocks, display=False):
     ids = row["question_block_ids"]
     title_ids = row.get("source_title_ids") or (
@@ -257,6 +287,7 @@ def source_of(row, blocks, display=False):
         or len(full) >= 500
         or CODE.search(full)
         or any(blocks[i].get("table_start") for i in title_ids)
+        or any(blocks[i].get("markdown_definition_ids") for i in title_ids)
     ):
         title_ids = []
     stem = ids[len(title_ids) :] if ids[: len(title_ids)] == title_ids else ids
@@ -273,12 +304,18 @@ def source_of(row, blocks, display=False):
         if not OPTION.match(blocks[stem[0]]["raw_text"].strip()):
             stem = ids
     scan_spaces = sum(len(blocks[i].get("scan_spaces", ())) for i in ids + answer)
+    stem_definitions = definition_ids(instructions + stem, blocks)
+    answer_definitions = definition_ids(answer, blocks)
+    stem_text = "\n\n".join(
+        text for text in (join_blocks(instructions, blocks, display), join_blocks(stem, blocks, display)) if text
+    )
+    answer_text = join_blocks(answer, blocks, display)
     return dict(
         title=row["title"],
-        stem="\n\n".join(
-            text for text in (join_blocks(instructions, blocks, display), join_blocks(stem, blocks, display)) if text
-        ),
-        answer=join_blocks(answer, blocks, display),
+        stem=stem_text,
+        answer=answer_text,
+        **({"markdown_definition_blocks": {"stem": stem_definitions, "answer": answer_definitions}}
+           if stem_definitions or answer_definitions else {}),
         **({"scan_spaces": scan_spaces} if scan_spaces else {}),
         table_crops=[
             dict(

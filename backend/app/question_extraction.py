@@ -62,7 +62,8 @@ def text_question_sections(blocks):
     if methods not in ({"text"}, {"docx"}):
         return {}, set()
     docx = methods == {"docx"}
-    headings, layout = [], set()
+    headings = []
+    layout = {b["id"] for b in blocks if b.get("markdown_reference_layout")}
     asciidoc = any(b.get("adoc_title") for b in blocks)
     fence = None
     for i, block in enumerate(blocks):
@@ -324,10 +325,12 @@ def chunk_units(
     chunks = []
     current = []
     chars = 0
-    keyed = numbered_answer_key(blocks)
+    markdown_layout = {b["id"] for b in blocks if b.get("markdown_reference_layout")}
+    semantic_blocks = [b for b in blocks if b["id"] not in markdown_layout]
+    keyed = numbered_answer_key(semantic_blocks)
     sections, layout_only = ({}, set()) if keyed else text_question_sections(blocks)
     scan_layout = {b["id"] for b in blocks if b.get("scan_layout")}
-    layout_only.update(scan_layout)
+    layout_only.update(scan_layout | markdown_layout)
     scoped = {b["id"] for b in blocks}
     native_frames = [] if ir.get("footnotes") else [
         frame
@@ -337,8 +340,8 @@ def chunk_units(
         if set(frame["stem"] + frame["answer"] + frame["layout"] + frame["instructions"] + frame.get("requires", []))
         <= scoped
     ]
-    authored = keyed or answer_details(blocks) or native_frames or (
-        faq_frames(blocks, sections, layout_only) if not ir.get("footnotes") else []
+    authored = keyed or answer_details(semantic_blocks) or native_frames or (
+        faq_frames(semantic_blocks, sections, layout_only) if not ir.get("footnotes") else []
     )
     authored_owner = {}
     source_text = {b["id"]: b["raw_text"] for b in blocks} if native_frames else {}
@@ -416,6 +419,13 @@ def chunk_units(
                 chunks[-1]["source_scan_layout_ids"] = verified_scan
                 chunks[-1]["_contract"] += (
                     "其中包含扫描层杂点、重复识别和印刷页码。跨页题的答案应连续，已标记的块由服务端排除。"
+                )
+            tail = [bid for bid in markers if bid in markdown_layout]
+            if tail:
+                chunks[-1]["source_reference_ids"] = tail
+                chunks[-1]["_contract"] += (
+                    "source_reference_ids 是文末的 Markdown 全局链接定义及编辑标记。"
+                    "服务端保留其原文并还原引用，不得归入题干或答案。"
                 )
         complete = []
         if bounded:
@@ -711,14 +721,19 @@ def expand_starts(unit, raw, previous):
 def assigned(unit, result, previous=None, earlier=()):
     ids = unit["primary_block_ids"]
     layout = set(unit.get("source_layout_ids", []))
+    references = set(unit.get("source_reference_ids", []))
     bounded = "source_question_ids" in unit
-    excluded = layout if bounded else set(unit.get("source_scan_layout_ids", []))
+    excluded = (layout if bounded else set(unit.get("source_scan_layout_ids", []))) | references
+    layout_rows = [
+        {"id": b, "reason": "markdown_reference" if b in references else "source_layout"}
+        for b in ids if b in layout
+    ]
     if (
         result.get("validation") == UNASSIGNED_OUTPUT
         and result.get("questions") == []
         and result.get("ignored") == []
     ):
-        return [], [{"id": b, "reason": "source_layout"} for b in ids if b in excluded], [
+        return [], [item for item in layout_rows if item["id"] in excluded], [
             b for b in ids if b not in excluded
         ]
     output = Extraction.model_validate(result)
@@ -840,7 +855,7 @@ def assigned(unit, result, previous=None, earlier=()):
         raise ValueError("ignored_source_question")
     used.difference_update(item["id"] for item in ignored if item["id"] in images)
     ignored = [item for item in ignored if item["id"] not in images]
-    ignored.extend({"id": b, "reason": "source_layout"} for b in ids if b in layout)
+    ignored.extend(layout_rows)
     return rows, ignored, [b for b in ids if b not in used and b not in layout]
 
 

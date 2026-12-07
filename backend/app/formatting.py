@@ -97,7 +97,10 @@ def pdf_layout_issues(source):
 def prepare(db, review, rows, blocks):
     sources = [md.source_of(row, blocks) for row in rows]
     local_drafts = [
-        {k: md.local(src[k]) for k in ("stem", "answer")}
+        {
+            k: md.with_definitions(md.local(src[k]), src.get("markdown_definition_blocks", {}).get(k, []), blocks)
+            for k in ("stem", "answer")
+        }
         for src in (md.source_of(row, blocks, display=True) for row in rows)
     ]
     drafts, checks = md.normalize_and_check(local_drafts, allowed_images(db, review.import_id, used=local_drafts))
@@ -112,6 +115,12 @@ def prepare(db, review, rows, blocks):
         emphasis = [f for f in ("stem", "answer") if local[f] == source[f] and local[f] != draft[f]]
         if emphasis:
             source["verified_emphasis"] = emphasis
+        references = [
+            field for field, ids in source.get("markdown_definition_blocks", {}).items()
+            if ids and draft[field] == md.with_definitions(source[field], ids, blocks)
+        ]
+        if references:
+            source["verified_reference_fields"] = references
         if "code_truncated" in row.get("flags", []) and not any(i["code"] == "open_fence" for i in issues):
             issues.append(dict(field="answer", code="source_truncated", line=1))
         source_fields = dict(stem=row.get("source_instruction_ids", []) + source["question_blocks"],
@@ -253,13 +262,16 @@ def queue_needed(db, source, review, *, candidate_ids=None):
                 and r.source.get("answer_follows_stem") and not r.source.get("source_section_id")
             ):
                 continue
-            emphasis = r.source.get("verified_emphasis", []) if r.actor == "local" else []
+            verified = (
+                set(r.source.get("verified_emphasis", [])) | set(r.source.get("verified_reference_fields", []))
+                if r.actor == "local" else set()
+            )
             # Proven local conversions preserve the source content without model edits.
             if (
                 fields
                 and r.source.get("answer_follows_stem")
                 and not r.source.get("table_crops")
-                and all(f in emphasis or md.wrap_literals(r.source[f].split("\n")) == r.draft[f] for f in fields)
+                and all(f in verified or md.wrap_literals(r.source[f].split("\n")) == r.draft[f] for f in fields)
             ):
                 continue
         try:
@@ -332,6 +344,11 @@ def apply(db, job, result):
     if bool(verdict.edits) != (verdict.decision == "repair"):
         raise ValueError("unexpected_edits")
     draft, manual = edit_fields(prior.draft, verdict.edits)
+    definitions = prior.source.get("markdown_definition_blocks", {})
+    manual = manual or any(
+        definitions.get(e.field) and e.end > len(prior.draft[e.field].splitlines()) - len(definitions[e.field])
+        for e in verdict.edits
+    )
     issues = md.check_many([draft], allowed_images(db, review.import_id, used=draft))[0]
     if field:
         issues.extend(i for i in prior.issues if i["field"] != field and i not in issues)
@@ -605,9 +622,14 @@ def prepare_manual(db, review, rows, blocks):
             continue
         source = md.source_of(row, blocks)
         display = md.source_of(row, blocks, display=True)
+        definitions = source.get("markdown_definition_blocks", {})
         draft = dict(
-            stem=row.get("formatted_stem", md.local(display["stem"])),
-            answer=display["answer"] if row["answer"] == source["answer"] else row["answer"],
+            stem=row.get("formatted_stem", md.with_definitions(md.local(display["stem"]), definitions.get("stem", []), blocks)),
+            answer=(
+                md.with_definitions(display["answer"], definitions.get("answer", []), blocks)
+                if row["answer"] == source["answer"]
+                else row["answer"]
+            ),
         )
         pending.append((row, source, draft))
     if not pending:
