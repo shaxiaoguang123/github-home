@@ -673,6 +673,80 @@ def test_labeled_pdf_import_reviews_and_stores_verbatim_shared_instructions(
     assert "(a) How should you implement a queue with constant-time removal?" in titles
 
 
+def test_dependent_pdf_part_requires_owner_and_keeps_its_source_links(admin_client, db, monkeypatch, text_model):
+    from reportlab.pdfgen.canvas import Canvas
+
+    from app import ai
+
+    pdf = io.BytesIO()
+    doc = Canvas(pdf, pagesize=(640, 400), invariant=True)
+    first = "(a) [3 points] Choose a route for the connection."
+    premise = "The network has two available routes."
+    second = "(b) [3 points] Explain the result of part (a)."
+    for lines in (
+        ("Problem 1. Routing [6 points] (2 parts)", premise, first, "Solution: Use the path through the hub."),
+        (second, "Solution: The shorter path saves one hop."),
+    ):
+        for i, line in enumerate(lines):
+            doc.drawString(34, 340 - 36 * i, line)
+        doc.showPage()
+    doc.save()
+    c = admin_client
+    launch = c.post(
+        "/api/v3/imports", params=dict(batch=str(uuid4()), model="m", profile=text_model,
+                                      reviewer="m", reviewer_profile=text_model),
+        files={"file": ("graded-routing.pdf", pdf.getvalue(), "application/pdf")},
+    )
+    launch.raise_for_status()
+    jid = launch.json()["id"]
+    process_job(jid)
+
+    def provider(_profile, prompt, unit, **_kwargs):
+        if prompt["group"] == "import_quality":
+            assert all(item["instructions"] == ["p001-b001", "p001-b002"] for item in unit["candidates"])
+            return dict(verdicts=[
+                dict(id=item["id"], decision="accept", reason="Exact published question and answer")
+                for item in unit["candidates"]
+            ]), {}
+        return dict(questions=[
+            dict(question=bid, new_category="Routing", rationale="Network paths", certainty="high")
+            for bid in unit["source_question_ids"]
+        ]), {}
+
+    monkeypatch.setattr(ai.ai_provider, "generate", provider)
+    assert ai.run_next() and ai.run_next() and not ai.run_next()
+    original, = c.get(f"/api/import/{jid}").json()["result_ids"]
+    saved = c.get(f"/api/content/{original}").json()
+    assert premise in saved["body"] and first == saved["title"]
+    path = f"/api/v2/import/{jid}/review"
+    review = c.get(path).json()
+    draft, = review["drafts"]
+    assert draft["title"] == second and draft["source_dependency_ids"] == ["p001-b003"]
+    assert draft["question_block_ids"] == ["p002-b001"] and draft["answer_block_ids"] == ["p002-b002"]
+    assert draft["auto_hold"]["reasons"] == ["source_dependency"]
+    edited = {
+        k: draft[k] for k in ("id", "title", "question_block_ids", "answer_block_ids", "answer", "category_id", "tags")
+    }
+    edited["title"] += " Show your reasoning."
+    c.patch(path, json=dict(expected_draft_revision=review["version"], drafts=[edited])).raise_for_status()
+    review = c.get(path).json()
+    draft, = review["drafts"]
+    assert draft["source_dependency_ids"] == ["p001-b003"]
+    confirmed = c.post(
+        f"/api/import/{jid}/confirm",
+        json=dict(expected_draft_revision=review["version"], idempotency_key=str(uuid4()),
+                  items=[dict(draft_id=draft["id"], action="create_question")]),
+    )
+    confirmed.raise_for_status()
+    question, = confirmed.json()["created_question_ids"]
+    saved = c.get(f"/api/content/{question}").json()
+    assert premise in saved["body"] and "Use the path through the hub" not in saved["body"]
+    source, = c.get(f"/api/answers/{question}/document-sources").json()["items"]
+    assert [(note["marker"], note["block_ids"]) for note in source["citations"]] == [
+        ("题目说明", ["p001-b001", "p001-b002"]), ("前置小问", ["p001-b003"]),
+    ]
+
+
 @pytest.mark.ocr
 @pytest.mark.parametrize("interrupted", [False, True])
 def test_page_replay_runs_on_new_ocr_and_keeps_original(

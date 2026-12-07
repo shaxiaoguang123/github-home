@@ -159,7 +159,8 @@ def chunk_units(
         for frame in (
             ir["objective_frames"] if "objective_frames" in ir else objective_frames(ir["blocks"])
         )
-        if set(frame["stem"] + frame["answer"] + frame["layout"] + frame["instructions"]) <= scoped
+        if set(frame["stem"] + frame["answer"] + frame["layout"] + frame["instructions"] + frame.get("requires", []))
+        <= scoped
     ]
     authored = keyed or answer_details(blocks) or native_frames
     authored_owner = {}
@@ -529,17 +530,15 @@ def assigned(unit, result, previous=None, earlier=()):
         ]
     output = Extraction.model_validate(result)
     declared = unit.get("source_answer_frames", [])
-    instructions = {}
+    frames_by_head = {frame["stem"][0]: frame for frame in declared}
     if declared:
         by_head = {q.question: q for q in output.questions}
-        heads = {frame["stem"][0] for frame in declared}
-        if len(by_head) != len(output.questions) or by_head.keys() - heads:
+        if len(by_head) != len(output.questions) or by_head.keys() - frames_by_head.keys():
             raise ValueError("invalid_declared_answer_question")
         questions = []
         for frame in declared:
             title = frame.get("title") or frame["stem"][:1]
             head, stem = title[0], frame["stem"][len(title) :]
-            instructions[head] = frame.get("instructions", [])
             metadata = by_head.get(head) or Assignment(question=head)
             answer = frame["answer"]
             questions.append(
@@ -610,6 +609,7 @@ def assigned(unit, result, previous=None, earlier=()):
             raise ValueError("crosses_source_question")
         if q.category_id is not None and q.category_id not in {c[0] for c in unit["categories"]}:
             raise ValueError("invalid_category")
+        frame = frames_by_head.get(q.question, {})
         rows.append(
             {
                 "id": q.question,
@@ -625,12 +625,19 @@ def assigned(unit, result, previous=None, earlier=()):
                 "tags": q.tags,
                 "flags": list(
                     dict.fromkeys(
-                        [*q.flags, *(["answer_mismatch"] if continuing and q.question != previous else [])]
+                        [
+                            *q.flags, *frame.get("review_flags", []),
+                            *(["source_dependency"] if frame.get("requires") else []),
+                            *(["answer_mismatch"] if continuing and q.question != previous else []),
+                        ]
                     )
                 ),
                 "chapter": q.chapter,
                 **({"declared_answer_boundary": True} if declared else {}),
-                **({"source_instruction_ids": instructions[q.question]} if instructions.get(q.question) else {}),
+                **({"source_instruction_ids": frame["instructions"]} if frame.get("instructions") else {}),
+                **({"source_dependency_ids": frame["requires"]} if frame.get("requires") else {}),
+                **({"source_section_id": frame["section"]} if frame.get("section") else {}),
+                **({"display_title": frame["display_title"]} if frame.get("display_title") else {}),
             }
         )
     ignored = [

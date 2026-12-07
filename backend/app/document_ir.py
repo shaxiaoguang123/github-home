@@ -191,6 +191,11 @@ def pdf_lines(page, image_size):
                     to_device(page, width, height, x, y)
                     for x, y in ((left, top), (right, top), (right, bottom), (left, bottom))
                 ]
+                if numbered := re.match(r"^\s*\d{1,3}[ \t]+(\S)", raw):
+                    x, _, _, y = textpage.get_charbox(indices[numbered.start(1)])
+                    instruction_x = to_device(page, width, height, x, y)[0] / width
+                    if math.isfinite(instruction_x) and 0 <= instruction_x <= 1:
+                        item["pdf_instruction_x"] = round(instruction_x, 7)
             lines.append(item)
         chars.clear()
         rects.clear()
@@ -329,6 +334,7 @@ def build_ir(job_id, version, file_hash, pages, attachment_id):
                             "table_start",
                             "table_end",
                             "scan_layout",
+                            "pdf_instruction_x",
                         )
                         if k in item
                     },

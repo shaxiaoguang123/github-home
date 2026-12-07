@@ -271,7 +271,15 @@ def prepare_unit(db, job, index):
         return unit
     if job.kind in ("extract", "extract_part"):
         if unit.get("source_answer_frames"):
-            return {key: value for key, value in unit.items() if key != "source_answer_frames"}
+            request = {key: value for key, value in unit.items() if key != "source_answer_frames"}
+            shared = {
+                frame["stem"][0]: frame["instructions"] for frame in unit["source_answer_frames"]
+                if frame.get("instructions")
+            }
+            if shared:
+                request["shared_context_by_question"] = shared
+                request["_contract"] += "shared_context_by_question 列出每个小问适用的题设块。后续小问可能另有新增条件。"
+            return request
         closed = unit.get("source_descriptions_closed")
         previous = None if closed else open_question(job.results, job.units)
         line = next(

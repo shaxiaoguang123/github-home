@@ -251,7 +251,7 @@ def finish_extraction(db, job, results, *, part=None):
             and pdf_exponent(*(blocks[bid] for bid in prefix))
         ):
             row["source_title_ids"] = prefix
-        row["title"] = question_title(row["source_title_ids"], blocks)[:500]
+        row["title"] = (row.pop("display_title", None) or question_title(row["source_title_ids"], blocks))[:500]
         frame = frames.get(row["id"])
         if frame and row["question_block_ids"] == frame["stem"]:
             row["title"] = worked_example_title(frame, blocks) or row["title"]
@@ -711,8 +711,10 @@ def revise(jid: int, data: ReviewEdits, db: Session = Depends(get_db)):
             for k in ("source_title_ids", "format_id", "format_state", "formatted_stem", "format_job")
             if unchanged and k in prior
         }
-        if prior.get("question_block_ids") == d.question_block_ids and prior.get("source_instruction_ids"):
-            retained["source_instruction_ids"] = prior["source_instruction_ids"]
+        if prior.get("question_block_ids") == d.question_block_ids:
+            retained.update({k: prior[k] for k in ("source_instruction_ids", "source_section_id") if k in prior})
+            if prior.get("answer_block_ids") == d.answer_block_ids and prior.get("source_dependency_ids"):
+                retained["source_dependency_ids"] = prior["source_dependency_ids"]
         if not unchanged and prior.get("format_id"):
             retained["previous_format"] = prior["format_id"]
             if prior["question_block_ids"] == d.question_block_ids and prior["title"] == d.title:
@@ -890,12 +892,17 @@ def confirm(db, jid, data, *, commit=True, automatic=False, source_order=False):
             for bid in d["question_block_ids"]
             if (note := citations_by_ref.get(bid))
         ]
-        if instructions := d.get("source_instruction_ids"):
-            from .pdf_objective import INSTRUCTIONS_MARKER
+        if d.get("source_instruction_ids") or d.get("source_dependency_ids"):
+            from .pdf_objective import DEPENDENCY_MARKER, INSTRUCTIONS_MARKER
 
-            citations.insert(0, dict(
-                block_ids=instructions, marker=INSTRUCTIONS_MARKER, text=md.join_blocks(instructions, blocks)
-            ))
+            if instructions := d.get("source_instruction_ids"):
+                citations.insert(0, dict(
+                    block_ids=instructions, marker=INSTRUCTIONS_MARKER, text=md.join_blocks(instructions, blocks)
+                ))
+            citations.extend(
+                dict(block_ids=[bid], marker=DEPENDENCY_MARKER, text=blocks[bid]["raw_text"])
+                for bid in d.get("source_dependency_ids", [])
+            )
         db.add(
             QuestionDocumentSource(
                 question_id=q.id,

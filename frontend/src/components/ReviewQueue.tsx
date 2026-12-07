@@ -12,6 +12,8 @@ export interface ReviewDraft {
   new_category?: string;
   question_block_ids: string[];
   answer_block_ids: string[];
+  source_instruction_ids?: string[];
+  source_dependency_ids?: string[];
   answer: string;
   category_id: number | null;
   tags: string[];
@@ -42,6 +44,8 @@ export const flagLabels: Record<string, string> = {
   same_batch_duplicate: "本批有同名题",
   same_batch_similar: "本批有相似题",
   source_gap: "有待核对的原文片段",
+  source_dependency: "需核对前置小问",
+  source_symbol: "需对照原页核对符号",
   example_boundary: "例题框内题干或解答范围不一致，请核对原页",
   example_external_source: "例题引用了框外图表或页面，请核对材料是否齐全",
   low_confidence: "拆题、归类或复核结论不确定",

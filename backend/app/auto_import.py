@@ -165,7 +165,7 @@ def apply_safe(db, job, review, *, only=None, candidate_ids=None, receipt_suffix
                 comparison.setdefault(
                     ident,
                     dict(
-                        title=question_title(frame.get("title") or [ident], blocks)[:500],
+                        title=(frame.get("display_title") or question_title(frame.get("title") or [ident], blocks))[:500],
                         question_block_ids=frame["stem"],
                         declared_answer_boundary=True,
                     ),

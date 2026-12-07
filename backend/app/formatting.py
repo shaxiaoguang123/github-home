@@ -86,8 +86,12 @@ def allowed_images(db, jid, draft=None, *, used=None):
     return urls
 
 
-def pdf_math_issues(source):
-    return [dict(field=field, code="math_boundary", line=1) for field in source.get("pdf_math_fields", [])]
+def pdf_layout_issues(source):
+    return [
+        dict(field=field, code=code, line=1)
+        for key, code in (("pdf_math_fields", "math_boundary"), ("pdf_code_fields", "indent_evidence"))
+        for field in source.get(key, [])
+    ]
 
 
 def prepare(db, review, rows, blocks):
@@ -110,17 +114,12 @@ def prepare(db, review, rows, blocks):
             source["verified_emphasis"] = emphasis
         if "code_truncated" in row.get("flags", []) and not any(i["code"] == "open_fence" for i in issues):
             issues.append(dict(field="answer", code="source_truncated", line=1))
-        layout = [
-            field
-            for field, ids in (
-                ("stem", row.get("source_instruction_ids", []) + source["question_blocks"]),
-                ("answer", source["answer_blocks"]),
-            )
-            if md.split_pdf_math(ids, blocks)
-        ]
-        if layout:
-            source["pdf_math_fields"] = layout
-            issues.extend(i for i in pdf_math_issues(source) if i not in issues)
+        source_fields = dict(stem=row.get("source_instruction_ids", []) + source["question_blocks"],
+                             answer=source["answer_blocks"])
+        for key, inspect in (("pdf_math_fields", md.split_pdf_math), ("pdf_code_fields", md.unverified_pdf_code)):
+            if layout := [field for field, ids in source_fields.items() if inspect(ids, blocks)]:
+                source[key] = layout
+        issues.extend(i for i in pdf_layout_issues(source) if i not in issues)
         revise(db, review, row, source, draft, issues, "local", "review" if issues else "passed")
 
 
@@ -138,8 +137,7 @@ def fingerprint(row):
             "tags",
         )
     }
-    if row.get("source_instruction_ids"):
-        value["source_instruction_ids"] = row["source_instruction_ids"]
+    value.update({k: row[k] for k in ("source_instruction_ids", "source_dependency_ids", "source_section_id") if row.get(k)})
     return digest(value)
 
 
@@ -151,7 +149,7 @@ def queue(db, source, review, row, round_no=1, *, manual_profile=None, field=Non
         return
     fields = {field: r.draft[field]} if field else r.draft
     issues = [i for i in r.issues if not field or i["field"] in (field, "both")]
-    layout_issues = pdf_math_issues(r.source)
+    layout_issues = pdf_layout_issues(r.source)
     if (
         (field and not fields[field].strip())
         or any(i["code"] in md.HARD for i in issues)
@@ -198,6 +196,10 @@ def queue(db, source, review, row, round_no=1, *, manual_profile=None, field=Non
             "不能确定分式、下标和根号范围时保留原文并返回 review，不要猜测。"
         )
         unit["pdf_math_fields"] = layout_fields
+    code_fields = [name for name in r.source.get("pdf_code_fields", []) if not field or field == name]
+    if code_fields:
+        unit["_contract"] = unit.get("_contract", "") + "以下字段缺少可验证的伪代码缩进。保留行号，依据原始版面复核缩进。"
+        unit["pdf_code_fields"] = code_fields
     if field:
         unit["output_schema"]["$defs"]["Edit"]["properties"]["field"]["enum"] = [field]
         unit["_contract"] = unit.get("_contract", "") + f"本次只复查 fields.{field}，edits 只允许该字段。"
@@ -246,7 +248,10 @@ def queue_needed(db, source, review, *, candidate_ids=None):
             if r.source.get("asciidoc") and r.source.get("answer_follows_stem"):
                 continue
             fields = [f for f in ("stem", "answer") if r.source[f] != r.draft[f]]
-            if not fields and r.source.get("declared_answer_boundary") and r.source.get("answer_follows_stem"):
+            if (
+                not fields and r.source.get("declared_answer_boundary")
+                and r.source.get("answer_follows_stem") and not r.source.get("source_section_id")
+            ):
                 continue
             emphasis = r.source.get("verified_emphasis", []) if r.actor == "local" else []
             # Proven local conversions preserve the source content without model edits.
@@ -330,7 +335,7 @@ def apply(db, job, result):
     issues = md.check_many([draft], allowed_images(db, review.import_id, used=draft))[0]
     if field:
         issues.extend(i for i in prior.issues if i["field"] != field and i not in issues)
-    layout_issues = pdf_math_issues(prior.source)
+    layout_issues = pdf_layout_issues(prior.source)
     issues.extend(i for i in layout_issues if i not in issues)
     protected = {
         "indent_evidence",
@@ -500,7 +505,7 @@ def check(jid: int, rid: int, data: Fields, db: Session = Depends(get_db)):
     issues = md.check_many([draft], allowed_images(db, jid, draft))[0]
     if r.actor != "owner":
         issues.extend(
-            i for i in pdf_math_issues(r.source) if draft[i["field"]] == r.draft[i["field"]] and i not in issues
+            i for i in pdf_layout_issues(r.source) if draft[i["field"]] == r.draft[i["field"]] and i not in issues
         )
     return {"issues": issues}
 

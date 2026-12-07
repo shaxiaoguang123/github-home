@@ -77,7 +77,10 @@ export function QuestionSources({
                           encodeURIComponent(note.block_ids[0])
                         }
                       >
-                        文献 {note.marker} · 定位原文
+                        {note.marker === "题目说明" || note.marker === "前置小问"
+                          ? note.marker
+                          : "文献 " + note.marker}{" "}
+                        · 定位原文
                       </Link>{" "}
                       {note.text}
                     </p>

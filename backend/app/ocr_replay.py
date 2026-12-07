@@ -46,7 +46,7 @@ def affected_range(ir, page, failed, drafts, claims):
         *drafts,
         *(ids for _, ids in claims),
         *(frame["stem"] + frame["answer"] for frame in ir.get("worked_examples", [])),
-        *(f["stem"] + f["answer"] + f["instructions"] for f in objective_frames(ir["blocks"])),
+        *(f["stem"] + f["answer"] + f["instructions"] + f.get("requires", []) for f in objective_frames(ir["blocks"])),
         *([note["reference"], *note["nearby_note_blocks"]] for note in ir.get("footnotes", [])),
     ]
     intervals = [

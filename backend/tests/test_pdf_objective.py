@@ -1,4 +1,11 @@
-from app.markdown_checks import inspect, join_blocks, question_title, source_of, split_pdf_math
+from app.markdown_checks import (
+    inspect,
+    join_blocks,
+    question_title,
+    source_of,
+    split_pdf_math,
+    unverified_pdf_code,
+)
 from app.parallel_import import smaller_unit
 from app.pdf_objective import objective_frames
 from app.question_extraction import assigned, chunk_units
@@ -114,6 +121,104 @@ def test_dependent_or_incomplete_parts_are_left_to_normal_extraction():
     )
     assert objective_frames(ir["blocks"]) == []
     assert not any(u.get("source_answer_frames") for u in chunk_units(ir, [], "standard"))
+
+
+def test_graded_parts_preserve_prerequisites_and_shared_premise_across_chunks():
+    ir = native_pages(
+        (
+            "Problem 1. Path tracing [9 points] (3 parts)",
+            "Use the given directed graph.",
+            "(a) [3 points] Choose an order. Write it in parts (b)–(c).",
+            "Solution:",
+            "Start at the first vertex.",
+        ),
+        (
+            "(b) [3 points] Trace two steps.",
+            "Solution: The path reaches the leaf.",
+            "(c) [3 points] Use part (b) to test the final condition.",
+            "Solution: The final node has no successor.",
+        ),
+    )
+    first, second, third = objective_frames(ir["blocks"])
+    assert first["stem"] == ["p001-b003"]
+    assert first["answer"] == ["p001-b004", "p001-b005"]
+    assert first["instructions"] == second["instructions"] == third["instructions"] == ["p001-b001", "p001-b002"]
+    assert not first.get("requires")
+    assert second["requires"] == ["p001-b003"]
+    assert third["requires"] == ["p001-b003", "p002-b001"]
+    (unit,) = chunk_units(ir, [], "standard")
+    rows, _, unused = assigned(unit, {"questions": []})
+    assert not unused
+    assert "source_dependency" not in rows[0]["flags"]
+    assert rows[2]["source_dependency_ids"] == third["requires"]
+    assert "source_dependency" in rows[2]["flags"]
+    assert not any(u.get("source_answer_frames") for u in chunk_units(ir, [], "standard", first_page=2))
+
+
+def test_boxed_parts_keep_formula_fragments_and_remove_only_a_matching_answer_summary():
+    options = ("1. Fast", "2. Medium", "3. Slow")
+    ir = native_pages(
+        (
+            "Problem 1. Recurrences [6 points] (2 parts)",
+            "Assume that all states are cached.",
+            "\x1a",
+            "(a) F(n) = F(n - 1) + 1",
+            "\x1b",
+            *options,
+            "Solution: Fast",
+            "F(n - 1), (b) F(n) = max \x1a",
+            "\x1b",
+            *options,
+            "Solution: Slow",
+            "Solution: Fast",
+            "Slow",
+        )
+    )
+    bracket = ir["blocks"][2]["regions"][0]["polygon"]
+    bracket[2][1] = bracket[3][1] = 0.23
+    first, second = objective_frames(ir["blocks"])
+    assert first["stem"][0] == "p001-b003" and first["answer"] == ["p001-b009"]
+    assert second["stem"][0] == "p001-b010" and second["answer"] == ["p001-b015"]
+    assert second["layout"] == ["p001-b016", "p001-b017"]
+    assert second["display_title"].endswith("(b)")
+    ir["blocks"][-1]["raw_text"] = "Medium"
+    assert objective_frames(ir["blocks"]) == []
+
+
+def test_new_premise_applies_to_later_parts_and_ordering_links_to_its_recurrence():
+    ir = native_pages((
+        "Problem 1. Paths [6 points] (3 parts)",
+        "Assume there is a target node.",
+        "(a) [2 points] Give a recurrence relation for reaching the target.",
+        "Solution: Reduce the distance by traversing one edge.",
+        "For the remaining parts, assume the edges are directed.",
+        "(b) [2 points] Give an ordering of subproblems.",
+        "Solution: The recurrence relation depends on smaller distances.",
+        "(c) [2 points] Give the base cases of your recurrence relation.",
+        "Solution: The distance is zero at the target.",
+    ))
+    answer_edges = ir["blocks"][3]["regions"][0]["polygon"]
+    answer_edges[0][0] = answer_edges[3][0] = 0.16
+    first, second, third = objective_frames(ir["blocks"])
+    assert first["answer"] == ["p001-b004"] and first["instructions"] == ["p001-b001", "p001-b002"]
+    assert first["layout"] == ["p001-b001", "p001-b002", "p001-b005"]
+    assert second["instructions"] == third["instructions"] == ["p001-b001", "p001-b002", "p001-b005"]
+    assert second["requires"] == third["requires"] == ["p001-b003"]
+    answer_edges[0][0] = answer_edges[3][0] = 0.1
+    assert objective_frames(ir["blocks"])[0]["answer"] == ["p001-b004", "p001-b005"]
+
+
+def test_pdf_pseudocode_uses_native_instruction_columns_and_preserves_raw_lines():
+    ir = native_pages(("LOOKUP(key)", "1 if key in cache", "2 return entry", "3 else", "4 return missing"))
+    blocks = {b["id"]: b for b in ir["blocks"]}
+    ids = list(blocks)
+    raw = "\n".join(b["raw_text"] for b in blocks.values())
+    assert unverified_pdf_code(ids, blocks) and join_blocks(ids, blocks, display=True) == raw
+    for bid, x in zip(ids[1:], (0.195, 0.233, 0.197, 0.231), strict=True):
+        blocks[bid]["pdf_instruction_x"] = x
+    display = join_blocks(ids, blocks, display=True)
+    assert "1 if key in cache\n2     return entry\n3 else\n4     return missing" in display
+    assert "\x60\x60\x60text" in display and join_blocks(ids, blocks) == raw and not unverified_pdf_code(ids, blocks)
 
 
 def test_select_instruction_remains_prose_while_sql_is_still_checked():

@@ -19,6 +19,10 @@ CODE = re.compile(
 )
 COMPLEX = re.compile(r"[`~$|<>\\*\[\]]|^\s*(?:#|[-+] |\d+\. |    |\t)", re.M)
 LITERAL_INTRO = re.compile(r"^(?![#>]|\.\.|[-*+]\s|\d+[.)]\s)(?!\s).*?(?<!:)::[ \t]*$")
+PDF_CODE_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{2,45}\([^=\n]*\)$")
+PDF_CODE_ROW = re.compile(r"^(\d{1,3})(?:[ \t]+(\S.*))?$")
+PDF_CODE_CONTROL = re.compile(r"^(?:if|else|for|while|repeat|until)\b", re.I)
+PDF_CODE_ACTION = re.compile(r"^(?:return|store|initialize|assign|set|use|compute|visit|add|break)\b", re.I)
 HARD = {
     "unsafe_link",
     "image_source",
@@ -98,10 +102,61 @@ def split_pdf_math(ids, blocks):
     return False
 
 
+def numbered_pdf_code(ids, blocks):
+    # shortcut: verify numbered routines with native glyph positions; review other PDF code layouts.
+    runs = {}
+    for start, bid in enumerate(ids):
+        header = blocks[bid]
+        if header.get("extraction_method") != "native-pdf" or not PDF_CODE_NAME.fullmatch(header["raw_text"].strip()):
+            continue
+        rows = []
+        for offset in range(start + 1, len(ids)):
+            block = blocks[ids[offset]]
+            if (
+                block.get("extraction_method") != "native-pdf"
+                or block["page"] != header["page"]
+                or block["order"] != header["order"] + offset - start
+                or not (row := PDF_CODE_ROW.fullmatch(display_text(block).strip()))
+                or int(row[1]) != offset - start
+            ):
+                break
+            rows.append((row[2] or "", block.get("pdf_instruction_x")))
+        if (
+            len(rows) < 4
+            or not any(PDF_CODE_CONTROL.match(line) for line, _ in rows)
+            or not any(PDF_CODE_ACTION.match(line) for line, _ in rows)
+        ):
+            continue
+        length = len(rows) + 1
+        positions = [x for line, x in rows if line]
+        runs[start] = length, None
+        if any(x is None for x in positions):
+            continue
+        tiers = []
+        for x in sorted(positions):
+            if not tiers or x - tiers[-1] > 0.008:
+                tiers.append(x)
+        step = min((b - a for a, b in zip(tiers, tiers[1:])), default=1)
+        if step < 0.015 or any(abs((x - tiers[0]) - round((x - tiers[0]) / step) * step) > 0.008 for x in positions):
+            continue
+        width = len(str(len(rows)))
+        listing = [display_text(header).strip()]
+        for number, (line, x) in enumerate(rows, start=1):
+            gap = " " * (1 + 4 * round((x - tiers[0]) / step)) if line else ""
+            listing.append(f"{number:>{width}}{gap}{line}")
+        runs[start] = length, wrap("\n".join(listing), "text")
+    return runs
+
+
+def unverified_pdf_code(ids, blocks):
+    return any(listing is None for _, listing in numbered_pdf_code(ids, blocks).values())
+
+
 def join_blocks(ids, blocks, display=False):
     parts = []
     prev = None
     skip = 0
+    pdf_code = numbered_pdf_code(ids, blocks) if display else {}
     exponents = {
         i: value
         for i in range(1, len(ids) - 1)
@@ -126,6 +181,12 @@ def join_blocks(ids, blocks, display=False):
             parts.append("\n" * gap)
         if offset in exponents:
             parts.append(exponents[offset])
+        elif offset in pdf_code and pdf_code[offset][1]:
+            length, listing = pdf_code[offset]
+            parts.append("\n" + listing + "\n")
+            skip = offset + length
+            prev = blocks[ids[skip - 1]]
+            continue
         elif display and (listing := b.get("adoc_listing")):
             first, last = listing
             if bid == first and last:
@@ -229,6 +290,7 @@ def source_of(row, blocks, display=False):
         ],
         question_blocks=ids,
         answer_blocks=answer,
+        **({"source_section_id": row["source_section_id"]} if row.get("source_section_id") else {}),
         asciidoc=bool(blocks[ids[0]].get("adoc_title") and not blocks[ids[0]].get("adoc_unverified")),
         declared_answer_boundary=bool(row.get("declared_answer_boundary")),
         answer_follows_stem=not answer

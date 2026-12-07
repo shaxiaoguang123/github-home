@@ -723,6 +723,11 @@ function Workbench({
   const assignedIds = new Set(rows.flatMap(shape));
   const ignoredRows = review.ignored.filter((i) => !assignedIds.has(i.id));
   const hold = row?.auto_hold;
+  const premiseLocations = (row?.source_instruction_ids ?? []).filter((id, index, ids) => {
+    const current = blocks.get(id);
+    const previous = blocks.get(ids[index - 1]);
+    return current && (!previous || current.order !== previous.order + 1);
+  });
   const holdBlocks = hold
     ? review.unassigned.filter(
         (id) =>
@@ -1028,6 +1033,27 @@ function Workbench({
                         </details>
                       )}
                     </section>
+                  )}
+                  {(!!premiseLocations.length || !!row.source_dependency_ids?.length) && (
+                    <details>
+                      <summary>题组原文</summary>
+                      <div className="sr-controls">
+                        {premiseLocations.map((id, i) => (
+                          <Button
+                            key={id}
+                            variant="ghost"
+                            onClick={() => locate(id)}
+                          >
+                            {i === 0 ? "定位共用题设" : "定位补充题设 · 第 " + blocks.get(id)?.page + " 页"}
+                          </Button>
+                        ))}
+                        {row.source_dependency_ids?.map((id, index) => (
+                          <Button key={id} variant="ghost" onClick={() => locate(id)}>
+                            定位前置小问 {index + 1} · 第 {blocks.get(id)?.page} 页
+                          </Button>
+                        ))}
+                      </div>
+                    </details>
                   )}
                   {row.audit && !row.manual_audit_job && <p>独立复核 · {row.audit.reason}</p>}
                   <CandidateAudit
