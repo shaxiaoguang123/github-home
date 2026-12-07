@@ -61,6 +61,7 @@ type Snapshot = {
 type Unit = {
   audit_replays?: { id: number; status: string }[];
   audit_replay_result?: AuditReplayResult;
+  source_notes?: { id: string; title: string; note: string }[];
   classification?: {
     id: string;
     title: string;
@@ -614,6 +615,18 @@ function UnitPanel({
         <ReplayAudit jid={jid} job={job.id} index={index} history={u.audit_replays} states={states} />
       )}
       {u.audit_replay_result && <AuditReplayComparison jid={jid} result={u.audit_replay_result} />}
+      {!!u.source_notes?.length && (
+        <section className="trace-recovery" aria-label="来源答案的模型意见">
+          <h4>来源答案的模型意见</h4>
+          <p>表格和答案范围已按作者标注核对，原答案照录。</p>
+          {u.source_notes.map((item) => (
+            <article key={item.id} className="trace-audit-question">
+              <h4>{item.title}</h4>
+              <p>{item.note}</p>
+            </article>
+          ))}
+        </section>
+      )}
       {u.result != null && (
         <details>
           <summary>查看本段结构化结果</summary>

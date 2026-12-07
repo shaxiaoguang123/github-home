@@ -479,6 +479,8 @@ def unit_classification(item, result):
 
 @router.get("/{jid}/units/{job_id}/{index}")
 def unit(jid: int, job_id: int, index: int, db: Session = Depends(get_db)):
+    from .import_audit import source_notes
+
     job = db.get(AIJob, job_id)
     if not job or job.payload.get("import_id") != jid or not 0 <= index < len(job.units):
         raise HTTPException(404, "分片不存在")
@@ -522,6 +524,7 @@ def unit(jid: int, job_id: int, index: int, db: Session = Depends(get_db)):
         ),
         questions=extracted_questions(job, index),
         classification=unit_classification(item, result),
+        source_notes=source_notes(item, result),
         blocks=blocks,
         version=job.payload.get("document_version"),
         result=result,

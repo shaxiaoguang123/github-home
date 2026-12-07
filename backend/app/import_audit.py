@@ -22,6 +22,7 @@ class Verdict(StrictModel):
     id: str = Field(min_length=1, max_length=80)
     decision: Literal["accept", "review"]
     reason: str = Field(min_length=1, max_length=400)
+    review_scope: Literal["source_claim"] | None = None
 
 
 class Audit(StrictModel):
@@ -37,7 +38,7 @@ class AuthoredAudit(StrictModel):
 
 
 AUTHORED_POLICY = """
-作者边界复核协议 v2。authored_pair=true 表示程序已经按作者折叠答案或题号核对题答对应关系。逐项检查原文是否被完整保留、主分类是否与内容匹配。
+作者边界复核协议 v2。authored_pair=true 表示程序已按作者折叠答案、题号或显式答案标注核对题答对应关系。逐项检查原文是否被完整保留、主分类是否与内容匹配。
 题目可以由标题、规则、例子和代码共同表述，无须出现问号或“实现”这类指令。源答案中的简化、局限或可疑实现属于原文内容，保留原样。只在能指出缺少或错配的原文块、明显不相关的主分类等实际导入问题时返回 review。
 标签单独核对。若题目和主分类合格，只需去掉没有证据的 AI 标签时返回 accept，omit_tags 按输入 tags 的原始写法列出要去掉的标签，可以为空。不得添加或改写标签。
 instructions 表示作者为多道独立题写下的共用说明，核对题目时应一并阅读。它是题设说明，不属于答案范围。
@@ -49,6 +50,85 @@ prerequisite_parts 是本小问提到的前置小问原文位置。核对本小�
 """.strip()
 
 PREMISE = re.compile(r"^(?:(?:assume|suppose|given) that\b|假设|给定|已知)", re.IGNORECASE)
+TABLE_POLICY = (
+    "docx_table_pair 是服务端核对过的 Word 原生表格行、题目章节和作者答案分隔。rows 按原行、原列排列，"
+    "请核对保留的单元格、题答归属和分类。原答案的计算或结论属于来源内容，禁止重算后改写或改变归属。"
+    "例：原表的两值为 24 和 35，原答案称差值为 12，只要两列和原答按原样归属且分类正确，就可通过原文复核。"
+    "若希望记录原答案结论的疑问，且没有发现归属、布局或分类问题，只在有 docx_table_pair 时返回 "
+    "decision=review、review_scope=source_claim 和原答案意见。发现丢列、遗漏、错题或分类问题时返回普通 review。"
+)
+
+
+def docx_table_pair(draft, blocks, positions, section):
+    from .ingestion import ANSWER_LABEL
+
+    stem, answer = draft["question_block_ids"], draft["answer_block_ids"]
+    ids = stem + answer
+    if (
+        not answer
+        or len(ids) != len(section)
+        or set(ids) != section
+        or ids != sorted(ids, key=positions.get)
+        or not blocks[positions[stem[0]]].get("heading_level")
+    ):
+        return None
+    labels = [
+        bid
+        for bid in ids
+        if blocks[positions[bid]]["kind"] == "paragraph"
+        and ANSWER_LABEL.match(blocks[positions[bid]]["raw_text"])
+    ]
+    if labels != [answer[0]]:
+        return None
+    tables = []
+    for bid in ids:
+        b = blocks[positions[bid]]
+        if b["kind"] != "table":
+            continue
+        rows = [line.split("\t") for line in b["raw_text"].splitlines()]
+        if b["extraction_method"] != "docx" or not 2 <= len(rows) <= 64:
+            return None
+        width = len(rows[0])
+        if not 1 <= width <= 16 or any(len(row) != width for row in rows):
+            return None
+        display = ["| " + " | ".join(cell.replace("|", "\\|") for cell in row) + " |" for row in rows]
+        display.insert(1, "| " + " | ".join(["---"] * width) + " |")
+        if "\n".join(display) != b.get("markdown"):
+            return None
+        tables.append(dict(id=bid, field="stem" if bid in stem else "answer", rows=rows))
+    return dict(answer_start=answer[0], tables=tables) if tables else None
+
+
+def source_claim_note(verdict, item):
+    if (
+        item.get("docx_table_pair")
+        and verdict["decision"] == "review"
+        and verdict.get("review_scope") == "source_claim"
+    ):
+        return verdict["reason"]
+    return ""
+
+
+def source_verdict(verdict, item):
+    if note := source_claim_note(verdict, item):
+        return dict(
+            id=verdict["id"],
+            decision="accept",
+            reason="已按作者标注保留表格和来源答案",
+            source_note=note,
+        )
+    return verdict
+
+
+def source_notes(unit, result):
+    inputs = {item["id"]: item for item in unit.get("candidates", [])}
+    notes = []
+    for verdict in (result or {}).get("verdicts", []):
+        ident = verdict["id"]
+        item = inputs.get(ident, {})
+        if note := source_claim_note(verdict, item):
+            notes.append(dict(id=ident, title=dict(item["blocks"]).get(ident, ident), note=note))
+    return notes
 
 
 def cross_page_premise(candidate):
@@ -270,6 +350,7 @@ def enqueue_audit(db, source, units, *, revision=None, stream=False):
         token_budget=request.get("token_limit") if source.token_budget else None,
     )
     authored = stream or bool(replay_prompts) or complete_author_boundaries(source)
+    authored = authored or any(item.get("docx_table_pair") for unit in units for item in unit["candidates"])
     job.prompt_snapshot = {
         **job.prompt_snapshot,
         "audit_protocol": 2 if authored else 1,
@@ -289,6 +370,7 @@ def authored_starts(source):
 
 def schedule(db, source, review, ir, *, candidate_ids=None):
     from .parallel_import import append_groups, split
+    from .question_extraction import text_question_sections
 
     replay = bool(source.payload.get("replay_prompts"))
     stream = candidate_ids is not None and not replay
@@ -329,6 +411,9 @@ def schedule(db, source, review, ir, *, candidate_ids=None):
                 candidate_ids -= pending.keys()
     blocks = ir["blocks"]
     positions = {b["id"]: i for i, b in enumerate(blocks)}
+    word_sections = {}
+    if any(b["kind"] == "table" and b["extraction_method"] == "docx" for b in blocks):
+        word_sections, _ = text_question_sections(blocks)
     rows = []
     units = []
     starts = known_starts(db, review) if replay else {d["id"] for d in review.drafts}
@@ -361,12 +446,18 @@ def schedule(db, source, review, ir, *, candidate_ids=None):
         if item is None:
             continue
         item["category_name"] = category_labels.get(draft.get("category_id")) or draft.get("new_category") or ""
+        if draft["id"] in word_sections and (pair := docx_table_pair(draft, blocks, positions, word_sections[draft["id"]])):
+            claims = set(item["stem"] + item["answer"])
+            if claims <= {bid for bid, _ in item["blocks"]}:
+                item["docx_table_pair"] = pair
+                item["authored_pair"] = True
         following[draft["id"]] = after
-        if authored:
+        if authored and "authored_pair" not in item:
             item["authored_pair"] = bool(draft.get("declared_answer_boundary"))
         if replay and source.payload["replay_prompts"].get("qa_extraction") and cross_page_premise(item):
             item["cross_page_premise"] = True
         rows.append(item)
+    authored = authored or any(item.get("docx_table_pair") for item in rows)
     for i in range(0, len(rows), 4):
         group = rows[i : i + 4]
         unit = dict(
@@ -383,6 +474,8 @@ def schedule(db, source, review, ir, *, candidate_ids=None):
                 "cross_page_premise 表示答案以题干同页的假设或输入条件开头，后面还有跨页解答。"
                 "请区分题干中的题设与解题过程提出的假设。若题设在答案中或归属不明，返回 review。"
             )
+        if any(item.get("docx_table_pair") for item in group):
+            unit["_contract"] += "\n" + TABLE_POLICY
         units.append(unit)
     if replay:
         skipped = set(candidate_ids) - following.keys()
@@ -478,6 +571,7 @@ def publish_verdicts(db, job, work_id, entries):
             ):
                 skipped += 1
                 continue
+            verdict = source_verdict(verdict, inputs[ident])
             if inputs[ident].get("cross_page_premise") and verdict["decision"] == "accept":
                 verdict = {
                     "id": ident,
@@ -552,7 +646,11 @@ def apply(db, job, index, result):
     ):
         result["validation"] = "superseded"
         return
-    verdicts = {v["id"]: v for part in [*job.results, result] for v in part["verdicts"]}
+    verdicts = {}
+    for unit, part in zip(job.units, [*job.results, result], strict=True):
+        inputs = {candidate["id"]: candidate for candidate in unit["candidates"]}
+        for verdict in part["verdicts"]:
+            verdicts[verdict["id"]] = source_verdict(verdict, inputs[verdict["id"]])
     review.drafts = [
         {
             **d,

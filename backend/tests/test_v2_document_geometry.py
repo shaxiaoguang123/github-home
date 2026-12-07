@@ -153,6 +153,174 @@ def test_docx_preserves_native_heading_depth_and_literal_code(admin_client, db):
     assert check_many([dict(stem="", answer=shown)]) == [[]]
 
 
+@pytest.mark.parametrize("parallel", [False, True])
+def test_word_table_audit_keeps_original_answer_claims_with_proven_boundaries(
+    admin_client,
+    db,
+    monkeypatch,
+    parallel,
+):
+    from uuid import uuid4
+    from xml.sax.saxutils import escape
+
+    from sqlalchemy import select
+
+    from app import ai, ai_config
+    from app.ai_models import AIJob
+    from app.models import Content
+
+    c = admin_client
+    ai_config.put_private(
+        db,
+        "ai_registry",
+        dict(
+            providers=[
+                dict(
+                    id="p",
+                    name="local",
+                    protocol="openai_responses",
+                    base_url="http://localhost:9981",
+                    credential_ref="none",
+                )
+            ],
+            models=[dict(id="m", provider_id="p", model_id="fixture")],
+            roles={"text": "m", "review": "m"},
+        ),
+    )
+    db.commit()
+    profile = c.get("/api/ai/config").json()["active_profiles"]["m"]
+    trials = [
+        ("Latency comparison from the two runs?", "A: The difference is 12 ms."),
+        ("Storage used on the two hosts?", "A: The difference is 9 GB."),
+        ("How many packets did the monitor count?", "A: The link counted 48 packets."),
+        ("What upload time does this table show?", "A: Broken table."),
+        ("Which storage threshold is shown?", "A: Verify the original layout."),
+        ("Which execution mode has the lower latency?", "A: The direct mode is faster."),
+    ]
+
+    def p(text, level=0):
+        style = f'<w:pPr><w:pStyle w:val="Heading{level}"/></w:pPr>' if level else ""
+        return f"<w:p>{style}<w:r><w:t>{escape(text)}</w:t></w:r></w:p>"
+
+    def table(index):
+        merge = '<w:tcPr><w:gridSpan w:val="2"/></w:tcPr>' if index == 3 else ""
+        names = [("Run", "Value"), ("Direct", "18"), ("Fallback", "30")]
+        return (
+            "<w:tbl>"
+            + "".join(
+                f"<w:tr><w:tc>{merge}{p(name)}</w:tc><w:tc>{p(value)}</w:tc></w:tr>" for name, value in names
+            )
+            + "</w:tbl>"
+        )
+
+    body = p("Original results", 1)
+    for i, (title, answer) in enumerate(trials):
+        body += p(title, 2) + table(i) + p(answer)
+        if i == 2:
+            body += p("A: A second possible placement.")
+    xml = (
+        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+        "<w:body>" + body + "</w:body></w:document>"
+    )
+    sent = c.post(
+        "/api/v3/imports",
+        params=dict(
+            batch=str(uuid4()),
+            model="m",
+            profile=profile,
+            reviewer="m",
+            reviewer_profile=profile,
+            parallel=parallel,
+        ),
+        files={
+            "file": (
+                "answers.docx",
+                make_docx(xml),
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            )
+        },
+    )
+    sent.raise_for_status()
+    jid = sent.json()["id"]
+    process_job(jid)
+    document = read_ir(db, jid)
+    labels = {b["raw_text"]: b["id"] for b in document["blocks"]}
+    headers = {labels[title]: i for i, (title, _) in enumerate(trials)}
+    published = {labels[trials[i][0]] for i in (0, 1)}
+    expected_table = [["Run", "Value"], ["Direct", "18"], ["Fallback", "30"]]
+    reviewed = {}
+
+    def respond(profile, prompt, unit, **kwargs):
+        if "candidates" in unit:
+            verdicts = []
+            for item in unit["candidates"]:
+                ident = item["id"]
+                i = headers[ident]
+                proof = item.get("docx_table_pair")
+                if i in (0, 1, 4, 5):
+                    assert proof and proof["answer_start"] == item["answer"][0]
+                    assert proof["tables"] == [dict(id=item["stem"][1], field="stem", rows=expected_table)]
+                    assert "review_scope=source_claim" in unit["_contract"]
+                else:
+                    assert proof is None
+                reason = (
+                    "Different source block" if i == 4 else "The answer claims a different numeric result"
+                )
+                verdict = dict(id=ident, decision="review", reason=reason)
+                if i == 5:
+                    verdict.update(decision="accept", reason="Category correct", omit_tags=["Systems"])
+                elif i != 4:
+                    verdict["review_scope"] = "source_claim"
+                reviewed[ident] = verdict
+                verdicts.append(verdict)
+            return dict(verdicts=verdicts), {}
+        ids = unit["primary_block_ids"]
+        output = []
+        for title, answer in trials:
+            head = labels[title]
+            index = ids.index(head)
+            table_id, answer_id = ids[index + 1 : index + 3]
+            assert answer_id == labels[answer]
+            end = labels["A: A second possible placement."] if title == trials[2][0] else answer_id
+            output.append(
+                dict(
+                    question=head,
+                    stem=[dict(start=table_id, end=table_id)],
+                    answers=[dict(start=answer_id, end=end)],
+                    new_category="Systems",
+                    certainty="high",
+                    rationale="Mock independent source mapping",
+                    tags=["Mode", "Systems"] if title == trials[5][0] else [],
+                )
+            )
+        return dict(questions=output), {}
+
+    monkeypatch.setattr(ai.ai_provider, "generate", respond)
+    while ai.run_next():
+        pass
+    assert set(reviewed) == headers.keys()
+    db.expire_all()
+    imported = c.get(f"/api/import/{jid}").json()["result_ids"]
+    actual = {db.get(Content, qid).title: qid for qid in imported}
+    assert actual.keys() == {trials[i][0] for i in (0, 1, 5)}
+    assert db.get(Content, actual[trials[5][0]]).tags == ["Mode"]
+    for title, answer in trials[:2]:
+        qid = actual[title]
+        (entry,) = c.get(f"/api/answers/{qid}").json()["entries"]
+        assert entry["current"]["body_md"] == answer
+        assert "| Direct | 18 |\n| Fallback | 30 |" in db.get(Content, qid).body
+    drafts = c.get(f"/api/v2/import/{jid}/review").json()["drafts"]
+    assert {r["title"] for r in drafts} == {title for title, _ in trials[2:5]}
+    assert all("audit_review" in d["auto_hold"]["reasons"] for d in drafts)
+    audit = db.scalar(select(AIJob).where(AIJob.kind == "import_audit"))
+    notes = []
+    for i, result in enumerate(audit.results):
+        assert all(v["decision"] == reviewed[v["id"]]["decision"] for v in result["verdicts"])
+        view = c.get(f"/api/v3/imports/{jid}/units/{audit.id}/{i}").json()
+        notes.extend(view["source_notes"])
+    assert {n["id"] for n in notes} == published
+
+
 @pytest.mark.ocr
 def test_rotated_ocr_boxes_share_corrected_pixel_space(admin_client, db):
     from pathlib import Path
