@@ -35,6 +35,41 @@ def fixture_pdf(rotation, size, crop):
     return out.getvalue()
 
 
+@pytest.mark.parametrize(("has_raster", "forced", "expected"), [
+    (False, False, False),
+    (True, False, True),
+    (False, True, True),
+])
+def test_pdf_fallback_preserves_line_orientation_only_for_plain_native_pages(
+    tmp_path, monkeypatch, has_raster, forced, expected,
+):
+    from reportlab.lib.utils import ImageReader
+
+    from app import ocr_worker
+
+    stream = io.BytesIO()
+    c = canvas.Canvas(stream, pagesize=(480, 600))
+    c.drawString(32, 540, "A document with enough native alphabetic text to establish a printed source.")
+    if has_raster:
+        c.drawImage(ImageReader(Image.new("RGB", (120, 120), "black")), 30, 210)
+    c.save()
+    raw = stream.getvalue()
+    path = tmp_path / "page.pdf"
+    path.write_bytes(raw)
+    observed = []
+
+    def recognize_image(_, *, classify_lines):
+        observed.append(classify_lines)
+        return "OCR result", [dict(text="OCR result", confidence=0.97)], 0.97
+
+    monkeypatch.setattr(ocr_worker, "orient_page", lambda image: (image, 0))
+    monkeypatch.setattr(ocr_worker, "reliable_text", lambda _: False)
+    monkeypatch.setattr(ocr_worker, "recognize_image", recognize_image)
+    with closing(pdfium.PdfDocument(raw)) as rendered:
+        page, _ = ocr_worker.read_page(path, PdfReader(path), rendered, 1, 1, 1, forced=forced)
+    assert page["method"] == "rapidocr-cpu" and observed == [expected]
+
+
 @pytest.mark.parametrize("rotation", [0, 90, 180, 270])
 @pytest.mark.parametrize(("size", "crop"), [((320, 520), False), ((550, 300), True)])
 def test_native_ink_is_inside_reported_region(rotation, size, crop):

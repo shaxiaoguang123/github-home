@@ -90,7 +90,7 @@ def get_ocr():
     return _ocr
 
 
-def recognize_image(image: Image.Image, *, with_glyphs=False) -> tuple[str, list[dict], float | None]:
+def recognize_image(image: Image.Image, *, with_glyphs=False, classify_lines=True) -> tuple[str, list[dict], float | None]:
     """Return actual OCR output, including low-confidence lines, never canned text."""
     import cv2
     import numpy as np
@@ -102,12 +102,12 @@ def recognize_image(image: Image.Image, *, with_glyphs=False) -> tuple[str, list
     image = ImageOps.autocontrast(image, cutoff=0.2)
     engine, pixels = get_ocr(), np.asarray(image)
     try:
-        results, _elapsed = engine(pixels, use_cls=True, text_score=0.0, return_word_box=with_glyphs)
+        results, _elapsed = engine(pixels, use_cls=classify_lines, text_score=0.0, return_word_box=with_glyphs)
     except (cv2.error, ValueError, IndexError, ZeroDivisionError):
         if not with_glyphs:
             raise
         log.warning("Scan glyph positions unavailable, retrying line OCR")
-        results, _elapsed = engine(pixels, use_cls=True, text_score=0.0)
+        results, _elapsed = engine(pixels, use_cls=classify_lines, text_score=0.0)
     blocks = []
     for box, text, confidence, *glyphs in results or []:
         blocks.append(
@@ -492,6 +492,7 @@ def read_page(source, pdf, renderer, number, job_id, attempt, *, forced=False, p
     from cv2 import error as CvError
     from pypdf.errors import PdfReadError
     from pypdfium2 import PdfiumError
+    from pypdfium2 import raw as pdfium
 
     image = None
     blocks = []
@@ -500,6 +501,7 @@ def read_page(source, pdf, renderer, number, job_id, attempt, *, forced=False, p
     rotation = 0
     source_error = None
     failure = ""
+    classify_lines = True
     try:
         if pdf is None:
             with Image.open(source) as opened:
@@ -534,6 +536,13 @@ def read_page(source, pdf, renderer, number, job_id, attempt, *, forced=False, p
                             geometry["scan_overlay"] = True
                     else:
                         blocks = []
+                if not blocks and not forced and sum(c.isalpha() for c in native_text) >= 40:
+                    try:
+                        # Rotating individual formula lines damages upright born-digital pages.
+                        images = page.get_objects(filter=(pdfium.FPDF_PAGEOBJ_IMAGE, pdfium.FPDF_PAGEOBJ_FORM))
+                        classify_lines = next(images, None) is not None
+                    except PdfiumError:
+                        pass
             finally:
                 page.close()
 
@@ -545,7 +554,7 @@ def read_page(source, pdf, renderer, number, job_id, attempt, *, forced=False, p
             if source_error is not None and image.getextrema() == ((255, 255),) * 3:
                 raise source_error
             image, rotation = orient_page(image)
-            text, blocks, confidence = recognize_image(image)
+            text, blocks, confidence = recognize_image(image, classify_lines=classify_lines)
             if source_error is not None and not reliable_text(text):
                 raise source_error
             method = "rapidocr-cpu"
