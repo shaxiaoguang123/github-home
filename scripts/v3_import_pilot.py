@@ -22,6 +22,7 @@ from public_faq_fixture import (
     faq_passed,
     load_fixture,
     score_faq,
+    text_digest,
     without_chapter_spacing,
 )
 
@@ -35,6 +36,8 @@ PDF_PROFILES = {
     "mit-mixed-exam": "MIT_6006_MIXED_EXAM.json",
     "loc-scan": "LOC_CRAIG_SCAN.json",
     "stilwell-scan": "LOC_STILWELL_SCAN.json",
+    "mit-math-2005": "MIT_MATH_2005_COLD.json",
+    "mit-quiz3-raster": "MIT_QUIZ3_RASTER_COLD.json",
 }
 
 
@@ -159,6 +162,10 @@ def textbook(path, profile="tables"):
     if hashlib.sha256(raw).hexdigest() != gold["source_sha256"]:
         raise ValueError("Only the pinned public textbook is allowed")
     reader = PdfReader(io.BytesIO(raw))
+    if gold.get("exact_upload"):
+        if gold["pages_pdf_1based"] != list(range(1, len(reader.pages) + 1)):
+            raise ValueError("Exact upload requires the entire pinned PDF")
+        return path.name, raw, gold
     writer = PdfWriter()
     for page in gold["pages_pdf_1based"]:
         writer.add_page(reader.pages[page - 1])
@@ -167,20 +174,38 @@ def textbook(path, profile="tables"):
     return "public-boundaries.pdf", buf.getvalue(), gold
 
 
-def score_boundaries(gold, rows):
-    def ids(case, field):
-        span = case.get(field)
-        if not span:
-            return []
-        ranges = span if isinstance(span[0], list) else [(case["page"], *span)]
-        return [f"p{page:03}-b{i:03}" for page, start, end in ranges for i in range(start, end + 1)]
+def boundary_ids(case, field):
+    span = case.get(field)
+    if not span:
+        return []
+    ranges = span if isinstance(span[0], list) else [(case["page"], *span)]
+    return [f"p{page:03}-b{i:03}" for page, start, end in ranges for i in range(start, end + 1)]
 
+
+def validate_boundary_blocks(gold, blocks):
+    expected = gold.get("ir_text_sha256")
+    if not expected:
+        return
+    located = [(b["id"], b["raw_text"], b["extraction_method"]) for b in blocks]
+    if text_digest(located) != expected:
+        raise ValueError("The recognized source differs from the frozen PDF block map")
+    claims = [bid for c in gold["cases"] for field in ("stem", "answer") for bid in boundary_ids(c, field)]
+    shared = {bid for c in gold["cases"] for bid in boundary_ids(c, "required_context") + boundary_ids(c, "optional_stem")}
+    reference_only = set(gold["reference_only"])
+    if (
+        len(claims) != len(set(claims)) or (set(claims) | shared) & reference_only
+        or set(claims) | shared | reference_only != {bid for bid, _, _ in located}
+    ):
+        raise ValueError("The frozen PDF blocks must each be owned, shared or located in the reference appendix")
+
+
+def score_boundaries(gold, rows):
     cases = []
     for case in gold["cases"]:
-        stem, answer = ids(case, "stem"), ids(case, "answer")
+        stem, answer = boundary_ids(case, "stem"), boundary_ids(case, "answer")
         matching = [r for r in rows if r[0][:1] == stem[:1]]
         exact = len(matching) == 1
-        optional = set(ids(case, "optional_stem"))
+        optional = set(boundary_ids(case, "optional_stem"))
         cases.append(
             dict(
                 number=case["number"],
@@ -368,10 +393,14 @@ def main():
             with SessionLocal() as db:
                 if db.get(AIJob, job_id).model_snapshot["provider"]["id"] != "local-api2":
                     raise RuntimeError("Unexpected provider")
-                if args.public_faq:
+                if args.public_faq or (args.boundary_pdf and gold.get("ir_text_sha256")):
                     from app.document_ir import read_ir
 
-                    gold = bind_reference(gold, raw, read_ir(db, jid)["blocks"])
+                    source_blocks = read_ir(db, jid)["blocks"]
+                    if args.public_faq:
+                        gold = bind_reference(gold, raw, source_blocks)
+                    else:
+                        validate_boundary_blocks(gold, source_blocks)
 
             active = peak = 0
             lock = threading.Lock()
@@ -472,6 +501,29 @@ def main():
                         print(json.dumps(score))
                         raise SystemExit(0 if score["strict_gate"] else 1)
                     score = score_boundaries(gold, rows)
+                    if gold.get("ir_text_sha256"):
+                        by_head = {s.question_block_ids[0]: s for s in sources if s.question_block_ids}
+                        with_context = []
+                        safe_exact = 0
+                        required = 0
+                        manual_only = set(gold.get("manual_only", []))
+                        for actual, expected in zip(score["cases"], gold["cases"], strict=True):
+                            need = set(boundary_ids(expected, "required_context"))
+                            required += bool(need)
+                            head = boundary_ids(expected, "stem")[0]
+                            if source := by_head.get(head):
+                                captured = set(source.question_block_ids) | {
+                                    bid for citation in source.citations for bid in citation["block_ids"]
+                                }
+                                if need and need <= captured:
+                                    with_context.append(expected["number"])
+                                if actual["stem"] and actual["answer"] and need <= captured and expected["number"] not in manual_only:
+                                    safe_exact += 1
+                        score.update(
+                            context_required=required,
+                            stored_with_required_context=with_context,
+                            stored_exact_and_safe=safe_exact,
+                        )
                     score.update(
                         table_vision=args.table_vision,
                         fixture=args.boundary_profile,

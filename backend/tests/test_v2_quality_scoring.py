@@ -100,6 +100,29 @@ def test_usage_counts_parent_classification_retry_once_without_counting_joined_r
     assert provider_receipts(jobs) == [extracted, corrected]
 
 
+def test_pdf_boundary_digest_rejects_changed_ocr_before_use(monkeypatch):
+    import pytest
+
+    monkeypatch.syspath_prepend(str(module.parent))
+    from public_faq_fixture import text_digest
+    from v3_import_pilot import validate_boundary_blocks
+
+    original = [
+        dict(id="p001-b001", raw_text="What was measured?", extraction_method="rapidocr-cpu"),
+        dict(id="p001-b002", raw_text="Three events.", extraction_method="rapidocr-cpu"),
+        dict(id="p001-b003", raw_text="Appendix", extraction_method="rapidocr-cpu"),
+    ]
+    gold = dict(
+        ir_text_sha256=text_digest((b["id"], b["raw_text"], b["extraction_method"]) for b in original),
+        cases=[dict(number="1", page=1, stem=[1, 1], answer=[2, 2])], reference_only=["p001-b003"],
+    )
+    validate_boundary_blocks(gold, original)
+    with pytest.raises(ValueError, match="differs from the frozen PDF"):
+        validate_boundary_blocks(gold, [original[0], {**original[1], "raw_text": "Thirty events."}, original[2]])
+    with pytest.raises(ValueError, match="must each be owned"):
+        validate_boundary_blocks({**gold, "reference_only": []}, original)
+
+
 def test_duplicate_questions_and_wrong_source_blocks_are_penalized():
     blocks = [
         {"id": str(i), "page": 1 if i < 2 else 2, "raw_text": raw}
