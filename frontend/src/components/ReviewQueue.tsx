@@ -51,6 +51,7 @@ export const flagLabels: Record<string, string> = {
   low_confidence: "拆题、归类或复核结论不确定",
   audit_review: "独立复核需人工核对",
   category_unclear: "分类或分类依据不完整",
+  category_scope: "题目指定的语言与主分类不一致",
   category_conflict: "存在多个同名分类",
   commit_capacity: "本轮入库数量已满",
   page_unassigned: "同页仍有未归属原文",

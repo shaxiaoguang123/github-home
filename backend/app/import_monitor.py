@@ -372,6 +372,7 @@ def stages(jid: int, db: Session = Depends(get_db)):
                 format_field=j.payload.get("field") if j.kind == "format" else None,
                 manual_audit=j.payload.get("manual_candidate"),
                 audit_replay=bool(j.payload.get("audit_replay_of")),
+                classification_unit=j.progress_total - 1 if "repair_revision" in j.payload else None,
                 **activity(j),
                 review_units=attention(j),
                 joining=bool(j.payload.get("joining")),
@@ -444,6 +445,38 @@ def extracted_questions(job, index):
     )
 
 
+def unit_classification(item, result):
+    if not item.get("classification_retry"):
+        return None
+    result = result or {}
+    labels = dict(item["categories"])
+    suggestions = {c["id"]: c for c in result.get("corrections", [])}
+    unresolved = set(result.get("unresolved_categories", []))
+    review = []
+    for candidate in item["candidates"]:
+        ident = candidate["id"]
+        suggestion = suggestions.get(ident, {})
+        if result.get("validation") == "superseded":
+            status = "superseded"
+        elif not suggestion:
+            status = "pending"
+        elif ident in unresolved or suggestion.get("certainty") == "review":
+            status = "review"
+        else:
+            status = "suggested"
+        review.append(
+            dict(
+                id=ident,
+                title=dict(candidate["blocks"]).get(ident, ident),
+                previous=candidate.get("category_name", ""),
+                proposed=labels.get(suggestion.get("category_id")) or suggestion.get("new_category", ""),
+                reason=suggestion.get("rationale", ""),
+                status=status,
+            )
+        )
+    return review
+
+
 @router.get("/{jid}/units/{job_id}/{index}")
 def unit(jid: int, job_id: int, index: int, db: Session = Depends(get_db)):
     job = db.get(AIJob, job_id)
@@ -452,7 +485,7 @@ def unit(jid: int, job_id: int, index: int, db: Session = Depends(get_db)):
     item = job.units[index]
     blocks = (
         list({bid: raw for candidate in item["candidates"] for bid, raw in candidate["blocks"]}.items())
-        if job.kind in ("import_audit", "import_audit_part")
+        if item.get("classification_retry") or job.kind in ("import_audit", "import_audit_part")
         else item.get("blocks", [])
     )
     result = job.results[index] if index < len(job.results) else None
@@ -482,11 +515,13 @@ def unit(jid: int, job_id: int, index: int, db: Session = Depends(get_db)):
         split=recovery[0] if recovery else None,
         split_needed=(
             job.kind in ("extract", "extract_part")
+            and not item.get("classification_retry")
             and job.status == "failed"
             and job.error_code in SPLIT_ERRORS
             and index == len(job.results)
         ),
         questions=extracted_questions(job, index),
+        classification=unit_classification(item, result),
         blocks=blocks,
         version=job.payload.get("document_version"),
         result=result,

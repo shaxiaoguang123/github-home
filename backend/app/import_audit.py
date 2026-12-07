@@ -11,7 +11,7 @@ from sqlalchemy import func, select
 from .ai import enqueue, profile_for, validate_job_input
 from .ai_config import current, digest
 from .ai_models import AIJob, Dispatch
-from .auto_import import apply_safe
+from .auto_import import CATEGORY_SCOPE, apply_safe, category_scope, language_key
 from .document_ir import read_ir
 from .models import ImportJob
 from .schemas import StrictModel
@@ -294,6 +294,7 @@ def schedule(db, source, review, ir, *, candidate_ids=None):
     stream = candidate_ids is not None and not replay
     if candidate_ids is not None and not candidate_ids:
         return
+    category_labels = dict(source.units[0]["categories"])
     job = None
     if stream:
         job = (
@@ -306,7 +307,7 @@ def schedule(db, source, review, ir, *, candidate_ids=None):
         candidate_ids = set(candidate_ids) - job.payload["candidate_states"].keys()
         if source.payload.get("joining"):
             pending = {
-                d["id"]
+                d["id"]: CATEGORY_SCOPE if category_scope(d, category_labels) else "category_unclear"
                 for d in review.drafts
                 if d["id"] in candidate_ids
                 and not d.get("flags")
@@ -315,16 +316,17 @@ def schedule(db, source, review, ir, *, candidate_ids=None):
                     d.get("certainty") != "high"
                     or not (d.get("rationale") or "").strip()
                     or bool(d.get("category_id")) == bool(d.get("new_category"))
+                    or category_scope(d, category_labels)
                 )
             }
             if pending:
                 review.drafts = [
-                    {**d, "auto_hold": {"reasons": ["category_unclear"], "pages": []}}
+                    {**d, "auto_hold": {"reasons": [pending[d["id"]]], "pages": []}}
                     if d["id"] in pending
                     else d
                     for d in review.drafts
                 ]
-                candidate_ids -= pending
+                candidate_ids -= pending.keys()
     blocks = ir["blocks"]
     positions = {b["id"]: i for i, b in enumerate(blocks)}
     rows = []
@@ -358,6 +360,7 @@ def schedule(db, source, review, ir, *, candidate_ids=None):
         )
         if item is None:
             continue
+        item["category_name"] = category_labels.get(draft.get("category_id")) or draft.get("new_category") or ""
         following[draft["id"]] = after
         if authored:
             item["authored_pair"] = bool(draft.get("declared_answer_boundary"))
@@ -371,8 +374,12 @@ def schedule(db, source, review, ir, *, candidate_ids=None):
             categories=source.units[0]["categories"],
             output_schema=(AuthoredAudit if authored else Audit).model_json_schema(),
         )
+        unit["_contract"] = (
+            "category_name 是这题选中的实际分类名。结合题面独立核对，不以已有分类 ID 或拆题理由代替核对。"
+            "Python、Rust 等具体语言不是通用编程分类。明确指定另一门语言且分类不符时选 review。"
+        )
         if any(item.get("cross_page_premise") for item in group):
-            unit["_contract"] = (
+            unit["_contract"] += (
                 "cross_page_premise 表示答案以题干同页的假设或输入条件开头，后面还有跨页解答。"
                 "请区分题干中的题设与解题过程提出的假设。若题设在答案中或归属不明，返回 review。"
             )
@@ -586,6 +593,7 @@ def retry_categories(job, review, ir):
 
     blocks = ir["blocks"]
     indexes = {b["id"]: i for i, b in enumerate(blocks)}
+    category_labels = dict(job.units[0]["categories"])
     progressive = job.payload.get("publish_by_part")
     sections = None
     candidates = []
@@ -593,14 +601,17 @@ def retry_categories(job, review, ir):
     for d in review.drafts:
         if d.get("flags") or d.get("gap_suggestions"):
             continue
-        if progressive and "category_unclear" not in d.get("auto_hold", {}).get("reasons", []):
+        if progressive and not {CATEGORY_SCOPE, "category_unclear"}.intersection(
+            d.get("auto_hold", {}).get("reasons", [])
+        ):
             continue
         ids = d["question_block_ids"] + d["answer_block_ids"]
         prior = (d.get("rationale") or "").strip()
-        if prior:
+        language = category_scope(d, category_labels)
+        if not language and prior:
             if d.get("certainty") == "high" and bool(d.get("category_id")) != bool(d.get("new_category")):
                 continue
-        elif not (progressive and d.get("declared_answer_boundary")):
+        elif not language and not (progressive and d.get("declared_answer_boundary")):
             if sections is None:
                 sections = {}
                 if not ir.get("footnotes") and not has_separate_answers(blocks):
@@ -613,7 +624,7 @@ def retry_categories(job, review, ir):
                 or ids != sorted(ids, key=indexes.get)
             ):
                 continue
-        if progressive:
+        if progressive or language:
             source = [blocks[indexes[b]] for b in sorted(ids, key=indexes.get)]
         else:
             lo = min(indexes[b] for b in ids)
@@ -630,6 +641,15 @@ def retry_categories(job, review, ir):
                 answer=d["answer_block_ids"],
                 blocks=context,
                 prior=prior,
+                **(
+                    {
+                        "language_evidence": language,
+                        "category_name": category_labels.get(d.get("category_id"))
+                        or d.get("new_category", ""),
+                    }
+                    if language
+                    else {}
+                ),
             )
         )
         remaining -= size
@@ -644,6 +664,10 @@ def retry_categories(job, review, ir):
             candidates=candidates,
             categories=job.units[0]["categories"],
             output_schema=Corrections.model_json_schema(),
+            _contract=(
+                "存在 language_evidence 时，题首明确指定语言。category_name 是上一轮的实际分类。"
+                "优先复用同语言分类或建议该语言的长期类别，无法确认时标 review。其他字段和归属保持原样。"
+            ),
         ),
     ]
     job.progress_total = len(job.units)
@@ -672,6 +696,14 @@ def apply_categories(db, job, index, result):
         for c in by_id.values()
     ):
         raise ValueError("invalid_category")
+    labels = dict(unit["categories"])
+    conflicting = [
+        row["id"]
+        for row in unit["candidates"]
+        if row.get("language_evidence")
+        and language_key(labels.get(by_id[row["id"]].category_id) or by_id[row["id"]].new_category)
+        != language_key(row["language_evidence"])
+    ]
     jid = job.payload["import_id"]
     review = db.get(ImportReview, jid)
     original = db.get(ImportJob, jid)
@@ -693,9 +725,14 @@ def apply_categories(db, job, index, result):
         if not by_id:
             result["validation"] = "superseded"
             return
+    if conflicting:
+        result["unresolved_categories"] = conflicting
+        by_id = {ident: c for ident, c in by_id.items() if ident not in conflicting}
     review.drafts = [{**d, **by_id[d["id"]].model_dump()} if d["id"] in by_id else d for d in review.drafts]
     db.flush()
     if job.payload.get("publish_by_part"):
+        if not by_id:
+            return
         finalize_automatic(
             db,
             job,

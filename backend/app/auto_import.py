@@ -21,6 +21,31 @@ EXTERNAL_MATERIAL = re.compile(
 OTHER_QUESTION = re.compile(
     r"\b(?:see|refer to) (?:the )?(?:next|previous|following) (?:question|answer)\b|参见[上下]一题", re.I
 )
+CATEGORY_SCOPE = "category_scope"
+LANGUAGE_NAME = r"C\+\+|C#|CPP|Python|Rust|Java(?:Script)?|TypeScript|Kotlin|Swift|Go(?:lang)?|Ruby|PHP|Scala|Lua|Dart|Elixir|Haskell|Zig"
+LANGUAGE_MENTION = re.compile(rf"(?<![\w.+#])(?:{LANGUAGE_NAME})(?![A-Za-z0-9_.+#])", re.I | re.ASCII)
+LANGUAGE_DECLARATION = re.compile(
+    rf"^(?:#{{1,6}}\s+)?(?:\d+[.、)]\s*)?(?:in\s+)?({LANGUAGE_NAME})\s*(?:中|里|的|语言|编程|[:：,，]|['’]s\b)",
+    re.I,
+)
+
+
+def language_key(name):
+    normalized = key(name)
+    return "go" if normalized == "golang" else normalized
+
+
+def category_scope(draft, categories):
+    title = draft.get("title", "")
+    assigned = language_key(categories.get(draft.get("category_id")) or draft.get("new_category", ""))
+    if not (declaration := LANGUAGE_DECLARATION.match(title)) or not re.fullmatch(LANGUAGE_NAME, assigned, re.I):
+        return ""
+    stated = declaration[1]
+    domain = language_key(stated)
+    mentions = {language_key(m[0]) for m in LANGUAGE_MENTION.finditer(title)}
+    if domain != assigned and mentions == {domain}:
+        return stated
+    return ""
 
 
 def code_stimulus(draft, blocks):
@@ -153,6 +178,7 @@ def apply_safe(db, job, review, *, only=None, candidate_ids=None, receipt_suffix
     ]
     mark_duplicates(db, selected if progressive else candidates, same_batch_ids=batch_ids)
     names, valid, tags = taxonomy(db)
+    category_labels = {cid: db.get(Category, cid).name for cid in {d.get("category_id") for d in selected} & valid}
 
     ir = read_ir(db, jid, review.document_version)
     blocks = {b["id"]: b for b in ir["blocks"]}
@@ -242,6 +268,8 @@ def apply_safe(db, job, review, *, only=None, candidate_ids=None, receipt_suffix
             holds.append("audit_review")
         if not why or bool(cid) == bool(proposed) or (cid and cid not in valid):
             holds.append("category_unclear")
+        if category_scope(d, category_labels):
+            holds.append(CATEGORY_SCOPE)
         if len(choices) > 1:
             holds.append("category_conflict")
         if len(decisions) >= 1000:

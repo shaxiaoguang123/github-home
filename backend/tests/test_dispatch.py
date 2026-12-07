@@ -501,6 +501,132 @@ def test_ordered_join_of_parallel_questions_and_independent_audits(
         assert any(e["action"] == "audit.superseded" and e["details"]["candidates"] == 1 for e in events)
 
 
+@pytest.mark.parametrize("parallel", [False, True])
+@pytest.mark.parametrize("corrected", [False, True])
+def test_import_repairs_an_explicit_language_conflict_before_writing(
+    admin_client, db, monkeypatch, parallel, corrected
+):
+    from uuid import uuid4
+
+    from app.ai_models import AIJob
+    from app.models import Category, Content, ImportJob
+    from app.ocr_worker import process_job
+
+    install(db)
+    c = admin_client
+    python = c.post("/api/categories", json={"name": "Python"})
+    python.raise_for_status()
+    cid = python.json()["id"]
+    profile = c.get("/api/ai/config").json()["active_profiles"]["local-api2"]
+    titles = ["Rust 中什么是借用？", "Python 中如何解包元组？", "Rust 中读写 Python 生成的文件要注意什么？"]
+    wrong = titles[0]
+    body = "\n---\n".join(
+        f"###### {number}. {title}\n\n<details><summary><b>答案</b></summary>\n<p>\n"
+        + ("\n".join(["Source explanation. " * 150, "</p>", "</details>", ""]))
+        for number, title in enumerate(titles, 1)
+    )
+    uploaded = c.post(
+        "/api/v3/imports",
+        params=dict(
+            batch=str(uuid4()),
+            model="local-api2",
+            profile=profile,
+            parallel=parallel,
+            reviewer="local-api2",
+            reviewer_profile=profile,
+        ),
+        files={"file": ("cold-start.md", body.encode(), "text/markdown")},
+    )
+    uploaded.raise_for_status()
+    jid = uploaded.json()["id"]
+    process_job(jid)
+    extraction = db.scalar(select(AIJob).where(AIJob.kind == "extract"))
+    assert bool(extraction.payload.get("publish_by_part")) == parallel
+    sent = []
+
+    def generate(profile, prompt, unit, **kwargs):
+        if unit.get("classification_retry"):
+            (candidate,) = unit["candidates"]
+            assert candidate["language_evidence"] == "Rust"
+            assert candidate["category_name"] == "Python"
+            assert [bid for bid, _ in candidate["blocks"]] == candidate["stem"] + candidate["answer"]
+            assert wrong in candidate["blocks"][0][1]
+            sent.append(candidate["id"])
+            assert all(
+                wrong not in item["title"] for item in c.get(f"/api/import/{jid}").json()["result_items"]
+            )
+            return dict(
+                corrections=[
+                    dict(
+                        id=candidate["id"],
+                        category_id=None,
+                        new_category="Rust" if corrected else "Programming",
+                        certainty="high",
+                        rationale="Language correction",
+                    )
+                ]
+            ), {}
+        if unit.get("candidates"):
+            for item in unit["candidates"]:
+                head = dict(item["blocks"])[item["id"]]
+                expected = "Rust" if wrong in head and corrected else "Python"
+                assert item["category_name"] == expected
+            return dict(
+                verdicts=[
+                    dict(id=item["id"], decision="accept", reason="Checked model fixture")
+                    for item in unit["candidates"]
+                ]
+            ), {}
+        return dict(
+            questions=[
+                dict(
+                    question=bid,
+                    category_id=cid,
+                    new_category="",
+                    certainty="high",
+                    rationale="Assumed Python was a general programming category",
+                )
+                for bid in unit["source_question_ids"]
+            ]
+        ), {}
+
+    monkeypatch.setattr(ai.ai_provider, "generate", generate)
+    while ai.run_next():
+        pass
+    db.expire_all()
+    assert len(sent) == 1, (
+        [(j.kind, j.status, j.error_code) for j in db.scalars(select(AIJob))],
+        [
+            (d["title"], d.get("auto_hold"), d.get("flags"))
+            for d in c.get(f"/api/v2/import/{jid}/review").json().get("drafts", [])
+        ],
+    )
+    [candidate] = sent
+    stages = c.get(f"/api/v3/imports/{jid}/stages").json()["jobs"]
+    source = next(row for row in stages if row["id"] == extraction.id)
+    classification = source["classification_unit"]
+    q = c.get(f"/api/v3/imports/{jid}/units/{extraction.id}/{classification}")
+    q.raise_for_status()
+    (summary,) = q.json()["classification"]
+    assert summary["id"] == candidate and wrong in summary["title"]
+    assert summary["previous"] == "Python"
+    assert summary["proposed"] == ("Rust" if corrected else "Programming")
+    assert summary["status"] == ("suggested" if corrected else "review")
+    job = db.get(ImportJob, jid)
+    records = [
+        (q.title, db.get(Category, q.category_id).name)
+        for q in (db.get(Content, ident) for ident in job.result_ids)
+    ]
+    matched = [name for title, name in records if wrong in title]
+    assert matched == (["Rust"] if corrected else [])
+    assert len(records) == (3 if corrected else 2)
+    if not corrected:
+        (draft,) = c.get(f"/api/v2/import/{jid}/review").json()["drafts"]
+        assert draft["id"] == candidate and draft["category_id"] == cid
+        assert "category_scope" in draft["auto_hold"]["reasons"]
+        assert extraction.results[-1]["unresolved_categories"] == [candidate]
+
+
 @pytest.mark.parametrize("owner_assigned", [False, True])
 @pytest.mark.parametrize("audited", [False, True])
 def test_authored_groups_deliver_and_keep_previous_results_during_recovery(

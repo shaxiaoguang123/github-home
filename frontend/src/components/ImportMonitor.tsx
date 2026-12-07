@@ -22,6 +22,7 @@ type Work = {
   format_field: "stem" | "answer" | null;
   manual_audit: string | null;
   audit_replay?: boolean;
+  classification_unit?: number | null;
   id: number;
   kind: string;
   joining: boolean;
@@ -60,6 +61,14 @@ type Snapshot = {
 type Unit = {
   audit_replays?: { id: number; status: string }[];
   audit_replay_result?: AuditReplayResult;
+  classification?: {
+    id: string;
+    title: string;
+    previous: string;
+    proposed: string;
+    reason: string;
+    status: "pending" | "review" | "suggested" | "superseded";
+  }[] | null;
   review: { reason: string; blocks: number | null } | null;
   questions?: {
     ignored: number;
@@ -428,7 +437,7 @@ function UnitPanel({
   }
   return (
     <div className="trace-unit">
-      <strong>第 {index + 1} 段</strong>
+      <strong>{u.classification ? "分类复查" : "第 " + (index + 1) + " 段"}</strong>
       {u.review && (
         <p role="status">
           {problems[u.review.reason] || u.review.reason} ·{" "}
@@ -455,6 +464,26 @@ function UnitPanel({
             : ""}
         </p>
       ))}
+      {u.classification && (
+        <section className="trace-recovery trace-classification" aria-label="分类复查范围">
+          {u.classification.map((item) => (
+            <article key={item.id} className="trace-audit-question">
+              <h4>{item.title}</h4>
+              {item.previous && <p>初判 · {item.previous}</p>}
+              <p>
+                {{
+                  pending: "等待复查意见",
+                  review: "分类仍待核对",
+                  suggested: "复查建议",
+                  superseded: "校对稿已更新，复查意见留档",
+                }[item.status]}
+                {item.proposed && " · " + item.proposed}
+              </p>
+              {item.reason && <p>{item.reason}</p>}
+            </article>
+          ))}
+        </section>
+      )}
       {scope ? (
         <section className="trace-recovery" aria-label="缩小原文范围">
           <h4>从较小片段继续</h4>
@@ -878,6 +907,7 @@ export function ImportMonitor({ jid }: { jid: number }) {
                       "extract",
                       "import_audit",
                     ].includes(job.kind) &&
+                      job.done !== job.classification_unit &&
                       !job.joining &&
                       ["failed", "interrupted", "paused", "cancelled"].includes(
                         job.status,
@@ -954,19 +984,21 @@ export function ImportMonitor({ jid }: { jid: number }) {
                             : state === "done"
                               ? "已保存"
                               : states[state] || "等待";
+                          const name = i === job.classification_unit ? "分类复查" : null;
                           return (
                             <button
                               key={i}
+                              className={name ? "trace-classification-step" : undefined}
                               data-state={state}
                               aria-pressed={i === index}
-                              aria-label={`第 ${i + 1} 段，${label}`}
+                              aria-label={(name || "第 " + (i + 1) + " 段") + "，" + label}
                               onClick={() => {
                                 select(job.id);
                                 pick(i);
                               }}
                             >
                               {review && <CircleAlert size={14} aria-hidden />}
-                              {i + 1}
+                              {name || i + 1}
                             </button>
                           );
                         })}

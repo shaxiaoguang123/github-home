@@ -48,6 +48,10 @@
   background: var(--accent-soft);
   color: var(--accent-strong);
 }
+.trace-parts .trace-classification-step {
+  grid-column: span 2;
+  white-space: nowrap;
+}
 .trace-parts [data-state="running"] {
   border-color: var(--accent);
   font-weight: bold;
@@ -225,6 +229,11 @@
 }
 .trace-audit-question h4 {
   margin-block: 0 4px;
+}
+.trace-classification .trace-audit-question:first-child {
+  border-top: 0;
+  margin-top: 0;
+  padding-top: 0;
 }
 .trace-audit-opinions {
   display: grid;
