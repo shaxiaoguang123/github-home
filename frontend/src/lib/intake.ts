@@ -3,10 +3,13 @@ const base = "/v3/imports",
   chunk = 1024 * 1024;
 export type PendingFile = {
   id: number;
+  batch: string;
   name: string;
   sha256: string;
   size: number;
   received: number;
+  import_id: number | null;
+  duplicate: boolean;
   models: string[];
   table_model?: string | null;
 };

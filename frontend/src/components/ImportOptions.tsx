@@ -50,15 +50,27 @@ export function ExtractionControls({
   const selected = config.data?.models.find(
     (m) => m.id === (model || config.data?.roles.text),
   );
+  const profile = selected && config.data?.active_profiles[selected.id];
+  const answerModel = config.data?.models.find(
+    (m) => m.id === config.data?.roles.answer,
+  );
+  const answerProfile =
+    answerModel && config.data?.active_profiles[answerModel.id];
+  const provider = config.data?.providers.find(
+    (p) => p.id === selected?.provider_id,
+  );
+  const answerProvider = config.data?.providers.find(
+    (p) => p.id === answerModel?.provider_id,
+  );
   const auto = automatic && !revision && start === 1 && end === pageCount;
   const analyze = () =>
     run(async () => {
       setAnalyzeAgain(false);
       if (start < 1 || end < start || end > pageCount)
         throw new Error("请选择有效的页码范围");
+      if (!selected || !profile || (auto && generate && !answerProfile))
+        throw Error("请选择可用模型");
       if (revision && separate) {
-        if (!selected || !config.data?.active_profiles[selected.id])
-          throw Error("请选择可用模型");
         const result = await post("/v3/imports/" + jid + "/reanalyze", {
           document_version: documentVersion,
           expected_revision: revision,
@@ -66,7 +78,7 @@ export function ExtractionControls({
           last_page: end,
           mode,
           model_id: selected.id,
-          profile: config.data.active_profiles[selected.id],
+          profile,
           operation,
         });
         await qc.invalidateQueries({ queryKey: ["imports"] });
@@ -76,6 +88,7 @@ export function ExtractionControls({
       const r = await post(path + "/analyze", {
         mode,
         model_id: model || null,
+        model_profile: profile,
         first_page: start,
         last_page: end,
         expected_revision: revision,
@@ -83,7 +96,8 @@ export function ExtractionControls({
         format_ai: auto && formatAI,
         parallel: auto,
         generate_missing: auto && generate,
-        answer_model: auto && generate ? config.data?.roles.answer : null,
+        answer_model: auto && generate ? answerModel?.id : null,
+        answer_profile: auto && generate ? answerProfile : null,
       });
       onTrack(r.job_id);
     });
@@ -170,22 +184,30 @@ export function ExtractionControls({
                   生成缺失答案（单独计费，
                   {config.data?.roles.answer || "未绑定答案模型"}）
                 </label>
-                <p>
-                  提交即授权将本文件的文本、分类、标签及别名发送至{" "}
-                  {config.data?.models.find(
-                    (m) => m.id === (model || config.data?.roles.text),
-                  )?.provider_id || "所选服务"}
-                  。系统可新建分类和标签，模型服务按实际用量计费。
-                  {generate && "缺失答案的题干将发送给答案模型，按题另计费用。"}
-                </p>
               </>
+            )}
+            {selected && provider && (
+              <p>
+                提交后，将第 {start === end ? start : start + "–" + end} 页的文字、分类、标签及别名发送至{" "}
+                {provider.id} / {selected.model_id}（
+                {new URL(provider.base_url).host}）。
+                {auto && "通过检查的题目自动私有入库，系统可新建分类和标签。"}
+                {auto && generate && answerModel && answerProvider && (
+                  <>
+                    缺失答案的题干将另发至 {answerProvider.id} /{" "}
+                    {answerModel.model_id}（
+                    {new URL(answerProvider.base_url).host}）。
+                  </>
+                )}
+                模型服务按实际用量计费。
+              </p>
             )}
             <Button
               disabled={
                 disabled ||
                 dirty ||
-                !config.data?.models.length ||
-                (auto && generate && !config.data?.roles.answer)
+                !profile ||
+                (auto && generate && !answerProfile)
               }
               onClick={() =>
                 revision ? setAnalyzeAgain(true) : void analyze()

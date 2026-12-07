@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { createHash, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { execFileSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
@@ -766,6 +767,143 @@ test("interrupted upload resumes at the verified byte offset", async ({
     page.locator(".import-row").filter({ hasText: name }),
   ).toBeVisible({ timeout: 25000 });
   expect(offsets).toEqual(["0", "1048576", "1048576"]);
+});
+
+test("a batch stays visible during uploads and resumes only unpaused files from a second session", async ({
+  page,
+  browser,
+}, info) => {
+  await page.addInitScript(() =>
+    localStorage.setItem("margin-theme", "system"),
+  );
+  await login(page);
+  const batch = randomUUID();
+  const makeFile = (name: string) => ({
+    name: name + "-" + batch.slice(0, 8) + ".md",
+    mimeType: "text/markdown",
+    buffer: Buffer.from("# " + name + "\n\n原始资料 " + batch),
+  });
+  const held = makeFile("单独暂停"),
+    free = makeFile("自动继续"),
+    duplicate = makeFile("原批次文件");
+
+  const original = await page.request.post("/api/import", {
+    headers: { "X-CSRF-Token": await csrf(page) },
+    multipart: { file: duplicate },
+  });
+  expect(original.ok()).toBeTruthy();
+  const originalId = (await original.json()).id;
+  await mutate(page, "/v3/imports/batches", "POST", {
+    batch,
+    files: [held, free, duplicate].map((f) => ({
+      name: f.name,
+      size: f.buffer.length,
+      sha256: createHash("sha256").update(f.buffer).digest("hex"),
+    })),
+  });
+  await page.goto("/workspace/import");
+  await page
+    .locator(".dispatch-row")
+    .filter({ has: page.getByLabel("续传 " + held.name, { exact: true }) })
+    .getByRole("link", { name: "查看本批", exact: true })
+    .click();
+  const panel = page.getByRole("region", { name: "批次进度" });
+  await expect(panel).toBeFocused();
+  await expect(panel.getByRole("status")).toContainText("等待上传");
+  await expect(panel.getByRole("status")).toContainText("已收 0 / 3 份");
+  await panel.getByRole("button", { name: "暂停整批", exact: true }).click();
+  await expect(panel.getByRole("status")).toContainText("暂停派发");
+
+  const device = await browser.newContext({
+    baseURL: info.project.use.baseURL,
+    viewport: { width: 390, height: 844 },
+    colorScheme: "dark",
+    reducedMotion: "reduce",
+  });
+  try {
+    const mobile = await device.newPage();
+    await mobile.addInitScript(() =>
+      localStorage.setItem("margin-theme", "system"),
+    );
+    await login(mobile);
+    await mobile.goto("/workspace/import?batch=" + batch);
+    const shared = mobile.getByRole("region", { name: "批次进度" });
+    await expect(shared.getByRole("status")).toContainText("暂停派发");
+    for (const f of [held, free, duplicate]) {
+      const input = shared.getByLabel("续传 " + f.name, { exact: true });
+      await expect(input).toBeEnabled();
+      await input.setInputFiles(f);
+      await expect(input).toHaveCount(0);
+    }
+    await expect(shared.getByRole("status")).toContainText("已收 3 / 3 份");
+    await expect(shared.getByRole("status")).toContainText("1 份重复");
+    await expect(
+      shared.getByRole("link", { name: "打开原任务 · " + duplicate.name }),
+    ).toHaveAttribute("href", "/workspace/import/" + originalId);
+
+    const readBatch = async () =>
+      await (await page.request.get("/api/v3/imports/batches/" + batch)).json();
+    const heldFile = (await readBatch()).files.find(
+      (f: { filename: string }) => f.filename === held.name,
+    );
+    expect(heldFile.status).toBe("queued");
+    await panel.getByRole("link", { name: held.name, exact: true }).click();
+    await page.getByRole("button", { name: "暂停文件", exact: true }).click();
+    await expect(
+      page.getByRole("button", { name: "继续文件安全部分", exact: true }),
+    ).toBeVisible();
+
+    mobile.once("dialog", (dialog) => dialog.accept());
+    await shared
+      .getByRole("button", { name: "继续整批安全部分", exact: true })
+      .click();
+    await expect(shared.getByRole("status")).toContainText("有文件暂停");
+    await expect(shared.getByRole("status")).toContainText("1 个文件暂停");
+    const heldProgress = shared
+      .getByRole("link", { name: held.name, exact: true })
+      .locator("..")
+      .getByLabel("导入进度");
+    await expect(heldProgress).toContainText("暂停派发");
+    await expect(heldProgress.locator("[aria-current=step]")).toHaveCount(0);
+    const resumed = await readBatch();
+    expect(resumed.files).toHaveLength(2);
+    expect(
+      resumed.files.find((f: { id: number }) => f.id === heldFile.id).status,
+    ).toBe("queued");
+    expect(
+      resumed.files.find((f: { filename: string }) => f.filename === free.name)
+        .status,
+    ).toBe("ready");
+
+    await mobile
+      .getByText("已更新整批处理设置", { exact: true })
+      .waitFor({ state: "hidden" });
+    await page.goto("/workspace/import?batch=" + batch);
+    for (const [label, current] of [
+      ["desktop", page],
+      ["mobile", mobile],
+    ] as const) {
+      for (const colorScheme of ["light", "dark"] as const) {
+        await current.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+        await expect(current.locator("html")).toHaveAttribute(
+          "data-theme",
+          colorScheme,
+        );
+        await expect
+          .poll(() =>
+            current.evaluate(
+              () => document.documentElement.scrollWidth <= innerWidth,
+            ),
+          )
+          .toBeTruthy();
+        await current.getByRole("region", { name: "批次进度" }).screenshot({
+          path: info.outputPath("batch-" + label + "-" + colorScheme + ".png"),
+        });
+      }
+    }
+  } finally {
+    await device.close();
+  }
 });
 
 test("format review replaces a selected external image with a private attachment", async ({

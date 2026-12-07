@@ -45,6 +45,8 @@ from .v2_models import ImportReceipt, ImportReview, QuestionDocumentSource
 router = APIRouter(prefix="/api/v2/import", dependencies=[Depends(require_admin)])
 router.include_router(vision_router)
 
+AUTOMATIC_AUTH_EXPIRED = "模型授权已失效。原文已保存，请在「智能拆题与复核」重新确认发送范围。"
+AUTOMATIC_START_FAILED = "自动拆题未启动，请核对模型配置和文档后手动提交。原文已保留。"
 ANSWER_LABEL = re.compile(r"^\s*\*{0,2}(?:参考答案|答(?:案)?|解答|answer|solution)\s*[:：]", re.I)
 
 
@@ -357,6 +359,8 @@ class Analyze(StrictModel):
     token_limit: int | None = Field(None, ge=1000, le=20_000_000)
     mode: Literal["fast", "standard", "precise"] = "standard"
     model_id: str | None = None
+    model_profile: str | None = Field(None, pattern=r"^[a-f0-9]{64}$")
+    answer_profile: str | None = Field(None, pattern=r"^[a-f0-9]{64}$")
     first_page: int | None = Field(None, ge=1)
     last_page: int | None = Field(None, ge=1)
     expected_revision: int = Field(0, ge=0)
@@ -382,17 +386,15 @@ def analyze(jid: int, data: Analyze, db: Session = Depends(get_db)):
 
 
 def queue_extraction(db, jid, data, *, replay_prompts=None):
-    from .ai import enqueue
+    from .ai import enqueue, profile_for
     from .ai_config import current
 
     # Serialize launch decisions for the same document before checking for an existing paid run.
     db.execute(update(ImportJob).where(ImportJob.id == jid).values(updated_at=ImportJob.updated_at))
     ir = read_ir(db, jid)
+    source = db.get(ImportJob, jid)
     review = db.get(ImportReview, jid)
-    if (
-        db.get(ImportJob, jid).status != "ready"
-        or (review.version if review else 0) != data.expected_revision
-    ):
+    if source.status != "ready" or (review.version if review else 0) != data.expected_revision:
         raise HTTPException(409, "草稿或文档状态已变化，请刷新复核")
     if data.first_page and data.last_page and data.first_page > data.last_page:
         raise HTTPException(422, "结束页不能早于起始页")
@@ -401,8 +403,14 @@ def queue_extraction(db, jid, data, *, replay_prompts=None):
     from .intake import table_permission
 
     table_permission(db, data.automatic and data.format_ai, data.table_model, data.table_profile)
+    if source.error == AUTOMATIC_AUTH_EXPIRED and (
+        not data.model_profile or (data.generate_missing and not data.answer_profile)
+    ):
+        raise HTTPException(409, "请核对当前模型和发送范围后重新授权")
+    if data.model_profile and digest(profile_for(db, "text", data.model_id)) != data.model_profile:
+        raise HTTPException(409, "拆题服务已变化，请刷新后重新授权")
     request = {
-        **data.model_dump(),
+        **data.model_dump(exclude={"model_profile", "answer_profile"}),
         "first_page": data.first_page or 1,
         "last_page": data.last_page or len(ir["pages"]),
     }
@@ -412,9 +420,10 @@ def queue_extraction(db, jid, data, *, replay_prompts=None):
     ):
         raise HTTPException(409, "所选范围含识别失败的页面，请先重试失败页或选择完整的识别范围")
     if data.generate_missing:
-        from .ai import profile_for
-
-        request["answer_profile"] = digest(profile_for(db, "answer", data.answer_model))
+        answer_profile = digest(profile_for(db, "answer", data.answer_model))
+        if data.answer_profile and answer_profile != data.answer_profile:
+            raise HTTPException(409, "答案服务已变化，请刷新后重新授权")
+        request["answer_profile"] = answer_profile
     active = db.scalar(
         extraction_jobs(jid, ir["document_version"])
         .where(AIJob.status.in_(["running", "queued", "paused", "interrupted"]))
@@ -545,6 +554,8 @@ def queue_extraction(db, jid, data, *, replay_prompts=None):
         units=units,
         token_budget=data.token_limit,
     )
+    if source.error in (AUTOMATIC_AUTH_EXPIRED, AUTOMATIC_START_FAILED):
+        source.error = ""
     if data.automatic:
         repair = ai_prompts.snapshot(db.get(PromptVersion, ai_prompts.active_ids(db)["import_repair"]))
         job.prompt_snapshot = {
@@ -566,7 +577,7 @@ def queue_extraction(db, jid, data, *, replay_prompts=None):
                 with db.begin_nested():
                     start_stream(db, job)
             except (HTTPException, ValueError):
-                db.get(ImportJob, jid).error = "独立复核未启动，请核对复核模型配置"
+                source.error = "独立复核未启动，请核对复核模型配置"
     return {"job_id": job.id}
 
 

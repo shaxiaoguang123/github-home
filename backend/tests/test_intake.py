@@ -7,10 +7,24 @@ import pytest
 from sqlalchemy import select
 
 from app import ai, ai_config
+from app.ai_models import AIJob, Dispatch
 from app.intake import CHUNK
 from app.models import Content
 from app.ocr_worker import process_job
 from app.v2_models import IntakePart
+
+
+def install_model(c, db, url="http://localhost:9981"):
+    registry = dict(
+        providers=[
+            dict(id="p", name="test", protocol="openai_responses", base_url=url, credential_ref="none")
+        ],
+        models=[dict(id="m", provider_id="p", model_id="m")],
+        roles={"text": "m"},
+    )
+    ai_config.put_private(db, "ai_registry", registry)
+    db.commit()
+    return c.get("/api/ai/config").json()["active_profiles"]["m"]
 
 
 def test_resume_exact_file_and_repeat_finish(admin_client, db):
@@ -26,6 +40,11 @@ def test_resume_exact_file_and_repeat_finish(admin_client, db):
     )
     row = c.post(base + "/batches", json=manifest).json()[0]
     assert c.post(base + "/batches", json=manifest).json() == [row]
+    batch_path = base + "/batches/" + manifest["batch"]
+    initial = c.get(batch_path).json()
+    assert initial["files"] == [] and initial["uploads"] == [row]
+    assert initial["state"] == "等待上传" and initial["remaining_uploads"] == 1
+    assert c.post(batch_path + "/withdraw?preview=true").status_code == 409
     # A batch may be held before its first file finishes uploading.
     key = "batch:" + manifest["batch"]
     assert c.get(base + "/control/preview", params={"key": key}).json()["files"] == 0
@@ -48,6 +67,10 @@ def test_resume_exact_file_and_repeat_finish(admin_client, db):
         assert part(0, content[:CHUNK]).json()["received"] == CHUNK
     assert c.post(path + "/finish").status_code == 409
     assert c.get(base + "/uploads").json()[0]["received"] == CHUNK
+    held = c.get(batch_path).json()
+    assert held["state"] == "暂停派发"
+    assert held["uploads"][0]["received"] == CHUNK
+    assert held["remaining_uploads"] == 1 and not held["files"]
     assert part(CHUNK, b"end").is_success
     result = c.post(path + "/finish").json()
     assert result["status"] == "queued"
@@ -55,6 +78,126 @@ def test_resume_exact_file_and_repeat_finish(admin_client, db):
     assert c.post(path + "/finish").json()["id"] == result["id"]
     assert c.get(base + "/uploads").json() == []
     assert not db.scalar(select(IntakePart))
+
+
+@pytest.mark.parametrize("upload", ["chunks", "multipart"])
+def test_saved_manifest_can_finish_locally_after_model_changes(admin_client, db, monkeypatch, upload):
+    c = admin_client
+    old = install_model(c, db)
+    base = "/api/v3/imports"
+    batch = str(uuid4())
+    name = "preserve-source.md"
+    raw = b"# Explain idempotent writes\n\nAn operation can be safely repeated.\n"
+    sha = hashlib.sha256(raw).hexdigest()
+    manifest = dict(
+        batch=batch,
+        files=[dict(name=name, size=len(raw), sha256=sha)],
+        automatic=dict(model="m", profile=old),
+    )
+    row = c.post(base + "/batches", json=manifest).json()[0]
+    path = base + f"/uploads/{row['id']}"
+    data = {"file": (name, raw, "text/markdown")}
+    if upload == "chunks":
+        c.put(path + "/part", params=dict(offset=0, sha256=sha), files=data).raise_for_status()
+    new = install_model(c, db, "http://localhost:52011/v1")
+    assert old != new
+    assert c.post(base + "/batches", json=manifest).json()[0]["id"] == row["id"]
+    assert c.post(base + "/batches", json={**manifest, "batch": str(uuid4())}).status_code == 409
+    assert c.post(base, params=dict(batch=batch, model="m", profile=old), files=data).status_code == 409
+
+    def finish():
+        if upload == "chunks":
+            return c.post(path + "/finish")
+        return c.post(
+            base,
+            headers={"X-Intake-File": str(row["id"])},
+            params=dict(batch=batch, model="m", profile=old),
+            files=data,
+        )
+
+    original = finish()
+    original.raise_for_status()
+    fid = original.json()["id"]
+    repeated = finish().json()
+    assert repeated["id"] == fid and repeated["duplicate"] is False
+    assert c.get(base + "/uploads").json() == []
+    process_job(fid)
+    stored = c.get(f"/api/import/{fid}").json()
+    assert stored["status"] == "ready" and "Explain idempotent writes" in stored["raw_text"]
+    assert "模型授权已失效" in stored["error"]
+    assert not db.scalar(select(AIJob.id)) and not db.scalar(select(Dispatch.id))
+    assert not ai.run_next()
+
+    sent = []
+
+    def generate(profile, prompt, unit, **kwargs):
+        sent.append(profile["provider"]["base_url"])
+        return {"questions": []}, {}
+
+    monkeypatch.setattr(ai.ai_provider, "generate", generate)
+    analyze = f"/api/v2/import/{fid}/analyze"
+    assert c.post(analyze, json=dict(model_id="m")).status_code == 409
+    assert c.post(analyze, json=dict(model_id="m", model_profile=old)).status_code == 409
+    assert c.post(analyze, json=dict(model_id="unavailable", model_profile=new)).status_code == 422
+    assert c.get(f"/api/import/{fid}").json()["error"] == stored["error"]
+    c.post(analyze, json=dict(model_id="m", model_profile=new)).raise_for_status()
+    assert ai.run_next() and not ai.run_next()
+    assert sent == ["http://localhost:52011/v1"]
+    updated = c.get(f"/api/import/{fid}").json()
+    assert updated["error"] == ""
+    assert updated["options"]["document_version"] == stored["options"]["document_version"]
+
+
+def test_batch_distinguishes_child_scope_and_duplicate_receipt(admin_client):
+    c = admin_client
+    base = "/api/v3/imports"
+    batch = str(uuid4())
+
+    def file(name):
+        return {"file": (name, name.encode(), "text/plain")}
+
+    original = c.post("/api/import", files=file("already.txt")).json()["id"]
+    files = [
+        dict(name=name, size=len(name), sha256=hashlib.sha256(name.encode()).hexdigest())
+        for name in ("held.txt", "free.txt", "already.txt")
+    ]
+    items = c.post(base + "/batches", json=dict(batch=batch, files=files)).json()
+    ids = [
+        c.post("/api/import", headers={"X-Intake-File": str(item["id"])}, files=file(item["name"])).json()[
+            "id"
+        ]
+        for item in items
+    ]
+    assert ids[2] == original
+    scope_key = f"file:{ids[0]}"
+    c.post(
+        base + "/control",
+        json=dict(key=scope_key, action="pause", expected_revision=0, idempotency_key=str(uuid4())),
+    ).raise_for_status()
+    state = c.get(base + "/batches/" + batch).json()
+    assert [file["id"] for file in state["files"]] == ids[:2]
+    assert state["state"] == "处理中" and state["paused_files"] == 1
+    assert state["scope"]["state"] == "active" and state["duplicates"] == 1
+    assert state["uploads"][-1]["import_id"] == original and state["uploads"][-1]["duplicate"]
+    process_job(ids[1])
+    state = c.get(base + "/batches/" + batch).json()
+    assert state["state"] == "有文件暂停" and state["paused_files"] == 1 and state["active"]
+
+    pre = c.get(base + "/control/preview", params=dict(key=scope_key)).json()
+    c.post(
+        base + "/control",
+        json=dict(
+            key=scope_key,
+            action="cancel",
+            expected_revision=pre["revision"],
+            preview_hash=pre["preview_hash"],
+            idempotency_key=str(uuid4()),
+        ),
+    ).raise_for_status()
+    state = c.get(base + "/batches/" + batch).json()
+    assert state["state"] == "部分完成" and state["stopped_files"] == 1 and not state["active"]
+    original_file = c.get(f"/api/import/{original}").json()
+    assert original_file["status"] == "queued" and len(original_file["scopes"]) == 1
 
 
 def test_export_excludes_private_answers(admin_client):
@@ -75,21 +218,7 @@ def test_export_excludes_private_answers(admin_client):
 @pytest.mark.parametrize("link", ["none", "citation", "answer_key"])
 def test_complete_text_sections_are_independent_of_other_unknown_blocks(admin_client, db, monkeypatch, link):
     c = admin_client
-    registry = dict(
-        providers=[
-            dict(
-                id="p",
-                name="test",
-                protocol="openai_responses",
-                base_url="http://localhost:9981",
-                credential_ref="none",
-            )
-        ],
-        models=[dict(id="m", provider_id="p", model_id="m")],
-        roles={"text": "m"},
-    )
-    ai_config.put_private(db, "ai_registry", registry)
-    db.commit()
+    profile = install_model(c, db)
     questions = ["What is a weak reference?", "What remains unresolved?", "How does a queue preserve order?"]
     first_answer = "It does not own the object."
     if link == "citation":
@@ -106,9 +235,7 @@ def test_complete_text_sections_are_independent_of_other_unknown_blocks(admin_cl
         data += "\n\nAnswer key\n\nA detached answer could belong to any of the questions."
     uploaded = c.post(
         "/api/v3/imports",
-        params=dict(
-            batch=str(uuid4()), model="m", profile=c.get("/api/ai/config").json()["active_profiles"]["m"]
-        ),
+        params=dict(batch=str(uuid4()), model="m", profile=profile),
         files={"file": ("sections.txt", data, "text/plain")},
     )
     uploaded.raise_for_status()

@@ -61,15 +61,24 @@ export function ImportProgress({ job: j }: { job: ImportJobProgress }) {
   const parsing = ["queued", "processing"].includes(j.status),
     stored = j.result_ids?.length || 0;
   const failedPages = j.failed_pages?.length || 0;
+  const scopeStatus = j.scopes?.some((s) => s.state === "cancelled")
+    ? "已停止剩余处理"
+    : j.scopes?.some((s) => s.state === "paused")
+      ? "暂停派发"
+      : "";
   const stages: { name: string; state: State; detail: string }[] = [];
   const add = (name: string, state: State, detail = "") =>
-    stages.push({ name, state, detail });
+    stages.push({
+      name,
+      state: scopeStatus && state === "active" ? "waiting" : state,
+      detail,
+    });
   const interrupted = labels[j.status];
   add(
     "解析原文",
     interrupted ? "attention" : parsing ? "active" : failedPages ? "attention" : "done",
     j.status === "queued"
-      ? "排队中"
+      ? scopeStatus || "排队中"
       : parsing
         ? j.progress + "%"
         : failedPages
@@ -181,8 +190,7 @@ export function ImportProgress({ job: j }: { job: ImportJobProgress }) {
           : "",
     );
   function summary() {
-    const hold = j.scopes?.find((s) => s.state !== "active");
-    if (hold) return hold.state === "paused" ? "暂停派发" : "已停止剩余处理";
+    if (scopeStatus) return scopeStatus;
     if (interrupted) return interrupted;
     if (parsing) return j.status === "queued" ? "等待识别" : "正在识别";
     if (x && labels[x.status] && !concurrentAudit) return labels[x.status];
@@ -222,7 +230,7 @@ export function ImportProgress({ job: j }: { job: ImportJobProgress }) {
   }
   const tone = stages.some((s) => s.state === "active")
     ? "active"
-    : saved && !pending && !unassigned && !failed && !j.error
+    : !scopeStatus && saved && !pending && !unassigned && !failed && !j.error
       ? "done"
       : "attention";
   const fraction = parsing
@@ -238,7 +246,7 @@ export function ImportProgress({ job: j }: { job: ImportJobProgress }) {
     <div className="intake-progress">
       <div className="intake-status" data-state={tone}>
         {summary()}
-        {fraction !== null && (
+        {!scopeStatus && fraction !== null && (
           <progress aria-label="当前阶段进度" value={fraction} max={100} />
         )}
       </div>

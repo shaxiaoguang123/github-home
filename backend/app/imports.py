@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 import unicodedata
 from typing import Literal
@@ -12,10 +13,11 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
 from .auth import require_admin
 from .common import audit
-from .config import MAX_PDF_PAGES
+from .config import MAX_PDF_PAGES, MAX_UPLOAD_BYTES
 from .db import get_db
 from .document_ir import preview_path
 from .ingestion import Confirm as ReviewConfirm
@@ -362,7 +364,7 @@ def _new_import(db, attachment_id, **options):
 @router.post("")
 @router.post("/")
 async def enqueue_import(
-    file: UploadFile = File(...), db: Session = Depends(get_db), x_intake_file: int | None = Header(None)
+    file: UploadFile = File(...), db: Session = Depends(get_db), x_intake_file: int | None = Header(None, ge=1)
 ):
     from .intake import require
 
@@ -373,8 +375,8 @@ async def enqueue_import(
 @v3.post("")
 async def automatic_upload(
     file: UploadFile,
-    x_intake_file: int | None = Header(None),
-    model: str = Query(max_length=80),
+    x_intake_file: int | None = Header(None, ge=1),
+    model: str = Query(min_length=1, max_length=80),
     profile: str = Query(pattern="^[a-f0-9]{64}$"),
     batch: str = Query(pattern="^[a-f0-9-]{36}$"),
     budget: int | None = Query(None, ge=1000, le=20000000),
@@ -388,53 +390,59 @@ async def automatic_upload(
     answer_profile: str | None = Query(None, max_length=64),
     db: Session = Depends(get_db),
 ):
-    from .ai import profile_for
-    from .ai_config import digest
-    from .intake import table_permission
+    from .intake import validate
 
-    if reviewer and digest(profile_for(db, "review", reviewer)) != reviewer_profile:
-        raise HTTPException(409, "复核配置已变更")
-    if digest(profile_for(db, "text", model)) != profile or (
-        answer and digest(profile_for(db, "answer", answer)) != answer_profile
-    ):
-        raise HTTPException(409, "模型配置已变更，请刷新后重新授权")
-    return await store_import(
-        db,
-        file,
-        dict(
-            batch=batch,
-            automatic_request=dict(
-                parallel=parallel,
-                format_ai=format_ai,
-                **table_permission(db, format_ai, table_model, table_profile),
-                reviewer=reviewer,
-                reviewer_profile=reviewer_profile,
-                model=model,
-                profile=profile,
-                budget=budget,
-                answer=answer,
-                answer_profile=answer_profile,
-            ),
+    table = {k: v for k, v in dict(table_model=table_model, table_profile=table_profile).items() if v is not None}
+    options = dict(
+        batch=batch,
+        automatic_request=dict(
+            parallel=parallel,
+            format_ai=format_ai,
+            **table,
+            reviewer=reviewer,
+            reviewer_profile=reviewer_profile,
+            model=model,
+            profile=profile,
+            budget=budget,
+            answer=answer,
+            answer_profile=answer_profile,
         ),
-        x_intake_file,
     )
+    # A manifest may finish storing its private file even after authorization expires.
+    if x_intake_file is None:
+        validate(db, options)
+    return await store_import(db, file, options, x_intake_file)
 
 
 async def store_import(db, file, options, fid=None):
     from .files import store_upload
-    from .intake import attach, require
 
-    if fid:
-        import hashlib
+    if fid is not None:
+        raw = await file.read(MAX_UPLOAD_BYTES + 1)
+        return await run_in_threadpool(store_manifest_upload, db, fid, file.filename, options, raw)
+    return register_import(db, await store_upload(db, file), options)
 
-        item = require(db, fid)
-        if item.options != options or item.name != file.filename:
-            raise HTTPException(409, "上传清单不匹配")
-        raw = await file.read(item.size + 1)
-        if len(raw) != item.size or hashlib.sha256(raw).hexdigest() != item.sha256:
-            raise HTTPException(409, "文件摘要不同")
-        await file.seek(0)
-    attachment = await store_upload(db, file)
+
+def store_manifest_upload(db, fid, filename, options, raw):
+    from .files import store_bytes, upload_name
+    from .intake import require
+    from .scheduling import lock
+
+    signature = hashlib.sha256(raw).hexdigest()
+    lock(db)
+    item = require(db, fid)
+    if item.options != options or item.name != filename:
+        raise HTTPException(409, "上传清单不匹配")
+    if len(raw) != item.size or signature != item.sha256:
+        raise HTTPException(409, "文件摘要与上传清单不同，请重新选择同一份文件")
+    if item.import_id is not None:
+        return {**job_out(db.get(ImportJob, item.import_id), db), "duplicate": item.duplicate}
+    return register_import(db, store_bytes(db, upload_name(filename), raw), options, fid)
+
+
+def register_import(db, attachment, options, fid=None):
+    from .intake import attach
+
     previous = db.scalar(
         select(ImportJob)
         .where(
@@ -830,50 +838,94 @@ def retry_recognition(db, job, pages):
     return job
 
 
-def batch_files(db, batch):
+def batch_files(db, batch, *, allow_empty=False):
     rows = list(
         db.scalars(
             select(ImportJob).where(ImportJob.options["batch"].as_string() == batch).order_by(ImportJob.id)
         )
     )
-    if not rows:
+    if not rows and not allow_empty:
         raise HTTPException(404, "批次不存在")
     return rows
 
 
+def batch_work(file):
+    """Return whether file work is unfinished and whether dispatch can progress."""
+    if file["status"] in ("queued", "processing", "importing"):
+        return True, True
+    extraction = file.get("extraction", {})
+    if extraction.get("formatting") or extraction.get("waiting_answers"):
+        return True, True
+    unfinished = runnable = False
+    for stage in (extraction, extraction.get("audit_progress") or {}):
+        state = stage.get("status")
+        if state in ("queued", "running", "paused", "interrupted"):
+            unfinished = True
+        if state in ("queued", "running") and (
+            not stage.get("parallel_blocked") or stage.get("parallel_running") or stage.get("parallel_queued")
+        ):
+            runnable = True
+    return unfinished, runnable
+
+
 @v3.get("/batches/{batch}")
 def batch_status(batch: str, db: Session = Depends(get_db)):
-    files = [job_out(j, db, detail=False) for j in batch_files(db, batch)]
-    active = any(
-        j["status"] in ("queued", "processing", "importing")
-        or j.get("extraction", {}).get("status") in ("queued", "running", "paused", "interrupted")
-        or (j.get("extraction", {}).get("audit_progress") or {}).get("status")
-        in ("queued", "running", "paused")
-        or j.get("extraction", {}).get("formatting", 0) > 0
-        or j.get("extraction", {}).get("waiting_answers", 0) > 0
-        for j in files
-        if not any(s["state"] == "cancelled" for s in j["scopes"])
-    )
+    from .import_monitor import scope
+    from .intake import batch_uploads, view
+
+    uploads = batch_uploads(db, batch)
+    files = [job_out(j, db, detail=False) for j in batch_files(db, batch, allow_empty=True)]
+    if not uploads and not files:
+        raise HTTPException(404, "批次不存在")
+    control = scope(db, f"batch:{batch}")
+    remaining_uploads = sum(f.import_id is None for f in uploads)
+    duplicates = sum(f.duplicate and f.import_id is not None for f in uploads)
+    paused = stopped = running = unfinished = 0
+    for file in files:
+        file_state = file["scopes"][0]["state"]
+        if file_state == "cancelled" or file["status"] == "cancelled":
+            stopped += 1
+            continue
+        waiting, runnable = batch_work(file)
+        unfinished += waiting
+        paused += file_state == "paused" and waiting
+        running += file_state == "active" and runnable
+    active = control["state"] != "cancelled" and bool(remaining_uploads or unfinished)
     pending = sum(j.get("extraction", {}).get("pending", 0) + len(j["failed_pages"]) for j in files)
     created = sum(j.get("extraction", {}).get("automatic", 0) for j in files)
-    holds = [s["state"] for f in files for s in f["scopes"] if s["state"] != "active"]
-    state = (
-        "已停止剩余处理"
-        if "cancelled" in holds
-        else "暂停派发"
-        if holds
-        else "处理中"
-        if active
-        else "已完成"
-        if not pending
-        and all(
-            j["status"] == "imported" and not j.get("extraction", {}).get("failed_answers") for j in files
-        )
-        else "部分完成"
-        if any(j["result_ids"] for j in files)
-        else "待处理"
+    if control["state"] == "cancelled":
+        state = "已停止剩余处理"
+    elif control["state"] == "paused":
+        state = "暂停派发"
+    elif running:
+        state = "处理中"
+    elif remaining_uploads:
+        state = "等待上传"
+    elif paused:
+        state = "有文件暂停"
+    elif not (pending or stopped) and all(
+        f["status"] == "imported" and not f.get("extraction", {}).get("failed_answers") for f in files
+    ):
+        state = "已完成"
+    elif duplicates or any(f["result_ids"] for f in files):
+        state = "部分完成"
+    elif stopped == len(files):
+        state = "已停止剩余处理"
+    else:
+        state = "待处理"
+    return dict(
+        scope=control,
+        uploads=[view(f) for f in uploads],
+        remaining_uploads=remaining_uploads,
+        duplicates=duplicates,
+        files=files,
+        paused_files=paused,
+        stopped_files=stopped,
+        active=active,
+        pending=pending,
+        created=created,
+        state=state,
     )
-    return dict(files=files, active=active, pending=pending, created=created, state=state)
 
 
 @v3.post("/batches/{batch}/withdraw")

@@ -188,6 +188,29 @@ html[data-theme="light"] .intake-progress [data-state="attention"] {
   height: 8px;
   accent-color: var(--accent);
 }
+.import-batch {
+  scroll-margin-top: 72px;
+  overflow-wrap: anywhere;
+}
+.import-batch-summary {
+  display: flex;
+  align-items: center;
+  gap: 8px 14px;
+  flex-wrap: wrap;
+}
+.import-batch-pending {
+  margin-block: 16px;
+}
+.import-batch-pending .dispatch-row + .dispatch-row {
+  margin-top: 8px;
+}
+.import-batch-files > div {
+  padding-block: 12px;
+  border-top: 1px solid var(--border);
+}
+.import-batch-files > div > a {
+  font-weight: 600;
+}
 .intake-receipt {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;

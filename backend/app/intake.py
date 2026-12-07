@@ -71,7 +71,8 @@ def validate(db, options):
             ("review", "reviewer", "reviewer_profile"),
             ("answer", "answer", "answer_profile"),
         ]:
-            if req.get(key) and digest(profile_for(db, role, req[key])) != req.get(signature):
+            model = req.get(key)
+            if (key == "model" or model) and digest(profile_for(db, role, model)) != req.get(signature):
                 raise HTTPException(409, "服务配置已变更，请重新授权")
 
 
@@ -91,6 +92,10 @@ def view(f):
     )
 
 
+def batch_uploads(db, batch):
+    return list(db.scalars(select(IntakeFile).where(IntakeFile.batch == batch).order_by(IntakeFile.id)))
+
+
 @router.post("/batches")
 def create(data: Manifest, db: Session = Depends(get_db)):
     lock(db)
@@ -98,8 +103,7 @@ def create(data: Manifest, db: Session = Depends(get_db)):
     options = dict(batch=batch)
     if data.automatic:
         options["automatic_request"] = {**data.automatic.model_dump(), "budget": None}
-    validate(db, options)
-    rows = list(db.scalars(select(IntakeFile).where(IntakeFile.batch == batch).order_by(IntakeFile.id)))
+    rows = batch_uploads(db, batch)
     if rows:
         if len(rows) != len(data.files) or any(
             r.options != options or (r.name, r.size, r.sha256) != (v.name, v.size, v.sha256)
@@ -107,6 +111,7 @@ def create(data: Manifest, db: Session = Depends(get_db)):
         ):
             raise HTTPException(409, "此批次已有不同的清单")
     else:
+        validate(db, options)
         rows = [IntakeFile(**v.model_dump(), batch=batch, options=options) for v in data.files]
         db.add_all(rows)
         db.commit()
@@ -171,8 +176,8 @@ async def append(
 
 
 @router.post("/uploads/{fid}/finish")
-async def finish(fid: int, db: Session = Depends(get_db)):
-    from .imports import job_out, store_import
+def finish(fid: int, db: Session = Depends(get_db)):
+    from .imports import job_out, store_manifest_upload
 
     lock(db)
     f = require(db, fid)
@@ -180,16 +185,12 @@ async def finish(fid: int, db: Session = Depends(get_db)):
         return {**job_out(db.get(ImportJob, f.import_id), db), "duplicate": f.duplicate}
     if f.received != f.size:
         raise HTTPException(409, "文件尚未传完")
-    validate(db, f.options)
     buf = io.BytesIO()
     for part in db.scalars(select(IntakePart).where(IntakePart.file_id == fid).order_by(IntakePart.offset)):
         if part.offset != buf.tell() or hashlib.sha256(part.data).hexdigest() != part.sha256:
             raise HTTPException(409, "分块校验失败")
         buf.write(part.data)
-    if buf.tell() != f.size or hashlib.sha256(buf.getbuffer()).hexdigest() != f.sha256:
-        raise HTTPException(409, "整份文件校验失败，请重新选择原文件")
-    buf.seek(0)
-    return await store_import(db, UploadFile(file=buf, filename=f.name), f.options, fid)
+    return store_manifest_upload(db, fid, f.name, f.options, buf.getvalue())
 
 
 def attach(db, fid, attachment, job, duplicate, options):

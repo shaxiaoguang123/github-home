@@ -73,10 +73,15 @@ def ensure_unused(db, a):
         )
 
 
-async def store_upload(db, upload, *, created_paths=None):
-    name = Path((upload.filename or "upload").replace("\\", "/")).name
+def upload_name(filename):
+    name = Path((filename or "upload").replace("\\", "/")).name
     if not name or len(name) > 255:
         raise HTTPException(422, "文件名无效")
+    return name
+
+
+async def store_upload(db, upload, *, created_paths=None):
+    name = upload_name(upload.filename)
     suffix = Path(name).suffix.lower()
     if suffix not in ALLOWED_EXTENSIONS:
         raise HTTPException(415, "支持PDF、PNG、JPEG、WebP、Markdown、TXT和DOCX文件")

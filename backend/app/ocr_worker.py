@@ -373,40 +373,39 @@ def _checkpoint(
             .values(**values)
         )
         if changed.rowcount and done and not failed_pages and values["options"].get("automatic_request"):
-            from .ai import profile_for
-            from .ai_config import digest
-            from .ingestion import Analyze, queue_extraction
+            from .ingestion import AUTOMATIC_AUTH_EXPIRED, AUTOMATIC_START_FAILED, Analyze, queue_extraction
+            from .intake import validate
 
             options = dict(values["options"])
             request = options.pop("automatic_request")
             job = db.get(ImportJob, job_id)
             job.options = options
             try:
-                with db.begin_nested():
-                    if digest(profile_for(db, "text", request["model"])) != request["profile"] or (
-                        request["answer"]
-                        and digest(profile_for(db, "answer", request["answer"])) != request["answer_profile"]
-                    ):
-                        raise ValueError("profile_changed")
-                    queue_extraction(
-                        db,
-                        job_id,
-                        Analyze(
-                            automatic=True,
-                            parallel=request.get("parallel", False),
-                            format_ai=request.get("format_ai", False),
-                            table_model=request.get("table_model"),
-                            table_profile=request.get("table_profile"),
-                            audit_model=request.get("reviewer"),
-                            audit_profile=request.get("reviewer_profile"),
-                            model_id=request["model"],
-                            token_limit=request.get("budget"),
-                            generate_missing=bool(request["answer"]),
-                            answer_model=request["answer"],
-                        ),
-                    )
-            except (ValueError, HTTPException):
-                job.error = "自动拆题未启动，请核对模型配置和文档后手动提交。原文已保留。"
+                validate(db, values["options"])
+            except HTTPException:
+                job.error = AUTOMATIC_AUTH_EXPIRED
+            else:
+                try:
+                    with db.begin_nested():
+                        queue_extraction(
+                            db,
+                            job_id,
+                            Analyze(
+                                automatic=True,
+                                parallel=request.get("parallel", False),
+                                format_ai=request.get("format_ai", False),
+                                table_model=request.get("table_model"),
+                                table_profile=request.get("table_profile"),
+                                audit_model=request.get("reviewer"),
+                                audit_profile=request.get("reviewer_profile"),
+                                model_id=request["model"],
+                                token_limit=request.get("budget"),
+                                generate_missing=bool(request["answer"]),
+                                answer_model=request["answer"],
+                            ),
+                        )
+                except (ValueError, HTTPException):
+                    job.error = AUTOMATIC_START_FAILED
         if changed.rowcount:
             if not done and failed_pages and pages[-1]["number"] in failed_pages:
                 event(db, job_id, "ocr.page_failed", page=pages[-1]["number"])

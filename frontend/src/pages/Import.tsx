@@ -1,4 +1,9 @@
-import { manifest, transfer, operationId } from "../lib/intake";
+import {
+  manifest,
+  transfer,
+  operationId,
+  type PendingFile,
+} from "../lib/intake";
 import { PendingUploads } from "../components/PendingUploads";
 import { FormatReview } from "../components/FormatReview";
 import {
@@ -6,6 +11,7 @@ import {
   ImportIssues,
   ImportMonitor,
   ScopeControls,
+  type Scope,
 } from "../components/ImportMonitor";
 import { ModelSchedule } from "../components/ModelSchedule";
 import { resumeModel } from "../lib/modelDispatch";
@@ -69,6 +75,20 @@ import {
 import { MarkdownEditor } from "../components/markdown/Editor";
 import { DocumentPage, type DocumentIR } from "../components/DocumentPage";
 import type { Category, PageResult } from "../lib/types";
+type ImportBatch = {
+  scope: Scope;
+  uploads: PendingFile[];
+  files: (ImportJobProgress & { id: number; filename: string })[];
+  remaining_uploads: number;
+  duplicates: number;
+  paused_files: number;
+  stopped_files: number;
+  active: boolean;
+  state: string;
+  created: number;
+  pending: number;
+};
+
 interface ImportEdits {
   signature: string;
   texts?: Record<number, string>;
@@ -140,10 +160,15 @@ export default function ImportPage() {
   const batch = citation.get("batch");
   const batchInfo = useQuery({
     queryKey: ["import-batch", batch],
-    queryFn: () => api("/v3/imports/batches/" + batch),
+    queryFn: () => api<ImportBatch>("/v3/imports/batches/" + batch),
     enabled: !!batch && !id,
     refetchInterval: (q) => (q.state.data?.active ? 3000 : false),
   });
+  const batchData = batchInfo.data;
+  const batchPanel = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (batch && !id) batchPanel.current?.focus();
+  }, [batch, id]);
   const fileRef = useRef<HTMLInputElement>(null);
   const [progress, setProgress] = useState(0),
     [uploading, setUploading] = useState(""),
@@ -303,6 +328,7 @@ export default function ImportPage() {
     setPageIndex(requestedPageIndex);
   }, [id, requestedPageIndex, requestedOcrPage, job.data?.options?.document_version]);
   const [receipt, setReceipt] = useState<{
+    batch: string | null;
     added: { id: number; name: string }[];
     reused: { id: number; name: string }[];
     errors: string[];
@@ -391,6 +417,7 @@ export default function ImportPage() {
       path = "/v3/imports?" + query;
     }
     const result = {
+      batch: new URLSearchParams(path.split("?")[1]).get("batch"),
       added: [] as { id: number; name: string }[],
       reused: [] as { id: number; name: string }[],
       errors: [] as string[],
@@ -416,6 +443,7 @@ export default function ImportPage() {
       });
       if (!valid.length) return;
       const rows = await manifest(valid, path);
+      result.batch = rows[0]?.batch ?? result.batch;
       const percentages = valid.map(() => 0),
         active = new Set<string>();
       let next = 0,
@@ -450,7 +478,13 @@ export default function ImportPage() {
               id: data.id,
               name: f.name,
             });
-            void refresh("import", "imports", "dossier-imports", "files");
+            void refresh(
+              "import",
+              "imports",
+              "import-batch",
+              "dossier-imports",
+              "files",
+            );
           } catch (e) {
             result.errors.push(
               f.name + " · " + (e instanceof Error ? e.message : "上传失败"),
@@ -467,7 +501,7 @@ export default function ImportPage() {
     } finally {
       uploadLock.current = false;
       setUploading("");
-      void refresh("pending-uploads");
+      void refresh("pending-uploads", "import-batch");
       setReceipt(result);
     }
   }
@@ -878,7 +912,7 @@ export default function ImportPage() {
           <div className="intake-receipt" role="status">
             <span>
               新增 {receipt.added.length} 份 · 重复 {receipt.reused.length} 份 ·
-              未上传 {receipt.errors.length} 份
+              失败 {receipt.errors.length} 份
             </span>
             <IconButton label="关闭上传摘要" onClick={() => setReceipt(null)}>
               <X size={15} />
@@ -888,7 +922,16 @@ export default function ImportPage() {
                 查看本次导入进度 →
               </Link>
             )}
-            {receipt.added.length > 1 && (
+            {receipt.batch && (
+              <Link
+                to={
+                  "/workspace/import?batch=" + encodeURIComponent(receipt.batch)
+                }
+              >
+                查看本批进度 →
+              </Link>
+            )}
+            {!receipt.batch && receipt.added.length > 1 && (
               <details style={{ gridColumn: "1/-1" }}>
                 <summary>查看本次任务</summary>
                 {receipt.added.map((f) => (
@@ -910,74 +953,117 @@ export default function ImportPage() {
             ))}
           </div>
         )}
-        {!uploading && <PendingUploads />}
+        {!batch && !uploading && <PendingUploads />}
         {batch && (
-          <section className="panel">
-            <Button variant="ghost" onClick={() => setCitation({})}>
-              关闭批次详情
-            </Button>
+          <section
+            className="panel import-batch"
+            aria-labelledby="import-batch-title"
+            tabIndex={-1}
+            ref={batchPanel}
+          >
+            <div className="panel-head">
+              <h2 id="import-batch-title">批次进度</h2>
+              <Button variant="ghost" onClick={() => setCitation({})}>
+                关闭批次详情
+              </Button>
+            </div>
             {batchInfo.isError ? (
-              <ErrorState error={batchInfo.error} />
-            ) : !batchInfo.data ? (
+              <ErrorState
+                error={batchInfo.error}
+                retry={() => void batchInfo.refetch()}
+              />
+            ) : !batchData ? (
               <Loading />
             ) : (
               <>
-                <h2>
-                  本批 {batchInfo.data.files.length} 份资料 ·{" "}
-                  {batchInfo.data.state}
-                </h2>
-                <p>
-                  自动创建 {batchInfo.data.created} 题 · 待处理{" "}
-                  {batchInfo.data.pending} 项
+                <p role="status" className="import-batch-summary">
+                  <Badge>{batchData.state}</Badge>
+                  <span>{batchData.files.length} 个导入任务</span>
+                  {!!batchData.uploads.length && (
+                    <span>
+                      已收{" "}
+                      {batchData.uploads.length - batchData.remaining_uploads} /{" "}
+                      {batchData.uploads.length} 份
+                    </span>
+                  )}
+                  {!!batchData.duplicates && (
+                    <span>{batchData.duplicates} 份重复</span>
+                  )}
+                  {!!batchData.paused_files && (
+                    <span>{batchData.paused_files} 个文件暂停</span>
+                  )}
+                  {!!batchData.stopped_files && (
+                    <span>{batchData.stopped_files} 个文件已停止</span>
+                  )}
+                  {!!batchData.created && (
+                    <span>自动入库 {batchData.created} 题</span>
+                  )}
+                  {!!batchData.pending && (
+                    <span>{batchData.pending} 项待核对</span>
+                  )}
                 </p>
-                {!!batchInfo.data.created && (
-                  <Button
-                    variant="secondary"
-                    onClick={() =>
-                      void download(
-                        "/v3/imports/batches/" + batch + "/export",
-                      ).catch(errorToast)
-                    }
-                  >
-                    导出整批 Markdown
-                  </Button>
+                {(batchData.remaining_uploads > 0 ||
+                  batchData.files.length > 0 ||
+                  batchData.scope.state !== "active") && (
+                  <ScopeControls scope={batchData.scope} />
                 )}
-                {batchInfo.data.files[0]?.scopes?.[1] && (
-                  <ScopeControls scope={batchInfo.data.files[0].scopes[1]} />
+                {!uploading && (
+                  <PendingUploads
+                    files={batchData.uploads.filter(
+                      (f) => f.import_id === null,
+                    )}
+                  />
                 )}
-                {batchInfo.data.files.map(
-                  (
-                    f: ImportJobProgress & {
-                      id: number;
-                      filename: string;
-                    },
-                  ) => (
+                <div className="import-batch-files">
+                  {batchData.files.map((f) => (
                     <div key={f.id}>
                       <Link to={"/workspace/import/" + f.id}>{f.filename}</Link>
                       <ImportProgress job={f} />
+                      {f.error && <p className="form-error">{f.error}</p>}
                     </div>
-                  ),
+                  ))}
+                  {batchData.uploads
+                    .filter((f) => f.duplicate && f.import_id)
+                    .map((f) => (
+                      <div key={"duplicate-" + f.id}>
+                        <Link to={"/workspace/import/" + f.import_id}>
+                          打开原任务 · {f.name}
+                        </Link>
+                      </div>
+                    ))}
+                </div>
+                {!!batchData.created && (
+                  <div className="v3-controls">
+                    <Button
+                      variant="secondary"
+                      onClick={() =>
+                        void download(
+                          "/v3/imports/batches/" + batch + "/export",
+                        ).catch(errorToast)
+                      }
+                    >
+                      导出整批 Markdown
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      disabled={busy || batchData.active}
+                      onClick={async () => {
+                        setBusy(true);
+                        try {
+                          await withdrawWithPreview(
+                            "/v3/imports/batches/" + batch + "/withdraw",
+                          );
+                        } catch (e) {
+                          errorToast(e);
+                        } finally {
+                          setBusy(false);
+                        }
+                      }}
+                    >
+                      撤回整批
+                    </Button>
+                  </div>
                 )}
-                <Button
-                  variant="secondary"
-                  disabled={
-                    busy || batchInfo.data.active || !batchInfo.data.created
-                  }
-                  onClick={async () => {
-                    setBusy(true);
-                    try {
-                      await withdrawWithPreview(
-                        "/v3/imports/batches/" + batch + "/withdraw",
-                      );
-                    } catch (e) {
-                      errorToast(e);
-                    } finally {
-                      setBusy(false);
-                    }
-                  }}
-                >
-                  撤回整批
-                </Button>
               </>
             )}
           </section>
