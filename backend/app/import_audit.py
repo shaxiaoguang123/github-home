@@ -11,6 +11,7 @@ from sqlalchemy import func, select
 from .ai import enqueue, profile_for, validate_job_input
 from .ai_config import current, digest
 from .ai_models import AIJob, Dispatch
+from .ai_prompts import compose
 from .auto_import import (
     CATEGORY_SCOPE,
     apply_safe,
@@ -369,6 +370,8 @@ def enqueue_audit(db, source, units, *, revision=None, stream=False):
         "audit_protocol": 2 if authored else 1,
         "system_prompt": job.prompt_snapshot["system_prompt"] + ("\n" + AUTHORED_POLICY if authored else ""),
     }
+    if any(unit.get("document_classification_context") for unit in source.units):
+        job.prompt_snapshot = compose(db, job.prompt_snapshot, ["faq_taxonomy"])
     source.payload = {**source.payload, "audit_job": job.id}
     return job
 
@@ -446,6 +449,11 @@ def schedule(db, source, review, ir, *, candidate_ids=None):
     numbered_blocks = {
         bid for f in numbered.values() for bid in f["stem"] + f["answer"] + f["layout"]
     }
+    faq_context = {
+        bid: unit["document_classification_context"]
+        for unit in source.units if unit.get("document_classification_context")
+        for bid in unit["source_question_ids"]
+    }
     following = {}
     for draft in review.drafts:
         if candidate_ids is not None and draft["id"] not in candidate_ids:
@@ -460,6 +468,8 @@ def schedule(db, source, review, ir, *, candidate_ids=None):
         if item is None:
             continue
         item["category_name"] = category_labels.get(draft.get("category_id")) or draft.get("new_category") or ""
+        if topic := faq_context.get(draft["id"]):
+            item["document_classification_context"] = topic
         if draft["id"] in word_sections and (pair := docx_table_pair(draft, blocks, positions, word_sections[draft["id"]])):
             claims = set(item["stem"] + item["answer"])
             if claims <= {bid for bid, _ in item["blocks"]}:

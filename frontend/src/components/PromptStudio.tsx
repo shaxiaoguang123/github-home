@@ -23,6 +23,7 @@ const descriptions: Record<string, [string, string]> = {
   import_boundaries: ["拆题与跨页", "核对题首、题干、选项和答案的来源范围。"],
   single_taxonomy: ["单题重新分类", "仅建议分类和知识点，手动采用后保存。"],
   import_granularity: ["分类粒度", "结合已有层级，区分独立技术与具体考点。"],
+  faq_taxonomy: ["文档问答分类", "按题目与原答判断插件、宿主工具和语言各自的作用。"],
   import_taxonomy: ["主分类", "先复用已有分类，再决定是否新增。"],
   import_tags: ["知识标签", "优先匹配已有标签和别名。"],
   import_duplicates: ["重复题判断", "保留可能重复或存在冲突的原文。"],

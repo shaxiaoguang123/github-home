@@ -627,6 +627,82 @@ def test_import_repairs_an_explicit_language_conflict_before_writing(
         assert extraction.results[-1]["unresolved_categories"] == [candidate]
 
 
+def test_faq_taxonomy_reaches_extraction_and_independent_review(admin_client, db, monkeypatch):
+    from uuid import uuid4
+
+    from app.models import Category, Content, ImportJob
+    from app.ocr_worker import process_job
+    from app.v2_models import ImportReview
+
+    install(db)
+    profile = admin_client.get("/api/ai/config").json()["active_profiles"]["local-api2"]
+    category = db.scalar(select(Category).where(Category.name == "Python"))
+    if category is None:
+        category = Category(name="Python")
+        db.add(category)
+        db.commit()
+    text = (
+        "# pytest-django FAQ\n\n"
+        "## How do I permit database access?\n\n"
+        "Apply the pytest-django django_db mark.\n\n"
+        "## How does Python look up an attribute?\n\n"
+        "An attribute lookup follows Python's descriptor rules."
+    )
+    response = admin_client.post(
+        "/api/v3/imports",
+        params=dict(
+            batch=str(uuid4()), model="local-api2", profile=profile, parallel=True,
+            reviewer="local-api2", reviewer_profile=profile,
+        ),
+        files={"file": ("testing.md", text.encode(), "text/markdown")},
+    )
+    assert response.is_success, response.text
+    jid = response.json()["id"]
+    process_job(jid)
+    seen = set()
+
+    def respond(_, prompt, unit, **kw):
+        assert "faq_taxonomy" in {part["group"] for part in prompt["parts"]}
+        if "candidates" not in unit:
+            seen.add("extract")
+            topic, = unit["document_classification_context"]
+            assert topic[1] == "# pytest-django FAQ"
+            return {
+                "questions": [
+                    dict(question=bid, category_id=category.id, certainty="high", rationale="Python environment")
+                    for bid in unit["source_question_ids"]
+                ],
+            }, {}
+        seen.add("review")
+        verdicts = []
+        for row in unit["candidates"]:
+            topic, = row["document_classification_context"]
+            assert topic[1] == "# pytest-django FAQ"
+            assert topic[0] not in row["stem"] + row["answer"]
+            dependency = any(
+                "django_db mark" in raw for bid, raw in row["blocks"] if bid in row["answer"]
+            )
+            verdicts.append(dict(
+                id=row["id"],
+                decision="review" if dependency else "accept",
+                reason="pytest-django dependency" if dependency else "Python descriptors",
+            ))
+        return {"verdicts": verdicts}, {}
+
+    monkeypatch.setattr(ai.ai_provider, "generate", respond)
+    for _ in range(4):
+        if not ai.run_next():
+            break
+    db.expire_all()
+    assert seen == {"extract", "review"}
+    (stored,) = db.get(ImportJob, jid).result_ids
+    assert db.get(Content, stored).title == "How does Python look up an attribute?"
+    review = db.get(ImportReview, jid)
+    (held,) = review.drafts
+    assert held["title"] == "How do I permit database access?"
+    assert "audit_review" in held["auto_hold"]["reasons"]
+
+
 @pytest.mark.parametrize("owner_assigned", [False, True])
 @pytest.mark.parametrize("audited", [False, True])
 def test_authored_groups_deliver_and_keep_previous_results_during_recovery(

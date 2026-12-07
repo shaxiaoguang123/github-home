@@ -527,7 +527,7 @@ def queue_extraction(db, jid, data, *, replay_prompts=None):
             fields = unit["output_schema"]["$defs"]["Assignment"]
             fields["required"] = ["question", "category_id", "new_category", "tags", "rationale", "certainty"]
             fields["properties"]["new_category"]["description"] = (
-                "复用已有 ID 时填空字符串。新增时必须填写规范的宽领域名。"
+                "复用已有 ID 时填空字符串。新增时填写稳定的学科或独立技术全名。"
             )
             unit["known_tags"] = known
             unit["category_parents"] = parents
@@ -560,7 +560,12 @@ def queue_extraction(db, jid, data, *, replay_prompts=None):
     if data.automatic:
         repair = ai_prompts.snapshot(db.get(PromptVersion, ai_prompts.active_ids(db)["import_repair"]))
         job.prompt_snapshot = {
-            **ai_prompts.compose(db, job.prompt_snapshot, ai_prompts.IMPORT_PARTS),
+            **ai_prompts.compose(
+                db, job.prompt_snapshot,
+                (*ai_prompts.IMPORT_PARTS, "faq_taxonomy")
+                if any(unit.get("document_classification_context") for unit in units)
+                else ai_prompts.IMPORT_PARTS,
+            ),
             "repair": repair,
             "category_repair": ai_prompts.snapshot(
                 db.get(PromptVersion, ai_prompts.active_ids(db)["category_repair"])
