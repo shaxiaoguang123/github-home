@@ -66,6 +66,38 @@ def pdf_exponent(before, number, after):
     return digits.translate(str.maketrans("0123456789", "⁰¹²³⁴⁵⁶⁷⁸⁹"))
 
 
+def split_pdf_math(ids, blocks):
+    from .pdf_examples import bounds
+
+    # shortcut: detect evidenced split math glyphs; arbitrary formulas need a verifiable source layout.
+    for index, bid in enumerate(ids):
+        block = blocks[bid]
+        if block.get("extraction_method") != "native-pdf" or block.get("kind") != "paragraph":
+            continue
+        text = block["raw_text"].rstrip()
+        if "\x1a" in text or "\x1b" in text:
+            return True
+        if not text.endswith("√") or index + 1 == len(ids):
+            continue
+        next_block = blocks[ids[index + 1]]
+        if (
+            next_block.get("extraction_method") != "native-pdf"
+            or next_block.get("kind") != "paragraph"
+            or next_block["page"] != block["page"]
+            or next_block["order"] != block["order"] + 1
+            or len(block.get("regions", [])) != 1
+            or len(next_block.get("regions", [])) != 1
+            or not re.match(r"^\s*[0-9A-Za-z(−±]", next_block["raw_text"])
+        ):
+            continue
+        _, top, right, bottom = bounds(block["regions"][0]["polygon"])
+        left, next_top, next_right, _ = bounds(next_block["regions"][0]["polygon"])
+        height = bottom - top
+        if height > 0 and abs(next_top - top) <= 0.5 * height and left <= right + height and next_right >= right:
+            return True
+    return False
+
+
 def join_blocks(ids, blocks, display=False):
     parts = []
     prev = None

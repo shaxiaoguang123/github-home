@@ -120,7 +120,7 @@ def apply_safe(db, job, review, *, only=None, candidate_ids=None, receipt_suffix
     from .ai_models import AIJob
     from .document_ir import read_ir
     from .ingestion import Confirm, Decision, confirm, draft_blocks, mark_duplicates
-    from .markdown_checks import source_title
+    from .markdown_checks import question_title
     from .parallel_import import has_separate_answers
     from .pdf_scan_layout import wrap_gap_marks
     from .question_extraction import text_question_sections
@@ -165,7 +165,7 @@ def apply_safe(db, job, review, *, only=None, candidate_ids=None, receipt_suffix
                 comparison.setdefault(
                     ident,
                     dict(
-                        title=source_title(blocks[ident])[:500],
+                        title=question_title(frame.get("title") or [ident], blocks)[:500],
                         question_block_ids=frame["stem"],
                         declared_answer_boundary=True,
                     ),

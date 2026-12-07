@@ -681,7 +681,10 @@ def test_authored_groups_deliver_and_keep_previous_results_during_recovery(
         assert [u["candidates"][0]["id"] for u in reviewer.units] == (
             other_heads if owner_assigned else [frame["stem"][0], *other_heads]
         )
-    assert parent.payload["published_parts"][-1] == first
+    if owner_assigned:
+        assert parent.payload["held_parts"] == [first] and first not in parent.payload["published_parts"]
+    else:
+        assert parent.payload["published_parts"][-1] == first
     assert [r["child"] for r in parent.runs if "child" in r] == [
         first,
         *parent.payload["children"],
@@ -716,6 +719,136 @@ def test_linked_answer_key_disables_fanout():
     assert len(ranges(units, ir)) == 2
     ir["blocks"].append(dict(id="c", raw_text="统一答案", kind="heading"))
     assert len(ranges(units, ir)) == 1
+
+
+def test_linked_answer_key_keeps_the_unresolved_middle_together():
+    from app.parallel_import import ranges
+
+    units = [
+        dict(primary_block_ids=[str(i)], blocks=[[str(i), line]],
+             source_answer_frames=[{}] if i in (0, 2, 4) else [])
+        for i, line in enumerate(["First", "1. Which key?", "Middle", "Answer key", "Last"])
+    ]
+    ir = dict(blocks=[dict(id=k, raw_text=v, kind="paragraph") for u in units for k, v in u["blocks"]])
+    assert ranges(units, ir) == [units[:1], units[1:4], units[4:]]
+    assert ranges(units, {**ir, "footnotes": [{"reference": "4"}]}) == [units]
+
+
+@pytest.mark.parametrize("owner_claims_tail", [False, True])
+def test_mixed_pdf_preserves_partial_delivery_and_linked_recovery(admin_client, db, monkeypatch, owner_claims_tail):
+    from io import BytesIO
+    from uuid import uuid4
+
+    from reportlab.pdfgen.canvas import Canvas
+
+    from app.ai_models import AIJob
+    from app.models import Content, ImportJob
+    from app.ocr_worker import process_job
+    from app.v2_models import QuestionDocumentSource
+
+    file = BytesIO()
+    doc = Canvas(file, pagesize=(800, 980), invariant=True)
+    for i, text in enumerate((
+        "Problem 1. Memory and ordering (2 parts)",
+        "Indicate whether each statement is true or false.",
+        "(a) T F A stable sort preserves the order of equal keys.",
+        "Solution: True. Equal entries retain their previous order.",
+        "(b) T F Breadth first search always uses depth first recursion.",
+        "Solution: False. It explores layers using a queue.",
+    )):
+        doc.drawString(35, 930 - i * 25, text)
+    doc.showPage()
+    for page in range(4):
+        if page == 0:
+            doc.drawString(35, 940, "Problem 2. Explain the limits of the previous question.")
+        for i in range(32):
+            doc.drawString(
+                35, 910 - i * 24,
+                f"Note {page * 32 + i}. The exact sequence of accesses depends on how the pending entries were arranged.",
+            )
+        doc.showPage()
+    doc.save()
+
+    install(db)
+    c = admin_client
+    model = "local-api2"
+    profile = c.get("/api/ai/config").json()["active_profiles"][model]
+    upload = c.post(
+        "/api/v3/imports", params=dict(batch=str(uuid4()), model=model, profile=profile,
+                                       reviewer=model, reviewer_profile=profile, parallel=True),
+        files={"file": ("mixed-questions.pdf", file.getvalue(), "application/pdf")},
+    )
+    upload.raise_for_status()
+    jid = upload.json()["id"]
+    process_job(jid)
+    parent = db.scalar(select(AIJob).where(AIJob.kind == "extract"))
+    early_id, tail_id = parent.payload["children"]
+    early, tail = db.get(AIJob, early_id), db.get(AIJob, tail_id)
+    assert parent.payload["publish_by_part"] and len(early.units) == 1
+    initial, interrupted, *later = [u["chunk_id"] for u in tail.units]
+    head = tail.units[0]["primary_block_ids"][0]
+    calls, reviewed = [], []
+
+    def respond(_, prompt, unit, **kw):
+        if "candidates" in unit:
+            reviewed.extend(r["id"] for r in unit["candidates"])
+            return dict(verdicts=[
+                dict(id=r["id"], decision="accept", reason="Correct source and category") for r in unit["candidates"]
+            ]), {}
+        index = unit["chunk_id"]
+        calls.append(index)
+        if index == interrupted and calls.count(index) == 1:
+            raise ai.ai_provider.ProviderError("http_502")
+        category = dict(new_category="Algorithms", rationale="Algorithms and data structures", certainty="high")
+        if unit.get("boundary_contract") == "authored_answers_v1":
+            return dict(questions=[dict(question=h, **category) for h in unit["source_question_ids"]]), {}
+        ids = unit["primary_block_ids"]
+        if index == initial:
+            assert unit["previous_open_question"] is None and ids[0] == head
+            ids = ids[1:]
+        else:
+            assert unit["previous_open_question"]["id"] == head
+        return dict(questions=[dict(question=head, answers=[dict(start=ids[0], end=ids[-1])], **category)]), {}
+
+    monkeypatch.setattr(ai.ai_provider, "generate", respond)
+    while ai.run_next():
+        pass
+    db.expire_all()
+    assert tail.status == "interrupted" and tail.error_code == "result_unknown" and len(tail.results) == 1
+    assert parent.payload["published_parts"] == [early_id]
+    prior = c.get(f"/api/import/{jid}").json()["result_ids"]
+    assert len(prior) == len(reviewed) == 2 and head not in reviewed
+    review_url = f"/api/v2/import/{jid}/review"
+    review = c.get(review_url).json()
+    taken = tail.units[1]["primary_block_ids"][0]
+    assert head in review["unassigned"] and taken in review["unassigned"]
+    if owner_claims_tail:
+        manual = dict(id=taken, title="Owner's tail draft", question_block_ids=[taken],
+                      answer_block_ids=[], answer="", category_id=None, tags=[])
+        c.patch(review_url, json=dict(expected_draft_revision=review["version"], drafts=[manual])).raise_for_status()
+    c.post(f"/api/v3/ai/jobs/{tail_id}/resend", json=dict(
+        attempt=tail.attempt, confirm_possible_charge=True,
+    )).raise_for_status()
+    while ai.run_next():
+        pass
+    db.expire_all()
+    assert calls == [early.units[0]["chunk_id"], initial, interrupted, interrupted, *later]
+    assert parent.status == "completed" and tail.status == "completed"
+    assert parent.payload["published_parts"] == ([early_id] if owner_claims_tail else [early_id, tail_id])
+    stored = db.get(ImportJob, jid).result_ids
+    assert stored[:2] == prior and all(db.get(Content, i).visibility == "private" for i in stored)
+    review = c.get(review_url).json()
+    if owner_claims_tail:
+        assert parent.payload["held_parts"] == [tail_id]
+        assert stored == prior and head not in reviewed and head in review["unassigned"]
+        assert [d["title"] for d in review["drafts"]] == [manual["title"]]
+        events = c.get(f"/api/v3/imports/{jid}/events").json()["items"]
+        assert any(e["action"] == "parts.held" and e["details"]["units"] == len(tail.units) for e in events)
+    else:
+        assert len(stored) == 3 and head in reviewed and not review["unassigned"]
+        source = db.scalar(select(QuestionDocumentSource).where(QuestionDocumentSource.question_id == stored[-1]))
+        assert source.question_block_ids == [head]
+        assert source.answer_block_ids == [bid for u in tail.units for bid in u["primary_block_ids"] if bid != head]
 
 
 def test_numbered_code_line_is_not_a_split_boundary():

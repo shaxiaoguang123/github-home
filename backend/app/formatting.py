@@ -86,6 +86,10 @@ def allowed_images(db, jid, draft=None, *, used=None):
     return urls
 
 
+def pdf_math_issues(source):
+    return [dict(field=field, code="math_boundary", line=1) for field in source.get("pdf_math_fields", [])]
+
+
 def prepare(db, review, rows, blocks):
     sources = [md.source_of(row, blocks) for row in rows]
     local_drafts = [
@@ -106,6 +110,17 @@ def prepare(db, review, rows, blocks):
             source["verified_emphasis"] = emphasis
         if "code_truncated" in row.get("flags", []) and not any(i["code"] == "open_fence" for i in issues):
             issues.append(dict(field="answer", code="source_truncated", line=1))
+        layout = [
+            field
+            for field, ids in (
+                ("stem", row.get("source_instruction_ids", []) + source["question_blocks"]),
+                ("answer", source["answer_blocks"]),
+            )
+            if md.split_pdf_math(ids, blocks)
+        ]
+        if layout:
+            source["pdf_math_fields"] = layout
+            issues.extend(i for i in pdf_math_issues(source) if i not in issues)
         revise(db, review, row, source, draft, issues, "local", "review" if issues else "passed")
 
 
@@ -136,10 +151,12 @@ def queue(db, source, review, row, round_no=1, *, manual_profile=None, field=Non
         return
     fields = {field: r.draft[field]} if field else r.draft
     issues = [i for i in r.issues if not field or i["field"] in (field, "both")]
+    layout_issues = pdf_math_issues(r.source)
     if (
         (field and not fields[field].strip())
         or any(i["code"] in md.HARD for i in issues)
         or sum(map(len, fields.values())) > 60000
+        or (not manual_profile and issues and all(i in layout_issues for i in issues))
     ):
         return
     profile = manual_profile or source.model_snapshot
@@ -174,6 +191,13 @@ def queue(db, source, review, row, round_no=1, *, manual_profile=None, field=Non
             "扫描正文的候选排版保留印刷换行的连字符。已根据本地原图的字符位置恢复有证据的空格，"
             "检查其余 Markdown 结构和内容。不要仅因词内保留印刷连字符而留审，不改词语、代码或数字。"
         )
+    layout_fields = [name for name in r.source.get("pdf_math_fields", []) if not field or field == name]
+    if layout_fields:
+        unit["_contract"] = unit.get("_contract", "") + (
+            "pdf_math_fields 中的 PDF 公式已经被分块转录。只调整有文本依据的 Markdown。"
+            "不能确定分式、下标和根号范围时保留原文并返回 review，不要猜测。"
+        )
+        unit["pdf_math_fields"] = layout_fields
     if field:
         unit["output_schema"]["$defs"]["Edit"]["properties"]["field"]["enum"] = [field]
         unit["_contract"] = unit.get("_contract", "") + f"本次只复查 fields.{field}，edits 只允许该字段。"
@@ -306,6 +330,8 @@ def apply(db, job, result):
     issues = md.check_many([draft], allowed_images(db, review.import_id, used=draft))[0]
     if field:
         issues.extend(i for i in prior.issues if i["field"] != field and i not in issues)
+    layout_issues = pdf_math_issues(prior.source)
+    issues.extend(i for i in layout_issues if i not in issues)
     protected = {
         "indent_evidence",
         "source_truncated",
@@ -313,7 +339,7 @@ def apply(db, job, result):
         "manual_difference",
         "unsupported_layout",
     }
-    manual = manual or any(i["code"] in protected for i in prior.issues)
+    manual = manual or bool(layout_issues) or any(i["code"] in protected for i in prior.issues)
     if manual or verdict.decision == "review":
         issues.append(dict(field="both", code="manual_difference", line=1))
     source = db.get(AIJob, p["source"]) if p["source"] else None
@@ -471,7 +497,12 @@ def check(jid: int, rid: int, data: Fields, db: Session = Depends(get_db)):
     if not r or r.import_id != jid:
         raise HTTPException(404, "整理版本不存在")
     draft = data.model_dump()
-    return {"issues": md.check_many([draft], allowed_images(db, jid, draft))[0]}
+    issues = md.check_many([draft], allowed_images(db, jid, draft))[0]
+    if r.actor != "owner":
+        issues.extend(
+            i for i in pdf_math_issues(r.source) if draft[i["field"]] == r.draft[i["field"]] and i not in issues
+        )
+    return {"issues": issues}
 
 
 class Recheck(Strict):

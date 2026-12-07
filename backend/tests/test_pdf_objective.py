@@ -1,4 +1,4 @@
-from app.markdown_checks import inspect, join_blocks, question_title, source_of
+from app.markdown_checks import inspect, join_blocks, question_title, source_of, split_pdf_math
 from app.parallel_import import smaller_unit
 from app.pdf_objective import objective_frames
 from app.question_extraction import assigned, chunk_units
@@ -171,3 +171,18 @@ def test_display_uses_ink_positions_for_an_unbroken_superscript():
     blocks[ids[1]]["regions"][0]["polygon"][1][0] = 0.45
     blocks[ids[1]]["regions"][0]["polygon"][0][0] = 0.44
     assert join_blocks(ids, blocks, display=True) == join_blocks(ids, blocks)
+
+
+def test_pdf_math_fragments_are_held_only_with_source_layout_evidence():
+    ir = native_pages(("The term is √", "3 plus a constant.", "A normal line."))
+    blocks = {b["id"]: b for b in ir["blocks"]}
+    first, second, third = blocks.values()
+    first["regions"][0]["polygon"] = [[0.1, 0.20], [0.5, 0.20], [0.5, 0.22], [0.1, 0.22]]
+    second["regions"][0]["polygon"] = [[0.502, 0.204], [0.7, 0.204], [0.7, 0.222], [0.502, 0.222]]
+    ids = list(blocks)
+    assert split_pdf_math(ids, blocks)
+    assert not split_pdf_math([ids[0], ids[2]], blocks)
+    second["extraction_method"] = "docx"
+    assert not split_pdf_math(ids, blocks)
+    third["raw_text"] = "\x1a"
+    assert split_pdf_math(ids, blocks)

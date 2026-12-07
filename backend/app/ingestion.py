@@ -176,10 +176,13 @@ def finish_extraction(db, job, results, *, part=None):
         ]
         if len(ready) != len(units):
             from .import_monitor import event
+            from .parallel_import import authored_group
 
+            if not authored_group(units):
+                ready = []
             event(db, jid, "parts.held", job=part.id, units=len(units) - len(ready))
         if not ready:
-            return
+            return False
         units, results = zip(*ready, strict=True)
     blocks = {b["id"]: b for b in ir["blocks"]}
     rows = {}
@@ -318,12 +321,12 @@ def finish_extraction(db, job, results, *, part=None):
             finalize_automatic(
                 db, job, review, ir, candidate_ids=rows.keys(), receipt_suffix=f"part-{part.id}"
             )
-            return
+            return True
         from .import_audit import retry_categories
 
-        if job.prompt_snapshot.get("category_repair") and retry_categories(job, review, ir):
-            return
-        finalize_automatic(db, job, review, ir)
+        if not (job.prompt_snapshot.get("category_repair") and retry_categories(job, review, ir)):
+            finalize_automatic(db, job, review, ir)
+    return True
 
 
 def finalize_automatic(db, job, review, ir, *, candidate_ids=None, receipt_suffix=""):

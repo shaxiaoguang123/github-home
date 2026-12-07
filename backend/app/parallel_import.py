@@ -26,12 +26,19 @@ def has_separate_answers(blocks):
     return any(LINKED.search(QUESTION_ASIDE.sub("", b["raw_text"])) for b in blocks)
 
 
+def authored_group(units):
+    return bool(units) and all(unit.get("source_answer_frames") for unit in units)
+
+
 def ranges(units, ir):
-    if ir.get("footnotes") or (
-        not all(u.get("source_answer_frames") for u in units)
-        and any(LINKED.search(b["raw_text"]) for b in ir["blocks"])
-    ):
+    if ir.get("footnotes"):
         return [units]
+    if not authored_group(units) and any(LINKED.search(b["raw_text"]) for b in ir["blocks"]):
+        open_units = [i for i, unit in enumerate(units) if not unit.get("source_answer_frames")]
+        if open_units:
+            # Keep the unresolved middle contiguous so an answer can still attach across its units.
+            first, end = open_units[0], open_units[-1] + 1
+            return [[unit] for unit in units[:first]] + [units[first:end]] + [[unit] for unit in units[end:]]
     blocks = {b["id"]: b for b in ir["blocks"]}
     groups = []
     fence = None
@@ -39,8 +46,11 @@ def ranges(units, ir):
         first = blocks[unit["primary_block_ids"][0]]
         if not groups or (
             not fence
-            and first["kind"] != "code"
-            and (unit.get("source_answer_frames") or HEAD.match(first["raw_text"]))
+            and (
+                unit.get("source_answer_frames")
+                or groups[-1][-1].get("source_answer_frames")
+                or (first["kind"] != "code" and HEAD.match(first["raw_text"]))
+            )
         ):
             groups.append([])
         groups[-1].append(unit)
@@ -136,7 +146,7 @@ def split(db, parent, groups):
     publish_by_part = (
         parent.kind == "extract"
         and request.get("automatic")
-        and all(u.get("source_answer_frames") for u in parent.units)
+        and any(authored_group(group) for group in groups)
     )
     parent.payload = {**parent.payload, "publish_by_part": bool(publish_by_part)}
     append_groups(db, parent, groups)
@@ -170,23 +180,33 @@ def append_groups(db, parent, groups):
     event(db, parent.payload["import_id"], "parts.created", job=parent.id, groups=len(groups))
 
 
-def collect(db, child):
-    """Called under the same write lock as child completion."""
+def publish_part(db, parent, child):
     from . import import_audit, ingestion
 
+    if parent.kind == "extract":
+        if not ingestion.finish_extraction(db, parent, child.results, part=child):
+            parent.payload = {**parent.payload, "held_parts": [*parent.payload.get("held_parts", []), child.id]}
+            return
+    else:
+        import_audit.publish_group(db, parent, child)
+    published = parent.payload.get("published_parts", [])
+    parent.payload = {**parent.payload, "published_parts": [*published, child.id]}
+    event(db, parent.payload["import_id"], "parts.published", job=parent.id, child=child.id)
+
+
+def collect(db, child):
+    """Called under the same write lock as child completion."""
     parent = db.get(AIJob, child.payload["parent"])
     if not parent or parent.status != "queued" or not parent.payload.get("joining"):
         return
-    progressive = parent.payload.get("publish_by_part")
-    published = parent.payload.get("published_parts", [])
-    jid = parent.payload["import_id"]
-    if progressive and child.status == "completed" and child.id not in published:
-        if parent.kind == "extract":
-            ingestion.finish_extraction(db, parent, child.results, part=child)
-        else:
-            import_audit.publish_group(db, parent, child)
-        parent.payload = {**parent.payload, "published_parts": [*published, child.id]}
-        event(db, jid, "parts.published", job=parent.id, child=child.id)
+    if (
+        parent.payload.get("publish_by_part")
+        and child.status == "completed"
+        and child.id not in parent.payload.get("published_parts", [])
+        and child.id not in parent.payload.get("held_parts", [])
+        and (parent.kind != "extract" or authored_group(child.units))
+    ):
+        publish_part(db, parent, child)
     join_ready(db, parent)
 
 
@@ -236,6 +256,10 @@ def join_ready(db, parent):
         from .models import ImportJob
         from .v2_models import ImportReview
 
+        settled = set(parent.payload.get("published_parts", [])) | set(parent.payload.get("held_parts", []))
+        for ident in ids:
+            if ident not in settled:
+                publish_part(db, parent, parts[ident])
         review = db.get(ImportReview, jid)
         if review and db.get(ImportJob, jid).status == "ready":
             import_audit.retry_categories(parent, review, read_ir(db, jid, review.document_version))

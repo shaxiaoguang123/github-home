@@ -581,17 +581,14 @@ def retry_categories(job, review, ir):
     for d in review.drafts:
         if d.get("flags") or d.get("gap_suggestions"):
             continue
-        if progressive and (
-            not d.get("declared_answer_boundary")
-            or "category_unclear" not in d.get("auto_hold", {}).get("reasons", [])
-        ):
+        if progressive and "category_unclear" not in d.get("auto_hold", {}).get("reasons", []):
             continue
         ids = d["question_block_ids"] + d["answer_block_ids"]
         prior = (d.get("rationale") or "").strip()
         if prior:
             if d.get("certainty") == "high" and bool(d.get("category_id")) != bool(d.get("new_category")):
                 continue
-        elif not progressive:
+        elif not (progressive and d.get("declared_answer_boundary")):
             if sections is None:
                 sections = {}
                 if not ir.get("footnotes") and not has_separate_answers(blocks):
