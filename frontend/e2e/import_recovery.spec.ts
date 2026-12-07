@@ -1504,3 +1504,255 @@ test("recheck matches before committing and reparse a partially confirmed docume
     sources.items.map((s: { document_id: number }) => s.document_id),
   ).toEqual([other, original]);
 });
+
+test("replay one completed review group and compare opinions against current versions", async ({
+  page,
+  browserName,
+}, info) => {
+  const [first, second] =
+    browserName === "webkit"
+      ? [
+          [
+            "How do sparse files store holes?",
+            "Reads from unallocated regions return zeros.",
+          ],
+          [
+            "What makes a monotonic clock useful for timing?",
+            "It can measure intervals without wall-clock changes.",
+          ],
+        ]
+      : [
+          [
+            "When can a process reap a child with waitpid?",
+            "It can collect an exited child's status and release the remaining kernel record.",
+          ],
+          [
+            "Why does a circular buffer sometimes leave a slot unused?",
+            "The empty slot distinguishes full storage from an empty buffer.",
+          ],
+        ];
+  const [firstTitle, firstAnswer] = first;
+  const [secondTitle, secondAnswer] = second;
+  const storedAnswer = "A: " + firstAnswer;
+  const draftAnswer = "A: " + secondAnswer;
+  const revisedAnswer = "Do not overwrite this owner revision.";
+  const calls: string[] = [];
+  const received: { kind: string; saved: { title: string; answer: string } }[] =
+    [];
+  let release!: () => void;
+  const hold = new Promise<void>((done) => {
+    release = done;
+  });
+  const server = createServer(async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const parts = JSON.parse(Buffer.concat(chunks).toString()).messages.at(
+      -1,
+    ).content;
+    const input = JSON.parse(
+      parts.find((part: { type: string }) => part.type === "text").text,
+    );
+    let output: unknown;
+    if (input.candidates) {
+      const replay = input.candidates.some(
+        (item: { saved?: object }) => item.saved,
+      );
+      calls.push(replay ? "replay" : "review");
+      if (replay) {
+        received.push(...input.candidates);
+        await hold;
+      }
+      output = {
+        verdicts: input.candidates.map(
+          (item: { id: string }, index: number) => ({
+            id: item.id,
+            decision: replay || index === 0 ? "accept" : "review",
+            reason: replay ? "本次模型意见" : "初次复核意见",
+          }),
+        ),
+      };
+    } else {
+      calls.push("extract");
+      const [q1, a1, q2, a2] = input.blocks.map(([id]: [string]) => id);
+      output = {
+        questions: [
+          [q1, a1],
+          [q2, a2],
+        ].map(([question, answer]) => ({
+          question,
+          answers: [{ start: answer, end: answer }],
+          new_category: "Operating Systems",
+          certainty: "high",
+          rationale: "Matches the explicitly labelled source",
+        })),
+      };
+    }
+    res.setHeader("Content-Type", "application/json");
+    res.end(
+      JSON.stringify({
+        id: "replay-review",
+        model: "sample",
+        choices: [
+          {
+            index: 0,
+            finish_reason: "stop",
+            message: { role: "assistant", content: JSON.stringify(output) },
+          },
+        ],
+      }),
+    );
+  });
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  let roles: Record<string, string> | undefined;
+  try {
+    const address = server.address();
+    if (!address || typeof address === "string")
+      throw Error("Missing provider port");
+    await page.addInitScript(() =>
+      localStorage.setItem("margin-theme", "system"),
+    );
+    await login(page);
+    const model = "replay-audit-" + browserName;
+    const profile = await registerProvider(page, model, address.port);
+    roles = (await (await page.request.get("/api/ai/config")).json()).roles;
+    await mutate(page, "/ai/config/roles", "PUT", {
+      roles: { ...roles, review: model },
+    });
+    const search = new URLSearchParams({
+      batch: randomUUID(),
+      model,
+      profile,
+      reviewer: model,
+      reviewer_profile: profile,
+    });
+    const uploaded = await page.request.post("/api/v3/imports?" + search, {
+      headers: { "X-CSRF-Token": await csrf(page) },
+      multipart: {
+        file: {
+          name: "review-history.md",
+          mimeType: "text/markdown",
+          buffer: Buffer.from(
+            `1. ${firstTitle}\n\n${storedAnswer}\n\n2. ${secondTitle}\n\n${draftAnswer}\n`,
+          ),
+        },
+      },
+    });
+    expect(uploaded.ok()).toBeTruthy();
+    const { id } = await uploaded.json();
+    const detail = async () =>
+      (await page.request.get("/api/import/" + id)).json();
+    const reviewPath = "/api/v2/import/" + id + "/review";
+    const review = async () => (await page.request.get(reviewPath)).json();
+    await expect
+      .poll(async () => (await detail()).result_ids, { timeout: 30000 })
+      .toHaveLength(1);
+    const before = await detail();
+    const [question] = before.result_ids;
+    const saved = await review();
+    expect(saved.drafts).toHaveLength(1);
+    const stages = await (
+      await page.request.get("/api/v3/imports/" + id + "/stages")
+    ).json();
+    const original = stages.jobs.find(
+      (job: { kind: string }) => job.kind === "import_audit",
+    ).id;
+    const record = "/workspace/import/" + id;
+    await page.goto(record + "?task=" + original + "&unit=1");
+    const trigger = page.getByRole("button", { name: "仅重跑此段复核" });
+    const dialog = page.getByRole("dialog", { name: "重跑独立复核" });
+    await trigger.click();
+    await expect(dialog).toContainText("2 道题");
+    await expect(dialog).toContainText(
+      "http://127.0.0.1:" + address.port + "/v1",
+    );
+    await expect(dialog).toContainText("已入库");
+    await expect(dialog).toContainText("校对稿");
+    await page.keyboard.press("Escape");
+    await expect(trigger).toBeFocused();
+    await trigger.click();
+
+    async function capture(surface: typeof dialog, name: string) {
+      for (const [width, height] of [
+        [1440, 900],
+        [390, 844],
+      ]) {
+        for (const colorScheme of ["light", "dark"] as const) {
+          await page.setViewportSize({ width, height });
+          await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+          await expect(page.locator("html")).toHaveAttribute(
+            "data-theme",
+            colorScheme,
+          );
+          await surface.scrollIntoViewIfNeeded();
+          expect(
+            await surface.evaluate((el) => el.scrollWidth <= el.clientWidth),
+          ).toBe(true);
+          await page.screenshot({
+            path: info.outputPath(
+              name + "-" + width + "-" + colorScheme + ".png",
+            ),
+          });
+        }
+      }
+    }
+    await capture(dialog, "replay-approval");
+    const queued = page.waitForResponse(
+      (r) =>
+        r.request().method() === "POST" && r.url().endsWith("/audit-replay"),
+    );
+    await dialog.getByRole("button", { name: "确认重跑复核" }).click();
+    expect((await queued).ok()).toBeTruthy();
+    const { job_id } = await (await queued).json();
+    await expect(page).toHaveURL(record + "?task=" + job_id + "&unit=1");
+    await expect.poll(() => calls).toEqual(["extract", "review", "replay"]);
+    expect(received.map((item) => [item.kind, item.saved.answer])).toEqual([
+      ["stored", storedAnswer],
+      ["draft", draftAnswer],
+    ]);
+    const answers = "/answers/" + question;
+    const entry = (await (await page.request.get("/api" + answers)).json())
+      .entries[0];
+    await mutate(
+      page,
+      answers + "/entries/" + entry.id + "/revisions",
+      "POST",
+      {
+        expected_revision: 1,
+        body_md: revisedAnswer,
+      },
+    );
+    release();
+
+    const comparison = page.getByRole("region", { name: "复核意见对照" });
+    await expect(comparison.getByText("通过 · 本次模型意见")).toHaveCount(2);
+    await expect(comparison.getByText("需要核对 · 初次复核意见")).toHaveCount(
+      1,
+    );
+    await expect(
+      comparison.getByText("该题已修改，这份意见基于旧版本。"),
+    ).toHaveCount(1);
+    await capture(comparison.getByRole("article").first(), "replay-diff");
+    await comparison.getByRole("link", { name: "原复核 · 第 1 段" }).click();
+    await expect(page).toHaveURL(record + "?task=" + original + "&unit=1");
+    await page
+      .getByRole("link", { name: new RegExp("重跑 #" + job_id) })
+      .click();
+    await expect(page).toHaveURL(record + "?task=" + job_id + "&unit=1");
+    await page.reload();
+    await expect(comparison.getByText("通过 · 本次模型意见")).toHaveCount(2);
+    expect(await review()).toEqual(saved);
+    expect((await detail()).result_ids).toEqual(before.result_ids);
+    const final = await (await page.request.get("/api" + answers)).json();
+    expect(
+      final.entries.map(
+        (item: { current: { body_md: string } }) => item.current.body_md,
+      ),
+    ).toEqual([revisedAnswer]);
+    expect(calls).toEqual(["extract", "review", "replay"]);
+  } finally {
+    release();
+    if (roles) await mutate(page, "/ai/config/roles", "PUT", { roles });
+    server.closeAllConnections();
+    server.close();
+  }
+});

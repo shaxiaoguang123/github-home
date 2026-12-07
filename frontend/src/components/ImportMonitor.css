@@ -191,3 +191,44 @@
 .intake-issues a {
   text-decoration: underline;
 }
+
+.trace-audit-plan {
+  display: grid;
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+.trace-audit-plan ul {
+  display: grid;
+  gap: 8px;
+}
+.trace-audit-plan small {
+  display: block;
+  color: var(--text-muted);
+}
+.trace-audit-target {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-alt);
+}
+.trace-audit-target dt {
+  color: var(--text-muted);
+}
+.trace-audit-question {
+  border-top: 1px solid var(--border);
+  margin-block: 14px 0;
+  padding-top: 12px;
+  overflow-wrap: anywhere;
+}
+.trace-audit-question h4 {
+  margin-block: 0 4px;
+}
+.trace-audit-opinions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  gap: 12px;
+  margin-top: 8px;
+}

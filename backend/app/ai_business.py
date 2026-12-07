@@ -265,6 +265,11 @@ def prepare_unit(db, job, index):
 
         if not still_missing(db, job):
             raise HTTPException(409, "题目已改变或已有参考答案")
+    if job.kind == "import_audit" and job.payload.get("audit_replay_of"):
+        from .audit_replay import stale_candidates
+
+        if stale_candidates(db, job):
+            raise HTTPException(409, "分片中的题目或来源已变化，请重新确认")
     if job.kind == "import_audit" and job.payload.keys() & {"manual_candidate", "document_source_id"}:
         from .import_audit import manual_audit_current
 

@@ -7,6 +7,7 @@ from pydantic import Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, load_only
 
+from . import audit_replay
 from .ai_config import Strict, digest
 from .ai_models import AIJob, Dispatch, ImportScope
 from .auth import require_admin
@@ -17,6 +18,7 @@ from .question_extraction import UNASSIGNED_OUTPUT
 from .scheduling import POOL, Capacity, lock
 
 router = APIRouter(prefix="/api/v3/imports", dependencies=[Depends(require_admin)])
+router.include_router(audit_replay.router)
 SPLIT_ERRORS = {"context_limit", "output_truncated"}
 
 
@@ -369,6 +371,7 @@ def stages(jid: int, db: Session = Depends(get_db)):
                 send_tables=bool(j.payload.get("send_tables")),
                 format_field=j.payload.get("field") if j.kind == "format" else None,
                 manual_audit=j.payload.get("manual_candidate"),
+                audit_replay=bool(j.payload.get("audit_replay_of")),
                 **activity(j),
                 review_units=attention(j),
                 joining=bool(j.payload.get("joining")),
@@ -474,6 +477,7 @@ def unit(jid: int, job_id: int, index: int, db: Session = Depends(get_db)):
         replay["followup"] = replay_followup(db, job, replay)[0]
     return dict(
         replay=replay,
+        **audit_replay.unit_details(db, job, index),
         review=retained,
         split=recovery[0] if recovery else None,
         split_needed=(

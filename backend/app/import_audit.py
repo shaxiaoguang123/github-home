@@ -508,6 +508,15 @@ def apply(db, job, index, result):
         for v in checked.verdicts
     ):
         raise ValueError("invalid_audit_tags")
+    if job.payload.get("audit_replay_of"):
+        from .audit_replay import stale_candidates
+        from .import_monitor import event
+
+        stale = stale_candidates(db, job)
+        if stale:
+            result["stale_candidates"] = stale
+            event(db, job.payload["import_id"], "audit.superseded", job=job.id, candidates=len(stale))
+        return
     if job.payload.keys() & {"manual_candidate", "document_source_id"}:
         if not manual_audit_current(db, job):
             from .import_monitor import event

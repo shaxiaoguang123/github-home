@@ -1,4 +1,5 @@
 import { flagLabels } from "./ReviewQueue";
+import { AuditReplayComparison, ReplayAudit, type AuditReplayResult } from "./AuditReplay";
 import { operationId } from "../lib/intake";
 import { useState, useSyncExternalStore } from "react";
 import { Link, useNavigate } from "react-router-dom";
@@ -20,6 +21,7 @@ type Work = {
   send_tables: boolean;
   format_field: "stem" | "answer" | null;
   manual_audit: string | null;
+  audit_replay?: boolean;
   id: number;
   kind: string;
   joining: boolean;
@@ -56,6 +58,8 @@ type Snapshot = {
   jobs: Work[];
 };
 type Unit = {
+  audit_replays?: { id: number; status: string }[];
+  audit_replay_result?: AuditReplayResult;
   review: { reason: string; blocks: number | null } | null;
   questions?: {
     ignored: number;
@@ -161,6 +165,7 @@ const verbs: Record<string, string> = {
   "parts.held": "受原文归属调整影响的分片保留待校对",
   "audit.superseded": "草稿或来源已更新，旧复核结果留档",
   "audit.candidate_queued": "单题独立复核已排队",
+  "audit.group_queued": "分片复核已排队",
   "audit.candidate_adopted": "已采用单题复核意见",
   "audit.source_queued": "已入库题的来源复核已排队",
   "parts.joined": "已按原文顺序合并",
@@ -576,6 +581,10 @@ function UnitPanel({
           </div>
         </section>
       )}
+      {u.audit_replays && (
+        <ReplayAudit jid={jid} job={job.id} index={index} history={u.audit_replays} states={states} />
+      )}
+      {u.audit_replay_result && <AuditReplayComparison jid={jid} result={u.audit_replay_result} />}
       {u.result != null && (
         <details>
           <summary>查看本段结构化结果</summary>
@@ -760,8 +769,12 @@ export function ImportMonitor({ jid }: { jid: number }) {
                     pick(null);
                   }}
                 >
-                  {j.manual_audit ? "单题独立复核" : kinds[j.kind] || j.kind} #
-                  {j.id}
+                  {j.audit_replay
+                    ? "分片复核重跑"
+                    : j.manual_audit
+                      ? "单题独立复核"
+                      : kinds[j.kind] || j.kind}{" "}
+                  #{j.id}
                   <small>
                     {j.joining
                       ? "等待合并"
@@ -779,9 +792,11 @@ export function ImportMonitor({ jid }: { jid: number }) {
               {job ? (
                 <>
                   <h3>
-                    {job.manual_audit
-                      ? "单题独立复核"
-                      : kinds[job.kind] || job.kind}
+                    {job.audit_replay
+                      ? "分片复核重跑"
+                      : job.manual_audit
+                        ? "单题独立复核"
+                        : kinds[job.kind] || job.kind}
                     {job.format_field &&
                       (job.format_field === "stem" ? " · 题干" : " · 来源答案")}
                     {job.send_tables && "（含本题表格裁图）"} · {job.done}/
