@@ -997,8 +997,62 @@ def _apply_saved(dispatch_id):
         db.commit()
 
 
+def save_provider_failure(dispatch_id, record, finished, retry_after, network_retries):
+    code = record["error_code"]
+    with SessionLocal() as db:
+        sched.lock(db)
+        d = db.get(Dispatch, dispatch_id)
+        if not d or d.state != "sent":
+            return
+        j = db.get(AIJob, d.job_id) if d.job_id else None
+        d.finished = finished
+        d.error = code
+        d.state = "failed"
+        sched.feedback(db, d, code, retry_after)
+        if j and j.attempt == record["attempt"] and j.status in ("running", "paused", "queued"):
+            paused = j.status == "paused"
+            idx, kind = record["index"], j.kind
+            j.runs = [*j.runs[:-1], record]
+            attempts = sum(r["index"] == idx and not r.get("before_split") for r in j.runs)
+            retry = kind not in ("probe", "evaluation") and (not j.max_calls or len(j.runs) < j.max_calls)
+            if code in sched.UNCERTAIN and kind not in ("probe", "research"):
+                d.state = "unknown"
+                j.status, j.error_code = "interrupted", "result_unknown"
+            else:
+                network = code in ("connect_failed", "rate_limited")
+                retry = retry and (
+                    (network and attempts <= network_retries)
+                    or (repairable_response(record) and response_failures(j.runs, idx) < 2)
+                )
+                if retry and network:
+                    import random
+
+                    d.retry_at = finished + min(60, 2**attempts) + random.random()
+                j.status, j.error_code = ("queued" if retry else "failed"), code
+                if paused or (kind != "probe" and code in sched.CONFIG_ERRORS):
+                    j.status = "paused"
+            research_event(db, j, "model.failed", step=idx + 1, code=code, status=j.status)
+            monitor.event(
+                db,
+                j.payload.get("import_id"),
+                "model.failed",
+                job=j.id,
+                unit=idx + 1,
+                reason=j.error_code,
+            )
+            if kind == "probe":
+                probe_record(
+                    db,
+                    j,
+                    "unsupported" if code in ("invalid_output", "http_400", "http_422") else "unknown",
+                )
+        db.commit()
+
+
 def run_next():
     """Reserve capacity under the write lock, then release SQLite before network I/O."""
+    if storage_retry.blocked():
+        return False
     with SessionLocal() as db:
         # An idle worker should not compete with note autosave for SQLite's writer lock.
         pending = db.scalar(select(AIJob.id).where(AIJob.status.in_(("queued", "running"))).limit(1))
@@ -1116,61 +1170,21 @@ def run_next():
                 schema_mode=validated_schema,
                 timeout=view["settings"]["timeout"],
             )
-    except Exception as e:
-        code = e.code if isinstance(e, ai_provider.ProviderError) else "provider_error"
-        with SessionLocal() as db:
-            sched.lock(db)
-            d = db.get(Dispatch, dispatch_id)
-            j = db.get(AIJob, jid)
-            if not d or d.state != "sent":
-                return True
-            d.finished = time.time()
-            d.error = code
-            d.state = "failed"
-            sched.feedback(db, d, code, getattr(e, "retry_after", 0))
-            if j and j.attempt == attempt and j.status in ("running", "paused", "queued"):
-                paused = j.status == "paused"
-                record.update(
-                    latency_ms=round((time.monotonic() - start) * 1000),
-                    status="failed",
-                    error_code=code,
-                    tokens=getattr(e, "tokens", None),
-                )
-                j.runs = [*j.runs[:-1], record]
-                attempts = sum(r["index"] == idx and not r.get("before_split") for r in j.runs)
-                retry = kind not in ("probe", "evaluation") and (not j.max_calls or len(j.runs) < j.max_calls)
-                if code in sched.UNCERTAIN and kind not in ("probe", "research"):
-                    d.state = "unknown"
-                    j.status, j.error_code = "interrupted", "result_unknown"
-                else:
-                    network = code in ("connect_failed", "rate_limited")
-                    retry = retry and (
-                        (network and attempts <= view["settings"]["retries"])
-                        or (repairable_response(record) and response_failures(j.runs, idx) < 2)
-                    )
-                    if retry and network:
-                        import random
-
-                        d.retry_at = time.time() + min(60, 2**attempts) + random.random()
-                    j.status, j.error_code = ("queued" if retry else "failed"), code
-                    if paused or (kind != "probe" and code in sched.CONFIG_ERRORS):
-                        j.status = "paused"
-                research_event(db, j, "model.failed", step=idx + 1, code=code, status=j.status)
-                monitor.event(
-                    db,
-                    j.payload.get("import_id"),
-                    "model.failed",
-                    job=j.id,
-                    unit=idx + 1,
-                    reason=j.error_code,
-                )
-                if kind == "probe":
-                    probe_record(
-                        db,
-                        j,
-                        "unsupported" if code in ("invalid_output", "http_400", "http_422") else "unknown",
-                    )
-            db.commit()
+    except Exception as exc:
+        record.update(
+            latency_ms=round((time.monotonic() - start) * 1000),
+            status="failed",
+            error_code=exc.code if isinstance(exc, ai_provider.ProviderError) else "provider_error",
+            tokens=getattr(exc, "tokens", None),
+        )
+        storage_retry.retry(
+            save_provider_failure,
+            dispatch_id,
+            record,
+            time.time(),
+            getattr(exc, "retry_after", 0),
+            view["settings"]["retries"],
+        )
         return True
     finished = time.time()
     try:

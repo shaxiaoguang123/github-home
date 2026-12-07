@@ -1524,6 +1524,77 @@ def test_sqlite_full_pauses_admission_and_keeps_returned_response(
     assert len(restored.runs) == 1 and not list(response_checkpoint.ROOT.glob("*.json"))
 
 
+@pytest.mark.parametrize(
+    ("error_code", "expected_status", "expected_error", "expected_dispatch"),
+    [
+        ("rate_limited", "queued", "rate_limited", "failed"),
+        ("timeout", "interrupted", "result_unknown", "unknown"),
+    ],
+)
+def test_worker_persists_provider_failure_after_sqlite_read_only(
+    admin_client, db, monkeypatch, tmp_path, error_code, expected_status, expected_error, expected_dispatch
+):
+    import sqlite3
+
+    from sqlalchemy import event
+
+    from app import storage_retry
+    from app.db import engine
+
+    install(db)
+    job = queue(db)
+    other = queue(db, "local-api")
+    monkeypatch.setattr(storage_retry, "READY", tmp_path / "ready")
+    monkeypatch.setattr(storage_retry, "BLOCKED", tmp_path / "blocked")
+    storage_retry.ready()
+    calls, waits, storage_errors = [], [], []
+    read_only = False
+
+    def restrict(conn, *args):
+        conn.execute(f"PRAGMA query_only={'ON' if read_only else 'OFF'}")
+
+    def observe(ctx):
+        storage_errors.append(ctx.original_exception.sqlite_errorcode)
+
+    def fail(*args, **kwargs):
+        nonlocal read_only
+        calls.append(1)
+        read_only = True
+        raise ai.ai_provider.ProviderError(error_code, 35)
+
+    def restore(delay):
+        nonlocal read_only
+        waits.append(delay)
+        assert storage_retry.blocked() and storage_retry.BLOCKED.exists()
+        assert not ai.run_next()
+        read_only = False
+
+    monkeypatch.setattr(ai.ai_provider, "generate", fail)
+    monkeypatch.setattr(storage_retry, "sleep", restore)
+    event.listen(engine, "checkout", restrict)
+    event.listen(engine, "handle_error", observe)
+    try:
+        assert ai.run_next()
+    finally:
+        event.remove(engine, "checkout", restrict)
+        event.remove(engine, "handle_error", observe)
+        engine.dispose()
+    assert waits == [2] and storage_errors == [sqlite3.SQLITE_READONLY]
+    assert calls == [1] and not storage_retry.blocked()
+    db.expire_all()
+    assert (job.status, job.error_code, job.attempt) == (expected_status, expected_error, 1)
+    assert (job.runs[0]["error_code"], len(job.runs)) == (error_code, 1)
+    assert other.status == "queued"
+    dispatch = db.scalar(select(Dispatch).where(Dispatch.job_id == job.id))
+    assert dispatch.state == expected_dispatch
+    if error_code == "rate_limited":
+        assert dispatch.retry_at and db.get(scheduling.ProviderSchedule, "local-api2").cooldown_until
+    else:
+        path = f"/api/v3/ai/jobs/{job.id}/resend"
+        unauthorized = {"attempt": job.attempt, "confirm_possible_charge": False}
+        assert admin_client.post(path, json=unauthorized).status_code == 409
+
+
 def test_partial_temp_is_quarantined(tmp_path, monkeypatch):
     from app import response_checkpoint as checkpoint
 
