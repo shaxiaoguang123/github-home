@@ -2,6 +2,8 @@
 
 ## 智能导入增量
 
+新端口的 301 题整套回归中，作者结构修复使 Python、Git、SQLite 三份均达到单文件门槛。合计 300/301 题答精确、284 道正确自动私有入库。逐条检查了数据库中的正式 Markdown、来源区间和 282 段代码。主分类匹配 294 道，含 4 道 Go 被归入 Python 的错分。`uv run --locked pytest -q backend/tests` 通过 469 项，Ruff、TypeScript、ESLint、65 项前端单元和生产构建通过。`E2E_WEBKIT=1 E2E_SUITE=flows pnpm --dir frontend exec playwright test v3.spec.ts v3_documents.spec.ts v3_import.spec.ts v3_sizes.spec.ts import_recovery.spec.ts next_stream_probe.spec.ts` 通过 65 项，核对了 14 种尺寸、亮暗色、减少动画、阶段进度及第二会话恢复。浏览器使用真实应用和隔离库，供应商错误用测试边界复现。本地预览已更新并验证健康，实体手机未参加此轮。 [验收记录](PUBLIC_FAQ_IMPORT.md#原作者问答范围修复的-301-题复测)
+
 Word 原生表格按可核对的行列信息及作者标注的答案范围复核。同一 Redis 表格题用真实模型复核通过，来源 Markdown 与答复原样保留，12 题混合批次均正确自动私有入库。 [表格复核验收](IMPORT_ENGINE.md#word-表格题的原文复核)
 
 明确语言与主分类相冲突时可沿原稿只复查分类，分片记录显示初判和新建议。真实 api2 重放已记录的错分回执后将 Rust 题改归 Rust，对同一批 12 题另外完成全真实复测，题答与主分类均匹配。 [分类验收](IMPORT_ENGINE.md#明确语言分类冲突的复查)

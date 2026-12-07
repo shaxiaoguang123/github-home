@@ -574,5 +574,481 @@
     "matched_old_tables": 46,
     "verified_attachments": 1,
     "preview_backup_files": 105
+  },
+  "table_scope_rerun": {
+    "revision": "9e7529f35799fd0b9e08e17d1a092a41a9e442b4",
+    "clean_checkout": true,
+    "workers": 4,
+    "files": {
+      "go": {
+        "extracted": 36,
+        "stem_exact": 36,
+        "answer_exact": 36,
+        "category_exact": 36,
+        "stored_exact": 33,
+        "stored_inexact": 0,
+        "stored_duplicates": 0,
+        "reference_leaks": 0,
+        "calls": 40,
+        "reported_tokens": 117117,
+        "calls_with_usage": 40,
+        "strict_gate": true,
+        "seconds": 175.07,
+        "held_reasons": {
+          "uncertain_boundary": 2,
+          "low_confidence": 2,
+          "format_review": 1
+        },
+        "peak_in_flight": 4,
+        "errors": {},
+        "expected": 36,
+        "exit_code": 0
+      },
+      "python": {
+        "extracted": 28,
+        "stem_exact": 26,
+        "answer_exact": 26,
+        "category_exact": 26,
+        "stored_exact": 22,
+        "stored_inexact": 0,
+        "stored_duplicates": 0,
+        "reference_leaks": 0,
+        "calls": 24,
+        "reported_tokens": 87799,
+        "calls_with_usage": 24,
+        "strict_gate": false,
+        "seconds": 137.34,
+        "held_reasons": {
+          "page_unassigned": 3,
+          "uncertain_boundary": 3,
+          "format_review": 2,
+          "low_confidence": 1,
+          "code_truncated": 1
+        },
+        "peak_in_flight": 4,
+        "errors": {
+          "invalid_result": 1
+        },
+        "expected": 28,
+        "exit_code": 1
+      },
+      "git": {
+        "extracted": 20,
+        "stem_exact": 20,
+        "answer_exact": 20,
+        "category_exact": 20,
+        "stored_exact": 18,
+        "stored_inexact": 0,
+        "stored_duplicates": 0,
+        "reference_leaks": 0,
+        "calls": 12,
+        "reported_tokens": 63299,
+        "calls_with_usage": 12,
+        "strict_gate": false,
+        "seconds": 94.08,
+        "held_reasons": {
+          "same_batch_similar": 2
+        },
+        "peak_in_flight": 1,
+        "errors": {
+          "invalid_result": 1
+        },
+        "expected": 22,
+        "exit_code": 1
+      },
+      "sqlite": {
+        "extracted": 28,
+        "stem_exact": 28,
+        "answer_exact": 27,
+        "category_exact": 28,
+        "stored_exact": 25,
+        "stored_inexact": 0,
+        "stored_duplicates": 0,
+        "reference_leaks": 0,
+        "calls": 10,
+        "reported_tokens": 44456,
+        "calls_with_usage": 10,
+        "strict_gate": false,
+        "seconds": 94.51,
+        "held_reasons": {
+          "page_unassigned": 3
+        },
+        "peak_in_flight": 3,
+        "errors": {},
+        "expected": 28,
+        "exit_code": 1
+      },
+      "js-zh": {
+        "extracted": 155,
+        "stem_exact": 155,
+        "answer_exact": 155,
+        "category_exact": 155,
+        "stored_exact": 146,
+        "stored_inexact": 0,
+        "stored_duplicates": 0,
+        "reference_leaks": 0,
+        "calls": 42,
+        "reported_tokens": 280390,
+        "calls_with_usage": 42,
+        "strict_gate": true,
+        "seconds": 167.37,
+        "held_reasons": {
+          "format_review": 7,
+          "unresolved_image": 3,
+          "same_batch_similar": 2
+        },
+        "peak_in_flight": 4,
+        "errors": {},
+        "expected": 155,
+        "exit_code": 0
+      },
+      "exercism-key": {
+        "extracted": 32,
+        "stem_exact": 32,
+        "answer_exact": 32,
+        "category_exact": 32,
+        "stored_exact": 32,
+        "stored_inexact": 0,
+        "stored_duplicates": 0,
+        "reference_leaks": 0,
+        "calls": 20,
+        "reported_tokens": 102222,
+        "calls_with_usage": 19,
+        "strict_gate": true,
+        "seconds": 51.09,
+        "held_reasons": {},
+        "peak_in_flight": 4,
+        "errors": {
+          "invalid_output": 1
+        },
+        "expected": 32,
+        "exit_code": 0
+      }
+    },
+    "totals": {
+      "extracted": 299,
+      "stem_exact": 297,
+      "answer_exact": 296,
+      "category_exact": 297,
+      "stored_exact": 276,
+      "stored_inexact": 0,
+      "stored_duplicates": 0,
+      "reference_leaks": 0,
+      "calls": 148,
+      "reported_tokens": 695283,
+      "calls_with_usage": 147,
+      "expected": 301,
+      "evaluated": 301,
+      "precision": 0.9933110367892977,
+      "recall": 0.9867109634551495,
+      "answer_accuracy": 0.9833887043189369,
+      "automatic_rate": 0.9169435215946844,
+      "strict_gate": false
+    },
+    "provider": "local-api2",
+    "model": "gpt-6-luna",
+    "independent_audit": false,
+    "markdown_verification": {
+      "go": {
+        "counts": {
+          "questions": 33,
+          "private_source_answers": 33,
+          "checked_code_blocks": 24,
+          "exact_code_blocks": 24,
+          "exact_formatted_questions": 33
+        },
+        "problems": []
+      },
+      "python": {
+        "counts": {
+          "questions": 22,
+          "private_source_answers": 22,
+          "checked_code_blocks": 0,
+          "exact_code_blocks": 0,
+          "exact_formatted_questions": 22
+        },
+        "problems": []
+      },
+      "git": {
+        "counts": {
+          "questions": 18,
+          "private_source_answers": 18,
+          "checked_code_blocks": 0,
+          "exact_code_blocks": 0,
+          "exact_formatted_questions": 18
+        },
+        "problems": []
+      },
+      "sqlite": {
+        "counts": {
+          "questions": 25,
+          "private_source_answers": 25,
+          "checked_code_blocks": 4,
+          "exact_code_blocks": 4,
+          "exact_formatted_questions": 25
+        },
+        "problems": []
+      },
+      "js-zh": {
+        "counts": {
+          "questions": 146,
+          "private_source_answers": 146,
+          "checked_code_blocks": 157,
+          "exact_code_blocks": 157,
+          "exact_formatted_questions": 146
+        },
+        "problems": []
+      },
+      "exercism-key": {
+        "counts": {
+          "questions": 32,
+          "private_source_answers": 32,
+          "checked_code_blocks": 67,
+          "exact_code_blocks": 67,
+          "exact_formatted_questions": 32
+        },
+        "problems": []
+      }
+    },
+    "restore_drill": {
+      "restored_tables": 14,
+      "uploads": 2,
+      "schema": "0019_citations",
+      "sessions_reset": true
+    }
+  },
+  "authored_faq_rerun": {
+    "revision": "9c541c4e8308bdae6bb2dc83d7a5b30fb1b16287",
+    "clean_checkout": false,
+    "workers": 4,
+    "files": {
+      "go": {
+        "extracted": 36,
+        "stem_exact": 35,
+        "answer_exact": 35,
+        "category_exact": 31,
+        "stored_exact": 33,
+        "stored_inexact": 0,
+        "stored_duplicates": 0,
+        "reference_leaks": 0,
+        "calls": 41,
+        "reported_tokens": 117715,
+        "calls_with_usage": 41,
+        "strict_gate": true,
+        "seconds": 172.22,
+        "held_reasons": {
+          "uncertain_boundary": 2,
+          "duplicate_candidate": 1,
+          "low_confidence": 1
+        },
+        "peak_in_flight": 4,
+        "errors": {},
+        "expected": 36,
+        "exit_code": 0
+      },
+      "python": {
+        "extracted": 28,
+        "stem_exact": 28,
+        "answer_exact": 28,
+        "category_exact": 28,
+        "stored_exact": 27,
+        "stored_inexact": 0,
+        "stored_duplicates": 0,
+        "reference_leaks": 0,
+        "calls": 14,
+        "reported_tokens": 70045,
+        "calls_with_usage": 14,
+        "strict_gate": true,
+        "seconds": 38.74,
+        "held_reasons": {
+          "page_unassigned": 1
+        },
+        "peak_in_flight": 4,
+        "errors": {},
+        "expected": 28,
+        "exit_code": 0
+      },
+      "git": {
+        "extracted": 22,
+        "stem_exact": 22,
+        "answer_exact": 22,
+        "category_exact": 20,
+        "stored_exact": 20,
+        "stored_inexact": 0,
+        "stored_duplicates": 0,
+        "reference_leaks": 0,
+        "calls": 11,
+        "reported_tokens": 58045,
+        "calls_with_usage": 11,
+        "strict_gate": true,
+        "seconds": 32.83,
+        "held_reasons": {
+          "same_batch_similar": 2
+        },
+        "peak_in_flight": 4,
+        "errors": {},
+        "expected": 22,
+        "exit_code": 0
+      },
+      "sqlite": {
+        "extracted": 28,
+        "stem_exact": 28,
+        "answer_exact": 28,
+        "category_exact": 28,
+        "stored_exact": 26,
+        "stored_inexact": 0,
+        "stored_duplicates": 0,
+        "reference_leaks": 0,
+        "calls": 11,
+        "reported_tokens": 44396,
+        "calls_with_usage": 11,
+        "strict_gate": true,
+        "seconds": 29.97,
+        "held_reasons": {
+          "page_unassigned": 2
+        },
+        "peak_in_flight": 4,
+        "errors": {},
+        "expected": 28,
+        "exit_code": 0
+      },
+      "js-zh": {
+        "extracted": 155,
+        "stem_exact": 155,
+        "answer_exact": 155,
+        "category_exact": 155,
+        "stored_exact": 146,
+        "stored_inexact": 0,
+        "stored_duplicates": 0,
+        "reference_leaks": 0,
+        "calls": 44,
+        "reported_tokens": 274551,
+        "calls_with_usage": 42,
+        "strict_gate": true,
+        "seconds": 163.29,
+        "held_reasons": {
+          "unresolved_image": 5,
+          "format_review": 7,
+          "same_batch_similar": 2
+        },
+        "peak_in_flight": 4,
+        "errors": {
+          "invalid_output": 2
+        },
+        "expected": 155,
+        "exit_code": 0
+      },
+      "exercism-key": {
+        "extracted": 32,
+        "stem_exact": 32,
+        "answer_exact": 32,
+        "category_exact": 32,
+        "stored_exact": 32,
+        "stored_inexact": 0,
+        "stored_duplicates": 0,
+        "reference_leaks": 0,
+        "calls": 19,
+        "reported_tokens": 103955,
+        "calls_with_usage": 19,
+        "strict_gate": true,
+        "seconds": 50.34,
+        "held_reasons": {},
+        "peak_in_flight": 4,
+        "errors": {},
+        "expected": 32,
+        "exit_code": 0
+      }
+    },
+    "totals": {
+      "extracted": 301,
+      "stem_exact": 300,
+      "answer_exact": 300,
+      "category_exact": 294,
+      "stored_exact": 284,
+      "stored_inexact": 0,
+      "stored_duplicates": 0,
+      "reference_leaks": 0,
+      "calls": 140,
+      "reported_tokens": 668707,
+      "calls_with_usage": 138,
+      "expected": 301,
+      "evaluated": 301,
+      "precision": 0.9966777408637874,
+      "recall": 0.9966777408637874,
+      "answer_accuracy": 0.9966777408637874,
+      "automatic_rate": 0.9435215946843853,
+      "strict_gate": true
+    },
+    "provider": "local-api2",
+    "model": "gpt-6-luna",
+    "independent_audit": false,
+    "checkout_note": "Only this report and the Markdown acceptance log changed during the run. Backend, frontend, scripts and dependency files matched the recorded revision throughout.",
+    "markdown_verification": {
+      "go": {
+        "counts": {
+          "questions": 33,
+          "private_source_answers": 33,
+          "checked_code_blocks": 18,
+          "exact_code_blocks": 18,
+          "exact_formatted_questions": 33
+        },
+        "problems": []
+      },
+      "python": {
+        "counts": {
+          "questions": 27,
+          "private_source_answers": 27,
+          "checked_code_blocks": 28,
+          "exact_code_blocks": 28,
+          "exact_formatted_questions": 27
+        },
+        "problems": []
+      },
+      "git": {
+        "counts": {
+          "questions": 20,
+          "private_source_answers": 20,
+          "checked_code_blocks": 8,
+          "exact_code_blocks": 8,
+          "exact_formatted_questions": 20
+        },
+        "problems": []
+      },
+      "sqlite": {
+        "counts": {
+          "questions": 26,
+          "private_source_answers": 26,
+          "checked_code_blocks": 4,
+          "exact_code_blocks": 4,
+          "exact_formatted_questions": 26
+        },
+        "problems": []
+      },
+      "js-zh": {
+        "counts": {
+          "questions": 146,
+          "private_source_answers": 146,
+          "checked_code_blocks": 157,
+          "exact_code_blocks": 157,
+          "exact_formatted_questions": 146
+        },
+        "problems": []
+      },
+      "exercism-key": {
+        "counts": {
+          "questions": 32,
+          "private_source_answers": 32,
+          "checked_code_blocks": 67,
+          "exact_code_blocks": 67,
+          "exact_formatted_questions": 32
+        },
+        "problems": []
+      }
+    },
+    "classification_findings": {
+      "go_misfiled_as_python": 4,
+      "git_stored_as_version_control": 1,
+      "git_held_as_system_administration": 1
+    }
   }
 }
