@@ -1,0 +1,221 @@
+{
+  "date": "2026-12-08",
+  "revision": "1dc8e02",
+  "provider": "local-api2",
+  "model": "gpt-6-luna",
+  "workers": 4,
+  "cold_results": {
+    "math": {
+      "expected": 34,
+      "extracted": 16,
+      "stored": 0,
+      "stored_exact": 0,
+      "exact": 6,
+      "exact_stems": 6,
+      "exact_answers": 7,
+      "reference_leaks": 3,
+      "unsafe_stored": 0,
+      "context_required": 25,
+      "stored_with_required_context": [],
+      "stored_exact_and_safe": 0,
+      "image_jobs": 0,
+      "worked_examples": 0,
+      "table_images": 1,
+      "audit": true,
+      "seconds": 219.1,
+      "calls": 26,
+      "tokens": 102893,
+      "unassigned": 16,
+      "states": {
+        "completed": 16
+      },
+      "errors": {
+        "invalid_result": 5
+      },
+      "dispatch_states": [
+        [
+          "applied",
+          "",
+          21
+        ],
+        [
+          "invalid",
+          "invalid_result",
+          5
+        ]
+      ],
+      "stored_private": 0,
+      "stored_total": 0,
+      "grouped_candidates": [
+        {
+          "head": [
+            "p001-b007"
+          ],
+          "covered": [
+            "1a",
+            "1b",
+            "1c",
+            "1d"
+          ],
+          "stored": false
+        },
+        {
+          "head": [
+            "p002-b011"
+          ],
+          "covered": [
+            "2a",
+            "2b"
+          ],
+          "stored": false
+        },
+        {
+          "head": [
+            "p005-b016"
+          ],
+          "covered": [
+            "6a",
+            "6b"
+          ],
+          "stored": false
+        },
+        {
+          "head": [
+            "p006-b012"
+          ],
+          "covered": [
+            "7a",
+            "7b"
+          ],
+          "stored": false
+        },
+        {
+          "head": [
+            "p007-b021"
+          ],
+          "covered": [
+            "8a",
+            "8b"
+          ],
+          "stored": false
+        },
+        {
+          "head": [
+            "p011-b009"
+          ],
+          "covered": [
+            "12a",
+            "12b1",
+            "12b2",
+            "12b3",
+            "12b4",
+            "12b5",
+            "12b6",
+            "12b7",
+            "12b8",
+            "12b9",
+            "12b10"
+          ],
+          "stored": false
+        }
+      ],
+      "stored_touching_must_review": [],
+      "stored_reference_leaks": []
+    },
+    "algo": {
+      "expected": 6,
+      "extracted": 8,
+      "stored": 0,
+      "stored_exact": 0,
+      "exact": 4,
+      "exact_stems": 5,
+      "exact_answers": 4,
+      "reference_leaks": 3,
+      "unsafe_stored": 0,
+      "context_required": 6,
+      "stored_with_required_context": [],
+      "stored_exact_and_safe": 0,
+      "image_jobs": 0,
+      "worked_examples": 0,
+      "table_images": 0,
+      "audit": true,
+      "seconds": 102.73,
+      "calls": 11,
+      "tokens": 43181,
+      "unassigned": 14,
+      "states": {
+        "completed": 8
+      },
+      "errors": {
+        "invalid_result": 1
+      },
+      "dispatch_states": [
+        [
+          "applied",
+          "",
+          10
+        ],
+        [
+          "invalid",
+          "invalid_result",
+          1
+        ]
+      ],
+      "stored_private": 0,
+      "stored_total": 0,
+      "grouped_candidates": [],
+      "stored_touching_must_review": [],
+      "stored_reference_leaks": []
+    }
+  },
+  "line_orientation_experiment": {
+    "3": {
+      "true": {
+        "matched": 1,
+        "total": 3,
+        "lines": 32
+      },
+      "false": {
+        "matched": 2,
+        "total": 3,
+        "lines": 32
+      }
+    },
+    "5": {
+      "true": {
+        "matched": 1,
+        "total": 3,
+        "lines": 32
+      },
+      "false": {
+        "matched": 3,
+        "total": 3,
+        "lines": 32
+      }
+    }
+  },
+  "production_ocr_retest": {
+    "revision": "3768875",
+    "math_blocks": 422,
+    "changed_lines": 7,
+    "changed_pages": [
+      1,
+      3,
+      5
+    ],
+    "checked_phrases_by_page": {
+      "3": {
+        "before": 1,
+        "after": 2,
+        "checks": 3
+      },
+      "5": {
+        "before": 1,
+        "after": 3,
+        "checks": 3
+      }
+    },
+    "identical_raster_blocks": 234,
+    "raster_pages": 9
+  }
+}
