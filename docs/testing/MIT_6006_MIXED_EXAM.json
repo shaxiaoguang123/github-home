@@ -28,7 +28,7 @@
     24,
     25
   ],
-  "unit_policy": "Score each separately graded item against the printed prompt and solution. Shared premises are listed by parent problem. They are required context for independent practice but are outside each item's exclusive stem and answer. Problems 5 and 9 are standalone.",
+  "unit_policy": "Score each separately graded item against the printed prompt and solution. Shared premises are listed by parent problem and subsequent changes are listed by item. They are required context for independent practice and remain outside each item's exclusive stem and answer. Problems 5 and 9 are standalone.",
   "shared_premises": {
     "3": [
       6,
@@ -60,6 +60,11 @@
       2,
       23
     ]
+  },
+  "additional_premises": {
+    "10c": [22, 15, 17],
+    "10d": [22, 15, 17],
+    "10e": [22, 15, 17]
   },
   "manual_only": [
     "6b",
@@ -155,7 +160,7 @@
     {"number": "8f", "page": 18, "stem": [5, 18], "answer": [19, 27]},
     {"number": "9", "page": 19, "stem": [2, 13], "answer": [[19, 14, 49], [20, 2, 23]]},
     {"number": "10a", "page": 21, "stem": [24, 26], "answer": [27, 29]},
-    {"number": "10b", "page": 22, "stem": [2, 4], "answer": [5, 17]},
+    {"number": "10b", "page": 22, "stem": [2, 4], "answer": [5, 14]},
     {"number": "10c", "page": 22, "stem": [18, 20], "answer": [[23, 2, 18]]},
     {"number": "10d", "page": 24, "stem": [2, 3], "answer": [4, 10]},
     {"number": "10e", "page": 24, "stem": [11, 12], "answer": [13, 25]}
