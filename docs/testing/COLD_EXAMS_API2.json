@@ -334,5 +334,58 @@
     "remaining_source_pages": [
       4
     ]
+  },
+  "proof_and_page_scope_recheck": {
+    "revision": "c3e261e",
+    "provider": "local-api2",
+    "model": "gpt-6-luna",
+    "workers": 4,
+    "base_url": "http://localhost:52011/v1",
+    "results": {
+      "math": {
+        "expected": 34,
+        "extracted": 34,
+        "exact_stems": 34,
+        "exact_answers": 34,
+        "exact": 34,
+        "stored": 2,
+        "stored_exact": 2,
+        "reference_leaks": 0,
+        "unsafe_stored": 0,
+        "unassigned": 6,
+        "calls": 53,
+        "tokens": 171253,
+        "seconds": 125.1,
+        "errors": {},
+        "states": {
+          "completed": 55
+        },
+        "stored_exact_items": [
+          "4a",
+          "4b"
+        ]
+      },
+      "raster": {
+        "expected": 6,
+        "extracted": 6,
+        "exact_stems": 6,
+        "exact_answers": 6,
+        "exact": 6,
+        "stored": 0,
+        "stored_exact": 0,
+        "reference_leaks": 0,
+        "unsafe_stored": 0,
+        "unassigned": 57,
+        "calls": 13,
+        "tokens": 57606,
+        "seconds": 48.96,
+        "errors": {},
+        "states": {
+          "completed": 15
+        },
+        "stored_exact_items": []
+      }
+    },
+    "scanned_technical_items_with_required_context": 3
   }
 }
