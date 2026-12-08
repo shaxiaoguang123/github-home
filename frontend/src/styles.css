@@ -5892,3 +5892,7 @@ dialog.editor-fullscreen::backdrop { background: #12251d60; }
 .dispatch-row p{margin:4px 0;font-variant-numeric:tabular-nums}
 .dispatch-row small{color:var(--text-muted)}
 .dispatch-row+.dispatch-row{margin-top:8px}
+
+.practice-category-summary section{padding:12px 0;border-bottom:1px solid var(--border)}
+.practice-category-summary h3,.practice-category-summary p{margin:0}
+.practice-category-summary p{color:var(--muted);overflow-wrap:anywhere}

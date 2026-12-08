@@ -447,6 +447,29 @@ export function PracticePage() {
     if (active.isError) return <ErrorState error={active.error} />;
     if (s.status === "completed" || position >= questions.length) {
       const rated = s.answers?.filter((a: any) => a.rating) || [];
+      const categoryResults = new Map<number | null, {
+        name: string; total: number; rated: number; difficult: number; seconds: number;
+      }>();
+      const answers = new Map<number, { rating: number | null; duration_seconds: number }>(
+        s.answers.map((a: any) => [a.content_id, a]),
+      );
+      for (const item of questions) {
+        const key = item.category_id ?? null;
+        const group = categoryResults.get(key) ?? {
+          name: item.category_name || "未分类", total: 0, rated: 0, difficult: 0, seconds: 0,
+        };
+        const answer = answers.get(item.id);
+        group.total++;
+        group.seconds += answer?.duration_seconds || 0;
+        if (answer?.rating != null) {
+          group.rated++;
+          if (answer.rating <= 2) group.difficult++;
+        }
+        categoryResults.set(key, group);
+      }
+      const groups = [...categoryResults.values()].sort(
+        (a, b) => b.difficult - a.difficult || a.name.localeCompare(b.name, "zh-CN"),
+      );
       return (
         <div className="practice-session">
           <PageHead
@@ -484,6 +507,24 @@ export function PracticePage() {
               )}{" "}
               分钟
             </p>
+            {!!s.missing_ids?.length && (
+              <p>另有 {s.missing_ids.length} 道题已不可用，分类复盘仅包含当前可查看的题目。</p>
+            )}
+            <h2>分类复盘</h2>
+            <p className="muted">按本轮自评统计，需要再练包括「完全忘记」和「回答困难」。</p>
+            {groups.length ? (
+              <div className="practice-category-summary">
+                {groups.map((group, index) => (
+                  <section key={index}>
+                    <h3>{group.name}</h3>
+                    <p>
+                      {group.total} 题 · 已评价 {group.rated} · 需要再练 {group.difficult}
+                      {" "}· 未评价 {group.total - group.rated} · 用时 {Math.floor(group.seconds / 60)} 分 {group.seconds % 60} 秒
+                    </p>
+                  </section>
+                ))}
+              </div>
+            ) : <p>当前没有可查看的题目。</p>}
             <h2>需要再练的题目</h2>
             {questions
               .filter((q) =>

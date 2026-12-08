@@ -141,6 +141,43 @@ test("private tools fit phone and desktop", async ({ page }, info) => {
   }
 });
 
+test("practice recap groups real ratings and unanswered questions by category", async ({ page, browserName }, info) => {
+  await page.setViewportSize(browserName === "webkit" ? { width: 390, height: 844 } : { width: 1440, height: 900 });
+  if (browserName === "webkit") await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
+  await login(page);
+  const alpha = await (await mutate(page, "/categories", "POST", { name: unique("分类甲") })).json();
+  const beta = await (await mutate(page, "/categories", "POST", { name: unique("分类乙") })).json();
+  const a = await create(page, "question", { category_id: alpha.id });
+  const b = await create(page, "question", { category_id: alpha.id });
+  const c = await create(page, "question", { category_id: beta.id });
+  const session = await (await mutate(page, "/practice", "POST", {
+    question_ids: [a.id, b.id, c.id], clock: "up",
+  })).json();
+  await mutate(page, "/practice/" + session.id + "/answer", "POST", {
+    content_id: a.id, answer: "需要复习", rating: 1, duration_seconds: 67,
+  });
+  await mutate(page, "/practice/" + session.id + "/answer", "POST", {
+    content_id: b.id, answer: "已掌握", rating: 4, duration_seconds: 12,
+  });
+  await mutate(page, "/practice/" + session.id + "/answer", "POST", {
+    content_id: c.id, answer: "未自评", duration_seconds: 5,
+  });
+  await mutate(page, "/practice/" + session.id, "PATCH", { status: "completed" });
+  await page.goto("/workspace/practice?session=" + session.id);
+  await expect(page.getByRole("heading", { name: "本轮练习复盘" })).toBeVisible();
+  const groups = page.locator(".practice-category-summary section");
+  await expect(groups).toHaveCount(2);
+  await expect(groups.nth(0)).toHaveCSS("padding-top", "12px");
+  await expect(groups.nth(0)).toContainText(alpha.name);
+  await expect(groups.nth(0)).toContainText("2 题 · 已评价 2 · 需要再练 1 · 未评价 0 · 用时 1 分 19 秒");
+  await expect(groups.nth(1)).toContainText(beta.name);
+  await expect(groups.nth(1)).toContainText("1 题 · 已评价 0 · 需要再练 0 · 未评价 1 · 用时 0 分 5 秒");
+  await expect(page.getByRole("link", { name: new RegExp(a.title) })).toBeVisible();
+  await page.screenshot({ path: info.outputPath("practice-category-summary.png") });
+  await page.reload();
+  await expect(groups.nth(0)).toContainText("需要再练 1");
+});
+
 test("two devices resume the same practice and stale work cannot overwrite the answer", async ({
   page,
   browser,
