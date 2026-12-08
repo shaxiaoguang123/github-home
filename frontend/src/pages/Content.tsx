@@ -49,6 +49,7 @@ import {
 } from "../lib/contentApi";
 import {
   collectionBack,
+  withReturnTo,
   useCollectionRoute,
   useCollectionScroll,
 } from "../lib/collectionRoute";
@@ -80,7 +81,11 @@ import {
   tabPanel,
   cn,
 } from "../components/ui";
-import { AnswerLibrary } from "../components/AnswerLibrary";
+import { QuestionReader } from "../components/QuestionReader";
+import { PublicationPanel } from "../components/PublicationPanel";
+import { ProjectMediaPicker } from "../components/ProjectMediaPicker";
+import { RelatedQuestionPicker } from "../components/RelatedQuestionPicker";
+import { RestoreContentDialog } from "../components/RestoreContentDialog";
 import { Markdown, MarkdownEditor } from "../components/markdown/Deferred";
 import { KnowledgeLinks } from "../components/KnowledgeLinks";
 import { ContentRelations } from "../components/ContentRelations";
@@ -214,11 +219,12 @@ export default function ContentList({
     [batchCategory, setBatchCategory] = useState(""),
     [batchVisibility, setBatchVisibility] = useState(""),
     [batchTags, setBatchTags] = useState(""),
-    [deleteOpen, setDeleteOpen] = useState(false);
+    [deleteOpen, setDeleteOpen] = useState(false),
+    [restoreOpen, setRestoreOpen] = useState(false);
   const nav = useNavigate();
   const search = useDebounce(q);
-  const query = useQuery(
-    collectionQuery({
+  const query = useQuery({
+    ...collectionQuery({
       kind,
       q: search,
       category_id: category,
@@ -240,11 +246,21 @@ export default function ContentList({
           : undefined,
       deleted: trash,
     }),
+    enabled: q === search,
+  });
+  const detailQuery = useQuery(
+    contentQuery(kind === "question" && item ? String(item) : undefined),
   );
   const waitingForResults = q !== search || query.isPending;
   const remember = useCollectionScroll(!waitingForResults && !!query.data);
   const openEditor = (id: number) =>
-    nav(`/workspace/editor/${id}`, { state: remember() });
+    nav(
+      withReturnTo(
+        `/workspace/editor/${id}`,
+        location.pathname + location.search,
+      ),
+      { state: remember() },
+    );
   const cats = useQuery<PageResult<Category>>({
     queryKey: ["categories"],
     queryFn: () => api("/categories"),
@@ -287,21 +303,32 @@ export default function ContentList({
   useEffect(() => {
     setDetail((previous) => {
       if (!item) return null;
-      // A debounced list query may still be loading after the reader starts writing an answer.
-      if (!query.data) return previous?.id === item ? previous : null;
-      return query.data.items.find((c) => c.id === item) ?? null;
+      // The list is a bounded summary; readers always load the complete record.
+      if (!detailQuery.data) return previous?.id === item ? previous : null;
+      return detailQuery.data.id === item ? detailQuery.data : null;
     });
-  }, [item, query.data]);
+  }, [item, detailQuery.data]);
   const list = query.data?.items || [];
-  async function batch(action: string, changes?: any) {
+  async function batch(
+    action: string,
+    changes?: Record<string, unknown>,
+    republish = false,
+  ) {
     try {
-      await post("/content/batch", { ids: selected, action, changes });
+      await post("/content/batch", {
+        ids: selected,
+        action,
+        changes,
+        republish,
+      });
       await invalidateContent(qc);
       toast("批量操作已保存");
       setSelected([]);
       setBatchOpen(false);
       setDeleteOpen(false);
+      setRestoreOpen(false);
     } catch (e) {
+      if (action === "restore") throw e;
       errorToast(e);
     }
   }
@@ -309,7 +336,11 @@ export default function ContentList({
     try {
       await patch(`/content/${c.id}/personal`, { favorite: !c.favorite });
       await invalidatePersonal(qc);
-      if (detail?.id === c.id) setDetail({ ...c, favorite: !c.favorite });
+      setDetail((previous) =>
+        previous?.id === c.id
+          ? { ...previous, favorite: !c.favorite }
+          : previous,
+      );
     } catch (e) {
       errorToast(e);
     }
@@ -408,9 +439,15 @@ export default function ContentList({
             <IconButton
               label="阅读内容"
               onClick={() =>
-                nav(`/workspace/editor/${row.original.id}?view=read`, {
-                  state: remember(),
-                })
+                nav(
+                  withReturnTo(
+                    `/workspace/editor/${row.original.id}?view=read`,
+                    location.pathname + location.search,
+                  ),
+                  {
+                    state: remember(),
+                  },
+                )
               }
             >
               <BookOpen size={16} />
@@ -504,7 +541,10 @@ export default function ContentList({
               </Button>
               <Button asChild>
                 <Link
-                  to={`/workspace/new/${kind}`}
+                  to={withReturnTo(
+                    `/workspace/new/${kind}`,
+                    location.pathname + location.search,
+                  )}
                   state={{
                     collection: location.pathname + location.search,
                     collectionKey: location.key,
@@ -764,7 +804,7 @@ export default function ContentList({
                 size="sm"
                 variant="ghost"
                 onClick={() =>
-                  trash ? void batch("restore") : setDeleteOpen(true)
+                  trash ? setRestoreOpen(true) : setDeleteOpen(true)
                 }
               >
                 {trash ? "恢复所选" : "移至回收站"}
@@ -899,14 +939,32 @@ export default function ContentList({
             </Button>
           </div>
         </section>
+        {kind === "question" && item && !detail && (
+          <aside className="question-detail">
+            {detailQuery.isError ? (
+              <ErrorState
+                error={detailQuery.error}
+                retry={() => void detailQuery.refetch()}
+              />
+            ) : (
+              <Loading />
+            )}
+          </aside>
+        )}
         {kind === "question" && detail && (
           <aside className="question-detail">
             <div className="question-detail-top">
               <Badge>{difficultyLabels[detail.difficulty || "easy"]}</Badge>
               <div>
                 <Link
-                  to={"/workspace/questions/" + detail.id}
+                  to={withReturnTo(
+                    "/workspace/questions/" + detail.id,
+                    location.pathname + location.search,
+                  )}
+                  onClick={remember}
                   state={{
+                    collection: location.pathname + location.search,
+                    collectionKey: location.key,
                     back: location.pathname + location.search,
                     ids: list.map((c) => c.id),
                     offset: (page - 1) * 30,
@@ -929,36 +987,7 @@ export default function ContentList({
                 </IconButton>
               </div>
             </div>
-            <h2>{detail.title}</h2>
-            <div className="tag-list">
-              {detail.tags?.map((t) => (
-                <Badge key={t}>{t}</Badge>
-              ))}
-            </div>
-            <Markdown content={detail.body} />
-            <AnswerLibrary
-              key={"answers-" + detail.id}
-              questionId={detail.id}
-              reviewSources
-            />
-            {Object.entries({
-              personal_notes: "我的笔记",
-              oral_answer: "原口述版",
-              followups: "原追问",
-              explanation: "原理",
-              code: "代码",
-              pitfalls: "易错点",
-            }).map(([key, title]) => {
-              const value = detail[key as keyof Content];
-              return typeof value === "string" && value ? (
-                <details key={key}>
-                  <summary>{title}</summary>
-                  <Markdown content={value} />
-                </details>
-              ) : null;
-            })}
-            <ContentRelations extra={detail.extra || {}} />
-            <KnowledgeLinks key={detail.id} contentId={detail.id} />
+            <QuestionReader item={detail} />
             <div className="question-detail-foot">
               <small>掌握程度</small>
               <select
@@ -992,6 +1021,25 @@ export default function ContentList({
           </aside>
         )}
       </div>
+      <RestoreContentDialog
+        open={restoreOpen}
+        onOpenChange={setRestoreOpen}
+        label={`选中的 ${selected.length} 条内容`}
+        canRepublish={
+          selected.length > 0 &&
+          selected.every((id) =>
+            list.some(
+              (row) =>
+                row.id === id &&
+                row.visibility === "public" &&
+                row.status === "published",
+            ),
+          )
+        }
+        onRestore={async (republish) => {
+          await batch("restore", undefined, republish);
+        }}
+      />
       <Modal open={batchOpen} onOpenChange={setBatchOpen} title="批量修改内容">
         <Field label="移动到分类">
           <select
@@ -1095,17 +1143,20 @@ const questionFields = [
   ["pitfalls", "易错点"],
 ];
 export function ContentEditor() {
+  const editorCache = useQueryClient();
   const loc = useLocation();
   const { id, kind: routeKind } = useParams();
   const nav = useNavigate(),
     [converting, setConverting] = useState(false),
     [tab, setTab] = useState("body"),
     [history, setHistory] = useState(false),
-    [dossierOpen, setDossierOpen] = useState(false),
+    [dossierOpen, setDossierOpen] = useState(loc.hash === "#project-dossier"),
     [preview, setPreview] = useState(
       new URLSearchParams(loc.search).get("view") === "read",
     ),
     [remove, setRemove] = useState(false),
+    [restore, setRestore] = useState(false),
+    [publishRequest, setPublishRequest] = useState(0),
     [convert, setConvert] = useState<"question" | "task" | "summary" | null>(
       null,
     ),
@@ -1213,7 +1264,11 @@ export function ContentEditor() {
     <div className={cn("content-editor-page", preview && "content-read-mode")}>
       <div className="editor-page-head">
         <Link
-          {...collectionBack(loc.state, `/workspace/content/${kind}`)}
+          {...collectionBack(
+            loc.state,
+            `/workspace/content/${kind}`,
+            loc.search,
+          )}
           className="back-link"
         >
           {kindLabels[kind]}
@@ -1363,8 +1418,33 @@ export function ContentEditor() {
           </Button>
         </section>
       )}
+      {kind === "project" && (
+        <nav className="project-context-nav" aria-label="当前项目">
+          <a href="#project-description">项目介绍</a>
+          {id && (
+            <a href="#project-dossier" onClick={() => setDossierOpen(true)}>
+              技术档案与相关题目
+            </a>
+          )}
+          <a href="#project-media" onClick={() => setPreview(false)}>
+            图片与附件
+          </a>
+          {id && (
+            <button
+              type="button"
+              disabled={busy || conflict}
+              onClick={() => setPublishRequest((value) => value + 1)}
+            >
+              公开检查与预览
+            </button>
+          )}
+        </nav>
+      )}
       <div className="editor-main-grid">
-        <section className="editor-main">
+        <section
+          className="editor-main"
+          id={kind === "project" ? "project-description" : undefined}
+        >
           {preview ? (
             <h1 className="private-reading-title">{draft.title || "未命名"}</h1>
           ) : (
@@ -1618,14 +1698,32 @@ export function ContentEditor() {
                   整理为独立公开经验
                 </Button>
               )}
+              <RelatedQuestionPicker
+                ids={draft.extra.related_question_ids || []}
+                onChange={(ids) => extra("related_question_ids", ids)}
+                disabled={busy}
+              />
               <p className="form-hint">
                 面试原始记录保持私有。公开经验单独编辑，只包含主动填写的标题与正文。
               </p>
             </section>
           )}
+          {kind === "project" && !preview && (
+            <div id="project-media">
+              <ProjectMediaPicker
+                cover={draft.extra.cover || ""}
+                images={draft.extra.images || []}
+                onChangeCover={(url) => extra("cover", url)}
+                onChangeImages={(images) => extra("images", images)}
+                disabled={busy}
+              />
+            </div>
+          )}
           {id && kind === "project" && (
             <details
               className="private-project-dossier"
+              id="project-dossier"
+              open={dossierOpen}
               onToggle={(e) => setDossierOpen(e.currentTarget.open)}
             >
               <summary>私有项目档案与证据</summary>
@@ -1645,10 +1743,47 @@ export function ContentEditor() {
         <aside className="editor-properties">
           <div ref={setOutline} />
           <h3>内容设置</h3>
+          {id &&
+            !draft.deleted_at &&
+            kind !== "note" &&
+            (kind !== "interview" || draft.is_published_summary) && (
+              <PublicationPanel
+                contentId={Number(id)}
+                version={draft.version}
+                dirty={dirty}
+                busy={busy || conflict}
+                request={publishRequest}
+                prepare={async () => {
+                  const saved = dirty
+                    ? await save(false, true)
+                    : await api<Content>(`/content/${id}`);
+                  if (saved)
+                    editorCache.setQueryData(
+                      ["content-detail", String(id)],
+                      saved,
+                    );
+                  return saved;
+                }}
+                onChangeContent={adopt}
+              />
+            )}
+          {kind === "note" && (
+            <p className="form-hint">
+              笔记保留私有，使用“另存博客草稿”创建独立公开版本。已有公开笔记保留历史链接。
+            </p>
+          )}
           <Field label="发布状态">
             <select
               value={draft.status}
-              onChange={(e) => change("status", e.target.value)}
+              onChange={(e) => {
+                if (
+                  e.target.value === "published" &&
+                  draft.visibility === "public" &&
+                  kind !== "note"
+                )
+                  setPublishRequest((value) => value + 1);
+                else change("status", e.target.value);
+              }}
             >
               <option value="draft">草稿</option>
               <option value="published">已发布</option>
@@ -1659,12 +1794,33 @@ export function ContentEditor() {
             <select
               value={draft.visibility}
               disabled={kind === "interview" && !draft.is_published_summary}
-              onChange={(e) => change("visibility", e.target.value)}
+              onChange={(e) => {
+                if (
+                  e.target.value === "public" &&
+                  draft.status === "published" &&
+                  kind !== "note"
+                )
+                  setPublishRequest((value) => value + 1);
+                else change("visibility", e.target.value);
+              }}
             >
               <option value="private">私有</option>
-              <option value="public">公开</option>
+              <option
+                value="public"
+                disabled={
+                  !id ||
+                  (kind === "note" && query.data?.visibility !== "public")
+                }
+              >
+                公开
+              </option>
             </select>
           </Field>
+          {!id && (
+            <p className="form-hint">
+              保存草稿后，可检查图片与附件并公开发布。
+            </p>
+          )}
           <Field label="所属分类">
             <select
               value={draft.category_id || ""}
@@ -1783,7 +1939,6 @@ export function ContentEditor() {
               ["github_url", "GitHub 链接"],
               ["demo_url", "在线体验链接"],
               ["project_status", "项目状态"],
-              ["cover", "封面图片地址"],
               ["tech_stack", "技术栈"],
             ].map(([k, l]) => (
               <Field label={l} key={k}>
@@ -1801,15 +1956,19 @@ export function ContentEditor() {
               </Field>
             ))}
           {kind === "project" && (
-            <Field label="项目图片（每行一个本地附件地址）">
-              <textarea
-                rows={3}
-                value={(draft.extra.images || []).join("\n")}
-                onChange={(e) =>
-                  extra("images", e.target.value.split("\n").filter(Boolean))
-                }
-              />
-            </Field>
+            <>
+              <Field
+                label="项目摘要"
+                hint="用于首页和项目列表，简要说明项目解决的问题。"
+              >
+                <textarea
+                  rows={4}
+                  maxLength={600}
+                  value={draft.extra.summary || ""}
+                  onChange={(e) => extra("summary", e.target.value)}
+                />
+              </Field>
+            </>
           )}
           {kind === "algorithm" &&
             [
@@ -1906,15 +2065,7 @@ export function ContentEditor() {
                   <Button
                     variant="secondary"
                     size="sm"
-                    onClick={async () => {
-                      try {
-                        await post(`/content/${id}/restore-trash`);
-                        toast("内容已恢复");
-                        nav(`/workspace/content/${kind}`);
-                      } catch (e) {
-                        errorToast(e);
-                      }
-                    }}
+                    onClick={() => setRestore(true)}
                   >
                     从回收站恢复
                   </Button>
@@ -1940,6 +2091,28 @@ export function ContentEditor() {
           )}
         </aside>
       </div>
+      <RestoreContentDialog
+        open={restore}
+        onOpenChange={setRestore}
+        label={`“${draft.title}”`}
+        canRepublish={
+          draft.visibility === "public" && draft.status === "published"
+        }
+        onRestore={async (republish) => {
+          const restored = await post<Content>(`/content/${id}/restore-trash`, {
+            republish,
+          });
+          adopt(restored);
+          await refresh();
+          toast(republish ? "内容已恢复并重新公开" : "内容已恢复为私有草稿");
+          const back = collectionBack(
+            loc.state,
+            `/workspace/content/${kind}`,
+            loc.search,
+          );
+          nav(back.to, { state: back.state });
+        }}
+      />
       <Modal open={history} onOpenChange={setHistory} title="历史版本" wide>
         <div className="revision-list">
           {revisions.isLoading ? (
@@ -2016,7 +2189,12 @@ export function ContentEditor() {
                   `/content/${id}${draft.deleted_at ? "/purge?confirm=true" : ""}`,
                 );
                 await refresh();
-                nav(`/workspace/content/${kind}`);
+                const back = collectionBack(
+                  loc.state,
+                  `/workspace/content/${kind}`,
+                  loc.search,
+                );
+                nav(back.to, { state: back.state });
                 toast(draft.deleted_at ? "内容已永久删除" : "内容已移至回收站");
               } catch (e) {
                 errorToast(e);

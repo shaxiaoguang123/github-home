@@ -122,6 +122,16 @@ beforeEach(() => {
   mocks.refresh.mockResolvedValue(undefined);
   mocks.api.mockImplementation(async (path: string) => {
     if (path === "/content/1") return current;
+    if (path === "/content/1/publication-check")
+      return {
+        content_id: 1,
+        version: current.version,
+        published: current.visibility === "public",
+        attachments: [],
+        blockers: [],
+        warnings: [],
+        public_url: "/interviews/1",
+      };
     if (path === "/content/2")
       return record({
         id: 2,
@@ -137,7 +147,11 @@ beforeEach(() => {
   mocks.patch.mockImplementation(
     async (path: string, payload: Record<string, unknown>) =>
       path === "/content/1"
-        ? { ...current, ...payload, version: Number(payload.version) + 1 }
+        ? (current = {
+            ...current,
+            ...payload,
+            version: Number(payload.version) + 1,
+          })
         : { due: payload.due },
   );
 });
@@ -179,7 +193,9 @@ describe("private interview and sanitized summary controls", () => {
       expect(screen.getByRole("button", { name: "保存" })).toBeEnabled(),
     );
     fireEvent.change(visibility, { target: { value: "public" } });
-    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "确认公开发布" }),
+    );
     await waitFor(() =>
       expect(mocks.patch).toHaveBeenLastCalledWith(
         "/content/1",
@@ -324,6 +340,7 @@ describe("responsive content categories", () => {
     let finishSearch: (() => void) | undefined;
     mocks.api.mockImplementation(async (path: string) => {
       if (path === "/answers/1") return { entries: [], reflections: [] };
+      if (path === "/content/1") return question;
       if (path.startsWith("/content?")) {
         if (!new URLSearchParams(path.split("?")[1]).has("q")) return results;
         return new Promise((resolve) => {
