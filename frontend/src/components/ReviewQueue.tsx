@@ -21,6 +21,9 @@ export interface ReviewDraft {
   auto_hold?: { reasons: string[]; pages: number[]; block_ids?: string[] };
   chapter?: string;
   duplicate_id?: number | null;
+  duplicate_assessment?: {
+    comparisons: { question_id: number; relation: "same" | "different" | "uncertain"; reason: string }[];
+  };
   gap_suggestions?: {
     block_ids: string[];
     marker?: string;

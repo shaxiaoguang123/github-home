@@ -41,6 +41,7 @@ export async function manifest(files: File[], path: string) {
         ...Object.fromEntries(params),
         parallel: params.get("parallel") === "true",
         format_ai: params.get("format_ai") === "true",
+        ...(params.has("semantic_duplicates") && { semantic_duplicates: params.get("semantic_duplicates") === "true" }),
       }
     : null;
   const entries = [];

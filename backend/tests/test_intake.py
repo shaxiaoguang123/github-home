@@ -27,6 +27,34 @@ def install_model(c, db, url="http://localhost:9981"):
     return c.get("/api/ai/config").json()["active_profiles"]["m"]
 
 
+def test_semantic_review_requires_authorized_reviewer_and_survives_manifest(admin_client, db):
+    c = admin_client
+    profile = install_model(c, db)
+    raw = b"Why is a mutex useful?\nIt protects a critical section."
+    batch = str(uuid4())
+    base = "/api/v3/imports"
+    manifest = dict(
+        batch=batch,
+        files=[dict(name="study.txt", size=len(raw), sha256=hashlib.sha256(raw).hexdigest())],
+        automatic=dict(model="m", profile=profile, semantic_duplicates=True),
+    )
+    assert c.post(base + "/batches", json=manifest).status_code == 422
+    assert c.post(base, params={"batch": batch, "model": "m", "profile": profile, "semantic_duplicates": True},
+                  files={"file": ("study.txt", raw, "text/plain")}).status_code == 422
+    manifest["automatic"].update(reviewer="m", reviewer_profile=profile)
+    row = c.post(base + "/batches", json=manifest)
+    assert row.is_success, row.text
+    uploaded = c.post(
+        base, params=dict(batch=batch, model="m", profile=profile, reviewer="m", reviewer_profile=profile,
+                          semantic_duplicates=True),
+        headers={"X-Intake-File": str(row.json()[0]["id"])}, files={"file": ("study.txt", raw, "text/plain")},
+    )
+    assert uploaded.is_success, uploaded.text
+    process_job(uploaded.json()["id"])
+    task = db.scalar(select(AIJob).where(AIJob.kind == "extract"))
+    assert task.payload["request"]["semantic_duplicates"] is True
+
+
 def test_resume_exact_file_and_repeat_finish(admin_client, db):
     c = admin_client
     content = b"x" * CHUNK + b"end"

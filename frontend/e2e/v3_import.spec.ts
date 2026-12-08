@@ -272,8 +272,19 @@ test("one authorization imports a file, audits it, generates only missing answer
     await page.getByRole("button", { name: /AI 自动整理/ }).click();
     await expect(page.getByLabel("拆题模型")).toContainText(id);
     await page.getByRole("checkbox", { name: /独立复核/ }).check();
+    await expect(page.getByRole("checkbox", { name: /语义查重/ })).toBeChecked();
+    for (const theme of ["light", "dark"] as const) {
+      await page.setViewportSize(theme === "light" ? { width: 1440, height: 900 } : { width: 390, height: 844 });
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" });
+      await page.getByRole("checkbox", { name: /语义查重/ }).scrollIntoViewIfNeeded();
+      await page.screenshot({ path: info.outputPath("semantic-authorization-" + theme + ".png") });
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
     await page.getByRole("checkbox", { name: /只为缺失答案/ }).check();
-    page.once("dialog", (d) => d.accept());
+    page.once("dialog", (d) => {
+      expect(d.message()).toContain("相似已有题的标题和题干");
+      return d.accept();
+    });
     const sent = page.waitForResponse((r) =>
       r.url().includes("/api/v3/imports?"),
     );
@@ -283,6 +294,7 @@ test("one authorization imports a file, audits it, generates only missing answer
       buffer: Buffer.from(title + "\n撤销修改\n" + missing),
     });
     expect(new URL((await sent).url()).searchParams.has("budget")).toBe(false);
+    expect(new URL((await sent).url()).searchParams.get("semantic_duplicates")).toBe("true");
     const upload = await (await sent).json();
     const running = page
       .locator(".import-row")

@@ -1258,6 +1258,7 @@ function Workbench({
                   {!!row.similar_questions?.length && (
                     <fieldset className="sr-similar">
                       <legend>可能相似的已有题目</legend>
+                      {row.duplicate_assessment && <p>模型判断仅供参考；旧题修改后结果可能已失效。</p>}
                       {row.similar_questions.map((q) => (
                         <div className="sr-match" key={q.id}>
                           <label>
@@ -1282,6 +1283,11 @@ function Workbench({
                               关联 #{q.id} · {q.title}
                             </span>
                           </label>
+                          {row.duplicate_assessment?.comparisons.filter((c) => c.question_id === q.id).map((c) => (
+                            <p key={c.question_id}>
+                              模型判断：{c.relation === "same" ? "可能相同" : c.relation === "different" ? "不同题" : "无法确定"} · {c.reason}
+                            </p>
+                          ))}
                           <Button
                             variant="ghost"
                             size="sm"

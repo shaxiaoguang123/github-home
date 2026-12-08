@@ -27,6 +27,7 @@ def main():
     parser.add_argument("--live-api2", action="store_true", required=True)
     parser.add_argument("--api-file", type=Path, required=True)
     parser.add_argument("--output", type=Path)
+    parser.add_argument("--semantic", action="store_true", help="Authorize sending synthetic existing titles and stems to the reviewer")
     args = parser.parse_args()
     fixture = json.loads(FIXTURE.read_text())
     cases = [next(row for row in fixture if row["id"] == key) for key in CASE_IDS]
@@ -81,7 +82,11 @@ def main():
             ) + "\n\n4. Rust 中所有权是什么？\n答：值有唯一所有者，作用域结束时释放。"
             profile = client.get("/api/ai/config").json()["active_profiles"][model["id"]]
             response = client.post(
-                "/api/v3/imports", params={"model": model["id"], "profile": profile, "batch": str(uuid4())},
+                "/api/v3/imports", params={
+                    "model": model["id"], "profile": profile, "batch": str(uuid4()),
+                    **({"reviewer": model["id"], "reviewer_profile": profile, "semantic_duplicates": True}
+                       if args.semantic else {}),
+                },
                 files={"file": ("duplicate-pilot.md", text.encode(), "text/markdown")},
             )
             response.raise_for_status()
@@ -117,6 +122,7 @@ def main():
                 case_ids=CASE_IDS, seconds=round(time.monotonic() - start, 2), calls=len(receipts),
                 tokens=sum(r.get("tokens") or 0 for r in receipts),
                 calls_with_usage=sum(r.get("tokens") is not None for r in receipts), states=states,
+                semantic_review=args.semantic,
                 cases=[dict(
                     id=case["id"], held=any(case["candidate"] in d["title"] for d in drafts),
                     stored=any(case["candidate"] in title for title in stored),

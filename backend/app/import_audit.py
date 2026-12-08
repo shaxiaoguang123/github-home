@@ -45,6 +45,32 @@ class AuthoredAudit(StrictModel):
     verdicts: list[AuthoredVerdict] = Field(min_length=1, max_length=12)
 
 
+class DuplicateComparison(StrictModel):
+    question_id: int = Field(gt=0)
+    relation: Literal["same", "different", "uncertain"]
+    reason: str = Field(min_length=1, max_length=300)
+
+
+class SemanticVerdict(Verdict):
+    duplicate_comparisons: list[DuplicateComparison] = Field(default_factory=list, max_length=3)
+
+
+class AuthoredSemanticVerdict(AuthoredVerdict):
+    duplicate_comparisons: list[DuplicateComparison] = Field(default_factory=list, max_length=3)
+
+
+class SemanticAudit(StrictModel):
+    verdicts: list[SemanticVerdict] = Field(min_length=1, max_length=12)
+
+
+class AuthoredSemanticAudit(StrictModel):
+    verdicts: list[AuthoredSemanticVerdict] = Field(min_length=1, max_length=12)
+
+
+def audit_schema(authored, semantic):
+    return (AuthoredSemanticAudit if authored else SemanticAudit) if semantic else (AuthoredAudit if authored else Audit)
+
+
 AUTHORED_POLICY = """
 作者边界复核协议 v2。authored_pair=true 表示程序已按作者折叠答案、题号或显式答案标注核对题答对应关系。逐项检查原文是否被完整保留、主分类是否与内容匹配。
 题目可以由标题、规则、例子和代码共同表述，无须出现问号或“实现”这类指令。源答案中的简化、局限或可疑实现属于原文内容，保留原样。只在能指出缺少或错配的原文块、明显不相关的主分类等实际导入问题时返回 review。
@@ -368,10 +394,16 @@ def enqueue_audit(db, source, units, *, revision=None, stream=False):
     job.prompt_snapshot = {
         **job.prompt_snapshot,
         "audit_protocol": 2 if authored else 1,
+        "semantic_duplicates": bool(request.get("semantic_duplicates")) and not bool(replay_prompts),
         "system_prompt": job.prompt_snapshot["system_prompt"] + ("\n" + AUTHORED_POLICY if authored else ""),
     }
+    groups = []
     if any(unit.get("document_classification_context") for unit in source.units):
-        job.prompt_snapshot = compose(db, job.prompt_snapshot, ["faq_taxonomy"])
+        groups.append("faq_taxonomy")
+    if job.prompt_snapshot["semantic_duplicates"]:
+        groups.append("duplicate_audit")
+    if groups:
+        job.prompt_snapshot = compose(db, job.prompt_snapshot, groups)
     source.payload = {**source.payload, "audit_job": job.id}
     return job
 
@@ -389,6 +421,7 @@ def schedule(db, source, review, ir, *, candidate_ids=None):
     from .question_extraction import text_question_sections
 
     replay = bool(source.payload.get("replay_prompts"))
+    semantic = bool(source.payload["request"].get("semantic_duplicates")) and not replay
     stream = candidate_ids is not None and not replay
     if candidate_ids is not None and not candidate_ids:
         return
@@ -455,6 +488,14 @@ def schedule(db, source, review, ir, *, candidate_ids=None):
         for bid in unit["source_question_ids"]
     }
     following = {}
+    if semantic:
+        from .auto_import import unchanged_batch_questions
+        from .semantic_duplicates import snapshot
+
+        candidates = [d for d in review.drafts if candidate_ids is None or d["id"] in candidate_ids]
+        related = snapshot(db, candidates, same_batch_ids=unchanged_batch_questions(db, source))
+    else:
+        related = {}
     for draft in review.drafts:
         if candidate_ids is not None and draft["id"] not in candidate_ids:
             continue
@@ -467,6 +508,8 @@ def schedule(db, source, review, ir, *, candidate_ids=None):
         )
         if item is None:
             continue
+        if draft["id"] in related:
+            item["related_questions"] = related[draft["id"]]
         item["category_name"] = category_labels.get(draft.get("category_id")) or draft.get("new_category") or ""
         if topic := faq_context.get(draft["id"]):
             item["document_classification_context"] = topic
@@ -487,7 +530,7 @@ def schedule(db, source, review, ir, *, candidate_ids=None):
         unit = dict(
             candidates=group,
             categories=source.units[0]["categories"],
-            output_schema=(AuthoredAudit if authored else Audit).model_json_schema(),
+            output_schema=audit_schema(authored, semantic).model_json_schema(),
         )
         unit["_contract"] = (
             "category_name 是这题选中的实际分类名。结合题面独立核对，不以已有分类 ID 或拆题理由代替核对。"
@@ -595,6 +638,10 @@ def publish_verdicts(db, job, work_id, entries):
             ):
                 skipped += 1
                 continue
+            if job.prompt_snapshot.get("semantic_duplicates"):
+                from .semantic_duplicates import record
+
+                record(draft, inputs[ident], verdict)
             verdict = source_verdict(verdict, inputs[ident])
             if inputs[ident].get("cross_page_premise") and verdict["decision"] == "accept":
                 verdict = {
@@ -624,7 +671,8 @@ def publish_verdicts(db, job, work_id, entries):
 
 def apply(db, job, index, result):
     authored = job.prompt_snapshot.get("audit_protocol") == 2
-    checked = (AuthoredAudit if authored else Audit).model_validate(result)
+    semantic = bool(job.prompt_snapshot.get("semantic_duplicates"))
+    checked = audit_schema(authored, semantic).model_validate(result)
     expected = {r["id"]: r for r in job.units[index]["candidates"]}
     if len(checked.verdicts) != len(expected) or {r.id for r in checked.verdicts} != expected.keys():
         raise ValueError("incomplete_audit")
@@ -633,6 +681,12 @@ def apply(db, job, index, result):
         for v in checked.verdicts
     ):
         raise ValueError("invalid_audit_tags")
+    if semantic:
+        for verdict in checked.verdicts:
+            compared = [c.question_id for c in verdict.duplicate_comparisons]
+            allowed = {q["id"] for q in expected[verdict.id].get("related_questions", [])}
+            if len(compared) != len(set(compared)) or not set(compared) <= allowed:
+                raise ValueError("invalid_duplicate_comparison")
     if job.payload.get("audit_replay_of"):
         from .audit_replay import stale_candidates
         from .import_monitor import event
@@ -671,10 +725,12 @@ def apply(db, job, index, result):
         result["validation"] = "superseded"
         return
     verdicts = {}
+    assessments = {}
     for unit, part in zip(job.units, [*job.results, result], strict=True):
         inputs = {candidate["id"]: candidate for candidate in unit["candidates"]}
         for verdict in part["verdicts"]:
             verdicts[verdict["id"]] = source_verdict(verdict, inputs[verdict["id"]])
+            assessments[verdict["id"]] = (inputs[verdict["id"]], verdict)
     review.drafts = [
         {
             **d,
@@ -690,6 +746,13 @@ def apply(db, job, index, result):
         }
         for d in review.drafts
     ]
+    if semantic:
+        from .semantic_duplicates import record
+
+        for draft in review.drafts:
+            if draft["id"] in assessments:
+                record(draft, *assessments[draft["id"]])
+        review.drafts = list(review.drafts)
     db.flush()
     apply_safe(db, source, review)
 

@@ -80,6 +80,9 @@ def mark_duplicates(db, drafts, *, same_batch_ids=()):
     if not drafts:
         return drafts
 
+    def fuzzy_title(title):
+        return _normalized(re.sub(r"^\s{0,3}#{1,6}\s+", "", title))
+
     def grams(title):
         return {title[i : i + 3] for i in range(len(title) - 2)} if len(title) >= 7 else set()
 
@@ -94,9 +97,9 @@ def mark_duplicates(db, drafts, *, same_batch_ids=()):
         .where(Content.kind == "question", Content.deleted_at.is_(None))
         .order_by(Content.id)
     ):
-        key = _normalized(title)
-        exact.setdefault(key, cid)
+        exact.setdefault(_normalized(title), cid)
         if cid not in same_batch_ids:
+            key = fuzzy_title(title)
             titles[cid] = title
             normalized_titles[cid] = key
             fingerprints[cid] = set()
@@ -105,8 +108,8 @@ def mark_duplicates(db, drafts, *, same_batch_ids=()):
                 fingerprints[cid].add(ident)
                 postings[gram].append(cid)
     for draft in drafts:
-        key = _normalized(draft["title"])
-        duplicate = exact.get(key)
+        key = fuzzy_title(draft["title"])
+        duplicate = exact.get(_normalized(draft["title"]))
         tokens = grams(key)
         # Include several shared terms even when a closer question monopolizes the rarest grams.
         rare = sorted((g for g in tokens if postings.get(g)), key=lambda g: (len(postings[g]), g))[:32]
@@ -374,6 +377,7 @@ class Analyze(StrictModel):
     table_profile: str | None = Field(None, max_length=64, exclude_if=lambda v: v is None)
     audit_model: str | None = Field(None, max_length=80)
     audit_profile: str | None = Field(None, max_length=64)
+    semantic_duplicates: bool = Field(default=False, exclude_if=lambda v: not v)
     automatic: bool = False
     generate_missing: bool = False
     answer_model: str | None = Field(None, max_length=120)
@@ -424,6 +428,8 @@ def queue_extraction(db, jid, data, *, replay_prompts=None):
     from .intake import table_permission
 
     table_permission(db, data.automatic and data.format_ai, data.table_model, data.table_profile)
+    if data.semantic_duplicates and (not data.automatic or not data.audit_model or not data.audit_profile):
+        raise HTTPException(422, "语义查重需要自动导入并明确授权复核模型")
     if source.error == AUTOMATIC_AUTH_EXPIRED and (
         not data.model_profile or (data.generate_missing and not data.answer_profile)
     ):

@@ -398,6 +398,7 @@ def _checkpoint(
                                 table_profile=request.get("table_profile"),
                                 audit_model=request.get("reviewer"),
                                 audit_profile=request.get("reviewer_profile"),
+                                semantic_duplicates=request.get("semantic_duplicates", False),
                                 model_id=request["model"],
                                 token_limit=request.get("budget"),
                                 generate_missing=bool(request["answer"]),

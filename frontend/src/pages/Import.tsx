@@ -115,6 +115,7 @@ export default function ImportPage() {
   const [tableModel, setTableModel] = useState("");
   const [formatAI, setFormatAI] = useState(true);
   const [audit, setAudit] = useState(false);
+  const [semanticDuplicates, setSemanticDuplicates] = useState(true);
   const [automatic, setAutomatic] = useState(false),
     [generateMissing, setGenerateMissing] = useState(false);
   const [position, setPosition] = useState(""),
@@ -386,6 +387,7 @@ export default function ImportPage() {
         }
         query.set("reviewer", reviewer);
         query.set("reviewer_profile", registry.data.active_profiles[reviewer]);
+        if (semanticDuplicates) query.set("semantic_duplicates", "true");
       }
       if (generateMissing) {
         query.set("answer", answerModel);
@@ -403,7 +405,8 @@ export default function ImportPage() {
               : "") +
             imageScope +
             (audit
-              ? "原文片段与候选题另发至 " + service(reviewModel) + " 独立复核。"
+              ? "原文片段与候选题另发至 " + service(reviewModel) + " 独立复核。" +
+                (semanticDuplicates ? "每道候选的最多 3 道相似已有题的标题和题干也会发送给复核模型。" : "")
               : "") +
             (generateMissing
               ? "缺失答案的题干另发至 " +
@@ -818,6 +821,12 @@ export default function ImportPage() {
               </label>
               {audit &&
                 modelPicker("复核模型", reviewChoice, pickReview, "review")}
+              {audit && (
+                <label>
+                  <input type="checkbox" checked={semanticDuplicates} onChange={(e) => setSemanticDuplicates(e.target.checked)} />
+                  语义查重 · 发送相似已有题的标题和题干，由模型判断是否为不同题
+                </label>
+              )}
               <label>
                 <input
                   type="checkbox"

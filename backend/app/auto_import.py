@@ -220,6 +220,19 @@ def uncertain_pages(rows, blocks, notes, unassigned):
     return {blocks[b]["page"] for b in pending - scoped}
 
 
+def unchanged_batch_questions(db, job):
+    versions = job.payload.get("automatic_result", {}).get("versions", {})
+    if not versions:
+        return set()
+    return {
+        ident
+        for ident, version in db.execute(
+            select(Content.id, Content.version).where(Content.id.in_(list(map(int, versions))))
+        )
+        if version == versions[str(ident)]
+    }
+
+
 def apply_safe(db, job, review, *, only=None, candidate_ids=None, receipt_suffix=""):
     from .ai_business import Generate, queue_answers
     from .ai_models import AIJob
@@ -239,17 +252,7 @@ def apply_safe(db, job, review, *, only=None, candidate_ids=None, receipt_suffix
     audit_job = db.get(AIJob, job.payload["audit_job"]) if job.payload.get("audit_job") else None
     audit_states = audit_job.payload.get("candidate_states", {}) if audit_job else {}
     progressive = bool(job.payload.get("publish_by_part") or audit_states)
-    batch_ids = set()
-    if progressive:
-        versions = job.payload.get("automatic_result", {}).get("versions", {})
-        if versions:
-            batch_ids = {
-                ident
-                for ident, version in db.execute(
-                    select(Content.id, Content.version).where(Content.id.in_(list(map(int, versions))))
-                )
-                if version == versions[str(ident)]
-            }
+    batch_ids = unchanged_batch_questions(db, job) if progressive else set()
     candidates = [dict(d) for d in review.drafts]
     selected = [
         d
@@ -327,6 +330,13 @@ def apply_safe(db, job, review, *, only=None, candidate_ids=None, receipt_suffix
             # The complete section proves that these suggested blocks belong outside this question.
             d.pop("gap_suggestions", None)
         holds = list(d.get("flags", []))
+        if request.get("semantic_duplicates") and d.get("duplicate_assessment"):
+            from .semantic_duplicates import distinct
+
+            if distinct(db, d) and "duplicate_candidate" in holds:
+                holds.remove("duplicate_candidate")
+            elif "duplicate_candidate" not in holds:
+                holds.append("duplicate_candidate")
         frame = frames.get(d["id"])
         if frame:
             if d["question_block_ids"] != frame["stem"] or d["answer_block_ids"] != frame["answer"]:

@@ -34,6 +34,7 @@ class Authorization(Strict):
     profile: Hash
     reviewer: ID | None = None
     reviewer_profile: Hash | None = None
+    semantic_duplicates: bool = Field(default=False, exclude_if=lambda v: not v)
     answer: ID | None = None
     answer_profile: Hash | None = None
     parallel: bool = False
@@ -65,6 +66,8 @@ def validate(db, options):
 
     req = options.get("automatic_request")
     if req:
+        if req.get("semantic_duplicates") and not req.get("reviewer"):
+            raise HTTPException(422, "语义查重需要明确选择复核模型")
         table_permission(db, req.get("format_ai"), req.get("table_model"), req.get("table_profile"))
         for role, key, signature in [
             ("text", "model", "profile"),
