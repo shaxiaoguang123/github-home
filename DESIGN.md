@@ -57,3 +57,48 @@ Content is rendered through the shared Markdown renderer. External embedded imag
 Review 1920×1080, 1440×900, 1366×768, 768×1024 and 390×844. Every major route needs desktop/mobile light/dark evidence. Check readability, density, alignment, visible focus, overflow, dialogs, form labels, navigation and scroll behavior. Inspect screenshots as images; automated dimensions alone do not constitute visual review. Keep actual observations in docs/testing/VISUAL_REVIEW.md.
 
 Private user data and biography must never be fabricated to decorate a screen. Original demonstration records are explicitly labelled and removable.
+
+## 2026-12 产品体验升级：已实现的容器与响应式规范
+
+本节记录 `codex/margin-product-refinement` 的实际实现，保留前文作为设计演进记录。数值以 [styles.css](frontend/src/styles.css)、[共享 UI 组件](frontend/src/components/ui/index.tsx) 和 [ContentReading.css](frontend/src/components/ContentReading.css) 为准；测试结论见 [设计验证记录](docs/testing/PRODUCT_REFINEMENT_DESIGN.md)，不能仅凭本规范判断页面已经验收。
+
+### 颜色与容器职责
+
+继续使用暖白、近黑和青绿色。当前默认浅色 `--bg` 为 `#fbfaf7`、`--surface` 为 `#fff`、`--text` 为 `#252822`、`--text-muted` 为 `#64685d`、`--border` 为 `#e6e6df`；深色分别为 `#141614`、`#1c1f1b`、`#eceee7`、`#a3aa9c`、`#33382e`。浅色强调色默认 `#2f7a63`，允许既有用户设置覆盖；深色强调色由该设置的 30% 与 `#c0edd7` 混合，按钮文字使用 `#102a1b`。这些是当前运行值，前文历史色值不用于覆盖现有主题。
+
+`.panel` 负责边框与背景，**不统一增加 padding**。`PanelHeader` 和 `PanelBody` 各自使用 `--panel-space`；相邻的 `.panel-header + .panel-body` 去掉 body 顶部 padding，避免标题到正文形成双重间距。
+
+| 范围 | `--panel-space` | 本轮实现 |
+| --- | ---: | --- |
+| 大于 800px | 24px | 总览 header/body、项目技术档案内容包装 |
+| 681–800px | 20px | 保留平板内容面积 |
+| 不大于 680px | 16px | 手机局部内容间距；`--section-gap` 从 24px 变为 20px |
+
+面板标题为 18px、650 字重、1.45 行高；680px 以下 `PanelHeader` 标题为 17px。动作容器使用可换行 flex 和 8px gap。`PageHeader`、`FormField`、`EmptyState`、`LoadingState` 是既有 `PageHead`、`Field`、`Empty`、`Loading` 的别名；不另建一套状态处理。新页面优先组合这些组件，已有包含内间距的页面不能再机械套一层 body。
+
+### 题目与公开阅读
+
+私有题目侧栏与全屏页共用 `QuestionReader`。全屏 `.question-page` 最大 1000px，保持居中；全屏标题使用 `clamp(24px, 2.4vw, 34px)`、650 字重、1.4 行高，800px 以下为 26px、680px 以下为 24px。侧栏的 h2 标题固定 24px。题干后间距 28px，补充阅读区上下 padding 各 18px，边界以细线而非重复大卡片表达，长代码在自身区域横向浏览。
+
+`ContentContainer` 的可选 reading 变体最大 880px；这不是全屏题目或所有管理列表的强制宽度。公开 `ContentReading` 正文沿用最大 73ch、1.78 行高，文章保留目录与阅读进度；项目保留档案与媒介两栏结构。不能为了共用渲染器，把公开项目变成与博客完全相同的页面。
+
+题目主工具栏保留返回、练习和更多入口；收藏、编辑、导出与整理放入原生 `details` 的更多区。全局顶栏已有退出专注时，不重复放置退出按钮。680px 以下本轮题目、文件动作、项目图片操作和发布动作的触摸高度至少 44px。
+
+### 小屏的任务优先级
+
+断点按实际职责使用，不强迫所有功能共用一个断点：
+
+- **800px 以下 OCR 校对**：用“校对文本 / 对照原文”切换两个仍挂载的区域，按钮最小 44px。成功且无待处理异常时收起执行记录；失败、暂停、预算中止和错误仍能直接看到恢复信息。
+- **680px 以下练习与专注**：创建练习按钮在配置头部，占完整一行、高度至少 44px；分类初始显示 8 项并保留已选项，搜索与展开可访问全部分类，分类区最高 200px（桌面 224px）。开始/继续专注排在可选关联设置之前，空闲计时器从 52px 调整为 42px。
+- **680px 以下档案与项目**：项目搜索、选择纵向排列，长文本最小高度 144px；媒体选择放在编辑主区域。项目上下文导航可两项一行，图片网格最小列宽从 160px 调整为 130px，图片以 4:3、`object-fit: contain` 展示，不拉伸截图。原生文件输入仍可键盘聚焦，外层 label 显示 2px 焦点轮廓。
+- **680px 以下任务与日历**：任务文字与状态/动作分为两层，状态与 44px 编辑/删除按钮同排，长标题允许自然换行。自动日历显示日程列表，仍可明确切回网格；视图选择与上月/本月/下月分组，避免单个箭头掉行。可点击的非当月日期保持 opacity 1，以 `--text-muted` 区分，不伪装成禁用。
+
+短周期热力图保持内容宽度，格子 18px、gap 5px，图例紧邻数据；统计页旁边呈现已有的记录天数、连续学习和时长，不用空白宽面板包围一小块图形。全年活动图仍允许组件内部横向浏览。
+
+### 通知与发布检查
+
+`Toasts` 在 800px 以下仅显示最新一条成功消息，错误消息全部保留至原有自动移除或手动关闭。600px 以下通知位置为 `bottom: calc(76px + env(safe-area-inset-bottom))`，避开底栏；桌面为右/下各 26px，最大宽度 430px。容器和消息正文透传指针，关闭按钮单独接收事件，目标为 44×44px。减少遮挡不通过隐藏错误、缩小触摸区或取消反馈实现。
+
+发布依赖列表最高 `min(44vh, 400px)` 并内部滚动；文件名与解释允许换行，手机授权状态移到下一行。访客预览桌面内间距 24px、680px 以下 16px，图片保持比例，长代码内部滚动。检查、逐项附件授权和匿名预览是不同操作，视觉上的“已授权”必须对应服务端返回状态。
+
+本轮视觉矩阵覆盖 1920×1080、1440×900、1280×800、1024×768、768×1024、390×844、360×800 浅色，以及 1440/768/390 深色。页面尺寸检测与截图人工检查分别记录；临时加载截图、未授权图片和执行错误不能作为成品页面通过证据。
