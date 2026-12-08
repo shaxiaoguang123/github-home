@@ -219,6 +219,15 @@ def test_similar_candidates_never_preselect_a_question(admin_client, db):
     assert ingestion.mark_duplicates(db, [{"title": "C#"}])[0]["similar_questions"] == []
 
 
+def test_opposite_operator_questions_are_similar_but_not_exact_matches(admin_client, db):
+    title = "What happens when x == 0?"
+    qid = admin_client.post("/api/content", json={"kind": "question", "title": title}).json()["id"]
+    candidate, = ingestion.mark_duplicates(db, [{"title": "What happens when x != 0?"}])
+    assert candidate["duplicate_id"] is None
+    assert candidate["similar_questions"] == [{"id": qid, "title": title}]
+    assert "duplicate_candidate" in candidate["flags"]
+
+
 def test_similar_candidates_are_found_when_all_postings_are_common(admin_client, db):
     from app.models import Content
 

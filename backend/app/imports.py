@@ -112,11 +112,19 @@ def _editable(job: ImportJob):
         raise HTTPException(409, "请先等待处理完成；已入库的任务不能再次修改")
 
 
+_SUPER_SUBSCRIPT = "¹²³" + "".join(chr(n) for n in range(0x2070, 0x20A0))
+_SUPER_SUBSCRIPT_SPLIT = re.compile("([" + _SUPER_SUBSCRIPT + "])")
+_TECH_SYMBOLS = "+#-*/=%<>!&|^~\\_()[]{}:;,.\"'`\x1f"
+
+
 def _normalized(text: str) -> str:
-    # C, C++ and C# are different subjects, even when their prose matches.
-    title = unicodedata.normalize("NFKC", text).strip()
+    # Technical symbols distinguish expressions, identifiers, versions and mathematical powers.
+    parts = _SUPER_SUBSCRIPT_SPLIT.split(text)
+    title = "".join(p if p in _SUPER_SUBSCRIPT else unicodedata.normalize("NFKC", p) for p in parts).strip()
     title = re.sub(r"^(?:>>\s*)?(?:第\s*\d+\s*题[：:]?|\d{1,4}(?:、|[.)]\s+))\s*", "", title)
-    return re.sub(r"[^\w+#]+|_", "", title).casefold()
+    title = re.sub(r"(?<=\w)\s+(?=\w)|(?<=[+\-*/=!&|<>])\s+(?=[+\-*/=!&|<>])", "\x1f", title)
+    return "".join(c for c in title if c.isalnum() or c in _TECH_SYMBOLS or c in _SUPER_SUBSCRIPT
+                   or unicodedata.category(c) == "Sm").casefold()
 
 
 def _duplicates(db: Session, *, questions_only=False) -> dict[str, int]:
@@ -648,6 +656,9 @@ def confirm_import(job_id: int, data: ReviewConfirm | ConfirmIn, db: Session = D
             raise HTTPException(422, "分类不存在，未写入任何题目")
         duplicate_id = draft.duplicate_id or known.get(_normalized(draft.title))
         if duplicate_id and draft.action != "update" and data.skip_duplicates:
+            target = db.get(Content, duplicate_id)
+            if not target or target.deleted_at is not None or _normalized(target.title) != _normalized(draft.title):
+                raise HTTPException(409, "重复匹配已变化，请核对后取消‘跳过重复题目’再重试，或选择跳过该题")
             skipped += 1
             continue
         content = None
@@ -655,6 +666,8 @@ def confirm_import(job_id: int, data: ReviewConfirm | ConfirmIn, db: Session = D
             content = db.get(Content, duplicate_id) if duplicate_id else None
             if not content or content.deleted_at is not None or content.kind not in ("question", "note"):
                 raise HTTPException(422, "更新目标不存在，未写入任何题目")
+            if _normalized(content.title) != _normalized(draft.title):
+                raise HTTPException(409, "更新目标与草稿不再同名，请选择跳过，或选择新建并取消‘跳过重复题目’")
             if content.visibility == "public" and content.status == "published":
                 raise HTTPException(
                     409, "已发布的内容不能由导入草稿覆盖。请选择新建并关闭跳过重复项，或跳过该条。"

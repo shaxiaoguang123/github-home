@@ -18,7 +18,7 @@ from app.ai_config import put_private
 from app.ai_models import AIJob
 from app.config import DATA_DIR
 from app.db import engine
-from app.imports import split_document
+from app.imports import _normalized, split_document
 from app.models import Attachment, AttachmentReference, Content, ImportJob
 from app.ocr_worker import process_job
 
@@ -372,6 +372,63 @@ def test_technical_language_titles_are_not_false_duplicates(admin_client):
     assert content["answer"] == "经过校对的新答案。"
     assert set(content["attachment_ids"]) == {job["attachment_id"], replacement["attachment_id"]}
     assert admin_client.get("/api/content?kind=question").json()["total"] == 3
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        ("What happens when x == 0?", "What happens when x != 0?"),
+        ("Compare a - b", "Compare a + b"),
+        ("Explain a <= b", "Explain a < b"),
+        ("What does user_id mean?", "What does userid mean?"),
+        ("Compare version 3.11", "Compare version 311"),
+        ("What does f(a,b) return?", "What does f(ab) return?"),
+        ("How does x² grow?", "How does x2 grow?"),
+        ("What is n!", "What is n?"),
+        ("Explain i++", "Explain i + +"),
+        ("Why use return x?", "Why use returnx?"),
+    ],
+)
+def test_duplicate_key_preserves_technical_meaning(first, second):
+    assert _normalized(first) != _normalized(second)
+    assert _normalized("1. C++ 基础？") == _normalized("C++ 基础")
+
+
+def test_stale_duplicate_match_cannot_silently_skip_a_different_question(admin_client, db):
+    old = admin_client.post(
+        "/api/content", json={"kind": "question", "title": "What happens when x == 0?", "answer": "Original"}
+    ).json()
+    uploaded = admin_client.post("/api/import", files={
+        "file": (
+            "comparison.txt",
+            b"1. How do we record a value?\nAnswer: Save it.\n\n"
+            b"2. What happens when x != 0?\nAnswer: Different condition.",
+            "text/plain",
+        )
+    }).json()
+    jid = uploaded["id"]
+    process_job(jid)
+    preview = admin_client.post(f"/api/import/{jid}/split", json={"mode": "numbered"}).json()
+    assert all(d["duplicate_id"] is None for d in preview["drafts"])
+
+    # A draft saved before the matching rule changed can still contain the old suggestion.
+    job = db.get(ImportJob, jid, populate_existing=True)
+    job.drafts = [job.drafts[0], {**job.drafts[1], "duplicate_id": old["id"]}]
+    db.commit()
+    assert admin_client.post(f"/api/import/{jid}/confirm", json={}).status_code == 409
+    assert db.scalar(select(func.count(Content.id))) == 1
+    assert admin_client.get(f"/api/content/{old['id']}").json()["answer"] == "Original"
+    job = db.get(ImportJob, jid, populate_existing=True)
+    job.drafts = [job.drafts[0], {**job.drafts[1], "action": "update"}]
+    db.commit()
+    assert admin_client.post(f"/api/import/{jid}/confirm", json={}).status_code == 409
+    assert db.scalar(select(func.count(Content.id))) == 1
+    assert admin_client.get(f"/api/content/{old['id']}").json()["answer"] == "Original"
+    fresh = [{**draft, "duplicate_id": None} for draft in preview["drafts"]]
+    assert admin_client.patch(f"/api/import/{jid}/drafts", json={"drafts": fresh}).status_code == 200
+    confirmed = admin_client.post(f"/api/import/{jid}/confirm", json={}).json()
+    assert confirmed["skipped"] == 0 and len(confirmed["result_ids"]) == 2
+    assert admin_client.get(f"/api/content/{confirmed['result_ids'][1]}").json()["title"] == fresh[1]["title"]
 
 
 @pytest.mark.ocr

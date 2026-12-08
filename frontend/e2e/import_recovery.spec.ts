@@ -403,6 +403,31 @@ async function prepare(page: Page, titles: string[], answer?: string) {
   return id;
 }
 
+test("different operators remain distinct when confirming a similar question", async ({ page, browserName }) => {
+  await login(page);
+  const prefix = unique("Compare conditions " + browserName);
+  const oldTitle = prefix + " x == 0?";
+  const newTitle = prefix + " x != 0?";
+  const existing = await (await mutate(page, "/content", "POST", {
+    kind: "question", title: oldTitle, answer: "Original condition.",
+  })).json();
+  const jid = await prepare(page, [newTitle]);
+  await expect(page.getByText("可能相似的已有题目")).toBeVisible();
+  await expect(page.getByText("关联 #" + existing.id + " · " + oldTitle)).toBeVisible();
+  await expect(page.getByLabel("入库方式")).toHaveValue("create_question");
+  await page.getByLabel("选择草稿 " + newTitle).check();
+  await page.getByRole("button", { name: "确认入库（1）" }).click();
+  await page.getByRole("button", { name: "确认处理所选草稿" }).click();
+  await expect(page.getByText("这份资料已经整理入库")).toBeVisible();
+  const saved = await (await page.request.get("/api/import/" + jid)).json();
+  expect(saved.result_ids).toHaveLength(1);
+  expect(saved.result_ids[0]).not.toBe(existing.id);
+  expect((await (await page.request.get("/api/content/" + existing.id)).json()).answer)
+    .toBe("Original condition.");
+  expect((await (await page.request.get("/api/content/" + saved.result_ids[0])).json()).title)
+    .toBe(newTitle);
+});
+
 test("fresh OCR replays the approved cross-page question in a separate review", async ({
   page,
   browserName,
