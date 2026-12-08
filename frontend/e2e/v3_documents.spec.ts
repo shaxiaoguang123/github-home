@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { create, login } from "./helpers";
+import { create, csrf, login, unique } from "./helpers";
 import { evidencePath } from "./evidence";
 import fs from "node:fs";
 import path from "node:path";
@@ -135,6 +135,56 @@ test("visual editor uploads pasted and dropped images as private attachments", a
     expect(
       (await page.request.get(`/api/files/${file.id}/download`)).ok(),
     ).toBeTruthy();
+});
+
+test("file manager renames, filters, and bulk deletes orphan attachments", async ({
+  page,
+}) => {
+  await login(page);
+  const upload = async (name: string) => {
+    const response = await page.request.post("/api/files", {
+      headers: { "X-CSRF-Token": await csrf(page) },
+      multipart: {
+        file: { name, mimeType: "text/plain", buffer: Buffer.from(name) },
+      },
+    });
+    expect(response.ok()).toBeTruthy();
+    return response.json();
+  };
+  const first = unique("未引用文件") + ".txt";
+  const second = unique("待清理文件") + ".txt";
+  await upload(first);
+  await upload(second);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
+  await page.goto("/workspace/files");
+  await page.getByRole("checkbox", { name: "仅显示未引用文件" }).check();
+  const firstRow = page.getByRole("row").filter({ hasText: first });
+  const secondRow = page.getByRole("row").filter({ hasText: second });
+  await expect(firstRow).toBeVisible();
+  await expect(secondRow).toBeVisible();
+
+  const renamed = unique("已重命名") + ".txt";
+  await firstRow.getByRole("button", { name: "重命名" + first }).click();
+  const rename = page.getByRole("dialog", { name: "重命名文件" });
+  await rename.getByLabel("文件名").fill(renamed);
+  await rename.getByRole("button", { name: "保存文件名" }).click();
+  const renamedRow = page.getByRole("row").filter({ hasText: renamed });
+  await expect(renamedRow).toBeVisible();
+  await page.reload();
+  await expect(
+    page.getByRole("row").filter({ hasText: renamed }),
+  ).toBeVisible();
+
+  await page.getByRole("checkbox", { name: "选择文件" + renamed }).check();
+  await page.getByRole("checkbox", { name: "选择文件" + second }).check();
+  await page.getByRole("button", { name: "删除所选" }).click();
+  const remove = page.getByRole("dialog", { name: "删除 2 个附件？" });
+  const confirm = remove.getByRole("button", { name: "确认删除附件" });
+  await expect(confirm).toBeEnabled();
+  await confirm.click();
+  await expect(renamedRow).toHaveCount(0);
+  await expect(secondRow).toHaveCount(0);
 });
 
 test("an image finishes uploading at its original position and can be dragged", async ({

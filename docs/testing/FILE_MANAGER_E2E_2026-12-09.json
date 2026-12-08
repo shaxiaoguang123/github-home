@@ -1,0 +1,33 @@
+{
+  "run_date": "2026-12-09",
+  "base_revision": "fbfb376a495e0ca83cca1ff6e09988637102a27e",
+  "application_code_revision": "b72b43ba6398264cc296a8ea0defce04c9d7ae00",
+  "test_tree_changes": ["frontend/e2e/v3_documents.spec.ts"],
+  "viewports_and_themes": ["390x844 dark"],
+  "browser_runs": [
+    {
+      "browser": "Playwright Chromium",
+      "command": "E2E_SUITE=flows pnpm --dir frontend exec playwright test e2e/v3_documents.spec.ts --grep 'file manager renames' --project=chromium --workers=1",
+      "playwright_tests": 1,
+      "passed": 1,
+      "failed": 0,
+      "test_duration_ms": 2700,
+      "process_duration_ms": 7400
+    },
+    {
+      "browser": "Playwright WebKit",
+      "command": "E2E_SUITE=flows E2E_WEBKIT=1 pnpm --dir frontend exec playwright test e2e/v3_documents.spec.ts --grep 'file manager renames' --project=webkit --workers=1",
+      "playwright_tests": 1,
+      "passed": 1,
+      "failed": 0,
+      "test_duration_ms": 3400,
+      "process_duration_ms": 8000
+    }
+  ],
+  "verified": [
+    "Filter to unreferenced attachments",
+    "Rename a file and retain the new name after reload",
+    "Select two unreferenced files and delete them through the confirmation dialog"
+  ],
+  "data": "Each browser run used an isolated E2E SQLite database."
+}
