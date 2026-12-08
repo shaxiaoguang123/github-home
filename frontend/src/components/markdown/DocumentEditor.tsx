@@ -14,7 +14,12 @@ import { Markdown } from "@tiptap/markdown";
 import Image from "@tiptap/extension-image";
 import Mathematics from "@tiptap/extension-mathematics";
 import { TableKit } from "@tiptap/extension-table";
-import { NodeSelection, Selection, type Transaction } from "@tiptap/pm/state";
+import {
+  NodeSelection,
+  Selection,
+  TextSelection,
+  type Transaction,
+} from "@tiptap/pm/state";
 import { upload } from "../../lib/api";
 import { errorToast } from "../../lib/store";
 import { layout, imageStyle, type ImageLayout } from "./imageLayout";
@@ -132,6 +137,37 @@ function RichDocument({
     },
     editorProps: {
       attributes: { class: "markdown v3-document", "aria-label": "文档正文" },
+      handleDOMEvents: {
+        keyup: (view, event) => {
+          if (
+            event.isComposing ||
+            view.composing ||
+            !["Home", "End"].includes(event.key)
+          )
+            return false;
+          // Native line-boundary movement can finish before ProseMirror reads
+          // selectionchange. A following input must not restore the old range.
+          // Read the browser's result so wrapped lines and Shift/Ctrl/Meta keep
+          // their native semantics instead of treating every Home as block start.
+          const range = view.dom.ownerDocument.getSelection();
+          if (
+            !range?.anchorNode ||
+            !range.focusNode ||
+            !view.dom.contains(range.anchorNode) ||
+            !view.dom.contains(range.focusNode)
+          )
+            return false;
+          const anchor = view.posAtDOM(range.anchorNode, range.anchorOffset);
+          const head = view.posAtDOM(range.focusNode, range.focusOffset);
+          const selection = TextSelection.between(
+            view.state.doc.resolve(anchor),
+            view.state.doc.resolve(head),
+          );
+          if (!selection.eq(view.state.selection))
+            view.dispatch(view.state.tr.setSelection(selection));
+          return false;
+        },
+      },
       handleKeyDown: (_, e) => {
         if (e.isComposing) return false;
         if (
