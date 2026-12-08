@@ -71,7 +71,11 @@ export default defineConfig({
       ? [
           {
             name: "webkit",
-            testMatch: ["**/v3*.spec.ts", "**/import_recovery.spec.ts"],
+            testMatch: [
+              "**/v3*.spec.ts",
+              "**/import_recovery.spec.ts",
+              "**/responsive.spec.ts",
+            ],
             use: { ...devices["Desktop Safari"], launchOptions: {} },
           },
         ]

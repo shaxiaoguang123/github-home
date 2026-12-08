@@ -196,7 +196,7 @@ PR #2 已合入 main。研究完成状态、资料重识别、题干与查重、
 | 前端静态检查、组件与生产构建 | 已实现且验证通过 | TypeScript、ESLint、**47项组件测试**及生产构建通过；定向复跑属于既有用例，不重复计数。[前端报告](docs/testing/FRONTEND_TEST_REPORT.md) |
 | PDF/图片/Markdown/TXT导入与CPU OCR | 已实现且验证通过 | 68项后端中含**9项实际CPU OCR**；真实浏览器执行原生/扫描材料上传、校对、拆分、确认、取消和重试。保留识别误差，未以固定文本代替模型输出。[OCR报告](docs/testing/OCR_ACCEPTANCE_REPORT.md) |
 | CI5完整真实浏览器快照 | 已实现且验证通过 | **21功能＋13视觉/交互/无障碍＝34项通过**，对应CI5源码快照；两个job重复的后端/组件数不相加。[CI历史](docs/testing/CI_HISTORY.md) |
-| 响应式题库分类与粘贴导入 | 已实现且验证通过 | 本机 Chromium 13 个视口×亮暗两主题（26种组合）实际筛选和分页重置 **1/1通过，55.8秒**；Markdown+PNG粘贴与剪贴板错误路径 **2/2通过，9.8秒**。未实测真机、WebKit或操作系统剪贴板。[详细范围](docs/testing/RESPONSIVE_IMPORT_MATRIX_2026-12-09.json) |
+| 响应式题库分类与粘贴导入 | 已实现且验证通过 | 本机 Chromium、WebKit 均跑过13个视口×亮暗两主题（每浏览器26种组合），响应式筛选 **各1/1通过**；Markdown+PNG粘贴及异常路径 **各2/2通过**。未实测真机、系统剪贴板或拖拽上传。[详细范围](docs/testing/RESPONSIVE_IMPORT_MATRIX_2026-12-09.json) |
 | 图表及数字动效 | 已实现且验证通过 | 普通/减少动态效果、日周月、真实统计详情、快速切换和中途离开，**1/1通过，24.8秒**；27张实际画面已查看。数字为新值淡入，不是滚动计数，不宣称FPS。[图表报告](docs/testing/INTERACTION_REVIEW_CHARTS.md) |
 | 菜单、主题、侧栏、弹窗、拖动与键盘操作 | 已实现且验证通过 | 真实输入与连续画面，计时暂停/恢复、搜索ArrowDown/Enter及任务ArrowUp/ArrowDown补证均记录于[交互审查](docs/testing/INTERACTION_REVIEW.md)。 |
 | 五尺寸浅深主题视觉审查 | 已实现且验证通过 | **260张矩阵图逐图审查，42张受影响图重拍并复看**；已发现P0/P1均关闭，P2和首屏范围仍保留。[视觉总报告](docs/testing/VISUAL_REVIEW.md) |
