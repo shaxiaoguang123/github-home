@@ -1,4 +1,4 @@
-"""Persistent, single-process CPU document extraction worker.
+"""Persistent CPU document extraction worker with per-document memory isolation.
 
 Jobs live in SQLite. The web process only enqueues jobs. This process claims a
 job atomically and checkpoints each page, so cancellation and a restart never
@@ -827,7 +827,28 @@ def run_worker(*, once: bool = False) -> None:
         while not _stopping:
             claim = claim_next()
             if claim is not None:
-                process_job(*claim)
+                job_id, attempt = claim
+                try:
+                    result = subprocess.run(
+                        [sys.executable, "-m", "app.ocr_worker", "--job-id", str(job_id), "--attempt", str(attempt)],
+                        check=False,
+                    )
+                    failure = result.returncode
+                except OSError:
+                    failure = -1
+                if failure:
+                    with SessionLocal() as db:
+                        db.execute(
+                            update(ImportJob)
+                            .where(
+                                ImportJob.id == job_id,
+                                ImportJob.attempt == attempt,
+                                ImportJob.status == "processing",
+                            )
+                            .values(status="failed", error="文档处理进程异常退出，请重试。")
+                        )
+                        db.commit()
+                    log.warning("Import job %s worker exited with code %s", job_id, failure)
             elif once:
                 break
             else:
@@ -864,4 +885,12 @@ if __name__ == "__main__":
     configure_worker_logging()
     parser = argparse.ArgumentParser(description="Process persistent document imports using CPU OCR")
     parser.add_argument("--once", action="store_true", help="Drain the existing queue and exit")
-    run_worker(once=parser.parse_args().once)
+    parser.add_argument("--job-id", type=int)
+    parser.add_argument("--attempt", type=int)
+    args = parser.parse_args()
+    if (args.job_id is None) != (args.attempt is None):
+        parser.error("--job-id and --attempt must be used together")
+    if args.job_id is not None:
+        process_job(args.job_id, args.attempt)
+    else:
+        run_worker(once=args.once)

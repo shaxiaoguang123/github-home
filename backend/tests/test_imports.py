@@ -402,6 +402,49 @@ def test_actual_cpu_ocr(admin_client, materials, filename, mime, expected, pages
         assert result["raw_text"].startswith("1.")
 
 
+@pytest.mark.parametrize("start_fails", [False, True])
+def test_ocr_worker_child_crash_is_recoverable(admin_client, materials, monkeypatch, start_fails):
+    from types import SimpleNamespace
+
+    from app import ocr_worker
+
+    job = upload(admin_client, materials, "numbered.md", "text/markdown")
+    def run(*args, **kwargs):
+        if start_fails:
+            raise OSError("Unable to start worker")
+        return SimpleNamespace(returncode=137)
+
+    monkeypatch.setattr(ocr_worker.subprocess, "run", run)
+    ocr_worker.run_worker(once=True)
+    failed = admin_client.get(f"/api/import/{job['id']}").json()
+    assert failed["status"] == "failed"
+    assert "进程异常退出" in failed["error"]
+    assert admin_client.post(f"/api/import/{job['id']}/retry", json={}).json()["status"] == "queued"
+
+
+@pytest.mark.ocr
+def test_ocr_worker_processes_two_images_and_releases_children(admin_client, materials):
+    jobs = [
+        upload(admin_client, materials, "mixed-questions.png", "image/png"),
+        upload(admin_client, materials, "chinese.png", "image/png"),
+    ]
+    env = {**os.environ, "WORKSPACE_DATA_DIR": str(DATA_DIR), "DATABASE_URL": str(engine.url)}
+    result = subprocess.run(
+        [sys.executable, "-m", "app.ocr_worker", "--once"],
+        cwd=Path(__file__).resolve().parents[1],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    for job, expected in zip(jobs, ("TCP", "虚拟内存"), strict=True):
+        data = admin_client.get(f"/api/import/{job['id']}").json()
+        assert data["status"] == "ready", data["error"]
+        assert expected in data["raw_text"]
+
+
 @pytest.mark.ocr
 def test_hybrid_page_keeps_raster_and_searchable_lines_in_source_order(admin_client, materials):
     job = upload(admin_client, materials, "hybrid-page.pdf")
