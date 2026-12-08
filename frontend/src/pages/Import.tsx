@@ -190,6 +190,7 @@ export default function ImportPage() {
     [skip, setSkip] = useState(true),
     [busy, setBusy] = useState(false),
     [step, setStep] = useState("correct"),
+    [correctionPane, setCorrectionPane] = useState("text"),
     [confirm, setConfirm] = useState(false),
     [findText, setFindText] = useState(""),
     [replaceText, setReplaceText] = useState("");
@@ -272,6 +273,7 @@ export default function ImportPage() {
     setTexts({});
     setDrafts([]);
     setStep("correct");
+    setCorrectionPane("text");
     setMode("numbered");
     setManual("");
     setCategory("");
@@ -316,7 +318,9 @@ export default function ImportPage() {
               job.data.status !== "ready" ||
               !job.data.options?.document_version
             ? "correct"
-            : "smart",
+            : job.data.options?.automatic_request || job.data.extraction
+              ? "smart"
+              : "correct",
     );
     setMode(job.data.options?.split_mode || "numbered");
     setPageIndex(0);
@@ -329,7 +333,12 @@ export default function ImportPage() {
     if (requestedPageIndex == null || requestedPageIndex < 0) return;
     setStep("correct");
     setPageIndex(requestedPageIndex);
-  }, [id, requestedPageIndex, requestedOcrPage, job.data?.options?.document_version]);
+  }, [
+    id,
+    requestedPageIndex,
+    requestedOcrPage,
+    job.data?.options?.document_version,
+  ]);
   const [receipt, setReceipt] = useState<{
     batch: string | null;
     added: { id: number; name: string }[];
@@ -406,8 +415,12 @@ export default function ImportPage() {
               : "") +
             imageScope +
             (audit
-              ? "原文片段与候选题另发至 " + service(reviewModel) + " 独立复核。" +
-                (semanticDuplicates ? "每道候选的最多 3 道相似已有题的标题和题干也会发送给复核模型。" : "")
+              ? "原文片段与候选题另发至 " +
+                service(reviewModel) +
+                " 独立复核。" +
+                (semanticDuplicates
+                  ? "每道候选的最多 3 道相似已有题的标题和题干也会发送给复核模型。"
+                  : "")
               : "") +
             (generateMissing
               ? "缺失答案的题干另发至 " +
@@ -824,7 +837,11 @@ export default function ImportPage() {
                 modelPicker("复核模型", reviewChoice, pickReview, "review")}
               {audit && (
                 <label>
-                  <input type="checkbox" checked={semanticDuplicates} onChange={(e) => setSemanticDuplicates(e.target.checked)} />
+                  <input
+                    type="checkbox"
+                    checked={semanticDuplicates}
+                    onChange={(e) => setSemanticDuplicates(e.target.checked)}
+                  />
                   语义查重 · 发送相似已有题的标题和题干，由模型判断是否为不同题
                 </label>
               )}
@@ -1201,7 +1218,9 @@ export default function ImportPage() {
   const j = job.data,
     page = j.pages?.[pageIndex],
     pageNumber = page?.number || 1,
-    pageImages = page?.blocks?.filter((block: { kind?: string }) => block.kind === "image").length || 0,
+    pageImages =
+      page?.blocks?.filter((block: { kind?: string }) => block.kind === "image")
+        .length || 0,
     editable = ["ready", "failed", "cancelled"].includes(j.status);
   const failedPages: number[] = j.failed_pages || [];
   const retriablePages: number[] = j.retriable_failed_pages || failedPages;
@@ -1388,7 +1407,32 @@ export default function ImportPage() {
           </>
         }
       />
-      <ImportProgress job={j} />
+      <details
+        className="import-execution"
+        open={
+          !["ready", "imported"].includes(j.status) ||
+          !!j.error ||
+          failedPages.length > 0 ||
+          [
+            "queued",
+            "running",
+            "paused",
+            "failed",
+            "interrupted",
+            "budget_exceeded",
+            "cancelled",
+          ].includes(j.extraction?.status) ||
+          !!j.extraction?.error ||
+          citation.has("task")
+        }
+      >
+        <summary>识别进度与任务记录</summary>
+        <ImportProgress job={j} />
+        <ImportMonitor
+          key={`${j.id}:${citation.get("task")}:${citation.get("unit")}`}
+          jid={j.id}
+        />
+      </details>
       {!!questions.length && (
         <Button
           variant="secondary"
@@ -1399,10 +1443,6 @@ export default function ImportPage() {
           导出本文件题目
         </Button>
       )}
-      <ImportMonitor
-        key={`${j.id}:${citation.get("task")}:${citation.get("unit")}`}
-        jid={j.id}
-      />
       <FormatReview key={"format-" + j.id} jid={j.id} />
       {j.options?.analysis_copy && (
         <p>
@@ -1430,7 +1470,8 @@ export default function ImportPage() {
       {replay && (
         <section className="trace-recovery" aria-label="按页重识别与复核">
           <p>
-            重识别第 {replay.reidentify.join("、")} 页 · 拆题与复核{pageRange(replay.first_page, replay.last_page)}
+            重识别第 {replay.reidentify.join("、")} 页 · 拆题与复核
+            {pageRange(replay.first_page, replay.last_page)}
           </p>
           {replayPending && retriablePages.length > 0 && (
             <p role="status">关联页面待重试，识别完成后继续拆题。</p>
@@ -1439,7 +1480,12 @@ export default function ImportPage() {
             j.status === "ready" &&
             version !== replay.seed_version &&
             retriablePages.length === 0 && (
-              <OcrReplayAction jid={j.id} page={replay.page} busy={busy} resume />
+              <OcrReplayAction
+                jid={j.id}
+                page={replay.page}
+                busy={busy}
+                resume
+              />
             )}
         </section>
       )}
@@ -1449,7 +1495,10 @@ export default function ImportPage() {
           {failedPages.map((number, index) => (
             <Fragment key={number}>
               {index > 0 && "、"}
-              <Link className="text-link" to={`/workspace/import/${id}?ocrPage=${number}`}>
+              <Link
+                className="text-link"
+                to={`/workspace/import/${id}?ocrPage=${number}`}
+              >
                 第 {number} 页待重识别
               </Link>
             </Fragment>
@@ -1592,7 +1641,10 @@ export default function ImportPage() {
             jid={j.id}
             issues={j.extraction.answer_recovery}
             titles={Object.fromEntries(
-              j.result_items.map((item: { id: number; title: string }) => [item.id, item.title]),
+              j.result_items.map((item: { id: number; title: string }) => [
+                item.id,
+                item.title,
+              ]),
             )}
           />
           <details>
@@ -1643,7 +1695,11 @@ export default function ImportPage() {
         <section className="panel">
           <Empty
             icon={<Check size={25} />}
-            title={failedPages.length ? "已保存本次确认的内容" : "这份资料已经整理入库"}
+            title={
+              failedPages.length
+                ? "已保存本次确认的内容"
+                : "这份资料已经整理入库"
+            }
             description={`共 ${j.result_ids.length} 条内容，原始文件与导入记录已保留。`}
             action={
               <Button asChild>
@@ -1705,8 +1761,35 @@ export default function ImportPage() {
             )
           ) : step === "correct" ? (
             <>
+              <div
+                className="import-pane-switch"
+                role="group"
+                aria-label="校对区域"
+              >
+                <Button
+                  variant={correctionPane === "text" ? "default" : "secondary"}
+                  aria-pressed={correctionPane === "text"}
+                  onClick={() => setCorrectionPane("text")}
+                >
+                  校对文本
+                </Button>
+                <Button
+                  variant={
+                    correctionPane === "source" ? "default" : "secondary"
+                  }
+                  aria-pressed={correctionPane === "source"}
+                  onClick={() => setCorrectionPane("source")}
+                >
+                  对照原文
+                </Button>
+              </div>
               <div className="import-workspace">
-                <section className="import-original">
+                <section
+                  className={cn(
+                    "import-original",
+                    correctionPane === "source" && "is-active",
+                  )}
+                >
                   <div className="import-preview-toolbar">
                     <select
                       aria-label="原始资料页码"
@@ -1788,7 +1871,8 @@ export default function ImportPage() {
                   <div className="ocr-page-details">
                     {page?.method === "blank-page"
                       ? "纯色页，未调用 OCR"
-                      : page?.confidence !== undefined && page?.confidence !== null
+                      : page?.confidence !== undefined &&
+                          page?.confidence !== null
                         ? `平均置信度 ${Math.round(page.confidence * 100)}%`
                         : "原生文本提取"}{" "}
                     · {(page?.blocks?.length || 0) - pageImages} 个文字块
@@ -1816,7 +1900,12 @@ export default function ImportPage() {
                     </details>
                   )}
                 </section>
-                <section className="import-correction">
+                <section
+                  className={cn(
+                    "import-correction",
+                    correctionPane === "text" && "is-active",
+                  )}
+                >
                   <div className="panel-head" style={{ padding: "0 0 14px" }}>
                     <h2>识别结果 · 可编辑</h2>
                     <Badge>{extractionLabel(page?.method)}</Badge>
@@ -1884,7 +1973,11 @@ export default function ImportPage() {
                       </Button>
                     )}
                     {page && j.ocr_replay_available && !replayPending && (
-                      <OcrReplayAction jid={j.id} page={pageNumber} busy={busy} />
+                      <OcrReplayAction
+                        jid={j.id}
+                        page={pageNumber}
+                        busy={busy}
+                      />
                     )}
                   </div>
                   <div className="form-row">

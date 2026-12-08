@@ -729,7 +729,7 @@ export function TasksPage() {
                 >
                   {t.status === "done" && <Check size={14} />}
                 </button>
-                <div>
+                <div className="task-row-content">
                   <strong>{t.title}</strong>
                   <small>
                     {t.due_date ? dateLabel(t.due_date) : "无截止日期"} ·{" "}
@@ -1039,6 +1039,7 @@ export function TasksPage() {
 }
 export function CalendarPage() {
   const [weekly, setWeekly] = useState(false);
+  const [calendarView, setCalendarView] = useState("auto");
   const [month, setMonth] = useState(
       () =>
         new Date(
@@ -1101,6 +1102,15 @@ export function CalendarPage() {
     tasks: byDate.get(d.iso) || [],
     activity: activity.data?.[d.iso],
   }));
+  const agendaDays = days.filter(
+    (day) =>
+      (weekly || day.date.getMonth() === month.getMonth()) &&
+      (day.tasks.length ||
+        day.activity?.seconds > 0 ||
+        reflections.data?.items?.some(
+          (r: { date: string }) => r.date === day.iso,
+        )),
+  );
   const selectedTasks = (selected && byDate.get(selected)) || [];
   const reflection = reflections.data?.items?.find(
     (r: any) => r.date === selected,
@@ -1121,56 +1131,69 @@ export function CalendarPage() {
             ? start + " – " + end
             : month.getFullYear() + " 年 " + (month.getMonth() + 1) + " 月"}
         </h2>
-        <div>
-          <Button
-            variant="secondary"
-            onClick={() => {
-              if (!weekly)
-                setMonth(new Date((selected || todayISO()) + "T12:00:00"));
-              setWeekly(!weekly);
-            }}
-          >
-            {weekly ? "月视图" : "周视图"}
-          </Button>
-          <IconButton
-            label={weekly ? "上一周" : "上个月"}
-            onClick={() =>
-              setMonth((m) =>
-                weekly
-                  ? new Date(m.getFullYear(), m.getMonth(), m.getDate() - 7)
-                  : new Date(m.getFullYear(), m.getMonth() - 1, 1),
-              )
-            }
-          >
-            <ChevronLeft size={18} />
-          </IconButton>
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() =>
-              setMonth(
-                new Date(
-                  Number(todayISO().slice(0, 4)),
-                  Number(todayISO().slice(5, 7)) - 1,
-                  Number(todayISO().slice(8)),
-                ),
-              )
-            }
-          >
-            {weekly ? "本周" : "本月"}
-          </Button>
-          <IconButton
-            label={weekly ? "下一周" : "下个月"}
-            onClick={() =>
-              setMonth((m) =>
-                weekly
-                  ? new Date(m.getFullYear(), m.getMonth(), m.getDate() + 7)
-                  : new Date(m.getFullYear(), m.getMonth() + 1, 1),
-              )
-            }
-          >
-            <ChevronRight size={18} />
-          </IconButton>
+        <div className="calendar-navigation">
+          <div className="calendar-view-options">
+            <select
+              aria-label="日历显示方式"
+              value={calendarView}
+              onChange={(e) => setCalendarView(e.target.value)}
+            >
+              <option value="auto">自适应视图</option>
+              <option value="grid">日历网格</option>
+              <option value="agenda">日程列表</option>
+            </select>
+            <Button
+              variant="secondary"
+              onClick={() => {
+                if (!weekly)
+                  setMonth(new Date((selected || todayISO()) + "T12:00:00"));
+                setWeekly(!weekly);
+              }}
+            >
+              {weekly ? "月视图" : "周视图"}
+            </Button>
+          </div>
+          <div className="calendar-date-actions">
+            <IconButton
+              label={weekly ? "上一周" : "上个月"}
+              onClick={() =>
+                setMonth((m) =>
+                  weekly
+                    ? new Date(m.getFullYear(), m.getMonth(), m.getDate() - 7)
+                    : new Date(m.getFullYear(), m.getMonth() - 1, 1),
+                )
+              }
+            >
+              <ChevronLeft size={18} />
+            </IconButton>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() =>
+                setMonth(
+                  new Date(
+                    Number(todayISO().slice(0, 4)),
+                    Number(todayISO().slice(5, 7)) - 1,
+                    Number(todayISO().slice(8)),
+                  ),
+                )
+              }
+            >
+              {weekly ? "本周" : "本月"}
+            </Button>
+            <IconButton
+              label={weekly ? "下一周" : "下个月"}
+              onClick={() =>
+                setMonth((m) =>
+                  weekly
+                    ? new Date(m.getFullYear(), m.getMonth(), m.getDate() + 7)
+                    : new Date(m.getFullYear(), m.getMonth() + 1, 1),
+                )
+              }
+            >
+              <ChevronRight size={18} />
+            </IconButton>
+          </div>
         </div>
       </div>
       {(tasks.isError || activity.isError || reflections.isError) && (
@@ -1184,7 +1207,7 @@ export function CalendarPage() {
         />
       )}
       <div
-        className="calendar-grid"
+        className={`calendar-grid calendar-view-${calendarView}`}
         aria-busy={tasks.isLoading || activity.isLoading}
       >
         {["一", "二", "三", "四", "五", "六", "日"].map((d) => (
@@ -1195,6 +1218,7 @@ export function CalendarPage() {
         {days.map((d) => (
           <button
             key={d.iso}
+            aria-label={`${d.iso} · ${d.tasks.length} 项任务${d.activity?.seconds > 0 ? ` · ${Math.round(d.activity.seconds / 60)} 分钟专注` : ""}`}
             className={cn(
               "calendar-day",
               d.date.getMonth() !== month.getMonth() && "outside",
@@ -1236,6 +1260,68 @@ export function CalendarPage() {
           </button>
         ))}
       </div>
+      <section
+        className={`calendar-agenda calendar-view-${calendarView}`}
+        aria-label="学习日程"
+        aria-busy={tasks.isLoading || activity.isLoading}
+      >
+        <div className="calendar-agenda-toolbar">
+          <h2>{weekly ? "本周日程" : "本月日程"}</h2>
+          <input
+            type="date"
+            aria-label="查看指定日期"
+            onChange={(e) => {
+              if (e.target.value) setSelected(e.target.value);
+            }}
+          />
+        </div>
+        {tasks.isLoading || activity.isLoading ? (
+          <Loading />
+        ) : agendaDays.length ? (
+          agendaDays.map((day) => (
+            <button
+              type="button"
+              className="calendar-agenda-day"
+              key={day.iso}
+              onClick={() => setSelected(day.iso)}
+            >
+              <span className="calendar-agenda-date">
+                <strong>{day.date.getDate()}</strong>
+                <small>
+                  {day.date.toLocaleDateString("zh-CN", {
+                    month: "short",
+                    weekday: "short",
+                  })}
+                </small>
+              </span>
+              <span className="calendar-agenda-content">
+                {day.tasks.map(
+                  (task: { id: number; title: string; status: string }) => (
+                    <span key={task.id}>
+                      {task.status === "done" ? "✓ " : ""}
+                      {task.title}
+                    </span>
+                  ),
+                )}
+                {day.activity?.seconds > 0 && (
+                  <small>
+                    专注 {Math.round(day.activity.seconds / 60)} 分钟
+                  </small>
+                )}
+                {reflections.data?.items?.some(
+                  (r: { date: string }) => r.date === day.iso,
+                ) && <small>已记录每日复盘</small>}
+              </span>
+              <ChevronRight size={18} aria-hidden="true" />
+            </button>
+          ))
+        ) : (
+          <Empty
+            title="这个时间段暂无日程"
+            description="任务、专注和每日复盘会在这里汇总，也可选择日期查看。"
+          />
+        )}
+      </section>
       <Modal
         open={!!selected}
         onOpenChange={(v) => !v && setSelected(null)}

@@ -1,10 +1,19 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { api, put, post, download, refresh } from "../lib/api";
 import { useDebounce } from "../lib/hooks";
 import { errorToast, toast } from "../lib/store";
-import { Button, Field, Loading, ErrorState, Empty } from "./ui";
+import {
+  Button,
+  Field,
+  Loading,
+  ErrorState,
+  Empty,
+  PageHead,
+  PanelBody,
+  SectionTitle,
+} from "./ui";
 
 interface Item {
   id: number;
@@ -70,8 +79,26 @@ const kinds: Record<string, string> = {
 };
 
 export function ProjectDossier() {
-  const [pid, setPid] = useState(0),
-    [search, setSearch] = useState("");
+  const [location, setLocation] = useSearchParams();
+  const pid = Number(location.get("project")) || 0;
+  const search = location.get("q") || "";
+  const setPid = (value: number) =>
+    setLocation((previous) => {
+      const next = new URLSearchParams(previous);
+      if (value) next.set("project", String(value));
+      else next.delete("project");
+      return next;
+    });
+  const setSearch = (value: string) =>
+    setLocation(
+      (previous) => {
+        const next = new URLSearchParams(previous);
+        if (value) next.set("q", value);
+        else next.delete("q");
+        return next;
+      },
+      { replace: true },
+    );
   const term = useDebounce(search, 250);
   const list = useQuery({
     queryKey: ["dossier-projects", term],
@@ -81,35 +108,60 @@ export function ProjectDossier() {
       ),
   });
   return (
-    <section className="panel">
-      <h2>项目技术档案</h2>
-      <Field label="查找项目">
-        <input value={search} onChange={(e) => setSearch(e.target.value)} />
-      </Field>
-      {list.isError ? (
-        <ErrorState error={list.error} />
-      ) : list.isLoading ? (
-        <Loading />
-      ) : (
-        <Field label="选择项目">
-          <select value={pid} onChange={(e) => setPid(+e.target.value)}>
-            <option value={0}>选择已有项目</option>
-            {list.data?.items.map((x) => (
-              <option key={x.id} value={x.id}>
-                {x.title}
-              </option>
-            ))}
-          </select>
-        </Field>
-      )}
-      {!pid && (
-        <Empty
-          title="请选择项目"
-          description="可先在项目管理中创建项目，再添加私人简历、源码和知识点。"
-        />
-      )}
-      {pid > 0 && <Dossier key={pid} pid={pid} />}
-    </section>
+    <div className="dossier-workspace">
+      <PageHead
+        title="项目技术档案"
+        description="在同一个项目中整理架构、个人贡献、资料证据和相关题目。"
+        actions={
+          <Button asChild variant="secondary">
+            <Link
+              to={
+                pid
+                  ? `/workspace/content/project?item=${pid}`
+                  : "/workspace/content/project"
+              }
+            >
+              返回项目
+            </Link>
+          </Button>
+        }
+      />
+      <section className="panel">
+        <PanelBody>
+          <div className="form-row">
+            <Field label="查找项目">
+              <input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+            </Field>
+            {list.isError ? (
+              <ErrorState error={list.error} />
+            ) : list.isLoading ? (
+              <Loading />
+            ) : (
+              <Field label="选择项目">
+                <select value={pid} onChange={(e) => setPid(+e.target.value)}>
+                  <option value={0}>选择已有项目</option>
+                  {list.data?.items.map((x) => (
+                    <option key={x.id} value={x.id}>
+                      {x.title}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            )}
+          </div>
+          {!pid && (
+            <Empty
+              title="请选择项目"
+              description="可先在项目管理中创建项目，再添加私人简历、源码和知识点。"
+            />
+          )}
+          {pid > 0 && <Dossier key={pid} pid={pid} />}
+        </PanelBody>
+      </section>
+    </div>
   );
 }
 export function Dossier({ pid }: { pid: number }) {
@@ -218,15 +270,17 @@ function ProjectForms({
   const training = data.data;
   return (
     <div className="dossier-forms">
-      <h3>技术档案</h3>
+      <SectionTitle as="h3">技术档案</SectionTitle>
       <Field label="架构、取舍与成果">
         <textarea
+          rows={7}
           value={profile.dossier}
           onChange={(e) => setProfile({ ...profile, dossier: e.target.value })}
         />
       </Field>
       <Field label="我确认的个人贡献">
         <textarea
+          rows={5}
           value={profile.contribution}
           onChange={(e) =>
             setProfile({ ...profile, contribution: e.target.value })
@@ -286,7 +340,7 @@ function ProjectForms({
           {initial.checked_at} · {initial.check_result}
         </small>
       )}
-      <h3>项目资料</h3>
+      <SectionTitle as="h3">项目资料</SectionTitle>
       <Field label="资料类型">
         <select value={kind} onChange={(e) => setKind(e.target.value)}>
           {Object.entries(kinds).map(([k, v]) => (
@@ -357,7 +411,7 @@ function ProjectForms({
           </p>
         ))}
       </details>
-      <h3>关联已有题目</h3>
+      <SectionTitle as="h3">关联已有题目</SectionTitle>
       <Field label="按题名或标签查找">
         <input value={term} onChange={(e) => setTerm(e.target.value)} />
       </Field>
@@ -512,7 +566,7 @@ function ProjectForms({
           )}
         </div>
       )}
-      <h3>项目专项训练</h3>
+      <SectionTitle as="h3">项目专项训练</SectionTitle>
       {training && (
         <>
           <p>
@@ -549,7 +603,7 @@ function ProjectForms({
       <Button asChild variant="secondary">
         <Link to={"/workspace/practice?project=" + pid}>开始项目专项练习</Link>
       </Button>
-      <h3>导出档案</h3>
+      <SectionTitle as="h3">导出档案</SectionTitle>
       <label>
         <input
           type="checkbox"

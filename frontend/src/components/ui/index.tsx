@@ -12,10 +12,12 @@ import {
   Children,
   isValidElement,
   cloneElement,
+  useSyncExternalStore,
   type ReactElement,
   type Ref,
   type ButtonHTMLAttributes,
   type ReactNode,
+  type HTMLAttributes,
 } from "react";
 import { useToasts } from "../../lib/store";
 export const cn = (...inputs: ClassValue[]) => twMerge(clsx(inputs));
@@ -112,6 +114,15 @@ export function Modal({
 }) {
   const contentRef = useRef<HTMLDivElement>(null);
   const opener = useRef<HTMLElement | null>(null);
+  const wasOpen = useRef(false);
+  // Capture before React mounts children with autoFocus. Capturing in Radix's
+  // onOpenAutoFocus is too late: document.activeElement can already be inside.
+  if (open && !wasOpen.current && typeof document !== "undefined") {
+    const active = document.activeElement;
+    opener.current =
+      active instanceof HTMLElement && active !== document.body ? active : null;
+  }
+  wasOpen.current = open;
   return (
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
       <AnimatePresence>
@@ -129,12 +140,6 @@ export function Modal({
               asChild
               forceMount
               onOpenAutoFocus={(e) => {
-                const active = document.activeElement;
-                opener.current =
-                  active instanceof HTMLElement &&
-                  !contentRef.current?.contains(active)
-                    ? active
-                    : null;
                 const field = contentRef.current?.querySelector<HTMLElement>(
                   "input:not([type=hidden]),textarea,[contenteditable=true]",
                 );
@@ -152,6 +157,16 @@ export function Modal({
                 ) {
                   e.preventDefault();
                   previous.focus({ preventScroll: true });
+                }
+              }}
+              onInteractOutside={(event) => {
+                const target = event.detail.originalEvent.target;
+                if (
+                  target instanceof Element &&
+                  target.closest(".toast-container")
+                ) {
+                  // Dismissing feedback must not also dismiss the current form.
+                  event.preventDefault();
                 }
               }}
               onEscapeKeyDown={(e) => {
@@ -365,15 +380,32 @@ export function Field({
     </label>
   );
 }
+function subscribeCompactToasts(listener: () => void) {
+  const media = window.matchMedia("(max-width: 800px)");
+  media.addEventListener("change", listener);
+  return () => media.removeEventListener("change", listener);
+}
 export function Toasts() {
   const { items, remove } = useToasts();
+  const compact = useSyncExternalStore(
+    subscribeCompactToasts,
+    () => window.matchMedia("(max-width: 800px)").matches,
+    () => false,
+  );
+  const latestSuccess = items.filter((item) => !item.error).at(-1)?.id;
+  // Saving, authorizing attachments and publishing can complete consecutively.
+  // Keep the latest confirmation on small screens without hiding any error.
+  const visible = compact
+    ? items.filter((item) => item.error || item.id === latestSuccess)
+    : items;
   return (
     <div className="toast-container" aria-live="polite">
       <AnimatePresence>
-        {items.map((t) => (
+        {visible.map((t) => (
           <motion.div
             key={t.id}
             className={cn("toast", t.error && "toast-error")}
+            role={t.error ? "alert" : "status"}
             initial={{ y: 20, opacity: 0, scale: 0.95 }}
             animate={{ y: 0, opacity: 1, scale: 1 }}
             exit={{ opacity: 0, x: 30 }}
@@ -411,3 +443,71 @@ export function PageHead({
     </header>
   );
 }
+
+/** A panel owns its border; header/body explicitly own its internal spacing. */
+export function PanelHeader({
+  title,
+  description,
+  actions,
+  className,
+}: {
+  title: ReactNode;
+  description?: ReactNode;
+  actions?: ReactNode;
+  className?: string;
+}) {
+  return (
+    <header className={cn("panel-head", "panel-header", className)}>
+      <div>
+        <h2>{title}</h2>
+        {description && <p className="muted">{description}</p>}
+      </div>
+      {actions && <div className="panel-actions">{actions}</div>}
+    </header>
+  );
+}
+export function PanelBody({
+  className,
+  ...props
+}: HTMLAttributes<HTMLDivElement>) {
+  return <div className={cn("panel-body", className)} {...props} />;
+}
+export function ContentContainer({
+  reading = false,
+  className,
+  ...props
+}: HTMLAttributes<HTMLDivElement> & { reading?: boolean }) {
+  return (
+    <div
+      className={cn(
+        "content-container",
+        reading && "content-container-reading",
+        className,
+      )}
+      {...props}
+    />
+  );
+}
+export function SectionTitle({
+  children,
+  as: Heading = "h2",
+}: {
+  children: ReactNode;
+  as?: "h2" | "h3";
+}) {
+  return <Heading className="section-title">{children}</Heading>;
+}
+export function ActionToolbar({
+  className,
+  ...props
+}: HTMLAttributes<HTMLDivElement>) {
+  return <div className={cn("action-toolbar", className)} {...props} />;
+}
+// Existing names remain the canonical implementation; new pages use the same
+// states and form semantics rather than a second visual/component system.
+export {
+  PageHead as PageHeader,
+  Field as FormField,
+  Empty as EmptyState,
+  Loading as LoadingState,
+};

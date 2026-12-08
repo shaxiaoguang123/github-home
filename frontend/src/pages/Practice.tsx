@@ -63,6 +63,8 @@ export function PracticePage() {
         "/v3/practice/presets",
       ),
   });
+  const [categorySearch, setCategorySearch] = useState("");
+  const [showAllCategories, setShowAllCategories] = useState(false);
   const [savingPersonal, setSavingPersonal] = useState(false);
   const sessionId = search.get("session");
   const [projectId, setProjectId] = useState(
@@ -219,26 +221,39 @@ export function PracticePage() {
   ]);
   const currentQuestionId = question?.id;
   useEffect(() => {
-    if (!sessionId || !currentQuestionId || s?.status !== "active" || feedback) return;
+    if (!sessionId || !currentQuestionId || s?.status !== "active" || feedback)
+      return;
     const questionId = currentQuestionId;
     let pending = false;
     function saveTime() {
-      if (pending || loadedQuestion.current !== sessionId + ":" + questionId) return;
+      if (pending || loadedQuestion.current !== sessionId + ":" + questionId)
+        return;
       pending = true;
       void post("/v3/practice/" + sessionId + "/time", {
         content_id: questionId,
         duration_seconds: Math.min(
           14400,
-          baseDuration.current + Math.floor((Date.now() - start.current) / 1000),
+          baseDuration.current +
+            Math.floor((Date.now() - start.current) / 1000),
         ),
-      }).then(() => {
-        if (loadedQuestion.current === sessionId + ":" + questionId)
-          setAnswerStatus((status) => status === "计时保存失败，稍后重试" ? "已保存" : status);
-      }).catch(() => {
-        if (loadedQuestion.current === sessionId + ":" + questionId && !latestDraft.current.rated &&
-            !latestDraft.current.completed)
-          setAnswerStatus("计时保存失败，稍后重试");
-      }).finally(() => { pending = false; });
+      })
+        .then(() => {
+          if (loadedQuestion.current === sessionId + ":" + questionId)
+            setAnswerStatus((status) =>
+              status === "计时保存失败，稍后重试" ? "已保存" : status,
+            );
+        })
+        .catch(() => {
+          if (
+            loadedQuestion.current === sessionId + ":" + questionId &&
+            !latestDraft.current.rated &&
+            !latestDraft.current.completed
+          )
+            setAnswerStatus("计时保存失败，稍后重试");
+        })
+        .finally(() => {
+          pending = false;
+        });
     }
     function onVisibilityChange() {
       if (document.visibilityState === "hidden") saveTime();
@@ -483,16 +498,28 @@ export function PracticePage() {
     if (active.isError) return <ErrorState error={active.error} />;
     if (s.status === "completed" || position >= questions.length) {
       const rated = s.answers?.filter((a: any) => a.rating) || [];
-      const categoryResults = new Map<number | null, {
-        name: string; total: number; rated: number; difficult: number; seconds: number;
-      }>();
-      const answers = new Map<number, { rating: number | null; duration_seconds: number }>(
-        s.answers.map((a: any) => [a.content_id, a]),
-      );
+      const categoryResults = new Map<
+        number | null,
+        {
+          name: string;
+          total: number;
+          rated: number;
+          difficult: number;
+          seconds: number;
+        }
+      >();
+      const answers = new Map<
+        number,
+        { rating: number | null; duration_seconds: number }
+      >(s.answers.map((a: any) => [a.content_id, a]));
       for (const item of questions) {
         const key = item.category_id ?? null;
         const group = categoryResults.get(key) ?? {
-          name: item.category_name || "未分类", total: 0, rated: 0, difficult: 0, seconds: 0,
+          name: item.category_name || "未分类",
+          total: 0,
+          rated: 0,
+          difficult: 0,
+          seconds: 0,
         };
         const answer = answers.get(item.id);
         group.total++;
@@ -504,7 +531,8 @@ export function PracticePage() {
         categoryResults.set(key, group);
       }
       const groups = [...categoryResults.values()].sort(
-        (a, b) => b.difficult - a.difficult || a.name.localeCompare(b.name, "zh-CN"),
+        (a, b) =>
+          b.difficult - a.difficult || a.name.localeCompare(b.name, "zh-CN"),
       );
       return (
         <div className="practice-session">
@@ -544,23 +572,32 @@ export function PracticePage() {
               分钟
             </p>
             {!!s.missing_ids?.length && (
-              <p>另有 {s.missing_ids.length} 道题已不可用，分类复盘仅包含当前可查看的题目。</p>
+              <p>
+                另有 {s.missing_ids.length}{" "}
+                道题已不可用，分类复盘仅包含当前可查看的题目。
+              </p>
             )}
             <h2>分类复盘</h2>
-            <p className="muted">按本轮自评统计，需要再练包括「完全忘记」和「回答困难」。</p>
+            <p className="muted">
+              按本轮自评统计，需要再练包括「完全忘记」和「回答困难」。
+            </p>
             {groups.length ? (
               <div className="practice-category-summary">
                 {groups.map((group, index) => (
                   <section key={index}>
                     <h3>{group.name}</h3>
                     <p>
-                      {group.total} 题 · 已评价 {group.rated} · 需要再练 {group.difficult}
-                      {" "}· 未评价 {group.total - group.rated} · 用时 {Math.floor(group.seconds / 60)} 分 {group.seconds % 60} 秒
+                      {group.total} 题 · 已评价 {group.rated} · 需要再练{" "}
+                      {group.difficult} · 未评价 {group.total - group.rated} ·
+                      用时 {Math.floor(group.seconds / 60)} 分{" "}
+                      {group.seconds % 60} 秒
                     </p>
                   </section>
                 ))}
               </div>
-            ) : <p>当前没有可查看的题目。</p>}
+            ) : (
+              <p>当前没有可查看的题目。</p>
+            )}
             <h2>需要再练的题目</h2>
             {questions
               .filter((q) =>
@@ -835,7 +872,16 @@ export function PracticePage() {
       <PageHead title="主动回忆" />
       <div className="practice-setup-grid">
         <section className="panel practice-setup">
-          <h2>创建一次练习</h2>
+          <div className="practice-create-bar">
+            <div>
+              <h2>创建一次练习</h2>
+              <p className="muted">先选练习方式，其他条件可按需调整。</p>
+            </div>
+            <Button busy={busy} onClick={() => void create()}>
+              <Play size={16} />
+              创建练习
+            </Button>
+          </div>
           <Field label="练习方案">
             <select
               value=""
@@ -985,24 +1031,76 @@ export function PracticePage() {
                 全部符合条件的题目
               </label>
             )}
-            <div className="category-checks">
-              {cats.data?.items.map((c) => (
-                <label key={c.id}>
-                  <input
-                    type="checkbox"
-                    checked={selectedCats.includes(c.id)}
-                    onChange={(e) =>
-                      setSelectedCats((v) =>
-                        e.target.checked
-                          ? [...v, c.id]
-                          : v.filter((i) => i !== c.id),
-                      )
-                    }
-                  />
-                  {c.name}
-                </label>
-              ))}
+            <input
+              type="search"
+              aria-label="搜索知识分类"
+              placeholder="搜索分类名称"
+              value={categorySearch}
+              onChange={(e) => setCategorySearch(e.target.value)}
+            />
+            <p className="muted" aria-live="polite">
+              {selectedCats.length
+                ? `已选 ${selectedCats.length} 个分类`
+                : "当前范围：全部题库"}
+              {selectedCats.length > 0 && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => setSelectedCats([])}
+                >
+                  清空分类
+                </Button>
+              )}
+            </p>
+            <div className="category-checks practice-category-options">
+              {cats.data?.items
+                .filter((c) =>
+                  c.name
+                    .toLocaleLowerCase()
+                    .includes(categorySearch.trim().toLocaleLowerCase()),
+                )
+                .filter(
+                  (c, i) =>
+                    showAllCategories ||
+                    !!categorySearch.trim() ||
+                    i < 8 ||
+                    selectedCats.includes(c.id),
+                )
+                .map((c) => (
+                  <label key={c.id}>
+                    <input
+                      type="checkbox"
+                      checked={selectedCats.includes(c.id)}
+                      onChange={(e) =>
+                        setSelectedCats((v) =>
+                          e.target.checked
+                            ? [...v, c.id]
+                            : v.filter((i) => i !== c.id),
+                        )
+                      }
+                    />
+                    {c.name}
+                  </label>
+                ))}
             </div>
+            {!categorySearch.trim() && (cats.data?.items.length || 0) > 8 && (
+              <Button
+                size="sm"
+                variant="secondary"
+                aria-expanded={showAllCategories}
+                onClick={() => setShowAllCategories((value) => !value)}
+              >
+                {showAllCategories
+                  ? "收起分类"
+                  : `浏览全部 ${cats.data?.items.length} 个分类`}
+              </Button>
+            )}
+            {categorySearch.trim() &&
+              !cats.data?.items.some((c) =>
+                c.name
+                  .toLocaleLowerCase()
+                  .includes(categorySearch.trim().toLocaleLowerCase()),
+              ) && <p className="muted">没有匹配的分类，已选范围保持不变。</p>}
             {byCategory &&
               selectedCats.map((id) => (
                 <Field
@@ -1091,15 +1189,18 @@ export function PracticePage() {
               </label>
             ))}
           </div>
-          <Button
-            className="full-width"
-            style={{ marginTop: 25 }}
-            busy={busy}
-            onClick={() => void create()}
-          >
-            <Play size={16} />
-            创建练习
-          </Button>
+          <p className="muted practice-setup-summary">
+            {selectedCats.length
+              ? `已选择 ${selectedCats.length} 个分类`
+              : "使用全部题库"}{" "}
+            ·{" "}
+            {all
+              ? "全部符合条件的题目"
+              : byCategory
+                ? "按分类分配题量"
+                : `${limit} 道题`}
+            。创建后可暂停并继续。
+          </p>
         </section>
         <section className="panel">
           <div className="panel-head">

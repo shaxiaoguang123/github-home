@@ -14,7 +14,7 @@ import {
 } from "lucide-react";
 import { api, post, patch, put, download, refresh, params } from "../lib/api";
 import { errorToast, toast } from "../lib/store";
-import { dateLabel, formatTime, todayISO } from "../lib/hooks";
+import { dateLabel, formatTime, todayISO, useDebounce } from "../lib/hooks";
 import {
   Button,
   IconButton,
@@ -206,16 +206,59 @@ export function AnalyticsPage() {
           </Link>
         ))}
       </div>
-      <section className="panel">
+      <section className="panel analytics-activity">
         <div className="panel-head">
           <h2>学习热力图</h2>
           <span className="muted">事件数与学习时长分别统计</span>
         </div>
-        <Heatmap
-          data={d.heatmap}
-          weeks={Math.ceil(days / 7) + 1}
-          rangeDays={days}
-        />
+        <div
+          className={
+            days <= 90
+              ? "analytics-activity-body compact"
+              : "analytics-activity-body"
+          }
+        >
+          <Heatmap
+            data={d.heatmap}
+            weeks={Math.ceil(days / 7) + 1}
+            rangeDays={days}
+          />
+          <div className="analytics-activity-summary">
+            <h3>最近 {days} 天的学习节奏</h3>
+            <dl>
+              <div>
+                <dt>有记录的天数</dt>
+                <dd>
+                  {
+                    d.heatmap.filter(
+                      (day: { count: number; seconds: number }) =>
+                        day.count > 0 || day.seconds > 0,
+                    ).length
+                  }
+                  <small> 天</small>
+                </dd>
+              </div>
+              <div>
+                <dt>连续学习</dt>
+                <dd>
+                  {s.streak}
+                  <small> 天</small>
+                </dd>
+              </div>
+              <div>
+                <dt>专注时长</dt>
+                <dd>
+                  {Math.round(s.total_seconds / 60)}
+                  <small> 分钟</small>
+                </dd>
+              </div>
+            </dl>
+            <p>格子深浅表示学习事件数量；专注时长来自已保存的计时记录。</p>
+            <Link className="text-link" to="/workspace/calendar">
+              查看学习日程 →
+            </Link>
+          </div>
+        </div>
       </section>
       <Tabs
         group="analytics-period"
@@ -315,16 +358,39 @@ export function AnalyticsPage() {
           )}
         </section>
       </div>
-      {!!d.focus_questions?.length && <section className="panel focus-questions">
-        <div className="panel-head"><h2>近期需要再练的题目</h2></div>
-        <p>所选时段内最近一次自评为“回答困难”或“完全忘记”。</p>
-        {d.focus_questions.map((row: { id: number; title: string; rating: number; difficult_count: number; log_id: number }) =>
-          <div key={row.id} className="focus-question-row">
-            <div><strong>{row.title}</strong><small>最近自评为{row.rating === 1 ? "完全忘记" : "回答困难"} · 本期共 {row.difficult_count} 次困难或忘记</small></div>
-            <Link className="text-link" to={`/workspace/practice?question=${row.id}`}>再练一次</Link>
-
-          </div>)}
-      </section>}
+      {!!d.focus_questions?.length && (
+        <section className="panel focus-questions">
+          <div className="panel-head">
+            <h2>近期需要再练的题目</h2>
+          </div>
+          <p>所选时段内最近一次自评为“回答困难”或“完全忘记”。</p>
+          {d.focus_questions.map(
+            (row: {
+              id: number;
+              title: string;
+              rating: number;
+              difficult_count: number;
+              log_id: number;
+            }) => (
+              <div key={row.id} className="focus-question-row">
+                <div>
+                  <strong>{row.title}</strong>
+                  <small>
+                    最近自评为{row.rating === 1 ? "完全忘记" : "回答困难"} ·
+                    本期共 {row.difficult_count} 次困难或忘记
+                  </small>
+                </div>
+                <Link
+                  className="text-link"
+                  to={`/workspace/practice?question=${row.id}`}
+                >
+                  再练一次
+                </Link>
+              </div>
+            ),
+          )}
+        </section>
+      )}
       <div className="dashboard-bottom-grid">
         <section className="panel">
           <div className="panel-head">
@@ -425,6 +491,16 @@ export function StudyPage() {
     [date, setDate] = useState(todayISO()),
     [reflection, setReflection] = useState(""),
     [edit, setEdit] = useState<any>(null);
+  const [relatedOpen, setRelatedOpen] = useState(false);
+  const [contentSearch, setContentSearch] = useState("");
+  const contentTerm = useDebounce(contentSearch, 250);
+  const relatedContent = useQuery<{
+    items: { id: number; title: string; kind: string }[];
+  }>({
+    queryKey: ["study-related-content", contentTerm],
+    queryFn: () => api("/content?" + params({ q: contentTerm, page_size: 30 })),
+    enabled: relatedOpen,
+  });
   const loadedReflection = useRef("");
   const active = useQuery({
     queryKey: ["study-active"],
@@ -489,7 +565,6 @@ export function StudyPage() {
   return (
     <>
       <PageHead
-
         title="专注与复盘"
         description="开始、暂停、继续。刷新页面后，学习会话依然会保留。"
         actions={
@@ -504,7 +579,7 @@ export function StudyPage() {
           </Button>
         }
       />
-      <section className="timer-panel">
+      <section className={s ? "timer-panel" : "timer-panel timer-panel-idle"}>
         <div className="eyebrow">
           {s?.status === "running"
             ? "FOCUS IN PROGRESS"
@@ -528,50 +603,6 @@ export function StudyPage() {
         <div className="timer-clock" aria-live="off" aria-label="累计学习时间">
           {formatTime(seconds)}
         </div>
-        {!s && (
-          <>
-            <div className="form-row">
-              <Field label="知识分类">
-                <select
-                  value={category}
-                  onChange={(e) => setCategory(e.target.value)}
-                >
-                  <option value="">未分类</option>
-                  {cats.data?.items.map((c: any) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-              <Field label="关联任务">
-                <select
-                  value={taskId}
-                  onChange={(e) => setTaskId(e.target.value)}
-                >
-                  <option value="">不关联任务</option>
-                  {tasks.data?.items
-                    ?.filter((t: any) => t.status !== "done")
-                    .map((t: any) => (
-                      <option key={t.id} value={t.id}>
-                        {t.title}
-                      </option>
-                    ))}
-                </select>
-              </Field>
-            </div>
-            <div className="form-row">
-              <Field label="关联题目或笔记 ID（可选）">
-                <input
-                  type="number"
-                  min="1"
-                  value={contentId}
-                  onChange={(e) => setContentId(e.target.value)}
-                />
-              </Field>
-            </div>
-          </>
-        )}
         <div className="timer-actions">
           {!s ? (
             <Button busy={busy} onClick={() => void timerAction("start")}>
@@ -604,6 +635,85 @@ export function StudyPage() {
             </>
           )}
         </div>
+        {!s && (
+          <details
+            className="study-associations"
+            open={relatedOpen}
+            onToggle={(e) => setRelatedOpen(e.currentTarget.open)}
+          >
+            <summary>关联分类、任务或内容（可选）</summary>
+            <div className="form-row">
+              <Field label="知识分类">
+                <select
+                  value={category}
+                  onChange={(e) => setCategory(e.target.value)}
+                >
+                  <option value="">未分类</option>
+                  {cats.data?.items.map((c: any) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <Field label="关联任务">
+                <select
+                  value={taskId}
+                  onChange={(e) => setTaskId(e.target.value)}
+                >
+                  <option value="">不关联任务</option>
+                  {tasks.data?.items
+                    ?.filter((t: any) => t.status !== "done")
+                    .map((t: any) => (
+                      <option key={t.id} value={t.id}>
+                        {t.title}
+                      </option>
+                    ))}
+                </select>
+              </Field>
+            </div>
+            <div className="form-row">
+              <Field label="搜索题目或笔记">
+                <input
+                  type="search"
+                  value={contentSearch}
+                  onChange={(e) => setContentSearch(e.target.value)}
+                  placeholder="按标题或关键词查找"
+                />
+              </Field>
+              <Field label="关联内容">
+                <select
+                  value={contentId}
+                  onChange={(e) => setContentId(e.target.value)}
+                >
+                  <option value="">不关联内容</option>
+                  {contentId &&
+                    !relatedContent.data?.items.some(
+                      (item) => String(item.id) === contentId,
+                    ) && (
+                      <option value={contentId}>已选内容 #{contentId}</option>
+                    )}
+                  {relatedContent.data?.items
+                    .filter((item) =>
+                      ["question", "note", "algorithm"].includes(item.kind),
+                    )
+                    .map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.kind === "question" ? "题目" : "笔记"} ·{" "}
+                        {item.title}
+                      </option>
+                    ))}
+                </select>
+              </Field>
+              {relatedContent.isError && (
+                <ErrorState
+                  error={relatedContent.error}
+                  retry={() => void relatedContent.refetch()}
+                />
+              )}
+            </div>
+          </details>
+        )}
         <p>
           {s?.capped
             ? "本次会话已达到 8 小时上限，请结束后核对记录。"

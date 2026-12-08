@@ -30,7 +30,9 @@ export default function Heatmap({
     };
   });
   return (
-    <div className="heatmap-wrap">
+    <div
+      className={weeks < 20 ? "heatmap-wrap heatmap-compact" : "heatmap-wrap"}
+    >
       <div className="heatmap-labels">
         <span>一</span>
         <span>三</span>
@@ -40,8 +42,8 @@ export default function Heatmap({
         className="heatmap-grid"
         style={{
           gridTemplateColumns: `repeat(${weeks}, minmax(6px,1fr))`,
-          minWidth: Math.min(700, weeks * 13),
-          maxWidth: weeks < 20 ? weeks * 17 : undefined,
+          minWidth: Math.min(700, weeks * (weeks < 20 ? 25 : 13)),
+          maxWidth: weeks < 20 ? Math.min(480, weeks * 38) : undefined,
         }}
       >
         {days.map((d, i) => {

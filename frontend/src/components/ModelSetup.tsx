@@ -368,6 +368,7 @@ export function ModelSetup({
                   type="button"
                   className="connection-choice"
                   aria-label={p.name}
+                  aria-describedby={`saved-provider-description-${p.id}`}
                   aria-pressed={connection === "saved:" + p.id}
                   disabled={!!busy || !p.enabled}
                   onClick={() => chooseConnection("saved:" + p.id)}
@@ -377,7 +378,9 @@ export function ModelSetup({
                   </span>
                   <span>
                     <strong>{p.name}</strong>
-                    <small>{protocols[p.protocol]}</small>
+                    <small id={`saved-provider-description-${p.id}`}>
+                      {protocols[p.protocol]}
+                    </small>
                   </span>
                   <ChevronRight size={15} />
                 </button>
@@ -393,6 +396,7 @@ export function ModelSetup({
                 key={id}
                 className={"connection-choice provider-" + id}
                 aria-label={presets[id].name}
+                aria-describedby={`provider-description-${id}`}
                 aria-pressed={connection === id}
                 disabled={!!busy}
                 onClick={() => chooseConnection(id)}
@@ -402,7 +406,9 @@ export function ModelSetup({
                 </span>
                 <span>
                   <strong>{presets[id].name}</strong>
-                  <small>{presetNotes[id]}</small>
+                  <small id={`provider-description-${id}`}>
+                    {presetNotes[id]}
+                  </small>
                 </span>
                 <ChevronRight size={15} />
               </button>
