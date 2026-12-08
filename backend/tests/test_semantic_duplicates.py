@@ -77,7 +77,7 @@ def test_semantic_reviewer_cannot_reference_unknown_or_repeated_questions(db, id
 
 @pytest.mark.parametrize("relation,parallel", [
     ("different", False), ("same", False), ("uncertain", False), ("missing", False),
-    ("changed", False), ("disabled", False), ("different", True), ("changed", True),
+    ("changed", False), ("disabled", False), ("checkpoint", False), ("different", True), ("changed", True),
 ])
 def test_authorized_semantic_review_preserves_existing_question(admin_client, db, monkeypatch, relation, parallel):
     c = admin_client
@@ -117,7 +117,7 @@ def test_authorized_semantic_review_preserves_existing_question(admin_client, db
             reviewed.extend(related)
             assert "private-answer-secret" not in str(unit) and "private-note-secret" not in str(unit)
             comparison = [] if relation in ("missing", "disabled") or not related else [dict(
-                question_id=related[0]["id"], relation="different" if relation == "changed" else relation,
+                question_id=related[0]["id"], relation="different" if relation in ("changed", "checkpoint") else relation,
                 reason="题目约束不同",
             )]
             verdicts.append(dict(id=row["id"], decision="accept", reason="题目和答案完整",
@@ -130,6 +130,13 @@ def test_authorized_semantic_review_preserves_existing_question(admin_client, db
         return {"verdicts": verdicts}, {}
 
     monkeypatch.setattr(ai.ai_provider, "generate", respond)
+    if relation == "checkpoint":
+        assert ai.run_next()
+        with monkeypatch.context() as interrupted:
+            interrupted.setattr(ai, "apply_saved", lambda _: None)
+            assert ai.run_next()
+        with SessionLocal.begin() as recovery:
+            ai.recover_expired(recovery, startup=True)
     while ai.run_next():
         pass
     detail = c.get(f"/api/import/{jid}").json()
@@ -140,10 +147,12 @@ def test_authorized_semantic_review_preserves_existing_question(admin_client, db
         assert any(kind == "extract_part" for kind, _, _ in jobs), jobs
     assert review["drafts"] or detail["result_ids"], (jobs, detail, review)
     saved = [c.get(f"/api/content/{ident}").json()["title"] for ident in detail["result_ids"]]
-    assert any("Redis 的缓存击穿" in title for title in saved) == (relation == "different")
-    if relation != "different":
+    assert any("Redis 的缓存击穿" in title for title in saved) == (relation in ("different", "checkpoint"))
+    if relation not in ("different", "checkpoint"):
         draft = next(row for row in review["drafts"] if "Redis 的缓存击穿" in row["title"])
         assert "duplicate_candidate" in draft["auto_hold"]["reasons"]
     assert bool(reviewed) == (relation != "disabled")
+    if relation == "checkpoint":
+        assert len(reviewed) == 1
     current = c.get(f"/api/content/{old['id']}").json()
     assert current["answer"] == "private-answer-secret" and current["personal_notes"] == "private-note-secret"

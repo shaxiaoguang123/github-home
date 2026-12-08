@@ -113,6 +113,37 @@ def library(c, question):
     return result.json()["entries"]
 
 
+def test_replay_does_not_resend_prior_semantic_comparison(admin_client, audited, db, monkeypatch):
+    jid, _, original, _, _, _ = audited
+    old = db.get(AIJob, original)
+    first, *tail = old.units
+    candidate, *other_candidates = first["candidates"]
+    old.units = [{**first, "candidates": [
+        {**candidate, "related_questions": [{"id": 123, "title": "unrelated-private-title", "stem": "secret-stem"}]},
+        *other_candidates,
+    ]}, *tail]
+    old.prompt_snapshot = {**old.prompt_snapshot, "semantic_duplicates": True}
+    db.commit()
+    path = f"/api/v3/imports/{jid}/units/{original}/0/audit-replay"
+    expected = admin_client.get(path).json()["plan"]["expected"]
+    response = admin_client.post(path, json={"expected": expected, "operation": str(uuid4())})
+    response.raise_for_status()
+    job = db.get(AIJob, response.json()["job_id"])
+    assert "related_questions" not in str(job.units)
+    assert "unrelated-private-title" not in str(job.units) and "secret-stem" not in str(job.units)
+    assert not job.prompt_snapshot.get("semantic_duplicates")
+    seen = []
+
+    def model(_profile, _prompt, unit, **_kwargs):
+        seen.append(unit)
+        return {"verdicts": [dict(id=row["id"], decision="accept", reason="Original source")
+                             for row in unit["candidates"]]}, {}
+
+    monkeypatch.setattr(ai.ai_provider, "generate", model)
+    assert ai.run_next() and not ai.run_next()
+    assert len(seen) == 1 and "related_questions" not in str(seen)
+
+
 def test_review_replay_uses_current_draft_and_exact_confirmed_source(admin_client, audited, db, monkeypatch):
     c = admin_client
     jid, review_path, original, group, confirmed, review = audited
