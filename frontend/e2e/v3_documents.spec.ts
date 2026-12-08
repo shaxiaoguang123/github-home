@@ -135,6 +135,15 @@ test("long pressing an image moves it and cancelled touches keep its position", 
   }, { type, x, y });
 
   await fire("touchstart", points.sx, points.sy);
+  await fire("touchmove", points.sx, points.sy - 30);
+  await page.waitForTimeout(600);
+  await expect(page.getByRole("status").filter({ hasText: "移动图片" })).toHaveCount(0);
+  await fire("touchend", points.sx, points.sy - 30);
+  await fire("touchstart", points.sx, points.sy);
+  await expect(page.getByRole("status").filter({ hasText: "移动图片" })).toBeVisible();
+  await fire("touchend", -20, -20);
+  await expect(editor.locator(":scope > img:first-child")).toHaveCount(0);
+  await fire("touchstart", points.sx, points.sy);
   await expect(page.getByRole("status").filter({ hasText: "移动图片" })).toBeVisible();
   await fire("touchcancel", points.ex, points.ey);
   await expect(page.getByRole("status").filter({ hasText: "移动图片" })).toHaveCount(0);
