@@ -69,7 +69,7 @@ function currentMarkdown(editor: Editor) {
 }
 
 function syncNativeTextSelection(view: EditorView) {
-  if (view.composing || !view.hasFocus()) return;
+  if (view.isDestroyed || view.composing || !view.hasFocus()) return;
   const range = view.dom.ownerDocument.getSelection();
   if (
     !range?.anchorNode ||
@@ -123,7 +123,7 @@ function RichDocument({
     [menu, show] = useState(false),
     [blocked, block] = useState(false);
   const [draggingImage, setDraggingImage] = useState(false);
-  const nativeBoundaryKey = useRef<string | null>(null);
+  const nativeBoundaryCleanup = useRef<(() => void) | null>(null);
   const [formula, setFormula] = useState<{
     kind: FormulaKind;
     latex: string;
@@ -161,28 +161,42 @@ function RichDocument({
       attributes: { class: "markdown v3-document", "aria-label": "文档正文" },
       handleDOMEvents: {
         keydown: (view, event) => {
-          nativeBoundaryKey.current =
+          clearNativeBoundary();
+          if (
             !event.isComposing &&
             !view.composing &&
             ["Home", "End"].includes(event.key)
-              ? event.key
-              : null;
+          ) {
+            // Register only while a native boundary key is held. The event's
+            // view is mounted; a React effect may run before Tiptap has a view.
+            const document = view.dom.ownerDocument;
+            const window = document.defaultView;
+            const syncBoundarySelection = () => syncNativeTextSelection(view);
+            // selectionchange may precede keyup. Capture the intentional native
+            // caret before recent-focus recovery restores the previous range.
+            document.addEventListener("selectionchange", syncBoundarySelection, true);
+            window?.addEventListener("blur", clearNativeBoundary);
+            nativeBoundaryCleanup.current = () => {
+              document.removeEventListener("selectionchange", syncBoundarySelection, true);
+              window?.removeEventListener("blur", clearNativeBoundary);
+            };
+          }
           return false;
         },
         keyup: (view, event) => {
           if (!["Home", "End"].includes(event.key)) return false;
-          nativeBoundaryKey.current = null;
+          clearNativeBoundary();
           // Keyup can arrive before selectionchange. Read the browser's actual
           // result, retaining native wrapped-line and Shift/Ctrl/Meta semantics.
           if (!event.isComposing) syncNativeTextSelection(view);
           return false;
         },
         blur: () => {
-          nativeBoundaryKey.current = null;
+          clearNativeBoundary();
           return false;
         },
         compositionstart: () => {
-          nativeBoundaryKey.current = null;
+          clearNativeBoundary();
           return false;
         },
       },
@@ -232,22 +246,16 @@ function RichDocument({
       },
     },
   });
+  function clearNativeBoundary() {
+    nativeBoundaryCleanup.current?.();
+    nativeBoundaryCleanup.current = null;
+  }
   useEffect(() => {
-    if (!editor) return;
-    const view = editor.view;
-    const document = view.dom.ownerDocument;
-    const syncBoundarySelection = () => {
-      if (nativeBoundaryKey.current && !editor.isDestroyed)
-        syncNativeTextSelection(view);
-    };
-    // A held Home can emit selectionchange before keyup. ProseMirror's recent-
-    // focus recovery would then mistake the intentional document-start caret
-    // for a browser reset and restore the previous selection. Sync in capture
-    // phase only during native boundary-key navigation, before that recovery.
-    document.addEventListener("selectionchange", syncBoundarySelection, true);
+    // Do not access editor.view during mount or teardown. Tiptap can briefly
+    // expose an editor without a mounted view when React remounts the document.
     return () => {
-      nativeBoundaryKey.current = null;
-      document.removeEventListener("selectionchange", syncBoundarySelection, true);
+      nativeBoundaryCleanup.current?.();
+      nativeBoundaryCleanup.current = null;
     };
   }, [editor]);
   useLayoutEffect(() => {
