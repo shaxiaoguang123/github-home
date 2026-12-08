@@ -862,6 +862,49 @@ test("interrupted upload resumes at the verified byte offset", async ({
   expect(offsets).toEqual(["0", "1048576", "1048576"]);
 });
 
+test("pausing an upload preserves its offset for a later file selection", async ({
+  page,
+}) => {
+  await login(page);
+  const name = "paused-resume-" + Date.now() + ".txt";
+  const file = {
+    name,
+    mimeType: "text/plain",
+    buffer: Buffer.from("x".repeat(1024 * 1024) + name),
+  };
+  await page.goto("/workspace/import");
+  const offsets: string[] = [];
+  let releaseChunk!: () => void, signalChunkStarted!: () => void;
+  const chunkHeld = new Promise<void>((resolve) => (releaseChunk = resolve));
+  const chunkStarted = new Promise<void>(
+    (resolve) => (signalChunkStarted = resolve),
+  );
+  await page.route("**/uploads/*/part?**", async (route) => {
+    offsets.push(new URL(route.request().url()).searchParams.get("offset")!);
+    if (offsets.length === 1) {
+      signalChunkStarted();
+      await chunkHeld;
+    }
+    await route.continue();
+  });
+  await page.getByLabel("上传资料", { exact: true }).setInputFiles(file);
+  await chunkStarted;
+  await page.getByRole("button", { name: "暂停上传" }).click();
+  releaseChunk();
+
+  const resume = page.getByLabel("续传 " + name, { exact: true });
+  await expect(resume).toBeVisible({ timeout: 25000 });
+  const pending = await (
+    await page.request.get("/api/v3/imports/uploads")
+  ).json();
+  expect(pending[0]).toMatchObject({ name, received: 1024 * 1024 });
+  await resume.setInputFiles(file);
+  await expect(
+    page.locator(".import-row").filter({ hasText: name }),
+  ).toBeVisible({ timeout: 25000 });
+  expect(offsets).toEqual(["0", "1048576"]);
+});
+
 test("a batch stays visible during uploads and resumes only unpaused files from a second session", async ({
   page,
   browser,

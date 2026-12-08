@@ -1,0 +1,23 @@
+{
+  "run_date": "2026-12-09",
+  "base_revision": "8b775ec0ce0fbd7c9595b13919f41060f9a8a8b1",
+  "application_code_revision": "b72b43ba6398264cc296a8ea0defce04c9d7ae00",
+  "test_tree_changes": ["frontend/e2e/v3_import.spec.ts"],
+  "browser": "Playwright Chromium",
+  "command": "E2E_SUITE=flows pnpm --dir frontend exec playwright test e2e/v3_import.spec.ts --grep 'pausing an upload preserves' --project=chromium --workers=1",
+  "playwright_tests": 1,
+  "passed": 1,
+  "failed": 0,
+  "test_duration_ms": 2500,
+  "process_duration_ms": 7200,
+  "verified": [
+    "Pause while the first 1 MiB chunk is in flight",
+    "Persist the completed chunk offset of 1048576 bytes",
+    "Reselect the same file and resume at offset 1048576",
+    "Finish the upload and show its import row"
+  ],
+  "limitations": [
+    "The browser requires the user to reselect the original file after an interruption",
+    "This test uses an isolated E2E database and simulated Chromium browser"
+  ]
+}
