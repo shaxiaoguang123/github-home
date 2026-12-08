@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { create, fillEditor, login, mutate, unique } from "./helpers";
+import { create, login, mutate, unique } from "./helpers";
 
 const primaryFields = [
   ["questions", "实际提问", "请解释所有权转移与异常安全。"],
@@ -16,6 +16,18 @@ const detailFields = [
 
 function editor(page: Page, label: string) {
   return page.locator(`.cm-content[aria-label="${label}"]`);
+}
+
+async function replaceField(page: Page, label: string, value: string) {
+  const target = editor(page, label);
+  // CodeMirror preserves source bytes. DOM fill can create an extra terminal
+  // line; use its normal selection/input path and keep exact API assertions.
+  await target.click();
+  await target.press("ControlOrMeta+a");
+  if (value) await page.keyboard.insertText(value);
+  else await page.keyboard.press("Backspace");
+  // CodeMirror renders each source line in its own div without a text-node LF.
+  await expect(target.locator(".cm-line")).toHaveText(value.split("\n"));
 }
 
 async function save(page: Page, id?: number) {
@@ -53,10 +65,17 @@ for (const width of [1440, 390]) {
       await page
         .getByLabel("标题", { exact: true })
         .fill(unique("面试主线记录"));
-      await fillEditor(
-        page,
-        "# 合成面试记录\n\n记录事件背景，问答与后续行动使用下面的独立字段。",
-      );
+      const body =
+        "# 合成面试记录\n\n记录事件背景，问答与后续行动使用下面的独立字段。";
+      // The body uses Tiptap by default; the first CodeMirror is the separate
+      // questions field until the body explicitly switches to source mode.
+      await page
+        .getByRole("button", { name: "Markdown 源码", exact: true })
+        .click();
+      await replaceField(page, "Markdown 正文", body);
+      await page
+        .getByRole("button", { name: "可视化编辑", exact: true })
+        .click();
 
       const details = page.locator("details.interview-extra-details");
       const summary = details.locator(":scope > summary");
@@ -88,7 +107,7 @@ for (const width of [1440, 390]) {
         page.getByRole("list", { name: "已关联题目" }),
       ).toContainText(question.title);
       for (const [, label, value] of primaryFields)
-        await editor(page, label).fill(value);
+        await replaceField(page, label, value);
       await page.evaluate(() => window.scrollTo(0, 0));
       await page.screenshot({
         path: info.outputPath(`interview-primary-${width}.png`),
@@ -101,13 +120,14 @@ for (const width of [1440, 390]) {
       await page.keyboard.press("Enter");
       await expect(details).toHaveJSProperty("open", true);
       for (const [, label, value] of detailFields)
-        await editor(page, label).fill(value);
+        await replaceField(page, label, value);
       const record = await save(page);
       owned.push(record.id);
       await expect(page).toHaveURL(
         (url) => url.pathname === `/workspace/editor/${record.id}`,
       );
       expect(record.visibility).toBe("private");
+      expect(record.body).toBe(body);
       expect(record.extra.related_question_ids).toEqual([question.id]);
       for (const [key, , value] of [...primaryFields, ...detailFields])
         expect(record.extra[key]).toBe(value);
@@ -116,7 +136,7 @@ for (const width of [1440, 390]) {
       await page.reload();
       await expect(details).toHaveJSProperty("open", true);
       for (const [, label, value] of [...primaryFields, ...detailFields])
-        await expect(editor(page, label)).toContainText(value);
+        await expect(editor(page, label)).toHaveText(value);
 
       // A real UI operation invalidates and refetches the current content query.
       // It must respect an explicit collapse without clearing any stored fields.
@@ -142,20 +162,23 @@ for (const width of [1440, 390]) {
         await expect(editor(page, label)).toBeHidden();
 
       const revisedAnswer = "已补充移动构造，但仍需解释异常保证。";
-      await editor(page, "我的回答").fill(revisedAnswer);
+      await replaceField(page, "我的回答", revisedAnswer);
       const updated = await save(page, record.id);
       await expect(details).toHaveJSProperty("open", false);
-      expect(updated.extra.my_answers).toBe(revisedAnswer);
-      for (const [key, , value] of detailFields)
-        expect(updated.extra[key]).toBe(value);
+      expect(updated.body).toBe(body);
+      for (const [key, , value] of [...primaryFields, ...detailFields])
+        expect(updated.extra[key]).toBe(
+          key === "my_answers" ? revisedAnswer : value,
+        );
       expect(updated.extra.related_question_ids).toEqual([question.id]);
       expect(updated.visibility).toBe("private");
 
       await page.reload();
       await expect(details).toHaveJSProperty("open", true);
-      await expect(editor(page, "我的回答")).toContainText(revisedAnswer);
-      for (const [, label, value] of detailFields)
-        await expect(editor(page, label)).toContainText(value);
+      for (const [key, label, value] of [...primaryFields, ...detailFields])
+        await expect(editor(page, label)).toHaveText(
+          key === "my_answers" ? revisedAnswer : value,
+        );
       const original = await (
         await page.request.get(`/api/content/${question.id}`)
       ).json();
@@ -188,10 +211,10 @@ test("interview refinement · clearing the last saved detail keeps the current d
     await page.goto(`/workspace/editor/${record.id}`);
     const details = page.locator("details.interview-extra-details");
     await expect(details).toHaveJSProperty("open", true);
-    await expect(editor(page, "面试反馈")).toContainText(
+    await expect(editor(page, "面试反馈")).toHaveText(
       "唯一一项已填写的补充细节。",
     );
-    await editor(page, "面试反馈").fill("");
+    await replaceField(page, "面试反馈", "");
     // Derived content presence must not collapse the editor while the user types.
     await expect(details).toHaveJSProperty("open", true);
     await expect(editor(page, "面试反馈")).toBeVisible();

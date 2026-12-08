@@ -1224,9 +1224,25 @@ test("missing references can be recovered with the current answer model and no r
     await expect
       .poll(async () => {
         const now = await (await page.request.get("/api/import/" + id)).json();
-        return now.extraction.completed_answers;
+        return {
+          status: now.status,
+          extraction: now.extraction.status,
+          answers: now.extraction.completed_answers,
+          waiting: now.extraction.waiting_answers,
+          formatting: now.extraction.formatting,
+        };
       })
-      .toBe(1);
+      .toEqual({
+        status: "imported",
+        extraction: "completed",
+        answers: 1,
+        waiting: 0,
+        formatting: 0,
+      });
+    // Verify persisted completion after a fresh load. The previous page may
+    // still show its last running poll, whose default disclosure will close.
+    await page.reload();
+    await expect(page.getByText("这份资料已经整理入库")).toBeVisible();
     await showImportExecution(page);
     await expect(
       page.getByLabel("导入进度", { exact: true }).getByText("2/2 份", { exact: true }),
