@@ -45,3 +45,7 @@
 远端受验提交与本地`dd51ba0e04e2c5f8e85069dab1d34cbbe14e8452`的完整Git文件树经fetch／diff核对一致。此后的最终提交仅保存Markdown、测试报告／JSON／原始line日志及文档图片忽略规则；应用、锁文件、测试源代码和工作流未变。最终文档提交使用`[skip ci]`避免重复运行，不冒称它另有一次成功门禁。
 
 退出按钮另外通过一次独立UI脚本补证：9项检查、3.232秒，当前和旧会话401、保护路由与真实重新登录均成立，见[认证UI报告](AUTH_UI_REVIEW.md)。这一补证不增加CI的36项计数。其余尚未逐项操作的UI或断网行为仍在[正式状态表](FEATURE_COVERAGE.md)保留未完成验证；整体CI通过不能覆盖它们。
+
+## V3 导入分支：全量门禁复跑通过
+
+导入重构分支提交 `b72b43ba6398264cc296a8ea0defce04c9d7ae00`，run [48111648774](https://github.com/shaxiaoguang123/github-home/actions/runs/48111648774) 的 Flows 与 Visual 两个 job 均为 `success`。Flows job 后端 **573 passed**、前端单测 **73 passed**，Chromium 浏览器 **135 passed、3 skipped**；Visual job 的浏览器/截图/axe 套件 **13 passed**。两套 job 重复执行的后端与前端测试不重复累计。跳过项仍为配置好的联网阅读/单页视觉场景。此 run 覆盖 E2E PDF 同名隔离及跨平台图片插入 caret 修复；真实模型质量评测另行记录，未计入 CI 结果。
