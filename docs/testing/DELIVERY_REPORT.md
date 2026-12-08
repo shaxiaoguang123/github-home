@@ -232,6 +232,8 @@ V3 总览固定布局本机 Chromium 定向回归 1/1 通过（10.4秒）：显�
 
 导入中心实际点击暂停并完成在途的1 MiB分块，随后从服务端记录的偏移重新选择同一文件续传；Chromium 定向回归1/1通过。[结果](IMPORT_UPLOAD_PAUSE_RESUME_2026-12-09.json)
 
+针对新端口探测到的 HTTP 503，后端定向回归把 502 与 503 都确认为“结果未知”，要求显式授权重发，并确保未知请求不消耗 Markdown 格式修复次数；四种组合 4/4 通过。测试使用模拟 ProviderError，不调用真实模型。[结果](API_503_UNKNOWN_RECOVERY_2026-12-09.json)
+
 可视化编辑器的图片粘贴与拖放文件事件在 Chromium、WebKit 各1/1通过；两份图片均成为私有附件并写入 Markdown。测试使用合成浏览器事件，未覆盖操作系统剪贴板或真机拖放。[结果](MARKDOWN_IMAGE_PASTE_DROP_2026-12-09.json)
 
 文件管理在390×844暗色模拟视口通过 Chromium、WebKit 各1/1：筛选未引用附件、重命名并刷新确认、批量删除两个未引用文件。[结果](FILE_MANAGER_E2E_2026-12-09.json)

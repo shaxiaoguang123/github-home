@@ -166,8 +166,11 @@ def test_unknown_resend_is_scoped(admin_client, db, monkeypatch):
     assert j.status == "completed" and len(j.runs) == 2
 
 
+@pytest.mark.parametrize("error_code", ["http_502", "http_503"])
 @pytest.mark.parametrize("invalid_at_provider", [False, True])
-def test_unknown_response_does_not_consume_format_repair(admin_client, db, monkeypatch, invalid_at_provider):
+def test_unknown_response_does_not_consume_format_repair(
+    admin_client, db, monkeypatch, error_code, invalid_at_provider
+):
     install(db)
     job = queue(db)
     outcomes = []
@@ -175,7 +178,7 @@ def test_unknown_response_does_not_consume_format_repair(admin_client, db, monke
     def respond(*_args, **_kwargs):
         outcomes.append(1)
         if len(outcomes) == 1:
-            raise ai.ai_provider.ProviderError("http_502")
+            raise ai.ai_provider.ProviderError(error_code)
         if len(outcomes) == 2:
             if invalid_at_provider:
                 raise ai.ai_provider.ProviderError("invalid_output")

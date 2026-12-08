@@ -1,0 +1,19 @@
+{
+  "run_date": "2026-12-09",
+  "base_revision": "fee74506eb8c6c3b6905fa30a0ef566c06db9645",
+  "test_tree_changes": ["backend/tests/test_dispatch.py"],
+  "command": "uv run --locked pytest backend/tests/test_dispatch.py -q -k unknown_response_does_not_consume_format_repair",
+  "pytest_cases": 4,
+  "passed": 4,
+  "failed": 0,
+  "deselected": 51,
+  "verified": [
+    "HTTP 502 and HTTP 503 become result_unknown without automatic resend",
+    "An unknown response does not consume the separate Markdown format-repair attempt",
+    "After explicit resend authorization, the format-repair path can still complete"
+  ],
+  "limitations": [
+    "Provider errors are simulated at the worker boundary; this test makes no real model request",
+    "The test run is a targeted local backend regression, not the latest full CI run"
+  ]
+}
