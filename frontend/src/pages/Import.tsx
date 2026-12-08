@@ -5,6 +5,7 @@ import {
   type PendingFile,
 } from "../lib/intake";
 import { PendingUploads } from "../components/PendingUploads";
+import { ImportExecutionSection } from "../components/ImportExecutionSection";
 import { ImportAnswerRecovery } from "../components/ImportAnswerRecovery";
 import { FormatReview } from "../components/FormatReview";
 import {
@@ -1407,9 +1408,9 @@ export default function ImportPage() {
           </>
         }
       />
-      <details
-        className="import-execution"
-        open={
+      <ImportExecutionSection
+        key={`${j.id}:${citation.get("task")}:${citation.get("unit")}`}
+        defaultOpen={
           !["ready", "imported"].includes(j.status) ||
           !!j.error ||
           failedPages.length > 0 ||
@@ -1422,17 +1423,21 @@ export default function ImportPage() {
             "budget_exceeded",
             "cancelled",
           ].includes(j.extraction?.status) ||
+          ["queued", "running", "failed", "interrupted"].includes(
+            j.extraction?.audit_progress?.status,
+          ) ||
+          j.extraction?.formatting > 0 ||
+          j.extraction?.waiting_answers > 0 ||
           !!j.extraction?.error ||
           citation.has("task")
         }
       >
-        <summary>识别进度与任务记录</summary>
         <ImportProgress job={j} />
         <ImportMonitor
           key={`${j.id}:${citation.get("task")}:${citation.get("unit")}`}
           jid={j.id}
         />
-      </details>
+      </ImportExecutionSection>
       {!!questions.length && (
         <Button
           variant="secondary"
