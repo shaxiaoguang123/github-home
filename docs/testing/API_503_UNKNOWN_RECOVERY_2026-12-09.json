@@ -14,6 +14,6 @@
   ],
   "limitations": [
     "Provider errors are simulated at the worker boundary; this test makes no real model request",
-    "The test run is a targeted local backend regression, not the latest full CI run"
+    "This targeted local run is separate from CI; the same cases also passed in full CI run 48177976311"
   ]
 }

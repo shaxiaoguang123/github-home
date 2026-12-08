@@ -57,3 +57,7 @@
 ## V3 导入与阅读交互回归：最新完整门禁通过
 
 测试提交 `7a80e846bff9bd4f48ab3fb637e84eb622336e2f`，run [48171261395](https://github.com/shaxiaoguang123/github-home/actions/runs/48171261395) 的 Flows 与 Visual 两个 job 均为 `success`。Flows 后端 **573 passed**、前端 **73 passed**、Chromium 浏览器 **139 passed、3 skipped**（17.2 分钟）；Visual 浏览器/截图/axe **13 passed**（16.3 分钟）。Flows 包含编辑器图片粘贴／拖放、文件重命名／孤立筛选／批量删除回归；WebKit 对这两项另有本机定向 2/2 通过。CI 使用测试服务，不覆盖真实 API2 模型质量评测。
+
+## V3 5xx 未知结果恢复：最新完整门禁通过
+
+测试提交 `0f136ed8b60aa2006e611f144095dfcbfeb76638`，run [48177976311](https://github.com/shaxiaoguang123/github-home/actions/runs/48177976311) 的两个 job 均为 `success`。Flows 后端 **575 passed**、前端 **73 passed**、Chromium 浏览器 **139 passed、3 skipped**（14.7 分钟）；Visual 后端 **575 passed**、前端 **73 passed**、浏览器/截图/axe **13 passed**（17.5 分钟）。新增的 HTTP 503 参数与其他结果未知恢复用例一起进入全量后端测试。两个 job 重复执行的后端和前端项不重复累计；CI 仍使用 provider 测试替身，不替代真实模型质量评测。
