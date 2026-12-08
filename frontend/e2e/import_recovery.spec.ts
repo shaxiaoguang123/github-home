@@ -428,6 +428,29 @@ test("different operators remain distinct when confirming a similar question", a
     .toBe(newTitle);
 });
 
+test("a rephrased question offers a related item without selecting it", async ({ page, browserName }) => {
+  await login(page);
+  const oldTitle = `Redis 缓存穿透有哪些解决方法 ${browserName}？`;
+  const newTitle = `如何应对 Redis 的缓存穿透 ${browserName}？`;
+  const existing = await (await mutate(page, "/content", "POST", {
+    kind: "question", title: oldTitle, answer: "已有的 Redis 答案。",
+  })).json();
+  const jid = await prepare(page, [newTitle]);
+  const related = page.getByRole("group", { name: "可能相似的已有题目" });
+  await expect(related).toContainText(oldTitle);
+  await expect(page.getByLabel("入库方式")).toHaveValue("create_question");
+  await expect(related.getByRole("radio", { name: `关联 #${existing.id} · ${oldTitle}` })).not.toBeChecked();
+  await page.getByLabel("选择草稿 " + newTitle).check();
+  await page.getByRole("button", { name: "确认入库（1）" }).click();
+  await page.getByRole("button", { name: "确认处理所选草稿" }).click();
+  await expect(page.getByText("这份资料已经整理入库")).toBeVisible();
+  const saved = await (await page.request.get(`/api/import/${jid}`)).json();
+  expect(saved.result_ids).toHaveLength(1);
+  expect(saved.result_ids[0]).not.toBe(existing.id);
+  expect((await (await page.request.get(`/api/content/${existing.id}`)).json()).answer)
+    .toBe("已有的 Redis 答案。");
+});
+
 test("same titles require an explicit decision before linking or creating", async ({ page, browserName }, info) => {
   await page.addInitScript(() => localStorage.setItem("margin-theme", "system"));
   await login(page);

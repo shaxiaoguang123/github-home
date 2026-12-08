@@ -228,6 +228,24 @@ def test_opposite_operator_questions_are_similar_but_not_exact_matches(admin_cli
     assert "duplicate_candidate" in candidate["flags"]
 
 
+def test_candidate_recall_keeps_rephrasing_when_a_closer_distractor_exists(admin_client, db):
+    from app.models import Content
+
+    names = [
+        "Redis 缓存穿透有哪些解决方法 webkit？",
+        "如何应对 Redis 的缓存穿透 webkit？",
+        "Redis 缓存穿透有哪些解决方法 chromium？",
+        *[f"Unrelated chromium item {i}" for i in range(4)],
+    ]
+    questions = [Content(kind="question", title=title) for title in names]
+    db.add_all(questions)
+    db.flush()
+    candidate, = ingestion.mark_duplicates(db, [{"title": "如何应对 Redis 的缓存穿透 chromium？"}])
+    assert candidate["duplicate_id"] is None
+    assert questions[2].id in {row["id"] for row in candidate["similar_questions"]}
+    assert questions[1].id in {row["id"] for row in candidate["similar_questions"]}
+
+
 def test_similar_candidates_are_found_when_all_postings_are_common(admin_client, db):
     from app.models import Content
 

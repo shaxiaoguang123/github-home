@@ -1,0 +1,46 @@
+{
+  "provider": "local-api2",
+  "model": "gpt-6-luna",
+  "fixture_sha256": "aef75a08bc14e4e5ac67a31a406904b5a379ad1255f0e0e35ac04c04d38c75e4",
+  "case_ids": [
+    "same-h03",
+    "same-h09",
+    "different-h01"
+  ],
+  "seconds": 12.48,
+  "calls": 1,
+  "tokens": 5686,
+  "calls_with_usage": 1,
+  "states": [
+    "completed"
+  ],
+  "cases": [
+    {
+      "id": "same-h03",
+      "held": true,
+      "stored": false,
+      "reasons": [
+        "duplicate_candidate"
+      ]
+    },
+    {
+      "id": "same-h09",
+      "held": true,
+      "stored": false,
+      "reasons": [
+        "duplicate_candidate"
+      ]
+    },
+    {
+      "id": "different-h01",
+      "held": true,
+      "stored": false,
+      "reasons": [
+        "duplicate_candidate"
+      ]
+    }
+  ],
+  "control_stored": true,
+  "unassigned": 0,
+  "originals_preserved": true
+}

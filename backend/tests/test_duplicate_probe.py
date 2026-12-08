@@ -18,11 +18,21 @@ live, load_cases, retrieval = probe.live, probe.load_cases, probe.retrieval
 
 def test_duplicate_fixture_separates_retrieval_from_ground_truth():
     cases = load_cases()
+    holdout = load_cases(probe.HOLDOUT)
+    assert len(holdout) == 24
+    assert {c["id"] for c in cases}.isdisjoint(c["id"] for c in holdout)
     rows = retrieval(cases)
     assert len(rows) == len(cases) == 24
     assert sum(r["target_exact"] for r in rows if r["expected"] == "different") == 0
     assert any(not r["target_retrieved"] for r in rows if r["expected"] == "same")
     assert sum(r["target_exact"] for r in rows if r["expected"] == "uncertain") == 2
+
+
+def test_broader_candidates_surface_rephrasings_without_exact_merging():
+    rows = retrieval(load_cases())
+    assert sum(r["target_retrieved"] for r in rows if r["expected"] == "same") >= 7
+    assert sum(r["target_exact"] for r in rows if r["expected"] == "different") == 0
+    assert any(r["target_retrieved"] for r in rows if r["expected"] == "different")
 
 
 def test_duplicate_probe_sends_no_labels_and_rejects_incomplete_responses(tmp_path, monkeypatch):

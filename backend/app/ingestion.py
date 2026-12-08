@@ -83,7 +83,11 @@ def mark_duplicates(db, drafts, *, same_batch_ids=()):
     def grams(title):
         return {title[i : i + 3] for i in range(len(title) - 2)} if len(title) >= 7 else set()
 
-    exact, titles, fingerprints, gram_ids = {}, {}, {}, {}
+    def pairs(title):
+        title = title.replace("\x1f", "")
+        return {title[i : i + 2] for i in range(len(title) - 1)} if len(title) >= 7 else set()
+
+    exact, titles, normalized_titles, fingerprints, gram_ids = {}, {}, {}, {}, {}
     postings = defaultdict(list)
     for cid, title in db.execute(
         select(Content.id, Content.title)
@@ -94,6 +98,7 @@ def mark_duplicates(db, drafts, *, same_batch_ids=()):
         exact.setdefault(key, cid)
         if cid not in same_batch_ids:
             titles[cid] = title
+            normalized_titles[cid] = key
             fingerprints[cid] = set()
             for gram in grams(key):
                 ident = gram_ids.setdefault(gram, len(gram_ids))
@@ -103,20 +108,30 @@ def mark_duplicates(db, drafts, *, same_batch_ids=()):
         key = _normalized(draft["title"])
         duplicate = exact.get(key)
         tokens = grams(key)
-        # Even common grams must remain searchable when a large bank shares a topic.
-        rare = sorted((g for g in tokens if postings.get(g)), key=lambda g: (len(postings[g]), g))[:4]
-        candidates = {cid for g in rare for cid in postings[g] if cid != duplicate}
+        # Include several shared terms even when a closer question monopolizes the rarest grams.
+        rare = sorted((g for g in tokens if postings.get(g)), key=lambda g: (len(postings[g]), g))[:32]
+        candidates = set()
+        for gram in rare:
+            candidates.update(postings[gram])
+        candidates.discard(duplicate)
         known_tokens = {gram_ids[gram] for gram in tokens if gram in gram_ids}
+        query_pairs = pairs(key)
 
         def qualifying():
             for cid in candidates:
                 other = fingerprints[cid]
                 similarity = 2 * len(known_tokens & other) / (len(tokens) + len(other))
                 if similarity >= 0.72:
-                    yield -similarity, cid
+                    yield 0, -similarity, cid
+                else:
+                    candidate_pairs = pairs(normalized_titles[cid])
+                    if query_pairs and candidate_pairs:
+                        overlap = 2 * len(query_pairs & candidate_pairs) / (len(query_pairs) + len(candidate_pairs))
+                        if overlap >= 0.5:
+                            yield 1, -overlap, cid
 
         ranked = heapq.nsmallest(3, qualifying())
-        draft["similar_questions"] = [{"id": cid, "title": titles[cid]} for _, cid in ranked]
+        draft["similar_questions"] = [{"id": cid, "title": titles[cid]} for _, _, cid in ranked]
         draft["duplicate_id"] = duplicate
         flags = [f for f in draft.get("flags", []) if f != "duplicate_candidate"]
         draft["flags"] = [*flags, "duplicate_candidate"] if duplicate or ranked else flags

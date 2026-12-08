@@ -114,6 +114,47 @@ def test_auto_import_atomic_and_uncertain(admin_client, db):
     assert len(db.get(ImportJob, jid).result_ids) == 2
 
 
+def test_auto_import_holds_broader_similar_question_without_merging(admin_client, db):
+    old_title = "Redis 缓存穿透有哪些解决方法？"
+    new_title = "如何应对 Redis 的缓存穿透？"
+    original = admin_client.post("/api/content", json={
+        "kind": "question", "title": old_title, "answer": "保留原来的答案。"
+    }).json()
+    jid = admin_client.post("/api/import", files={
+        "file": ("questions.md", (new_title + "\nWhat is a Rust borrow?").encode(), "text/markdown")
+    }).json()["id"]
+    process_job(jid)
+    ir = read_ir(db, jid)
+    job = SimpleNamespace(
+        id=15, prompt_snapshot={},
+        payload=dict(import_id=jid, document_version=ir["document_version"], expected_revision=0,
+                     request={"automatic": True}),
+        units=ingestion.chunk_units(ir, [], "standard"),
+    )
+    result = {"questions": [
+        dict(question=block["id"], certainty="high", rationale="Source question", new_category=category, tags=[])
+        for block, category in zip(ir["blocks"], ["Redis", "Rust"], strict=True)
+    ]}
+    ingestion.finish_extraction(db, job, [result])
+    db.commit()
+    detail = admin_client.get(f"/api/import/{jid}").json()
+    assert len(detail["result_ids"]) == 1
+    assert admin_client.get(f"/api/content/{detail['result_ids'][0]}").json()["title"] == "What is a Rust borrow?"
+    review = admin_client.get(f"/api/v2/import/{jid}/review").json()
+    held, = review["drafts"]
+    assert held["title"] == new_title and held["duplicate_id"] is None
+    assert "duplicate_candidate" in held["auto_hold"]["reasons"]
+    assert held["similar_questions"] == [{"id": original["id"], "title": old_title}]
+    response = admin_client.post(f"/api/import/{jid}/confirm", json={
+        "idempotency_key": "create-distinct-after-review", "expected_draft_revision": review["version"],
+        "items": [{"draft_id": held["id"], "action": "create_question", "expected_duplicate_id": None}],
+    })
+    assert response.is_success, response.text
+    created, = response.json()["created_question_ids"]
+    assert created != original["id"]
+    assert admin_client.get(f"/api/content/{original['id']}").json()["answer"] == "保留原来的答案。"
+
+
 def test_notebooks(admin_client):
     c = admin_client
     base = "/api/v3/notebooks"
