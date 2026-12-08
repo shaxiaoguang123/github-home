@@ -272,11 +272,11 @@ test("one authorization imports a file, audits it, generates only missing answer
   const original = await (await page.request.get("/api/ai/config")).json();
   const id = "import-" + Date.now(),
     title = unique("事务回滚"),
-    missing = unique(
+    missing = (
       browserName === "webkit"
         ? "事务隔离级别有哪些"
-        : "如何解释数据库中的幻读现象",
-    );
+        : "如何解释数据库中的幻读现象"
+    ) + ` (${randomUUID()})`;
   try {
     const request = {
       source: "json",
@@ -1632,8 +1632,8 @@ test("a published import field can be rechecked and adopted as a new version", a
     await mutate(page, "/ai/config/confirm", "POST", { ...config, preview_hash: preview.preview_hash });
     const profile = (await (await page.request.get("/api/ai/config")).json()).active_profiles[id];
     const title = mobile
-      ? unique("如何读取文件中的一行") + "？"
-      : unique("这个函数执行后返回什么整数") + "？";
+      ? `如何读取文件中的一行 (${randomUUID()})？`
+      : `这个函数执行后返回什么整数 (${randomUUID()})？`;
     const upload = await page.request.post("/api/v3/imports", {
       params: { batch: randomUUID(), model: id, profile, format_ai: false },
       headers: { "X-CSRF-Token": await csrf(page) },
