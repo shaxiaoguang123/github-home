@@ -1,3 +1,5 @@
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -78,6 +80,68 @@ def test_fourth_similar_question_invalidates_a_prior_three_question_assessment(d
     assert [q["id"] for q in after["similar_questions"]] == [q["id"] for q in related]
     assert after["similar_overflow"] and not semantic_duplicates.distinct(db, after)
     assert semantic_duplicates.snapshot(db, [draft]) == {}
+
+
+@pytest.mark.parametrize("titles", [
+    ("What is a lease in a queue worker?", "What is a lease in a queue worker?"),
+    ("Redis 缓存穿透有哪些解决方法？", "如何应对 Redis 的缓存穿透？"),
+])
+@pytest.mark.parametrize("audited", [False, True])
+def test_concurrent_files_with_same_question_do_not_create_duplicates(admin_client, db, monkeypatch, titles, audited):
+    c = admin_client
+    profile = install_model(c, db)
+    response = c.put("/api/v3/ai/providers/p/scheduling", json={"expected_revision": 0, "limit": 2})
+    response.raise_for_status()
+    ids = []
+    for number, title in enumerate(titles, 1):
+        raw = f"{title}\n\nA: Lease explanation from document {number}.\n".encode()
+        response = c.post(
+            "/api/v3/imports", params={
+                "batch": str(uuid4()), "model": "m", "profile": profile,
+                **({"reviewer": "m", "reviewer_profile": profile, "semantic_duplicates": True} if audited else {}),
+            },
+            files={"file": (f"queue-{number}.md", raw, "text/markdown")},
+        )
+        response.raise_for_status()
+        ids.append(response.json()["id"])
+        process_job(ids[-1])
+    extraction = threading.Barrier(2)
+    review = threading.Barrier(2)
+    calls = []
+
+    def respond(_profile, prompt, unit, **_kwargs):
+        if "candidates" in unit:
+            assert all(not row.get("related_questions") for row in unit["candidates"])
+            review.wait(timeout=10)
+            return {"verdicts": [dict(id=row["id"], decision="accept", reason="Source verified")
+                                 for row in unit["candidates"]]}, {}
+        assert prompt["group"] == "qa_extraction"
+        blocks = {text: bid for bid, text in unit["blocks"]}
+        question = next(bid for text, bid in blocks.items() if text in titles)
+        answer = next(bid for text, bid in blocks.items() if text.startswith("A: Lease explanation"))
+        calls.append(question)
+        extraction.wait(timeout=10)
+        return {"questions": [dict(question=question, answers=[dict(start=answer, end=answer)],
+                                   new_category="Concurrency", rationale="Queue lease", certainty="high")]}, {}
+
+    monkeypatch.setattr(ai.ai_provider, "generate", respond)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(lambda _: ai.run_next(), range(2)))
+        if audited:
+            assert all(pool.map(lambda _: ai.run_next(), range(2)))
+    assert results == [True, True] and len(calls) == 2
+    assert not ai.run_next()
+    db.expire_all()
+    questions = db.query(Content).filter(Content.kind == "question", Content.title.in_(titles)).all()
+    assert len(questions) == 1
+    details = [c.get(f"/api/import/{jid}").json() for jid in ids]
+    assert sorted(len(row["result_ids"]) for row in details) == [0, 1]
+    waiting = [c.get(f"/api/v2/import/{jid}/review").json()["drafts"] for jid in ids]
+    (held,) = [row for group in waiting for row in group]
+    assert "duplicate_candidate" in held["auto_hold"]["reasons"]
+    assert held["duplicate_id"] == questions[0].id or questions[0].id in {
+        q["id"] for q in held["similar_questions"]
+    }
 
 
 @pytest.mark.parametrize("ids", [[99], [1, 1]])

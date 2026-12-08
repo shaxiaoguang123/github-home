@@ -34,6 +34,8 @@
 
 后端专项在隔离 SQLite 覆盖开始时已有 4 道、复核期间新增第四道、前 3 道未变及超额时不向模型发送局部候选；包含实际自动入库流程。`uv run --locked pytest -q backend/tests -m 'not ocr'` 通过 534 项，另有 20 项 OCR 未选。前端类型检查、Lint、73 项单测和生产构建通过。Chromium、WebKit 各 1 项实际服务浏览器用例验证提示、搜索未展示的题、关联及原答案保留，已检查两个引擎的 1440×900 和 390×844 亮暗截图；未用实体手机。
 
+另用两个真实 worker 并发处理两份隔离文件，在受控模型响应处同时放行，覆盖同名题和字符不同的同义题，以及开启或关闭独立复核的四种组合。四项均只创建一题，另一题留审；开启独立复核时，两次复核也同时放行。命令为 `uv run --locked pytest -q backend/tests/test_semantic_duplicates.py::test_concurrent_files_with_same_question_do_not_create_duplicates`。模型为本地替身，该测试不能证明对检索不到的改写题也能防重。
+
 真实模型边界试验使用 `scripts/v3_duplicate_import_pilot.py --live-api2 --semantic --overflow --api-file <私有配置路径>` 和固定 `local-api2` / `gpt-6-luna`；隔离库预置额外三道自编题。两道同义题和超过 3 个相似候选的题留审，无关对照题入库，旧答案保留，2 次调用共 9,607 Token、21 秒。[脱敏回执](DUPLICATE_OVERFLOW_API2.json)中超额的题同时有低置信和独立复核疑点，所以该轮不能单独证明超额机制造成了拦截；该机制由上述可控测试验证。样本量小，不能推算整体效果。
 
 使用 `scripts/v3_duplicate_import_pilot.py --live-api2 --semantic --api-file <私有配置路径>`，在隔离库调用 `local-api2` / `gpt-6-luna`，本轮 3 次请求、26.86 秒，2 次有供应商用量共 9,546 Token，另一次未返回用量，不将其当作零。两道预期相同的题留审，一道相似但不同的题和无关题入库，原题答案保留；详见[脱敏回执](DUPLICATE_IMPORT_SEMANTIC_API2.json)。这是 3 对自编样本加 1 道对照，并非独立标注集，不能由此外推整体召回、误合并或自动处理率。相似检索现会忽略标题开头的 Markdown 标记并处理题号，但基于题名的检索仍有漏召回，必须继续用独立真实材料评测。
