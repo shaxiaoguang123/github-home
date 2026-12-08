@@ -147,7 +147,13 @@ def store_bytes(db, name, raw, *, created_paths=None):
             if suffix not in expected[im.format]:
                 raise ValueError("扩展名与图片格式不一致")
             im.verify()
-        except (UnidentifiedImageError, ValueError, OSError, Image.DecompressionBombError) as exc:
+        except (
+            UnidentifiedImageError,
+            ValueError,
+            OSError,
+            SyntaxError,
+            Image.DecompressionBombError,
+        ) as exc:
             raise HTTPException(422, f"图片无法读取：{str(exc)[:120]}") from exc
     else:
         try:

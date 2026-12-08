@@ -1,5 +1,6 @@
 """Product refinement regressions against real SQLite and permission boundaries."""
 
+import base64
 import io
 
 import pytest
@@ -348,3 +349,20 @@ def test_list_queries_are_bounded_and_summary_omits_editor_fields(admin_client, 
     assert full["answer"] == "a" * 840 and full["personal_notes"] == "private source"
     assert len(response.content) < count * 1500
     assert db.scalar(select(Content.id).where(Content.id == item["id"])) == item["id"]
+
+
+def test_invalid_png_checksum_returns_422_without_persisting(admin_client):
+    # Regression from a genuine browser upload: Pillow raises SyntaxError for
+    # an IDAT CRC mismatch, rather than the OSError used for most corrupt files.
+    raw = base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jL1sAAAAASUVORK5CYII="
+    )
+    from app.config import UPLOAD_DIR
+
+    files_before = set(UPLOAD_DIR.iterdir())
+    count_before = admin_client.get("/api/files").json()["total"]
+    response = admin_client.post("/api/files", files={"file": ("broken-crc.png", raw, "image/png")})
+    assert response.status_code == 422, response.text
+    assert "图片无法读取" in response.json()["detail"]
+    assert admin_client.get("/api/files").json()["total"] == count_before
+    assert set(UPLOAD_DIR.iterdir()) == files_before
