@@ -809,11 +809,6 @@ def run_worker(*, once: bool = False, parent_pid: int | None = None) -> None:
     from filelock import FileLock, Timeout
 
     lock = FileLock(DATA_DIR / ".ocr-worker.lock")
-    try:
-        lock.acquire(timeout=5)
-    except Timeout:
-        return
-
     active: subprocess.Popen | None = None
     parent_pid = parent_pid if parent_pid is not None else os.getppid()
 
@@ -828,13 +823,20 @@ def run_worker(*, once: bool = False, parent_pid: int | None = None) -> None:
 
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
-    if parent_pid != 1 and os.getppid() != parent_pid:
-        lock.release()
+    while not _stopping and (parent_pid == 1 or os.getppid() == parent_pid):
+        try:
+            lock.acquire(timeout=0.35)
+            break
+        except Timeout:
+            continue
+    else:
         return
-    with SessionLocal() as db:
-        db.execute(update(ImportJob).where(ImportJob.status == "processing").values(status="queued"))
-        db.commit()
     try:
+        if _stopping or (parent_pid != 1 and os.getppid() != parent_pid):
+            return
+        with SessionLocal() as db:
+            db.execute(update(ImportJob).where(ImportJob.status == "processing").values(status="queued"))
+            db.commit()
         while not _stopping:
             if parent_pid != 1 and os.getppid() != parent_pid:
                 stop(None, None)
@@ -848,6 +850,7 @@ def run_worker(*, once: bool = False, parent_pid: int | None = None) -> None:
                     )
                     if _stopping and active.poll() is None:
                         active.terminate()
+                    stopping_waits = 0
                     while True:
                         try:
                             failure = active.wait(timeout=1)
@@ -855,6 +858,13 @@ def run_worker(*, once: bool = False, parent_pid: int | None = None) -> None:
                         except subprocess.TimeoutExpired:
                             if parent_pid != 1 and os.getppid() != parent_pid:
                                 stop(None, None)
+                            if _stopping:
+                                stopping_waits += 1
+                                if stopping_waits >= 3 and active.poll() is None:
+                                    try:
+                                        active.kill()
+                                    except ProcessLookupError:
+                                        pass
                     active = None
                 except OSError:
                     failure = -1

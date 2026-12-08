@@ -518,10 +518,63 @@ def test_ocr_worker_waits_for_departing_owner(admin_client, materials):
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
-        time.sleep(1.5)
+        time.sleep(6.5)
         assert worker.poll() is None
     assert worker.wait(timeout=20) == 0
     assert admin_client.get(f"/api/import/{job['id']}").json()["status"] == "ready"
+
+
+def test_ocr_worker_escalates_if_child_ignores_shutdown(admin_client, materials, monkeypatch):
+    import signal
+
+    from app import ocr_worker
+
+    job = upload(admin_client, materials, "numbered.md", "text/markdown")
+    handlers = {}
+    monkeypatch.setattr(ocr_worker, "_stopping", False)
+    monkeypatch.setattr(ocr_worker.signal, "signal", lambda name, handler: handlers.update({name: handler}))
+
+    class Child:
+        terminated = False
+        killed = False
+        waits = 0
+
+        def poll(self):
+            return -9 if self.killed else None
+
+        def terminate(self):
+            self.terminated = True
+
+        def kill(self):
+            self.killed = True
+
+        def wait(self, timeout):
+            self.waits += 1
+            if self.waits == 1:
+                handlers[signal.SIGTERM](signal.SIGTERM, None)
+            if not self.killed:
+                raise subprocess.TimeoutExpired("child", timeout)
+            return -9
+
+    child = Child()
+    monkeypatch.setattr(ocr_worker.subprocess, "Popen", lambda *args, **kwargs: child)
+    ocr_worker.run_worker(once=True)
+    assert child.terminated and child.killed and child.waits == 4
+    assert admin_client.get(f"/api/import/{job['id']}").json()["status"] == "queued"
+
+
+def test_ocr_worker_stops_waiting_when_parent_disappears(admin_client, materials, monkeypatch):
+    from filelock import FileLock
+
+    from app import ocr_worker
+
+    job = upload(admin_client, materials, "numbered.md", "text/markdown")
+    parents = iter([12345, 1])
+    monkeypatch.setattr(ocr_worker.os, "getppid", lambda: next(parents))
+    monkeypatch.setattr(ocr_worker.signal, "signal", lambda *args: None)
+    with FileLock(DATA_DIR / ".ocr-worker.lock"):
+        ocr_worker.run_worker(once=True, parent_pid=12345)
+    assert admin_client.get(f"/api/import/{job['id']}").json()["status"] == "queued"
 
 
 @pytest.mark.skipif(os.name != "posix", reason="POSIX parent and child process check")

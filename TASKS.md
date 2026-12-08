@@ -2,6 +2,8 @@
 
 ## 智能导入增量
 
+OCR 工作进程在旧锁释放前持续等待，父服务退出会停止等待，子进程拒绝关闭时有限期收束。 [锁交接验证](docs/testing/IMPORT_ENGINE.md#ocr-工作进程锁交接)
+
 服务进程意外退出后，OCR 工作进程会退出并重新排队未完成任务。真实中文图片中断续跑和进程回收已在隔离库验证。 [进程回收记录](docs/testing/IMPORT_ENGINE.md#服务意外退出后的-ocr-回收)
 
 服务关闭时会收束 OCR 子进程并将未完成任务重新排队。隔离库中断真实 OCR 后重新识别成功。 [关闭与恢复验证](docs/testing/IMPORT_ENGINE.md#ocr-关闭与恢复)
