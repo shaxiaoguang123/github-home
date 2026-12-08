@@ -133,8 +133,9 @@ def mark_duplicates(db, drafts, *, same_batch_ids=()):
                         if overlap >= 0.5:
                             yield 1, -overlap, cid
 
-        ranked = heapq.nsmallest(3, qualifying())
-        draft["similar_questions"] = [{"id": cid, "title": titles[cid]} for _, _, cid in ranked]
+        ranked = heapq.nsmallest(4, qualifying())
+        draft["similar_questions"] = [{"id": cid, "title": titles[cid]} for _, _, cid in ranked[:3]]
+        draft["similar_overflow"] = len(ranked) > 3
         draft["duplicate_id"] = duplicate
         flags = [f for f in draft.get("flags", []) if f != "duplicate_candidate"]
         draft["flags"] = [*flags, "duplicate_candidate"] if duplicate or ranked else flags

@@ -60,6 +60,26 @@ def test_semantic_snapshot_omits_oversized_and_exact_titles(admin_client, db):
     assert semantic_duplicates.snapshot(db, [exact]) == {}
 
 
+def test_fourth_similar_question_invalidates_a_prior_three_question_assessment(db):
+    draft = {**candidate(), "title": "Explain shared database lock timeout case"}
+    questions = [Content(kind="question", title=f"Explain shared database lock timeout case {i}") for i in range(3)]
+    db.add_all(questions)
+    db.flush()
+    related = semantic_duplicates.snapshot(db, [draft])[draft["id"]]
+    verdict = {"duplicate_comparisons": [
+        {"question_id": row["id"], "relation": "different", "reason": "要求不同"} for row in related
+    ]}
+    semantic_duplicates.record(draft, {"related_questions": related}, verdict)
+    (before,) = ingestion.mark_duplicates(db, [draft])
+    assert not before["similar_overflow"] and semantic_duplicates.distinct(db, before)
+    db.add(Content(kind="question", title="Explain shared database lock timeout case 99"))
+    db.flush()
+    (after,) = ingestion.mark_duplicates(db, [draft])
+    assert [q["id"] for q in after["similar_questions"]] == [q["id"] for q in related]
+    assert after["similar_overflow"] and not semantic_duplicates.distinct(db, after)
+    assert semantic_duplicates.snapshot(db, [draft]) == {}
+
+
 @pytest.mark.parametrize("ids", [[99], [1, 1]])
 def test_semantic_reviewer_cannot_reference_unknown_or_repeated_questions(db, ids):
     job = SimpleNamespace(
@@ -78,6 +98,7 @@ def test_semantic_reviewer_cannot_reference_unknown_or_repeated_questions(db, id
 @pytest.mark.parametrize("relation,parallel", [
     ("different", False), ("same", False), ("uncertain", False), ("missing", False),
     ("changed", False), ("disabled", False), ("checkpoint", False), ("different", True), ("changed", True),
+    ("already_four", False), ("added_fourth", False),
 ])
 def test_authorized_semantic_review_preserves_existing_question(admin_client, db, monkeypatch, relation, parallel):
     c = admin_client
@@ -86,6 +107,13 @@ def test_authorized_semantic_review_preserves_existing_question(admin_client, db
         "kind": "question", "title": "Redis 的缓存穿透是什么？", "body": "旧题题干",
         "answer": "private-answer-secret", "personal_notes": "private-note-secret",
     }).json()
+    if relation in ("already_four", "added_fourth"):
+        extra = 3 if relation == "already_four" else 2
+        db.add_all(Content(kind="question", title=f"Redis 的缓存击穿是什么？示例 {i}") for i in range(extra))
+        db.commit()
+        (matched,) = ingestion.mark_duplicates(db, [{"title": "Redis 的缓存击穿是什么？"}])
+        assert len(matched["similar_questions"]) == 3
+        assert matched["similar_overflow"] == (relation == "already_four")
     params = dict(batch=str(uuid4()), model="m", profile=profile, reviewer="m", reviewer_profile=profile,
                   parallel=parallel)
     if relation != "disabled":
@@ -116,10 +144,11 @@ def test_authorized_semantic_review_preserves_existing_question(admin_client, db
             related = row.get("related_questions", [])
             reviewed.extend(related)
             assert "private-answer-secret" not in str(unit) and "private-note-secret" not in str(unit)
-            comparison = [] if relation in ("missing", "disabled") or not related else [dict(
-                question_id=related[0]["id"], relation="different" if relation in ("changed", "checkpoint") else relation,
+            comparison = [] if relation in ("missing", "disabled", "already_four") else [dict(
+                question_id=item["id"],
+                relation="different" if relation in ("changed", "checkpoint", "added_fourth") else relation,
                 reason="题目约束不同",
-            )]
+            ) for item in related]
             verdicts.append(dict(id=row["id"], decision="accept", reason="题目和答案完整",
                                  **({"duplicate_comparisons": comparison} if relation != "disabled" else {})))
         if relation == "changed" and any(row.get("related_questions") for row in unit["candidates"]):
@@ -127,6 +156,10 @@ def test_authorized_semantic_review_preserves_existing_question(admin_client, db
                 existing = session.get(Content, old["id"])
                 existing.body = "处理期间用户修改"
                 existing.version += 1
+        if relation == "added_fourth" and any(row.get("related_questions") for row in unit["candidates"]):
+            assert len(reviewed) == 3
+            with SessionLocal.begin() as session:
+                session.add(Content(kind="question", title="Redis 的缓存击穿是什么？示例 99"))
         return {"verdicts": verdicts}, {}
 
     monkeypatch.setattr(ai.ai_provider, "generate", respond)
@@ -151,7 +184,9 @@ def test_authorized_semantic_review_preserves_existing_question(admin_client, db
     if relation not in ("different", "checkpoint"):
         draft = next(row for row in review["drafts"] if "Redis 的缓存击穿" in row["title"])
         assert "duplicate_candidate" in draft["auto_hold"]["reasons"]
-    assert bool(reviewed) == (relation != "disabled")
+    assert bool(reviewed) == (relation not in ("disabled", "already_four"))
+    if relation in ("already_four", "added_fourth"):
+        assert draft["similar_overflow"] and len(draft["similar_questions"]) == 3
     if relation == "checkpoint":
         assert len(reviewed) == 1
     current = c.get(f"/api/content/{old['id']}").json()

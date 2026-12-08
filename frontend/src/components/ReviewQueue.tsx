@@ -40,6 +40,7 @@ export interface ReviewDraft {
       | "check_layout";
   }[];
   similar_questions?: { id: number; title: string }[];
+  similar_overflow?: boolean;
 }
 
 export const flagLabels: Record<string, string> = {

@@ -1258,6 +1258,9 @@ function Workbench({
                   {!!row.similar_questions?.length && (
                     <fieldset className="sr-similar">
                       <legend>可能相似的已有题目</legend>
+                      {row.similar_overflow && (
+                        <p role="status">还有其他相似题未列出。切换入库方式为关联或添加答案后，可按标题搜索题库。</p>
+                      )}
                       {row.duplicate_assessment && <p>模型判断仅供参考；旧题修改后结果可能已失效。</p>}
                       {row.similar_questions.map((q) => (
                         <div className="sr-match" key={q.id}>

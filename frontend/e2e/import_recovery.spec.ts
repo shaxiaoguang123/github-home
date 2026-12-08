@@ -451,6 +451,49 @@ test("a rephrased question offers a related item without selecting it", async ({
     .toBe("已有的 Redis 答案。");
 });
 
+test("overflowing similar questions stay visible and can be searched", async ({ page, browserName }, info) => {
+  await page.addInitScript(() => localStorage.setItem("margin-theme", "system"));
+  await login(page);
+  const prefix = unique("数据库连接等待 " + browserName);
+  const title = prefix + " 什么原因？";
+  const existing = [];
+  for (let i = 0; i < 4; i++) {
+    existing.push(await (await mutate(page, "/content", "POST", {
+      kind: "question", title: prefix + ` 什么原因？案例 ${i}`, answer: `原答案 ${i}`,
+    })).json());
+  }
+  const jid = await prepare(page, [title]);
+  const review = await (await page.request.get(`/api/v2/import/${jid}/review`)).json();
+  const draft = review.drafts[0];
+  expect(draft.similar_overflow).toBe(true);
+  expect(draft.similar_questions).toHaveLength(3);
+  const hidden = existing.find((q) => !draft.similar_questions.some((s: { id: number }) => s.id === q.id));
+  expect(hidden).toBeTruthy();
+  const related = page.getByRole("group", { name: "可能相似的已有题目" });
+  await expect(related).toContainText("还有其他相似题未列出");
+  for (const [width, height] of [[1440, 900], [390, 844]]) {
+    await page.setViewportSize({ width, height });
+    for (const theme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" });
+      await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+      await related.scrollIntoViewIfNeeded();
+      await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      await page.screenshot({ path: info.outputPath(`similar-overflow-${width}-${theme}.png`) });
+    }
+  }
+  await page.getByLabel("入库方式").selectOption("link_existing");
+  await page.getByLabel("按标题查找已有题目").fill(hidden.title);
+  const matches = page.getByLabel("匹配题目");
+  await expect(matches.locator(`option[value="${hidden.id}"]`)).toHaveCount(1);
+  await matches.selectOption(String(hidden.id));
+  await page.getByLabel("选择草稿 " + title).check();
+  await page.getByRole("button", { name: "确认入库（1）" }).click();
+  await page.getByRole("button", { name: "确认处理所选草稿" }).click();
+  await expect(page.getByText("这份资料已经整理入库")).toBeVisible();
+  expect((await (await page.request.get(`/api/import/${jid}`)).json()).result_ids).toEqual([hidden.id]);
+  expect((await (await page.request.get(`/api/content/${hidden.id}`)).json()).answer).toBe(hidden.answer);
+});
+
 test("same titles require an explicit decision before linking or creating", async ({ page, browserName }, info) => {
   await page.addInitScript(() => localStorage.setItem("margin-theme", "system"));
   await login(page);

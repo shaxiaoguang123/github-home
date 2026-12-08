@@ -30,7 +30,8 @@ def snapshot(db, drafts, *, same_batch_ids=()):
     result = {}
     for row in matched:
         targets = [questions.get(q["id"]) for q in row["similar_questions"]]
-        if row["duplicate_id"] or not targets or any(q is None or len(q.body) > MAX_STEM for q in targets):
+        if (row["duplicate_id"] or row["similar_overflow"] or not targets
+                or any(q is None or len(q.body) > MAX_STEM for q in targets)):
             continue
         result[row["id"]] = [
             dict(id=q.id, version=q.version, title=q.title, stem=q.body, fingerprint=digest([q.title, q.body]))
@@ -56,7 +57,8 @@ def distinct(db, draft):
     comparisons = assessment.get("comparisons") or []
     ids = {q["id"] for q in targets}
     if (
-        draft.get("duplicate_id") or not ids or assessment.get("draft") != draft_digest(draft)
+        draft.get("duplicate_id") or draft.get("similar_overflow") or not ids
+        or assessment.get("draft") != draft_digest(draft)
         or ids != {q["id"] for q in draft.get("similar_questions", [])}
         or len(comparisons) != len(ids)
         or {c.get("question_id") for c in comparisons} != ids

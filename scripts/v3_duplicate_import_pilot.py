@@ -28,7 +28,10 @@ def main():
     parser.add_argument("--api-file", type=Path, required=True)
     parser.add_argument("--output", type=Path)
     parser.add_argument("--semantic", action="store_true", help="Authorize sending synthetic existing titles and stems to the reviewer")
+    parser.add_argument("--overflow", action="store_true", help="Add synthetic neighbours to exercise the review limit")
     args = parser.parse_args()
+    if args.overflow and not args.semantic:
+        parser.error("--overflow requires --semantic")
     fixture = json.loads(FIXTURE.read_text())
     cases = [next(row for row in fixture if row["id"] == key) for key in CASE_IDS]
     if [c["expected"] for c in cases] != ["same", "same", "different"] or any(
@@ -76,6 +79,14 @@ def main():
             originals = [post("content", {
                 "kind": "question", "title": case["existing"], "answer": "原有独立答案。"
             }) for case in cases]
+            if args.overflow:
+                originals.extend(post("content", {
+                    "kind": "question", "title": title, "answer": "原有独立答案。"
+                }) for title in (
+                    "TCP 如何实现拥塞控制？有哪些方法？",
+                    "TCP 如何实现拥塞控制？主要机制？",
+                    "TCP 如何实现拥塞控制？过程说明？",
+                ))
             text = "\n\n".join(
                 f"{i}. {case['candidate']}\n答：{answer}"
                 for i, (case, answer) in enumerate(zip(cases, ANSWERS, strict=True), 1)
@@ -123,11 +134,14 @@ def main():
                 tokens=sum(r.get("tokens") or 0 for r in receipts),
                 calls_with_usage=sum(r.get("tokens") is not None for r in receipts), states=states,
                 semantic_review=args.semantic,
+                overflow_fixture=args.overflow,
                 cases=[dict(
                     id=case["id"], held=any(case["candidate"] in d["title"] for d in drafts),
                     stored=any(case["candidate"] in title for title in stored),
                     reasons=next((d.get("auto_hold", {}).get("reasons", []) for d in drafts
                                   if case["candidate"] in d["title"]), []),
+                    similar_overflow=next((d.get("similar_overflow", False) for d in drafts
+                                           if case["candidate"] in d["title"]), False),
                 ) for case in cases],
                 control_stored=any("Rust 中所有权是什么" in title for title in stored),
                 unassigned=len(review.get("unassigned", [])),
@@ -142,6 +156,10 @@ def main():
     print(output, end="")
     if not (result["originals_preserved"] and result["states"] == ["completed"]):
         raise SystemExit(1)
+    if args.overflow:
+        different = next(row for row in result["cases"] if row["id"] == "different-h01")
+        if not (different["similar_overflow"] and different["held"] and not different["stored"]):
+            raise SystemExit(1)
 
 
 if __name__ == "__main__":

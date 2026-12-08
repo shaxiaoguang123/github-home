@@ -255,11 +255,13 @@ def test_similar_candidates_are_found_when_all_postings_are_common(admin_client,
     (candidate,) = ingestion.mark_duplicates(db, [{"title": "Explain shared database lock timeout case"}])
     assert candidate["duplicate_id"] is None
     assert "duplicate_candidate" in candidate["flags"]
+    assert candidate["similar_overflow"]
     assert [item["id"] for item in candidate["similar_questions"]] == [q.id for q in questions[:3]]
     (excluded,) = ingestion.mark_duplicates(
         db, [{"title": "Explain shared database lock timeout case"}], same_batch_ids=[questions[0].id]
     )
     assert [item["id"] for item in excluded["similar_questions"]] == [q.id for q in questions[1:4]]
+    assert excluded["similar_overflow"]
 
 
 def test_sources_are_private_and_require_a_question(client):
