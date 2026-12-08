@@ -1,0 +1,58 @@
+{
+  "run_date": "2026-12-09",
+  "base_revision": "344b8d1535a1af6df2ed3ea7b84dd6927d285a82",
+  "application_code_revision": "b72b43ba6398264cc296a8ea0defce04c9d7ae00",
+  "browser": "Playwright Chromium",
+  "responsive_matrix": {
+    "command": "E2E_SUITE=flows pnpm --dir frontend exec playwright test e2e/responsive.spec.ts --project=chromium",
+    "playwright_tests": 1,
+    "passed": 1,
+    "failed": 0,
+    "duration_ms": 55800,
+    "viewport_theme_combinations": 26,
+    "viewports": [
+      "360x800",
+      "375x667",
+      "390x844",
+      "393x852",
+      "430x932",
+      "768x1024",
+      "1024x768",
+      "1366x768",
+      "1440x900",
+      "1536x864",
+      "1920x1080",
+      "2560x1440",
+      "3440x1440"
+    ],
+    "themes": ["light", "dark"],
+    "verified": [
+      "No horizontal overflow on the question list in all 26 viewport/theme combinations",
+      "Mobile category select and desktop category tree are visible at their respective breakpoints",
+      "Parent/child filtering, descendant counts, 30-row pagination, filter reset to page one, and restore-all"
+    ],
+    "other_content_kinds": "Algorithm and interview category controls were checked for the correct responsive presentation; horizontal overflow was not asserted on those two routes."
+  },
+  "clipboard_import": {
+    "command": "E2E_SUITE=flows pnpm --dir frontend exec playwright test e2e/v3_import.spec.ts --grep paste --project=chromium",
+    "playwright_tests": 2,
+    "passed": 2,
+    "failed": 0,
+    "duration_ms": 9800,
+    "verified": [
+      "Pasted Markdown and PNG each create a real import task",
+      "Plain-text clipboard content is not uploaded",
+      "Clipboard read denial and duplicate-task navigation are handled",
+      "Paste screen has no horizontal overflow at 360x800 and 1440x900 in light and dark themes"
+    ],
+    "limitation": "Playwright clipboard events and API behavior were simulated; native operating-system clipboard behavior and drag-and-drop were not tested."
+  },
+  "test_history": [
+    "The initial expanded test expected the mobile select at 1024px, where the product intentionally uses the desktop category tree. The test was corrected to check the control used at each breakpoint; product code did not change. The final matrix passed."
+  ],
+  "not_checked": [
+    "Physical phones and tablets",
+    "WebKit in this local matrix",
+    "Horizontal overflow on every route at all 13 sizes"
+  ]
+}

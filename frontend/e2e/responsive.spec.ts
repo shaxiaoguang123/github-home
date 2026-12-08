@@ -6,8 +6,19 @@ import { login, mutate, create, unique } from "./helpers";
 
 const evidence = evidencePath("screenshots");
 const sizes = [
+  { width: 360, height: 800 },
+  { width: 375, height: 667 },
   { width: 390, height: 844 },
+  { width: 393, height: 852 },
+  { width: 430, height: 932 },
   { width: 768, height: 1024 },
+  { width: 1024, height: 768 },
+  { width: 1366, height: 768 },
+  { width: 1440, height: 900 },
+  { width: 1536, height: 864 },
+  { width: 1920, height: 1080 },
+  { width: 2560, height: 1440 },
+  { width: 3440, height: 1440 },
 ];
 
 async function settled(page: Page) {
@@ -19,7 +30,7 @@ async function settled(page: Page) {
 test("responsive categories · reachable hierarchy, real filtering and pagination reset", async ({
   page,
 }) => {
-  test.setTimeout(180000);
+  test.setTimeout(300000);
   await login(page);
   // Baseline screenshots use existing data before the isolated filter fixtures.
   if (process.env.E2E_REFRESH_VISUAL === "1") {
@@ -89,56 +100,90 @@ test("responsive categories · reachable hierarchy, real filtering and paginatio
     ).json();
     for (const size of sizes) {
       await page.setViewportSize(size);
-      await page.goto("/workspace/content/question");
-      const selector = page.getByRole("combobox", {
-        name: "分类筛选",
-        exact: true,
-      });
-      await expect(selector).toBeVisible();
-      await expect(selector.locator(`option[value="${child.id}"]`)).toHaveText(
-        `— ${childName}`,
-      );
-      await expect(page.locator(".filter-total")).toHaveText(`${all.total} 条`);
-      await page.getByRole("button", { name: "下一页", exact: true }).click();
-      await expect(page.getByText("第 2 页", { exact: true })).toBeVisible();
-
-      for (const [categoryId, count] of [
-        [parent.id, 32],
-        [child.id, 31],
-      ]) {
-        const response = page.waitForResponse((reply) => {
-          const url = new URL(reply.url());
-          return (
-            url.pathname === "/api/content" &&
-            url.searchParams.get("category_id") === String(categoryId) &&
-            url.searchParams.get("page") === "1"
-          );
-        });
-        await selector.selectOption(String(categoryId));
-        const filtered = await response;
-        expect(filtered.ok()).toBeTruthy();
-        expect((await filtered.json()).total).toBe(count);
-        await expect(page.getByText("第 1 页", { exact: true })).toBeVisible();
-        await expect(page.locator(".filter-total")).toHaveText(`${count} 条`);
-        if (categoryId === child.id) {
-          await expect(page.locator(".question-row")).toHaveCount(30);
-          for (const title of await page
-            .locator(".question-title")
-            .allTextContents())
-            expect(title).toContain(childName);
-        }
-      }
-      await selector.selectOption("");
-      await expect(page.locator(".filter-total")).toHaveText(`${all.total} 条`);
-      await expect(page.getByText("第 1 页", { exact: true })).toBeVisible();
-      for (const kind of ["algorithm", "interview"]) {
-        await page.goto(`/workspace/content/${kind}`);
-        const filter = page.getByRole("combobox", {
+      for (const theme of ["light", "dark"] as const) {
+        await page.emulateMedia({ colorScheme: theme });
+        await page.evaluate(
+          (value) => localStorage.setItem("margin-theme", value),
+          theme,
+        );
+        await page.goto("/workspace/content/question");
+        const compact = size.width <= 1000;
+        const selector = page.getByRole("combobox", {
           name: "分类筛选",
           exact: true,
         });
-        await expect(filter).toBeVisible();
-        await expect(filter).toBeInViewport({ ratio: 1 });
+        if (compact) {
+          await expect(selector).toBeVisible();
+          await expect(
+            selector.locator(`option[value="${child.id}"]`),
+          ).toHaveText(`— ${childName}`);
+        } else {
+          await expect(page.getByText("知识分类", { exact: true })).toBeVisible();
+          await expect(selector).toBeHidden();
+        }
+        await expect(page.locator(".filter-total")).toHaveText(`${all.total} 条`);
+        expect(
+          await page.evaluate(() => document.documentElement.scrollWidth - innerWidth),
+        ).toBeLessThanOrEqual(2);
+        await page.getByRole("button", { name: "下一页", exact: true }).click();
+        await expect(page.getByText("第 2 页", { exact: true })).toBeVisible();
+
+        for (const [categoryId, count] of [
+          [parent.id, 32],
+          [child.id, 31],
+        ]) {
+          const response = page.waitForResponse((reply) => {
+            const url = new URL(reply.url());
+            return (
+              url.pathname === "/api/content" &&
+              url.searchParams.get("category_id") === String(categoryId) &&
+              url.searchParams.get("page") === "1"
+            );
+          });
+          if (compact) {
+            await selector.selectOption(String(categoryId));
+          } else {
+            await page
+              .getByRole("button", {
+                name: categoryId === parent.id ? parentName : childName,
+                exact: true,
+              })
+              .click();
+          }
+          const filtered = await response;
+          expect(filtered.ok()).toBeTruthy();
+          expect((await filtered.json()).total).toBe(count);
+          await expect(page.getByText("第 1 页", { exact: true })).toBeVisible();
+          await expect(page.locator(".filter-total")).toHaveText(`${count} 条`);
+          if (categoryId === child.id) {
+            await expect(page.locator(".question-row")).toHaveCount(30);
+            for (const title of await page
+              .locator(".question-title")
+              .allTextContents())
+              expect(title).toContain(childName);
+          }
+        }
+        if (compact) {
+          await selector.selectOption("");
+        } else {
+          await page.getByRole("button", { name: "全部内容", exact: true }).click();
+        }
+        await expect(page.locator(".filter-total")).toHaveText(`${all.total} 条`);
+        await expect(page.getByText("第 1 页", { exact: true })).toBeVisible();
+        for (const kind of ["algorithm", "interview"]) {
+          await page.goto(`/workspace/content/${kind}`);
+          const filter = page.getByRole("combobox", {
+            name: "分类筛选",
+            exact: true,
+          });
+          if (compact) {
+            await expect(filter).toBeVisible();
+            await expect(filter).toBeInViewport({ ratio: 1 });
+          } else {
+            await expect(page.getByText("知识分类", { exact: true })).toBeVisible();
+            await expect(filter).toBeHidden();
+          }
+        }
       }
     }
   } finally {
