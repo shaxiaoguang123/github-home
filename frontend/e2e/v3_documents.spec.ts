@@ -72,7 +72,9 @@ test("an image finishes uploading at its original position and can be dragged", 
       .setInputFiles(path.resolve("../tests/fixtures/generated/chinese.png"));
     await waitingForUpload;
     await editor.getByText("图片插入点", { exact: true }).click();
-    await page.keyboard.press("Home");
+    await page.keyboard.press(
+      process.platform === "darwin" ? "Meta+ArrowLeft" : "Home",
+    );
     await page.keyboard.insertText("附注 ");
     await expect(editor.getByText("附注 图片插入点", { exact: true })).toBeVisible();
     await editor.getByText("另一个位置", { exact: true }).click();
@@ -84,6 +86,9 @@ test("an image finishes uploading at its original position and can be dragged", 
     await expect(
       editor.getByText("另一个位置继续写", { exact: true }),
     ).toBeVisible();
+    const editedText = await editor.innerText();
+    expect(editedText).toContain("附注 图片插入点");
+    expect(editedText).toContain("另一个位置继续写");
   } finally {
     allowUpload();
   }
