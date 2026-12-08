@@ -36,6 +36,29 @@ const pending = () =>
     .filter((g) => (g.isDirty ? g.isDirty() : g.dirty));
 export const hasUnsavedInputs = () => pending().length > 0;
 const saving = () => pending().some((g) => g.busy);
+
+function isImportTabChange(
+  current: { pathname: string; search: string },
+  next: { pathname: string; search: string },
+) {
+  if (
+    current.pathname !== next.pathname ||
+    !/^\/workspace\/import\/\d+$/.test(current.pathname)
+  )
+    return false;
+  const before = new URLSearchParams(current.search);
+  const after = new URLSearchParams(next.search);
+  const tabs = after.getAll("tab");
+  if (tabs.length !== 1 || !["correct", "smart", "preview"].includes(tabs[0]))
+    return false;
+  before.delete("tab");
+  after.delete("tab");
+  if (tabs[0] !== "correct" && !after.has("ocrPage")) before.delete("ocrPage");
+  before.sort();
+  after.sort();
+  return before.toString() === after.toString();
+}
+
 export function useDraftGuard(guard: Guard) {
   const ref = useRef(guard);
   ref.current = guard;
@@ -51,13 +74,25 @@ export function useDraftGuard(guard: Guard) {
   }, [guard.busy, guard.dirty]);
 }
 export function DraftNavigation() {
-  const blocker = useBlocker(
-    ({ currentLocation, nextLocation }) =>
-      !!activeDraftSession() &&
-      (currentLocation.pathname !== nextLocation.pathname ||
-        (currentLocation.pathname !== "/workspace/settings" && currentLocation.search !== nextLocation.search)) &&
-      pending().length > 0,
-  );
+  const blocker = useBlocker(({ currentLocation, nextLocation }) => {
+    const dirty = pending();
+    if (!activeDraftSession() || !dirty.length) return false;
+    if (
+      currentLocation.pathname === nextLocation.pathname &&
+      (currentLocation.pathname === "/workspace/settings" ||
+        currentLocation.search === nextLocation.search)
+    )
+      return false;
+    if (isImportTabChange(currentLocation, nextLocation)) {
+      try {
+        // Tab content may unmount; persist every editor before allowing it.
+        if (dirty.every((guard) => guard.keep())) return false;
+      } catch {
+        // A failed recovery write still uses the normal leave confirmation.
+      }
+    }
+    return true;
+  });
   const [working, setWorking] = useState(false);
   const busy = useSyncExternalStore(subscribe, saving);
   const [message, setMessage] = useState("");

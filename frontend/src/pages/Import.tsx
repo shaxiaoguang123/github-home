@@ -190,11 +190,22 @@ export default function ImportPage() {
     [tags, setTags] = useState(""),
     [skip, setSkip] = useState(true),
     [busy, setBusy] = useState(false),
-    [step, setStep] = useState("correct"),
+    [suggestedStep, suggestStep] = useState("correct"),
     [correctionPane, setCorrectionPane] = useState("text"),
     [confirm, setConfirm] = useState(false),
     [findText, setFindText] = useState(""),
     [replaceText, setReplaceText] = useState("");
+  function selectStep(next: "correct" | "smart" | "preview") {
+    setCitation(
+      (previous) => {
+        const params = new URLSearchParams(previous);
+        params.set("tab", next);
+        if (next !== "correct") params.delete("ocrPage");
+        return params;
+      },
+      { replace: true },
+    );
+  }
   const cacheKey = "import:" + id;
   const loaded = useRef("");
   const writing = useRef(false);
@@ -273,7 +284,7 @@ export default function ImportPage() {
     setActiveBlock("");
     setTexts({});
     setDrafts([]);
-    setStep("correct");
+    suggestStep("correct");
     setCorrectionPane("text");
     setMode("numbered");
     setManual("");
@@ -306,7 +317,7 @@ export default function ImportPage() {
     setTexts(recovered?.texts ?? t);
     setDrafts(recovered?.drafts ?? savedDrafts);
     setManual(recovered?.manual || "");
-    setStep(
+    suggestStep(
       requestedCandidate &&
         job.data.status === "ready" &&
         job.data.options?.document_version
@@ -332,7 +343,7 @@ export default function ImportPage() {
   );
   useEffect(() => {
     if (requestedPageIndex == null || requestedPageIndex < 0) return;
-    setStep("correct");
+    suggestStep("correct");
     setPageIndex(requestedPageIndex);
   }, [
     id,
@@ -660,7 +671,7 @@ export default function ImportPage() {
         latest.current.manual === manual
       )
         clearDraft(cacheKey);
-      setStep("preview");
+      selectStep("preview");
       toast("拆分结果已生成，请校对后确认入库");
     } catch (e) {
       errorToast(e);
@@ -1353,6 +1364,17 @@ export default function ImportPage() {
     </>
   );
   const canReview = !!version && j.status === "ready";
+  const requestedTab = citation.get("tab");
+  const step =
+    requestedTab === "preview" || requestedTab === "correct"
+      ? requestedTab
+      : requestedTab === "smart" && canReview
+        ? "smart"
+        : requestedPageIndex != null && requestedPageIndex >= 0
+          ? "correct"
+          : requestedCandidate && canReview
+            ? "smart"
+            : suggestedStep;
   return (
     <div className="import-detail">
       <PageHead
@@ -1732,20 +1754,20 @@ export default function ImportPage() {
             {canReview && (
               <button
                 className={cn("tab", step === "smart" && "active")}
-                onClick={() => setStep("smart")}
+                onClick={() => selectStep("smart")}
               >
                 智能拆题与复核
               </button>
             )}
             <button
               className={cn("tab", step === "correct" && "active")}
-              onClick={() => setStep("correct")}
+              onClick={() => selectStep("correct")}
             >
               文字校对
             </button>
             <button
               className={cn("tab", step === "preview" && "active")}
-              onClick={() => setStep("preview")}
+              onClick={() => selectStep("preview")}
             >
               文字拆分预览 {drafts.length > 0 && <span>{drafts.length}</span>}
             </button>
@@ -2384,7 +2406,7 @@ export default function ImportPage() {
                       canReview && (
                         <Button
                           variant="secondary"
-                          onClick={() => setStep("smart")}
+                          onClick={() => selectStep("smart")}
                         >
                           前往复核队列
                         </Button>
