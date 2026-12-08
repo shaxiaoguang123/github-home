@@ -3,7 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { execFileSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
-import { csrf, login, mutate, unique } from "./helpers";
+import { csrf, login, mutate, unique, showImportExecution, showImportSource } from "./helpers";
 
 test("uniform image keeps its preview and identifies the skipped OCR", async ({ page }, info) => {
   await page.addInitScript(() => localStorage.setItem("margin-theme", "system"));
@@ -35,6 +35,7 @@ test("uniform image keeps its preview and identifies the skipped OCR", async ({ 
     await page.setViewportSize(theme === "light" ? { width: 1440, height: 900 } : { width: 390, height: 844 });
     await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" });
     await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+    await showImportSource(page);
     await page.getByText("纯色页，未调用 OCR", { exact: false }).scrollIntoViewIfNeeded();
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
       theme === "light" ? 1440 : 390,
@@ -88,6 +89,7 @@ test("a hybrid PDF shows the screenshot text in its original location", async ({
     );
     await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" });
     await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+    await showImportSource(page);
     await page.screenshot({ path: info.outputPath("hybrid-" + theme + ".png") });
   }
   await pages.selectOption("1");
@@ -441,6 +443,7 @@ test("one authorization imports a file, audits it, generates only missing answer
     await expect(
       page.getByText("答案草稿已生成 1 份，待完成 0 份。"),
     ).toBeVisible();
+    await showImportExecution(page);
     await page.getByRole("button", { name: /展开分片与执行记录/ }).click();
     await expect(
       page.getByRole("navigation", { name: "处理阶段" }),

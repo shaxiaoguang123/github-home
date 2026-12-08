@@ -18,7 +18,8 @@ const credentials = process.env.E2E_PASSWORD
       };
 if (!fs.existsSync(file) && !process.env.E2E_PASSWORD)
   fs.writeFileSync(file, JSON.stringify(credentials), { mode: 0o600 });
-export const unique = (label: string) => `原创验收 · ${label} · ${Date.now()}`;
+export const unique = (label: string) =>
+  `原创验收 · ${label} · ${randomBytes(12).toString("hex")}`;
 export async function login(page: Page) {
   await page.goto("/login");
   await submitLogin(page);
@@ -71,4 +72,17 @@ export async function fillEditor(page: Page, value: string, index = 0) {
   const editor = page.locator(".cm-content").nth(index);
   await editor.click();
   await editor.fill(value);
+}
+
+export async function showImportExecution(page: Page) {
+  const section = page.locator("details.import-execution");
+  await expect(section).toBeAttached();
+  if (!(await section.evaluate((node) => node.hasAttribute("open"))))
+    await section.locator(":scope > summary").click();
+}
+
+/** Use the mobile source/text switch before exercising source geometry. */
+export async function showImportSource(page: Page) {
+  const source = page.getByRole("button", { name: "对照原文", exact: true });
+  if (await source.isVisible()) await source.click();
 }

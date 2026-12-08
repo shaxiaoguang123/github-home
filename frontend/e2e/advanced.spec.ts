@@ -265,7 +265,7 @@ test("G2 · UI creates two algorithm solutions, edits through search and downloa
     "POST",
     page.getByRole("button", { name: "保存", exact: true }),
   );
-  await expect(page).toHaveURL(new RegExp(`/workspace/editor/${created.id}$`));
+  await expect(page).toHaveURL((url) => url.pathname === `/workspace/editor/${created.id}`);
   expect(created.extra.solutions).toHaveLength(2);
   expect(created.extra.solutions[0]).toMatchObject({
     language: "cpp",
@@ -382,7 +382,7 @@ test("H2 · UI records an interview, converts questions and weaknesses, and open
     "POST",
     page.getByRole("button", { name: "保存", exact: true }),
   );
-  await expect(page).toHaveURL(new RegExp(`/workspace/editor/${record.id}$`));
+  await expect(page).toHaveURL((url) => url.pathname === `/workspace/editor/${record.id}`);
   expect(record.visibility).toBe("private");
   expect(record.extra.questions).toBe(questions);
   expect(record.extra.weaknesses).toBe(weakness);
@@ -404,7 +404,7 @@ test("H2 · UI records an interview, converts questions and weaknesses, and open
     "POST",
     questionDialog.getByRole("button", { name: "确认创建", exact: true }),
   );
-  await expect(page).toHaveURL(new RegExp(`/workspace/editor/${question.id}$`));
+  await expect(page).toHaveURL((url) => url.pathname === `/workspace/editor/${question.id}`);
   await expect(page.getByLabel("标题", { exact: true })).toHaveValue(
     questionTitle,
   );
@@ -412,7 +412,7 @@ test("H2 · UI records an interview, converts questions and weaknesses, and open
   expect(question.kind).toBe("question");
   expect(question.body).toBe(questionBody);
   await page.goBack();
-  await expect(page).toHaveURL(new RegExp(`/workspace/editor/${record.id}$`));
+  await expect(page).toHaveURL((url) => url.pathname === `/workspace/editor/${record.id}`);
   const relations = page.locator(".content-relations");
   await expect(
     relations.getByRole("link", { name: questionTitle, exact: true }),

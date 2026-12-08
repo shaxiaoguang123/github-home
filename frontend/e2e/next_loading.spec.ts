@@ -45,7 +45,7 @@ test("public home and collection defer feature bundles until reading or editing"
   const gets = [...favoriteGets];
   await row.getByRole("button", { name: "编辑内容" }).click();
   await expect(page).toHaveURL(
-    new RegExp("/workspace/editor/" + note.id + "$"),
+    (url) => url.pathname === "/workspace/editor/" + note.id,
   );
   await expect(page.locator(".v3-document, .cm-content").first()).toBeVisible();
   const editor = await loadedFeatures(page);

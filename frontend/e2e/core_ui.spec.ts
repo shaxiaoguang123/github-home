@@ -63,7 +63,7 @@ test("C UI · detailed question fields, natural tag typing, search and batch cat
     frequency: 5,
   });
   expect(question.tags).toEqual(["C++", "RAII"]);
-  await expect(page).toHaveURL(new RegExp(`/workspace/editor/${question.id}$`));
+  await expect(page).toHaveURL((url) => url.pathname === `/workspace/editor/${question.id}`);
   await page.reload();
   await page.getByRole("tab", { name: "口述答案", exact: true }).click();
   await expect(page.locator(".cm-content").first()).toContainText("构造时获取");
@@ -125,6 +125,7 @@ test("E UI · category/random session, autosaved answer, rating, pause/resume, w
   await expect(
     scope.getByRole("checkbox", { name: "C++ 开发", exact: true }),
   ).toBeVisible();
+  await page.getByRole("searchbox", { name: "搜索知识分类" }).fill(category.name);
   await scope.getByRole("checkbox", { name: category.name, exact: true }).check();
   await page.getByLabel("练习题量", { exact: true }).fill("2");
   const started = page.waitForResponse(

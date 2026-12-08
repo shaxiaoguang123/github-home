@@ -55,8 +55,8 @@ test("first save retains edits made after the real database commit", async ({
   await accepted;
   await editor.fill("typed while server reply was delayed");
   release();
-  await expect(page).toHaveURL(/\/workspace\/editor\/\d+$/);
-  const id = page.url().split("/").pop();
+  await expect(page).toHaveURL(/\/workspace\/editor\/\d+(?:\?|$)/);
+  const id = new URL(page.url()).pathname.split("/").pop();
   await expect
     .poll(
       async () =>
@@ -71,7 +71,7 @@ test("conflicts preserve the server version and let the user keep a private copy
   page,
 }) => {
   await login(page);
-  const q = await create(page, "note", {
+  const q = await create(page, "article", {
     visibility: "public",
     status: "published",
   });
@@ -102,9 +102,9 @@ test("conflicts preserve the server version and let the user keep a private copy
   await expect(page).toHaveURL(/\/workspace\/new\/note$/);
   await expect(editor).toContainText("my preserved changes");
   await page.getByRole("button", { name: "保存", exact: true }).click();
-  await expect(page).toHaveURL(/\/workspace\/editor\/\d+$/);
+  await expect(page).toHaveURL(/\/workspace\/editor\/\d+(?:\?|$)/);
   const copy = await (
-    await page.request.get("/api/content/" + page.url().split("/").pop())
+    await page.request.get("/api/content/" + new URL(page.url()).pathname.split("/").pop())
   ).json();
   expect(copy.id).not.toBe(q.id);
   expect(copy.visibility).toBe("private");
@@ -135,7 +135,7 @@ test("retry after an unseen create acknowledgement reuses the created identity",
   await expect(page.getByText("保存失败，可重试")).toBeVisible();
   await page.locator(".v3-document, .cm-content").first().fill("B");
   await page.getByRole("button", { name: "保存", exact: true }).click();
-  await expect(page).toHaveURL(/\/workspace\/editor\/\d+$/);
+  await expect(page).toHaveURL(/\/workspace\/editor\/\d+(?:\?|$)/);
   expect(headers.length).toBe(2);
   expect(headers[0]).toBe(headers[1]);
   const found = await (
@@ -162,9 +162,9 @@ test("a corrected draft can retry after a real create validation error", async (
   await expect(page.getByText("保存失败，可重试")).toBeVisible();
   await source.fill("corrected");
   await page.getByRole("button", { name: "保存", exact: true }).click();
-  await expect(page).toHaveURL(/\/workspace\/editor\/\d+$/);
+  await expect(page).toHaveURL(/\/workspace\/editor\/\d+(?:\?|$)/);
   const saved = await (
-    await page.request.get("/api/content/" + page.url().split("/").pop())
+    await page.request.get("/api/content/" + new URL(page.url()).pathname.split("/").pop())
   ).json();
   expect(saved.source).toBe("corrected");
 });

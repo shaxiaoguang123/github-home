@@ -72,8 +72,9 @@ test("an image finishes uploading at its original position and can be dragged", 
       .setInputFiles(path.resolve("../tests/fixtures/generated/chinese.png"));
     await waitingForUpload;
     await editor.getByText("图片插入点", { exact: true }).click();
-    for (let i = 0; i < "图片插入点".length; i++) await page.keyboard.press("ArrowLeft");
+    await page.keyboard.press("Home");
     await page.keyboard.insertText("附注 ");
+    await expect(editor.getByText("附注 图片插入点", { exact: true })).toBeVisible();
     await editor.getByText("另一个位置", { exact: true }).click();
     await page.keyboard.press("End");
     await page.keyboard.insertText("继续写");

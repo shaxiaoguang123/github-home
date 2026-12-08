@@ -120,7 +120,7 @@ test("narrow collection rows expose status, permissions, date and all item actio
     await page.evaluate((t) => localStorage.setItem("margin-theme", t), theme);
     await page.goto("/projects");
     const entry = page.locator(
-      `.public-project-index a[href="/projects/${project.id}"]`,
+      `.public-project-index a[href="/projects/${project.id}"], .public-project-index a[href^="/projects/${project.id}?"]`,
     );
     await expect(entry).toContainText("Python · SQLite");
     expect((await entry.boundingBox())!.width).toBeGreaterThan(600);
