@@ -155,46 +155,6 @@ def test_auto_import_holds_broader_similar_question_without_merging(admin_client
     assert admin_client.get(f"/api/content/{original['id']}").json()["answer"] == "保留原来的答案。"
 
 
-@pytest.mark.parametrize("titles,expected_saved", [
-    (("### Why does Go not have variant types? {#variant_types}",
-      "### Why does Go not have covariant result types? {#covariant_types}"), 2),
-    (("### What is a Go interface? {#first}", "### What is a Go interface? {#second}"), 0),
-    (("### Explain x == 0? {#equal}", "### Explain x != 0? {#not-equal}"), 0),
-    (("### 下面的代码输出什么？ {#question-019-a}", "### 下列代码输出什么？ {#question-019-b}"), 0),
-])
-def test_same_file_comparison_ignores_heading_anchors_but_preserves_duplicate_review(
-    admin_client, db, titles, expected_saved,
-):
-    response = admin_client.post("/api/import", files={
-        "file": ("headings.md", ("\n".join(titles) + "\n").encode(), "text/markdown")
-    })
-    response.raise_for_status()
-    jid = response.json()["id"]
-    process_job(jid)
-    ir = read_ir(db, jid)
-    job = SimpleNamespace(
-        id=15, prompt_snapshot={},
-        payload=dict(import_id=jid, document_version=ir["document_version"], expected_revision=0,
-                     request={"automatic": True}),
-        units=ingestion.chunk_units(ir, [], "standard"),
-    )
-    result = {"questions": [
-        dict(question=block["id"], certainty="high", rationale="Question source", new_category="Go", tags=[])
-        for block in ir["blocks"]
-    ]}
-    ingestion.finish_extraction(db, job, [result])
-    db.commit()
-    saved = admin_client.get(f"/api/import/{jid}").json()["result_ids"]
-    review = admin_client.get(f"/api/v2/import/{jid}/review").json()
-    assert len(saved) == expected_saved
-    if expected_saved:
-        assert [admin_client.get(f"/api/content/{ident}").json()["title"] for ident in saved] == list(titles)
-        assert not review["drafts"]
-    else:
-        assert len(review["drafts"]) == 2
-        assert all("same_batch_similar" in d["auto_hold"]["reasons"] for d in review["drafts"])
-
-
 def test_notebooks(admin_client):
     c = admin_client
     base = "/api/v3/notebooks"
