@@ -100,10 +100,8 @@ def mark_duplicates(db, drafts, *, same_batch_ids=()):
         key = _normalized(draft["title"])
         duplicate = exact.get(key)
         tokens = grams(key)
-        # Common grams make poor search keys; four selective postings bound work on every draft.
-        rare = sorted(
-            (g for g in tokens if 0 < len(postings.get(g, ())) <= 128), key=lambda g: (len(postings[g]), g)
-        )[:4]
+        # Even common grams must remain searchable when a large bank shares a topic.
+        rare = sorted((g for g in tokens if postings.get(g)), key=lambda g: (len(postings[g]), g))[:4]
         candidates = {cid for g in rare for cid in postings[g] if cid != duplicate}
         ranked = []
         for cid in candidates:
