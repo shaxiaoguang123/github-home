@@ -1227,6 +1227,7 @@ test("missing references can be recovered with the current answer model and no r
         return now.extraction.completed_answers;
       })
       .toBe(1);
+    await showImportExecution(page);
     await expect(
       page.getByLabel("导入进度", { exact: true }).getByText("2/2 份", { exact: true }),
     ).toBeVisible();

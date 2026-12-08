@@ -99,7 +99,9 @@ test("conflicts preserve the server version and let the user keep a private copy
   await page.waitForTimeout(2700);
   expect(writes).toEqual([409]);
   await page.getByRole("button", { name: "另存为私有草稿" }).click();
-  await expect(page).toHaveURL(/\/workspace\/new\/note$/);
+  await expect(page).toHaveURL(
+    (url) => url.pathname === `/workspace/new/${q.kind}`,
+  );
   await expect(editor).toContainText("my preserved changes");
   await page.getByRole("button", { name: "保存", exact: true }).click();
   await expect(page).toHaveURL(/\/workspace\/editor\/\d+(?:\?|$)/);
@@ -107,6 +109,8 @@ test("conflicts preserve the server version and let the user keep a private copy
     await page.request.get("/api/content/" + new URL(page.url()).pathname.split("/").pop())
   ).json();
   expect(copy.id).not.toBe(q.id);
+  expect(copy.kind).toBe(q.kind);
+  expect(copy.status).toBe("draft");
   expect(copy.visibility).toBe("private");
   expect(copy.body).toBe("my preserved changes");
   expect(

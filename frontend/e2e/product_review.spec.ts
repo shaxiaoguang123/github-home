@@ -31,6 +31,7 @@ test("校对跨页题干、恢复选择、核对批次并只练本次入库题�
     .first()
     .getByRole("button", { name: "校对与拆分" })
     .click();
+  await page.getByRole("button", { name: "智能拆题与复核", exact: true }).click();
   await page.getByRole("button", { name: "手动分配原文" }).click();
   const unassigned = page.getByRole("combobox", { name: /未归属原文/ });
   await unassigned.selectOption({ index: 1 });
@@ -218,6 +219,7 @@ test("合并误拆的题时保留双方的题干和答案归属", async ({ page 
     )
     .toBe("ready");
   await page.goto("/workspace/import/" + id);
+  await page.getByRole("button", { name: "智能拆题与复核", exact: true }).click();
   await page.getByRole("button", { name: "手动分配原文" }).click();
   const free = page.getByRole("combobox", { name: /未归属原文/ });
   for (let i = 0; i < 2; i++) {

@@ -1,5 +1,4 @@
 import { expect, test, type Page } from "@playwright/test";
-import { readFile } from "node:fs/promises";
 import { login, fillEditor, mutate, unique } from "./helpers";
 
 async function saveNew(page: Page) {
@@ -96,6 +95,21 @@ test("refinement E–F · project image authorization, genuine visitor preview a
     await page
       .getByLabel("项目摘要", { exact: true })
       .fill("从整理问题到回忆答案的本地学习工具。");
+    // The service deduplicates files by content. A fresh name alone can reuse
+    // an earlier suite's authorized image; render distinct valid PNG pixels.
+    const coverPng = await page.evaluate((label) => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 900;
+      canvas.height = 240;
+      const context = canvas.getContext("2d");
+      if (!context) throw new Error("Canvas is unavailable");
+      context.fillStyle = "#faf9f6";
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.fillStyle = "#2a7560";
+      context.font = "18px sans-serif";
+      context.fillText(label, 24, 90);
+      return canvas.toDataURL("image/png").split(",")[1];
+    }, imageName);
     const uploaded = page.waitForResponse(
       (r) =>
         new URL(r.url()).pathname === "/api/files" &&
@@ -104,11 +118,13 @@ test("refinement E–F · project image authorization, genuine visitor preview a
     await page.getByLabel("上传项目封面", { exact: true }).setInputFiles({
       name: imageName,
       mimeType: "image/png",
-      buffer: await readFile("../tests/fixtures/generated/chinese.png"),
+      buffer: Buffer.from(coverPng, "base64"),
     });
     const fileResponse = await uploaded;
     expect(fileResponse.ok(), await fileResponse.text()).toBeTruthy();
     const file = await fileResponse.json();
+    expect(file.duplicate).toBe(false);
+    expect(file.is_public).toBe(false);
     await expect(page.getByAltText("当前项目封面")).toBeVisible();
     const project = await saveNew(page);
     await page.reload();
