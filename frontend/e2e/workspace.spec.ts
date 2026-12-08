@@ -368,8 +368,8 @@ test("D2 @ocr · real image/scan cancellation, retry, page results and failed-fi
       .toBe(true);
   }
 
-  // This original PDF has a genuine truncated text stream. The worker reports
-  // PdfStreamError; retry keeps the original, and manual correction can proceed.
+  // This original PDF has a genuinely truncated stream. Its internal parser
+  // detail stays out of the UI; retry keeps the original for manual correction.
   await page.goto("/workspace/import");
   const failedUpload = page.waitForResponse(
     (r) => r.url().endsWith("/api/import") && r.request().method() === "POST",
@@ -388,7 +388,7 @@ test("D2 @ocr · real image/scan cancellation, retry, page results and failed-fi
     )
     .toBe("failed");
   await page.goto(`/workspace/import/${broken.id}`);
-  await expect(page.locator(".inline-error")).toContainText("PdfStreamError");
+  await expect(page.locator(".inline-error")).toContainText("页识别失败");
   await page.getByRole("button", { name: "重新识别", exact: true }).click();
   await expect
     .poll(async () => {

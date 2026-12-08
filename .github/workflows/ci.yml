@@ -58,14 +58,21 @@ jobs:
         run: |
           .venv/bin/alembic -c backend/alembic.ini upgrade head
           .venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 > /tmp/workspace-api.log 2>&1 &
+          .venv/bin/python scripts/e2e_server.py --legacy-research > /tmp/workspace-legacy-api.log 2>&1 &
           for attempt in $(seq 1 60); do
             curl --fail --silent http://127.0.0.1:8000/api/health && break
             sleep 1
           done
           curl --fail http://127.0.0.1:8000/api/health
+          for attempt in $(seq 1 60); do
+            curl --fail --silent http://127.0.0.1:8141/api/health && break
+            sleep 1
+          done
+          curl --fail http://127.0.0.1:8141/api/health
       - name: Real browser core workflows
         env:
           E2E_BASE_URL: http://127.0.0.1:8000
+          E2E_LEGACY_BASE_URL: http://127.0.0.1:8141
           E2E_SUITE: ${{ matrix.suite }}
         run: |
           if [ "$E2E_SUITE" = "visual" ]; then
