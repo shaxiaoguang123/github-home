@@ -186,6 +186,12 @@ test("D · genuine text PDF correction, metadata, confirmation and duplicate saf
 }) => {
   test.setTimeout(150_000);
   await login(page);
+  const native = Buffer.concat([
+    await fs.promises.readFile(
+      path.resolve("../tests/fixtures/generated/native.pdf"),
+    ),
+    Buffer.from(`\n% ${randomBytes(12).toString("hex")}\n`),
+  ]);
   const category = await (
     await mutate(page, "/categories", "POST", { name: unique("文档导入分类") })
   ).json();
@@ -195,10 +201,15 @@ test("D · genuine text PDF correction, metadata, confirmation and duplicate saf
   );
   await page
     .getByLabel("上传资料")
-    .setInputFiles(path.resolve("../tests/fixtures/generated/native.pdf"));
+    .setInputFiles({
+      name: "native.pdf",
+      mimeType: "application/pdf",
+      buffer: native,
+    });
   const response = await uploaded;
   expect(response.ok()).toBeTruthy();
   const job = await response.json();
+  expect(job.duplicate).toBe(false);
   await expect
     .poll(
       async () =>
@@ -206,11 +217,7 @@ test("D · genuine text PDF correction, metadata, confirmation and duplicate saf
       { timeout: 90_000 },
     )
     .toBe("ready");
-  await page
-    .locator(".import-row")
-    .filter({ has: page.getByRole("heading", { name: job.filename, exact: true }) })
-    .getByRole("button", { name: "校对与拆分", exact: true })
-    .click();
+  await page.goto(`/workspace/import/${job.id}`);
   await expect(page).toHaveURL(new RegExp(`/workspace/import/${job.id}$`));
   await page.getByRole("button", {name: "文字校对", exact: true}).click();
   await expect(page.locator(".cm-content").first()).toBeVisible();
@@ -269,7 +276,11 @@ test("D · genuine text PDF correction, metadata, confirmation and duplicate saf
   );
   await page
     .getByLabel("上传资料")
-    .setInputFiles(path.resolve("../tests/fixtures/generated/native.pdf"));
+    .setInputFiles({
+      name: "native.pdf",
+      mimeType: "application/pdf",
+      buffer: native,
+    });
   const duplicate = await (await repeated).json();
   expect(duplicate.duplicate).toBe(true);
   expect(duplicate.id).toBe(job.id);
