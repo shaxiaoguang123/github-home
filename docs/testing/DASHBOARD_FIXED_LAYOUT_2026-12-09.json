@@ -1,0 +1,20 @@
+{
+  "run_date": "2026-12-09",
+  "base_revision": "d6ce5dacc0b7a0a03f2e9a07dd1ed37a372d768e",
+  "application_code_revision": "b72b43ba6398264cc296a8ea0defce04c9d7ae00",
+  "test_tree_changes": ["frontend/e2e/v3.spec.ts"],
+  "browser": "Playwright Chromium",
+  "command": "E2E_SUITE=flows pnpm --dir frontend exec playwright test e2e/v3.spec.ts --grep 'V3 overview, independent folders' --project=chromium",
+  "playwright_tests": 1,
+  "passed": 1,
+  "failed": 0,
+  "duration_ms": 10400,
+  "verified": [
+    "Year and activity-type filters remain available",
+    "Fixed overview sections render: today's tasks, continue learning, recent activity, and the contribution graph",
+    "No module-order or module-size controls are rendered",
+    "Legacy dashboard_modules, dashboard_sizes, and dashboard_range settings do not hide or reorder the V3 layout after reload",
+    "Clicking today's heatmap cell opens the newly saved note for that local date"
+  ],
+  "data": "The E2E service used a temporary isolated SQLite database."
+}

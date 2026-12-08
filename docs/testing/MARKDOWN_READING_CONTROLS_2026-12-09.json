@@ -1,0 +1,37 @@
+{
+  "run_date": "2026-12-09",
+  "base_revision": "d6ce5dacc0b7a0a03f2e9a07dd1ed37a372d768e",
+  "application_code_revision": "b72b43ba6398264cc296a8ea0defce04c9d7ae00",
+  "test_tree_changes": ["frontend/e2e/product_reading.spec.ts"],
+  "editor_fullscreen": {
+    "command": "E2E_SUITE=flows pnpm --dir frontend exec playwright test e2e/next_learning.spec.ts --grep 'reading anchors' --project=chromium",
+    "playwright_tests": 2,
+    "passed": 2,
+    "failed": 0,
+    "duration_ms": 10800,
+    "viewports_and_themes": ["1440x900 light", "390x844 dark"],
+    "verified": [
+      "Open fullscreen editor dialog",
+      "Edit text while fullscreen",
+      "Exit with Escape",
+      "Restore focus to the fullscreen opener"
+    ]
+  },
+  "reading_copy_and_image_zoom": {
+    "command": "E2E_SUITE=flows pnpm --dir frontend exec playwright test e2e/product_reading.spec.ts --grep 'private reading view' --project=legacy-research",
+    "playwright_tests": 1,
+    "passed": 1,
+    "failed": 0,
+    "duration_ms": 3500,
+    "viewports_and_themes": ["1440x900 light", "390x844 dark"],
+    "verified": [
+      "Upload and render a real private PNG attachment in a private note",
+      "Copy a code block and read the exact text from the browser clipboard",
+      "Open the image lightbox, close with Escape, and restore focus to the opener"
+    ]
+  },
+  "limitations": [
+    "Clipboard assertions used browser clipboard permissions, not a physical operating-system clipboard",
+    "No physical phone or tablet was used"
+  ]
+}

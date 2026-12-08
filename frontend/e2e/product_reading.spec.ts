@@ -1,8 +1,53 @@
 import { expect, test } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
-import { create, login, mutate } from "./helpers";
+import { create, csrf, login, mutate } from "./helpers";
 import { evidencePath } from "./evidence";
+
+test("private reading view copies code and opens then closes an attached image", async ({
+  page,
+}) => {
+  await login(page);
+  const upload = await page.request.post("/api/files", {
+    headers: { "X-CSRF-Token": await csrf(page) },
+    multipart: {
+      file: {
+        name: "reading-image.png",
+        mimeType: "image/png",
+        buffer: fs.readFileSync(path.resolve("../tests/fixtures/generated/chinese.png")),
+      },
+    },
+  });
+  expect(upload.ok()).toBeTruthy();
+  const attachment = await upload.json();
+  const code = "int value = 42;\nstd::cout << value;";
+  const note = await create(page, "note", {
+    title: "阅读交互 " + Date.now(),
+    body: `## 代码\n\n\`\`\`cpp\n${code}\n\`\`\`\n\n![阅读图片](/api/files/${attachment.id}/download)`,
+  });
+  for (const [width, height, theme] of [
+    [1440, 900, "light"],
+    [390, 844, "dark"],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await page.emulateMedia({ colorScheme: theme });
+    await page.goto(`/workspace/editor/${note.id}?view=read`);
+    await page.context().grantPermissions(
+      ["clipboard-read", "clipboard-write"],
+      { origin: new URL(page.url()).origin },
+    );
+    await page.getByRole("button", { name: "复制代码", exact: true }).click();
+    await expect
+      .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+      .toBe(code);
+    const zoom = page.getByRole("button", { name: "放大图片", exact: true });
+    await zoom.click();
+    await expect(page.locator(".lightbox-image")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".lightbox-image")).toBeHidden();
+    await expect(zoom).toBeFocused();
+  }
+});
 
 test("six reading workflows use published fields, private evidence and distinct controls", async ({
   page,

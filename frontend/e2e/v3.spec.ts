@@ -4,7 +4,19 @@ test("V3 overview, independent folders, rich editing and archive", async ({
   page,
 }) => {
   await login(page);
+  await mutate(page, "/settings", "PATCH", {
+    dashboard_modules: ["today"],
+    dashboard_sizes: { today: "wide" },
+    dashboard_range: 1,
+  });
+  await page.reload();
   await expect(page.getByRole("heading", { name: "学习总览" })).toBeVisible();
+  await expect(page.getByRole("combobox", { name: "活动年份" })).toBeVisible();
+  await expect(page.getByRole("combobox", { name: "活动类型" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "今日任务 →" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "继续学习" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "最近动态" })).toBeVisible();
+  await expect(page.getByText(/模块顺序|模块大小/)).toHaveCount(0);
   await expect(page.locator(".v3-year button")).toHaveCount(365);
   await page.goto("/workspace/notebooks");
   const folder = unique("目录"),
@@ -23,6 +35,14 @@ test("V3 overview, independent folders, rich editing and archive", async ({
   ).toBeVisible();
   await page.reload();
   await expect(editor).toContainText("V3 文档持久化");
+  await page.goto("/workspace");
+  const overview = await (await page.request.get("/api/v3/overview")).json();
+  await page
+    .getByRole("button", { name: new RegExp("^" + overview.today + " ") })
+    .click();
+  await expect(
+    page.getByRole("link", { name: "笔记 · " + note, exact: true }),
+  ).toBeVisible();
   await page.goto("/workspace/research");
   await expect(
     page.getByRole("heading", { name: "历史研究归档" }),
