@@ -20,6 +20,7 @@ import {
   TextSelection,
   type Transaction,
 } from "@tiptap/pm/state";
+import type { EditorView } from "@tiptap/pm/view";
 import { upload } from "../../lib/api";
 import { errorToast } from "../../lib/store";
 import { layout, imageStyle, type ImageLayout } from "./imageLayout";
@@ -67,6 +68,26 @@ function currentMarkdown(editor: Editor) {
   return markdown;
 }
 
+function syncNativeTextSelection(view: EditorView) {
+  if (view.composing || !view.hasFocus()) return;
+  const range = view.dom.ownerDocument.getSelection();
+  if (
+    !range?.anchorNode ||
+    !range.focusNode ||
+    !view.dom.contains(range.anchorNode) ||
+    !view.dom.contains(range.focusNode)
+  )
+    return;
+  const anchor = view.posAtDOM(range.anchorNode, range.anchorOffset);
+  const head = view.posAtDOM(range.focusNode, range.focusOffset);
+  const selection = TextSelection.between(
+    view.state.doc.resolve(anchor),
+    view.state.doc.resolve(head),
+  );
+  if (!selection.eq(view.state.selection))
+    view.dispatch(view.state.tr.setSelection(selection));
+}
+
 export default function DocumentEditor(
   props: Parameters<typeof RichDocument>[0],
 ) {
@@ -102,6 +123,7 @@ function RichDocument({
     [menu, show] = useState(false),
     [blocked, block] = useState(false);
   const [draggingImage, setDraggingImage] = useState(false);
+  const nativeBoundaryKey = useRef<string | null>(null);
   const [formula, setFormula] = useState<{
     kind: FormulaKind;
     latex: string;
@@ -138,33 +160,29 @@ function RichDocument({
     editorProps: {
       attributes: { class: "markdown v3-document", "aria-label": "文档正文" },
       handleDOMEvents: {
+        keydown: (view, event) => {
+          nativeBoundaryKey.current =
+            !event.isComposing &&
+            !view.composing &&
+            ["Home", "End"].includes(event.key)
+              ? event.key
+              : null;
+          return false;
+        },
         keyup: (view, event) => {
-          if (
-            event.isComposing ||
-            view.composing ||
-            !["Home", "End"].includes(event.key)
-          )
-            return false;
-          // Native line-boundary movement can finish before ProseMirror reads
-          // selectionchange. A following input must not restore the old range.
-          // Read the browser's result so wrapped lines and Shift/Ctrl/Meta keep
-          // their native semantics instead of treating every Home as block start.
-          const range = view.dom.ownerDocument.getSelection();
-          if (
-            !range?.anchorNode ||
-            !range.focusNode ||
-            !view.dom.contains(range.anchorNode) ||
-            !view.dom.contains(range.focusNode)
-          )
-            return false;
-          const anchor = view.posAtDOM(range.anchorNode, range.anchorOffset);
-          const head = view.posAtDOM(range.focusNode, range.focusOffset);
-          const selection = TextSelection.between(
-            view.state.doc.resolve(anchor),
-            view.state.doc.resolve(head),
-          );
-          if (!selection.eq(view.state.selection))
-            view.dispatch(view.state.tr.setSelection(selection));
+          if (!["Home", "End"].includes(event.key)) return false;
+          nativeBoundaryKey.current = null;
+          // Keyup can arrive before selectionchange. Read the browser's actual
+          // result, retaining native wrapped-line and Shift/Ctrl/Meta semantics.
+          if (!event.isComposing) syncNativeTextSelection(view);
+          return false;
+        },
+        blur: () => {
+          nativeBoundaryKey.current = null;
+          return false;
+        },
+        compositionstart: () => {
+          nativeBoundaryKey.current = null;
           return false;
         },
       },
@@ -214,6 +232,24 @@ function RichDocument({
       },
     },
   });
+  useEffect(() => {
+    if (!editor) return;
+    const view = editor.view;
+    const document = view.dom.ownerDocument;
+    const syncBoundarySelection = () => {
+      if (nativeBoundaryKey.current && !editor.isDestroyed)
+        syncNativeTextSelection(view);
+    };
+    // A held Home can emit selectionchange before keyup. ProseMirror's recent-
+    // focus recovery would then mistake the intentional document-start caret
+    // for a browser reset and restore the previous selection. Sync in capture
+    // phase only during native boundary-key navigation, before that recovery.
+    document.addEventListener("selectionchange", syncBoundarySelection, true);
+    return () => {
+      nativeBoundaryKey.current = null;
+      document.removeEventListener("selectionchange", syncBoundarySelection, true);
+    };
+  }, [editor]);
   useLayoutEffect(() => {
     if (!editor || value === last.current) return;
     const initial = last.current === null;
