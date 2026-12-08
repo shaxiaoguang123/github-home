@@ -2,6 +2,13 @@ import { describe, expect, it } from "vitest";
 import { markdownExcerpt } from "../lib/markdownExcerpt";
 
 describe("public Markdown excerpts", () => {
+  it("removes image syntax and URLs while preserving link labels and inline code", () => {
+    const source =
+      "# 项目\n![截图](/api/files/1/download)\n使用 [C++ 文档](https://example.test/a_(b)) 和 `std::thread`。\n[教程][guide]\n\n[guide]: https://example.test/secret\n\n    hidden indented code";
+    const excerpt = markdownExcerpt(source, 200);
+    expect(excerpt).toBe("项目 使用 C++ 文档 和 std::thread。 教程");
+    expect(excerpt).not.toMatch(/api\/files|https:|截图|hidden/);
+  });
   it("removes diagram source before truncation while retaining following prose and technical names", () => {
     const body = [
       "# 从记录到理解",

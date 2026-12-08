@@ -228,7 +228,7 @@ export function PublicLayout() {
         跳转到正文
       </a>
       <header className="public-header">
-        <Link to="/" aria-label="页间首页">
+        <Link to="/" title="回到首页">
           <Brand />
         </Link>
         <nav className="public-nav">
@@ -426,6 +426,7 @@ export function WorkspaceLayout() {
       ? collectionBack(
           loc.state,
           kind ? `/workspace/content/${kind}` : "/workspace",
+          loc.search,
         )
       : null;
   const originPath =
@@ -433,7 +434,7 @@ export function WorkspaceLayout() {
     (path === "/workspace/tags" ? "/workspace/categories" : path);
   const selectedPath = path.startsWith("/workspace/questions/")
     ? "/workspace/content/question"
-    : /^\/workspace\/content\/(note|algorithm|interview)$/.test(originPath)
+    : /^\/workspace\/content\/(note|algorithm)$/.test(originPath)
       ? "/workspace/notebooks"
       : originPath;
   const destination =
@@ -464,7 +465,12 @@ export function WorkspaceLayout() {
             : "";
   const up = detailLabel
     ? editParent || { to: destination.to }
-    : { to: overview.to };
+    : {
+        to:
+          destination.to === "/workspace/research"
+            ? "/workspace/settings"
+            : overview.to,
+      };
   useEffect(() => {
     if (!user) return;
     const previous = document.title;
@@ -504,7 +510,19 @@ export function WorkspaceLayout() {
         key={item.to}
         to={item.to}
         end={item === overview}
-        className={item.to === destination.to ? "active" : undefined}
+        className={
+          item.to === destination.to ||
+          (destination.to === "/workspace/research" &&
+            item.to === "/workspace/settings")
+            ? "active"
+            : undefined
+        }
+        aria-current={
+          destination.to === "/workspace/research" &&
+          item.to === "/workspace/settings"
+            ? "location"
+            : undefined
+        }
       >
         <item.icon size={16} aria-hidden="true" />
         <span>{item.label}</span>
@@ -522,7 +540,7 @@ export function WorkspaceLayout() {
         </DialogPrimitive.Title>
       )}
       <div className="sidebar-brand">
-        <Link to="/workspace" aria-label="返回工作台">
+        <Link to="/workspace" title="返回工作台">
           <Brand />
         </Link>
         <IconButton
@@ -627,7 +645,9 @@ export function WorkspaceLayout() {
         <nav className="v3-mobile" aria-label="快捷导航">
           {[
             { label: overview.label, items: [overview] },
-            ...workspaceSections.filter((g) => g.label !== "项目"),
+            ...workspaceSections.filter((g) =>
+              ["笔记", "题库", "练习与复习", "计划"].includes(g.label),
+            ),
           ].map((g) => {
             const item = g.items[0];
             return (
@@ -637,7 +657,7 @@ export function WorkspaceLayout() {
                 className={g.items.includes(destination) ? "active" : ""}
               >
                 <item.icon size={19} />
-                {g.label}
+                {g.label === "练习与复习" ? "练习" : g.label}
               </Link>
             );
           })}
@@ -669,7 +689,9 @@ export function WorkspaceLayout() {
                   <Link {...up}>
                     {detailLabel && destination !== overview
                       ? destination.label
-                      : "工作台"}
+                      : destination.to === "/workspace/research"
+                        ? "设置"
+                        : "工作台"}
                   </Link>
                   <span aria-hidden="true">/</span>
                 </>

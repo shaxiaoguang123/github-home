@@ -1,3 +1,28 @@
+import { fromMarkdown } from "mdast-util-from-markdown";
+
+type MarkdownNode = { type: string; value?: string; children?: MarkdownNode[] };
+function plainText(node: MarkdownNode): string {
+  if (
+    [
+      "code",
+      "html",
+      "image",
+      "imageReference",
+      "definition",
+      "footnoteDefinition",
+    ].includes(node.type)
+  )
+    return "";
+  if (node.type === "text" || node.type === "inlineCode")
+    return node.value || "";
+  const separator = ["root", "list", "listItem", "blockquote"].includes(
+    node.type,
+  )
+    ? " "
+    : "";
+  return (node.children || []).map(plainText).join(separator);
+}
+
 /** Plain prose for public cards; fenced source belongs only in the article. */
 export function markdownExcerpt(source: string, limit: number): string {
   const prose: string[] = [];
@@ -49,12 +74,11 @@ export function markdownExcerpt(source: string, limit: number): string {
     inTable = false;
     return line;
   });
-  return readable
-    .join(" ")
-    .replace(/`([^`]+)`/g, "$1")
-    .replace(/\*\*([^*]+)\*\*/g, "$1")
-    .replace(/\*([^*]+)\*/g, "$1")
+  // Parse links, nested brackets, emphasis and escapes using the same Markdown
+  // grammar as our renderer. Image filenames/URLs and executable HTML are not
+  // prose; inline code and link labels remain readable without their syntax.
+  return plainText(fromMarkdown(readable.join("\n")))
     .replace(/\s+/g, " ")
     .trim()
-    .slice(0, limit);
+    .slice(0, Math.max(0, limit));
 }

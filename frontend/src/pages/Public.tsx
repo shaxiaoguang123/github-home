@@ -1,5 +1,4 @@
-import { useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useLocation, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 
 import {
@@ -34,6 +33,14 @@ import { Reveal, TextReveal } from "../components/motion";
 import { ContentReading } from "../components/ContentReading";
 import { Markdown } from "../components/markdown/Deferred";
 import { markdownExcerpt } from "../lib/markdownExcerpt";
+import {
+  parseCollectionRoute,
+  publicCollectionBack,
+  useCollectionScroll,
+  useCollectionParams,
+  withReturnTo,
+} from "../lib/collectionRoute";
+const publicKindLabels = { ...kindLabels, interview: "面试经验" };
 function Cover({ item }: { item: Content }) {
   const url = item.extra?.cover;
   return typeof url === "string" &&
@@ -163,7 +170,11 @@ export function HomePage() {
                     </div>
                     <div className="project-card-content">
                       <h3>{p.title}</h3>
-                      <p>{markdownExcerpt(p.body, 90)}</p>
+                      <p>
+                        {(typeof p.extra?.summary === "string" &&
+                          p.extra.summary.trim()) ||
+                          markdownExcerpt(p.body, 90)}
+                      </p>
                       <div className="tag-list">
                         {p.tags?.slice(0, 3).map((t) => (
                           <Badge key={t}>{t}</Badge>
@@ -238,7 +249,7 @@ export function HomePage() {
                       </span>
                       <div>
                         <div className="journal-meta">
-                          {kindLabels[n.kind]}
+                          {publicKindLabels[n.kind]}
                           <span>·</span>
                           {dateLabel(n.created_at)}
                         </div>
@@ -281,16 +292,33 @@ export function PublicList({ kind }: { kind: Kind }) {
     queryKey: ["public-settings"],
     queryFn: () => api("/public/settings"),
   });
-  const [q, setQ] = useState(""),
-    [page, setPage] = useState(1);
+  const [url, update] = useCollectionParams(),
+    loc = useLocation();
+  const { q, page, category, tag, sort } = parseCollectionRoute(url);
+  function change(key: "q" | "page", value: string | number) {
+    update(
+      (next) => {
+        if (!value || (key === "page" && value === 1)) next.delete(key);
+        else next.set(key, String(value));
+        if (key === "q") next.delete("page");
+      },
+      { replace: key === "q", preventScrollReset: key === "q" },
+    );
+  }
   const debounced = useDebounce(q);
   const query = useQuery<PageResult<Content>>({
-    queryKey: ["public-content", kind, debounced, page],
+    queryKey: ["public-content", kind, debounced, page, category, tag, sort],
+    enabled: q === debounced,
     queryFn: () =>
       api(
-        `/public/content?${params({ kind, q: debounced, page, page_size: 12 })}`,
+        `/public/content?${params({ kind, q: debounced, page, page_size: 12, category_id: category, tag, sort })}`,
       ),
   });
+  const remember = useCollectionScroll(
+    !!query.data && !query.isFetching && q === debounced,
+  );
+  const collection = loc.pathname + loc.search;
+  const waitingForResults = q !== debounced || query.isFetching;
   if (settings?.modules?.[kindModules[kind]] === false)
     return (
       <div className="public-container">
@@ -301,7 +329,9 @@ export function PublicList({ kind }: { kind: Kind }) {
     <div className="public-container">
       <PageHead
         eyebrow="THE DIGITAL GARDEN"
-        title={settings?.page_titles?.[kindModules[kind]] || kindLabels[kind]}
+        title={
+          settings?.page_titles?.[kindModules[kind]] || publicKindLabels[kind]
+        }
         description={
           {
             article: "在表达中理解，在记录中生长。",
@@ -328,27 +358,39 @@ export function PublicList({ kind }: { kind: Kind }) {
             value={q}
             aria-label="搜索内容"
             placeholder="搜索标题、标签或正文"
-            onChange={(e) => {
-              setQ(e.target.value);
-              setPage(1);
-            }}
+            maxLength={200}
+            onChange={(e) => change("q", e.target.value)}
           />
         </div>
         <span className="muted">{query.data?.total || 0} 篇内容</span>
       </div>
-      {query.isLoading ? (
+      {query.isLoading || q !== debounced ? (
         <Loading />
       ) : query.isError ? (
         <ErrorState error={query.error} />
       ) : !query.data?.items.length ? (
         <Empty
-          title="还没有公开内容"
-          description="新的记录会慢慢出现在这里。"
+          title={q ? "没有匹配的公开内容" : "还没有公开内容"}
+          description={
+            q ? "试试其他关键词，或清除搜索。" : "新的记录会慢慢出现在这里。"
+          }
+          action={
+            q ? (
+              <Button variant="secondary" onClick={() => change("q", "")}>
+                清除搜索
+              </Button>
+            ) : undefined
+          }
         />
       ) : kind === "project" ? (
         <div className="public-project-index">
           {query.data.items.map((item) => (
-            <Link key={item.id} to={`/projects/${item.id}`}>
+            <Link
+              key={item.id}
+              to={withReturnTo(`/projects/${item.id}`, collection)}
+              state={{ collectionKey: loc.key }}
+              onClick={remember}
+            >
               <div className="project-index-meta">
                 <span>{dateLabel(item.updated_at)}</span>
                 {typeof item.extra.project_status === "string" && (
@@ -379,11 +421,16 @@ export function PublicList({ kind }: { kind: Kind }) {
             <Reveal key={item.id} delay={i * 0.03}>
               <Link
                 className="public-article"
-                to={`/${publicPaths[kind]}/${item.id}`}
+                to={withReturnTo(
+                  `/${publicPaths[kind]}/${item.id}`,
+                  collection,
+                )}
+                state={{ collectionKey: loc.key }}
+                onClick={remember}
               >
                 <div className="article-list-meta">
                   <span>{dateLabel(item.created_at)}</span>
-                  <span>{item.tags?.[0] || kindLabels[kind]}</span>
+                  <span>{item.tags?.[0] || publicKindLabels[kind]}</span>
                 </div>
                 {kind === "article" && <Cover item={item} />}
                 <h2>{item.title}</h2>
@@ -405,16 +452,16 @@ export function PublicList({ kind }: { kind: Kind }) {
       <div className="pagination">
         <Button
           variant="ghost"
-          disabled={page === 1}
-          onClick={() => setPage((p) => p - 1)}
+          disabled={waitingForResults || page === 1}
+          onClick={() => change("page", page - 1)}
         >
           上一页
         </Button>
         <span>{page}</span>
         <Button
           variant="ghost"
-          disabled={page * 12 >= (query.data?.total || 0)}
-          onClick={() => setPage((p) => p + 1)}
+          disabled={waitingForResults || page * 12 >= (query.data?.total || 0)}
+          onClick={() => change("page", page + 1)}
         >
           下一页
         </Button>
@@ -423,7 +470,8 @@ export function PublicList({ kind }: { kind: Kind }) {
   );
 }
 export function PublicDetail() {
-  const { id } = useParams();
+  const { id } = useParams(),
+    loc = useLocation();
   const query = useQuery<Content>({
     queryKey: ["public-detail", id],
     queryFn: () => api(`/public/content/${id}`),
@@ -446,8 +494,16 @@ export function PublicDetail() {
   const c = query.data;
   return (
     <article className="public-container article-detail reading-public">
-      <Link className="back-link" to={`/${publicPaths[c.kind]}`}>
-        返回{kindLabels[c.kind]}
+      <Link
+        className="back-link"
+        to={publicCollectionBack(loc.search, `/${publicPaths[c.kind]}`)}
+        state={
+          loc.state?.collectionKey
+            ? { collectionKey: loc.state.collectionKey }
+            : { restoreCollection: true }
+        }
+      >
+        返回{publicKindLabels[c.kind]}
       </Link>
       <div className="article-title">
         <h1>{c.title}</h1>
@@ -470,12 +526,32 @@ export function PublicDetail() {
       </div>
       <div className="article-pagination">
         {c.previous && (
-          <Link to={`/${publicPaths[c.kind]}/${c.previous.id}`}>
+          <Link
+            to={
+              new URLSearchParams(loc.search).has("returnTo")
+                ? withReturnTo(
+                    `/${publicPaths[c.kind]}/${c.previous.id}`,
+                    publicCollectionBack(loc.search, `/${publicPaths[c.kind]}`),
+                  )
+                : `/${publicPaths[c.kind]}/${c.previous.id}`
+            }
+            state={loc.state}
+          >
             上一篇 · {c.previous.title}
           </Link>
         )}
         {c.next && (
-          <Link to={`/${publicPaths[c.kind]}/${c.next.id}`}>
+          <Link
+            to={
+              new URLSearchParams(loc.search).has("returnTo")
+                ? withReturnTo(
+                    `/${publicPaths[c.kind]}/${c.next.id}`,
+                    publicCollectionBack(loc.search, `/${publicPaths[c.kind]}`),
+                  )
+                : `/${publicPaths[c.kind]}/${c.next.id}`
+            }
+            state={loc.state}
+          >
             下一篇 · {c.next.title}
           </Link>
         )}
@@ -660,7 +736,7 @@ export function PublicAnalytics() {
               )
               .map(([kind, count]) => (
                 <Link key={kind} to={`/${publicPaths[kind as Kind]}`}>
-                  <span>{kindLabels[kind as Kind]}</span>
+                  <span>{publicKindLabels[kind as Kind]}</span>
                   <strong>{Number(count)}</strong>
                 </Link>
               ))}

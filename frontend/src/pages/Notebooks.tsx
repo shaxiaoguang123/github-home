@@ -1,9 +1,15 @@
 import { useState } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { api, put, post, patch, refresh, download } from "../lib/api";
 import { errorToast, toast } from "../lib/store";
 import { Button, Loading, ErrorState, PageHead, Modal } from "../components/ui";
+import {
+  parseCollectionRoute,
+  useCollectionParams,
+  useCollectionScroll,
+  withReturnTo,
+} from "../lib/collectionRoute";
 type Folder = {
   id: number;
   parent_id: number | null;
@@ -20,9 +26,13 @@ type Doc = {
 };
 const base = "/v3/notebooks";
 export default function Notebooks({ saved = false }: { saved?: boolean }) {
-  const [params, set] = useSearchParams(),
+  const [params, update] = useCollectionParams(),
     go = useNavigate(),
-    [search, find] = useState("");
+    loc = useLocation();
+  const search = (params.get("q") || "").slice(0, 200);
+  const sort = ["title", "updated_at"].includes(params.get("sort") || "")
+    ? params.get("sort")!
+    : "position";
   const [dialog, open] = useState<"note" | "folder" | Folder | null>(null),
     [name, rename] = useState(""),
     [busy, setBusy] = useState(false);
@@ -36,14 +46,34 @@ export default function Notebooks({ saved = false }: { saved?: boolean }) {
       }>(base),
     refetchOnMount: "always",
   });
+  const remember = useCollectionScroll(!!q.data && !q.isFetching);
   if (q.isError) return <ErrorState error={q.error} />;
   if (!q.data) return <Loading />;
   const { folders, notes } = q.data,
     folder = folders.find((f) => f.id === Number(params.get("folder"))),
     parent = folder?.id ?? null;
+  const change = (key: string, value: string) => {
+    update(
+      (next) => {
+        if (value) next.set(key, value);
+        else next.delete(key);
+        next.delete("item");
+        if (key !== "page") next.delete("page");
+      },
+      { replace: key !== "page", preventScrollReset: key !== "page" },
+    );
+  };
   const show = (id: number | null) => {
-    find("");
-    set(id ? { folder: String(id) } : {});
+    update((next) => {
+      for (const key of ["q", "recent", "item", "page"]) next.delete(key);
+      if (id) next.set("folder", String(id));
+      else next.delete("folder");
+    });
+  };
+  const returnFor = (id: number) => {
+    const next = new URLSearchParams(params);
+    next.set("item", String(id));
+    return loc.pathname + "?" + next.toString();
   };
   async function run(fn: () => Promise<unknown>) {
     try {
@@ -77,8 +107,8 @@ export default function Notebooks({ saved = false }: { saved?: boolean }) {
           data,
         );
         if (dialog === "note")
-          go("/workspace/editor/" + r.id, {
-            state: { collection: location.pathname + location.search },
+          go(withReturnTo("/workspace/editor/" + r.id, returnFor(r.id)), {
+            state: { ...remember(), collection: returnFor(r.id) },
           });
         else show(r.id);
       }
@@ -103,7 +133,8 @@ export default function Notebooks({ saved = false }: { saved?: boolean }) {
       source === target ||
       saved ||
       search ||
-      params.has("recent")
+      params.has("recent") ||
+      sort !== "position"
     )
       return;
     const isFolder = source[0] === "f",
@@ -114,9 +145,39 @@ export default function Notebooks({ saved = false }: { saved?: boolean }) {
       to = ids.indexOf(Number(target.slice(1)));
     if (from < 0 || to < 0) return;
     ids.splice(to, 0, ...ids.splice(from, 1));
-    void run(() =>
-      put(base + "/order", { folders: isFolder, parent_id: parent, ids }),
-    );
+    void run(async () => {
+      await put(base + "/order", { folders: isFolder, parent_id: parent, ids });
+      toast(`已移至当前目录第 ${to + 1} 位`);
+    });
+  }
+  const canReorder =
+    !saved && !search && !params.has("recent") && sort === "position";
+  function orderButtons(key: string, ids: number[]) {
+    const index = ids.indexOf(Number(key.slice(1)));
+    return canReorder ? (
+      <div
+        className="notebook-order-actions"
+        role="group"
+        aria-label="调整顺序"
+      >
+        <Button
+          variant="ghost"
+          size="sm"
+          disabled={index <= 0}
+          onClick={() => reorder(key, key[0] + ids[index - 1])}
+        >
+          上移
+        </Button>
+        <Button
+          variant="ghost"
+          size="sm"
+          disabled={index < 0 || index >= ids.length - 1}
+          onClick={() => reorder(key, key[0] + ids[index + 1])}
+        >
+          下移
+        </Button>
+      </div>
+    ) : null;
   }
   function picker(key: string, current: number | null) {
     return (
@@ -143,8 +204,28 @@ export default function Notebooks({ saved = false }: { saved?: boolean }) {
         : search || params.has("recent") || n.folder_id === parent,
     )
     .filter((n) => n.title.toLowerCase().includes(search.toLowerCase()));
-  if (params.has("recent"))
+  if (params.has("recent") || sort === "updated_at")
     visible.sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+  else if (sort === "title")
+    visible.sort((a, b) => a.title.localeCompare(b.title, "zh-CN"));
+  const pageSize = 50;
+  const pageCount = Math.max(1, Math.ceil(visible.length / pageSize));
+  const currentPage = Math.min(parseCollectionRoute(params).page, pageCount);
+  const displayed = visible.slice(
+    (currentPage - 1) * pageSize,
+    currentPage * pageSize,
+  );
+  const noteIds = visible.map((note) => note.id);
+  const childFolders = folders.filter((f) => f.parent_id === parent);
+  const folderIds = childFolders.map((child) => child.id);
+  const ancestors: Folder[] = [];
+  let ancestor = folder;
+  const seen = new Set<number>();
+  while (ancestor && !seen.has(ancestor.id)) {
+    seen.add(ancestor.id);
+    ancestors.unshift(ancestor);
+    ancestor = folders.find((f) => f.id === ancestor?.parent_id);
+  }
   return (
     <>
       <Modal
@@ -212,10 +293,23 @@ export default function Notebooks({ saved = false }: { saved?: boolean }) {
           )
         }
       />
-      <div className="v3-controls">
-        <Button variant="ghost" onClick={() => go("/workspace/notebooks")}>
+      <nav
+        className="v3-controls notebook-breadcrumbs"
+        aria-label="文档目录路径"
+      >
+        <Button variant="ghost" onClick={() => show(null)}>
           根目录
         </Button>
+        {ancestors.map((f) => (
+          <Button
+            key={f.id}
+            variant="ghost"
+            onClick={() => show(f.id)}
+            aria-current={f.id === parent ? "location" : undefined}
+          >
+            {f.name}
+          </Button>
+        ))}
         {folder && (
           <Button variant="ghost" onClick={() => show(folder.parent_id)}>
             上一级
@@ -275,68 +369,104 @@ export default function Notebooks({ saved = false }: { saved?: boolean }) {
           ·{" "}
           <Link to="/workspace/content/interview?deleted=true">复盘回收站</Link>
         </details>
+      </nav>
+      <div className="notebook-toolbar">
+        <input
+          placeholder="搜索文档标题"
+          aria-label="搜索文档标题"
+          value={search}
+          maxLength={200}
+          onChange={(e) => change("q", e.target.value)}
+        />
+        <label>
+          排序
+          <select
+            value={sort}
+            onChange={(e) =>
+              change(
+                "sort",
+                e.target.value === "position" ? "" : e.target.value,
+              )
+            }
+          >
+            <option value="position">手动顺序</option>
+            <option value="updated_at">最近更新</option>
+            <option value="title">标题</option>
+          </select>
+        </label>
+        <span className="muted" role="status">
+          {visible.length} 篇文档
+        </span>
       </div>
-      <input
-        placeholder="搜索文档标题"
-        aria-label="搜索文档标题"
-        value={search}
-        onChange={(e) => find(e.target.value)}
-      />
       {!saved &&
         !search &&
         !params.has("recent") &&
-        folders
-          .filter((f) => f.parent_id === parent)
-          .map((f) => (
-            <div
-              className="v3-file"
-              key={f.id}
-              draggable
-              onDragStart={(e) =>
-                e.dataTransfer.setData("text/x-margin", "f" + f.id)
-              }
-              onDragOver={(e) => e.preventDefault()}
-              onDrop={(e) => {
-                e.preventDefault();
-                const key = e.dataTransfer.getData("text/x-margin");
-                if (key.startsWith("f")) reorder(key, "f" + f.id);
-                else move(key, f.id);
-              }}
+        childFolders.map((f) => (
+          <div
+            className="v3-file"
+            key={f.id}
+            draggable
+            onDragStart={(e) =>
+              e.dataTransfer.setData("text/x-margin", "f" + f.id)
+            }
+            onDragOver={(e) => e.preventDefault()}
+            onDrop={(e) => {
+              e.preventDefault();
+              const key = e.dataTransfer.getData("text/x-margin");
+              if (key.startsWith("f")) reorder(key, "f" + f.id);
+              else move(key, f.id);
+            }}
+          >
+            <Button
+              variant="ghost"
+              className="notebook-title"
+              onClick={() => show(f.id)}
             >
-              <Button variant="ghost" onClick={() => show(f.id)}>
-                ▸ {f.name}
-              </Button>
-              <Button
-                variant="ghost"
-                onClick={() => {
-                  rename(f.name);
-                  open(f);
-                }}
-              >
-                重命名
-              </Button>
-              <Button
-                variant="ghost"
-                onClick={() => {
-                  if (
-                    confirm(
-                      "将「" +
-                        f.name +
-                        "」及其子目录和文档移入回收站？已公开的原文将下线，独立博客快照不受影响。恢复后文档默认为私有。",
+              ▸ {f.name}
+            </Button>
+            <details className="file-actions">
+              <summary aria-label={`操作文件夹 ${f.name}`}>更多操作</summary>
+              <div className="file-actions-content">
+                <Button
+                  variant="ghost"
+                  onClick={() => {
+                    rename(f.name);
+                    open(f);
+                  }}
+                >
+                  重命名
+                </Button>
+                <Button
+                  variant="ghost"
+                  onClick={() => {
+                    if (
+                      confirm(
+                        "将「" +
+                          f.name +
+                          "」及其子目录和文档移入回收站？已公开的原文将下线，独立博客快照不受影响。恢复后文档默认为私有。",
+                      )
                     )
-                  )
-                    void run(() => post(base + "/folders/" + f.id + "/trash"));
-                }}
-              >
-                移入回收站
-              </Button>
-              {picker("f" + f.id, parent)}
-            </div>
-          ))}
-      {visible.map((n) => (
+                      void run(() =>
+                        post(base + "/folders/" + f.id + "/trash"),
+                      );
+                  }}
+                >
+                  移入回收站
+                </Button>
+                {orderButtons("f" + f.id, folderIds)}
+                {picker("f" + f.id, parent)}
+              </div>
+            </details>
+          </div>
+        ))}
+      {displayed.map((n) => (
         <div
-          className="v3-file"
+          className={
+            "v3-file" +
+            (params.get("item") === String(n.id) ? " is-selected" : "")
+          }
           key={n.id}
+          id={"notebook-item-" + n.id}
           onDragOver={(e) => e.preventDefault()}
           onDrop={(e) => {
             e.preventDefault();
@@ -348,8 +478,13 @@ export default function Notebooks({ saved = false }: { saved?: boolean }) {
           }
         >
           <Link
-            state={{ collection: location.pathname + location.search }}
-            to={"/workspace/editor/" + n.id}
+            className="notebook-title"
+            aria-current={
+              params.get("item") === String(n.id) ? "true" : undefined
+            }
+            state={{ collection: returnFor(n.id), collectionKey: loc.key }}
+            onClick={remember}
+            to={withReturnTo("/workspace/editor/" + n.id, returnFor(n.id))}
           >
             {n.title}
           </Link>
@@ -366,10 +501,43 @@ export default function Notebooks({ saved = false }: { saved?: boolean }) {
           >
             {n.favorite ? "★ 已收藏" : "☆ 收藏"}
           </Button>
-          {picker("n" + n.id, n.folder_id)}
+          <details className="file-actions">
+            <summary aria-label={`操作文档 ${n.title}`}>更多操作</summary>
+            <div className="file-actions-content">
+              {orderButtons("n" + n.id, noteIds)}
+              {picker("n" + n.id, n.folder_id)}
+            </div>
+          </details>
         </div>
       ))}
-      {!visible.length && <p className="muted">这里暂无文档。</p>}
+      {!visible.length && (
+        <p className="muted">
+          {search ? "没有匹配的文档，请调整搜索词。" : "这里暂无文档。"}
+        </p>
+      )}
+      {pageCount > 1 && (
+        <nav className="pagination" aria-label="文档分页">
+          <Button
+            variant="ghost"
+            disabled={currentPage === 1}
+            onClick={() =>
+              change("page", currentPage === 2 ? "" : String(currentPage - 1))
+            }
+          >
+            上一页
+          </Button>
+          <span>
+            第 {currentPage} / {pageCount} 页 · 每页 {pageSize} 篇
+          </span>
+          <Button
+            variant="ghost"
+            disabled={currentPage === pageCount}
+            onClick={() => change("page", String(currentPage + 1))}
+          >
+            下一页
+          </Button>
+        </nav>
+      )}
     </>
   );
 }
