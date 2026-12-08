@@ -814,9 +814,16 @@ def run_worker(*, once: bool = False) -> None:
     except Timeout:
         return
 
+    active: subprocess.Popen | None = None
+
     def stop(_signum, _frame):
         global _stopping
         _stopping = True
+        if active and active.poll() is None:
+            try:
+                active.terminate()
+            except ProcessLookupError:
+                pass
 
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
@@ -829,11 +836,13 @@ def run_worker(*, once: bool = False) -> None:
             if claim is not None:
                 job_id, attempt = claim
                 try:
-                    result = subprocess.run(
-                        [sys.executable, "-m", "app.ocr_worker", "--job-id", str(job_id), "--attempt", str(attempt)],
-                        check=False,
+                    active = subprocess.Popen(
+                        [sys.executable, "-m", "app.ocr_worker", "--job-id", str(job_id), "--attempt", str(attempt)]
                     )
-                    failure = result.returncode
+                    if _stopping and active.poll() is None:
+                        active.terminate()
+                    failure = active.wait()
+                    active = None
                 except OSError:
                     failure = -1
                 if failure:
@@ -845,7 +854,10 @@ def run_worker(*, once: bool = False) -> None:
                                 ImportJob.attempt == attempt,
                                 ImportJob.status == "processing",
                             )
-                            .values(status="failed", error="文档处理进程异常退出，请重试。")
+                            .values(
+                                status="queued" if _stopping else "failed",
+                                error="" if _stopping else "文档处理进程异常退出，请重试。",
+                            )
                         )
                         db.commit()
                     log.warning("Import job %s worker exited with code %s", job_id, failure)
@@ -866,6 +878,7 @@ def start_worker() -> None:
         cwd=Path(__file__).resolve().parents[1],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
+        start_new_session=os.name == "posix",
     )
 
 
@@ -876,7 +889,13 @@ def stop_worker() -> None:
         try:
             _process.wait(timeout=5)
         except subprocess.TimeoutExpired:
-            _process.kill()
+            if os.name == "posix":
+                try:
+                    os.killpg(_process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+            else:
+                _process.kill()
             _process.wait(timeout=2)
     _process = None
 

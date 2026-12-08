@@ -412,14 +412,95 @@ def test_ocr_worker_child_crash_is_recoverable(admin_client, materials, monkeypa
     def run(*args, **kwargs):
         if start_fails:
             raise OSError("Unable to start worker")
-        return SimpleNamespace(returncode=137)
+        return SimpleNamespace(wait=lambda: 137)
 
-    monkeypatch.setattr(ocr_worker.subprocess, "run", run)
+    monkeypatch.setattr(ocr_worker.subprocess, "Popen", run)
     ocr_worker.run_worker(once=True)
     failed = admin_client.get(f"/api/import/{job['id']}").json()
     assert failed["status"] == "failed"
     assert "进程异常退出" in failed["error"]
     assert admin_client.post(f"/api/import/{job['id']}/retry", json={}).json()["status"] == "queued"
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX process group shutdown")
+def test_ocr_shutdown_escalates_for_the_whole_process_group(monkeypatch):
+    from app import ocr_worker
+
+    class Worker:
+        pid = 123456
+
+        def __init__(self):
+            self.terminated = False
+            self.waits = 0
+
+        def poll(self):
+            return None
+
+        def terminate(self):
+            self.terminated = True
+
+        def wait(self, timeout):
+            self.waits += 1
+            if self.waits == 1:
+                raise subprocess.TimeoutExpired("worker", timeout)
+            return -9
+
+    worker = Worker()
+    killed = []
+    monkeypatch.setattr(ocr_worker, "_process", worker)
+    monkeypatch.setattr(ocr_worker.os, "killpg", lambda pid, sig: killed.append((pid, sig)))
+    ocr_worker.stop_worker()
+    assert worker.terminated and worker.waits == 2
+    assert killed == [(worker.pid, 9)]
+    assert ocr_worker._process is None
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX process group shutdown")
+@pytest.mark.ocr
+def test_ocr_shutdown_reaps_active_child_and_resumes(admin_client, materials):
+    import time
+
+    job = upload(admin_client, materials, "chinese.png", "image/png")
+    env = {**os.environ, "WORKSPACE_DATA_DIR": str(DATA_DIR), "DATABASE_URL": str(engine.url)}
+    worker = subprocess.Popen(
+        [sys.executable, "-m", "app.ocr_worker", "--once"],
+        cwd=Path(__file__).resolve().parents[1],
+        env=env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    child = None
+    try:
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline and worker.poll() is None:
+            found = subprocess.run(["pgrep", "-P", str(worker.pid)], capture_output=True, text=True, check=False)
+            if found.stdout.strip():
+                child = int(found.stdout.split()[0])
+                break
+            time.sleep(0.05)
+        assert child is not None
+        worker.terminate()
+        assert worker.wait(timeout=10) == 0
+        with pytest.raises(ProcessLookupError):
+            os.kill(child, 0)
+        assert admin_client.get(f"/api/import/{job['id']}").json()["status"] == "queued"
+    finally:
+        if worker.poll() is None:
+            os.killpg(worker.pid, 9)
+            worker.wait(timeout=5)
+    restarted = subprocess.run(
+        [sys.executable, "-m", "app.ocr_worker", "--once"],
+        cwd=Path(__file__).resolve().parents[1],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert restarted.returncode == 0, restarted.stderr
+    ready = admin_client.get(f"/api/import/{job['id']}").json()
+    assert ready["status"] == "ready" and "虚拟内存" in ready["raw_text"]
 
 
 @pytest.mark.ocr
