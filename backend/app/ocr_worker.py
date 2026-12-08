@@ -805,16 +805,17 @@ def claim_next(job_id: int | None = None) -> tuple[int, int] | None:
         return (job_id, generation) if generation is not None else None
 
 
-def run_worker(*, once: bool = False) -> None:
+def run_worker(*, once: bool = False, parent_pid: int | None = None) -> None:
     from filelock import FileLock, Timeout
 
     lock = FileLock(DATA_DIR / ".ocr-worker.lock")
     try:
-        lock.acquire(timeout=0)
+        lock.acquire(timeout=5)
     except Timeout:
         return
 
     active: subprocess.Popen | None = None
+    parent_pid = parent_pid if parent_pid is not None else os.getppid()
 
     def stop(_signum, _frame):
         global _stopping
@@ -827,11 +828,17 @@ def run_worker(*, once: bool = False) -> None:
 
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
+    if parent_pid != 1 and os.getppid() != parent_pid:
+        lock.release()
+        return
     with SessionLocal() as db:
         db.execute(update(ImportJob).where(ImportJob.status == "processing").values(status="queued"))
         db.commit()
     try:
         while not _stopping:
+            if parent_pid != 1 and os.getppid() != parent_pid:
+                stop(None, None)
+                break
             claim = claim_next()
             if claim is not None:
                 job_id, attempt = claim
@@ -841,7 +848,13 @@ def run_worker(*, once: bool = False) -> None:
                     )
                     if _stopping and active.poll() is None:
                         active.terminate()
-                    failure = active.wait()
+                    while True:
+                        try:
+                            failure = active.wait(timeout=1)
+                            break
+                        except subprocess.TimeoutExpired:
+                            if parent_pid != 1 and os.getppid() != parent_pid:
+                                stop(None, None)
                     active = None
                 except OSError:
                     failure = -1
@@ -874,7 +887,7 @@ def start_worker() -> None:
     if os.getenv("OCR_WORKER_ENABLED", "1") == "0" or (_process and _process.poll() is None):
         return
     _process = subprocess.Popen(
-        [sys.executable, "-m", "app.ocr_worker"],
+        [sys.executable, "-m", "app.ocr_worker", "--parent-pid", str(os.getpid())],
         cwd=Path(__file__).resolve().parents[1],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
@@ -906,10 +919,11 @@ if __name__ == "__main__":
     parser.add_argument("--once", action="store_true", help="Drain the existing queue and exit")
     parser.add_argument("--job-id", type=int)
     parser.add_argument("--attempt", type=int)
+    parser.add_argument("--parent-pid", type=int)
     args = parser.parse_args()
     if (args.job_id is None) != (args.attempt is None):
         parser.error("--job-id and --attempt must be used together")
     if args.job_id is not None:
         process_job(args.job_id, args.attempt)
     else:
-        run_worker(once=args.once)
+        run_worker(once=args.once, parent_pid=args.parent_pid)

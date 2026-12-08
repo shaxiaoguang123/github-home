@@ -412,7 +412,7 @@ def test_ocr_worker_child_crash_is_recoverable(admin_client, materials, monkeypa
     def run(*args, **kwargs):
         if start_fails:
             raise OSError("Unable to start worker")
-        return SimpleNamespace(wait=lambda: 137)
+        return SimpleNamespace(wait=lambda timeout: 137)
 
     monkeypatch.setattr(ocr_worker.subprocess, "Popen", run)
     ocr_worker.run_worker(once=True)
@@ -489,6 +489,96 @@ def test_ocr_shutdown_reaps_active_child_and_resumes(admin_client, materials):
         if worker.poll() is None:
             os.killpg(worker.pid, 9)
             worker.wait(timeout=5)
+    restarted = subprocess.run(
+        [sys.executable, "-m", "app.ocr_worker", "--once"],
+        cwd=Path(__file__).resolve().parents[1],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert restarted.returncode == 0, restarted.stderr
+    ready = admin_client.get(f"/api/import/{job['id']}").json()
+    assert ready["status"] == "ready" and "虚拟内存" in ready["raw_text"]
+
+
+def test_ocr_worker_waits_for_departing_owner(admin_client, materials):
+    import time
+
+    from filelock import FileLock
+
+    job = upload(admin_client, materials, "numbered.md", "text/markdown")
+    env = {**os.environ, "WORKSPACE_DATA_DIR": str(DATA_DIR), "DATABASE_URL": str(engine.url)}
+    with FileLock(DATA_DIR / ".ocr-worker.lock"):
+        worker = subprocess.Popen(
+            [sys.executable, "-m", "app.ocr_worker", "--once"],
+            cwd=Path(__file__).resolve().parents[1],
+            env=env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        time.sleep(1.5)
+        assert worker.poll() is None
+    assert worker.wait(timeout=20) == 0
+    assert admin_client.get(f"/api/import/{job['id']}").json()["status"] == "ready"
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX parent and child process check")
+@pytest.mark.ocr
+def test_ocr_exits_after_parent_disappears_and_resumes(admin_client, materials):
+    import time
+
+    job = upload(admin_client, materials, "chinese.png", "image/png")
+    env = {**os.environ, "WORKSPACE_DATA_DIR": str(DATA_DIR), "DATABASE_URL": str(engine.url)}
+    wrapper = (
+        "import os, subprocess, sys, time; "
+        "worker=subprocess.Popen([sys.executable, '-m', 'app.ocr_worker', '--parent-pid', str(os.getpid())], "
+        "stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True); "
+        "print(worker.pid, flush=True); time.sleep(30)"
+    )
+    parent = subprocess.Popen(
+        [sys.executable, "-c", wrapper],
+        cwd=Path(__file__).resolve().parents[1],
+        env=env,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    assert parent.stdout is not None
+    worker_id = int(parent.stdout.readline())
+    child_id = None
+    try:
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            found = subprocess.run(["pgrep", "-P", str(worker_id)], capture_output=True, text=True, check=False)
+            if found.stdout.strip():
+                child_id = int(found.stdout.split()[0])
+                break
+            time.sleep(0.05)
+        assert child_id is not None
+        parent.kill()
+        parent.wait(timeout=5)
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            status = subprocess.run(
+                ["ps", "-o", "stat=", "-p", str(worker_id)], capture_output=True, text=True, check=False
+            ).stdout.strip()
+            if not status or status.startswith("Z"):
+                break
+            time.sleep(0.1)
+        assert not status or status.startswith("Z")
+        with pytest.raises(ProcessLookupError):
+            os.kill(child_id, 0)
+        assert admin_client.get(f"/api/import/{job['id']}").json()["status"] == "queued"
+    finally:
+        if parent.poll() is None:
+            parent.kill()
+            parent.wait(timeout=5)
+        try:
+            os.killpg(worker_id, 9)
+        except ProcessLookupError:
+            pass
+        parent.stdout.close()
     restarted = subprocess.run(
         [sys.executable, "-m", "app.ocr_worker", "--once"],
         cwd=Path(__file__).resolve().parents[1],
