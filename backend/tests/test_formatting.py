@@ -360,7 +360,8 @@ def test_code_explanation_cannot_be_committed_as_an_unanswered_stem(admin_client
 
 
 @pytest.mark.parametrize("detached", [False, True])
-def test_declared_answers_keep_code_and_hold_only_repeated_stimuli(admin_client, db, monkeypatch, detached):
+@pytest.mark.parametrize("anchors", [False, True])
+def test_declared_answers_keep_code_and_hold_only_repeated_stimuli(admin_client, db, monkeypatch, detached, anchors):
     fence = chr(96) * 3
     literal = '<p onclick="show()">Hi</p>'
     examples = [
@@ -368,19 +369,22 @@ def test_declared_answers_keep_code_and_hold_only_repeated_stimuli(admin_client,
         ("function concat(a, b) { return a + b; }", "B"),
         ("// comment\n" + literal, "A"),
     ]
+    def heading(i, level):
+        return f"{level} {i}. What is the output?" + (f" {{#example-{i}}}" if anchors else "")
+
     if detached:
         questions = [
-            f"### {i}. What is the output?\n\n{fence}\n{code}\n{fence}"
+            f"{heading(i, '###')}\n\n{fence}\n{code}\n{fence}"
             for i, (code, _) in enumerate(examples, 1)
         ]
         answers = [
-            f"### {i}. What is the output?\n\n#### 答案：{key}\nThe example is deliberate."
+            f"{heading(i, '###')}\n\n#### 答案：{key}\nThe example is deliberate."
             for i, (_, key) in reversed(list(enumerate(examples, 1)))
         ]
         source = "\n\n".join(["## Exercises", *questions, "## Answer key", *answers])
     else:
         source = "\n---\n".join(
-            f"###### {i}. What is the output?\n\n{fence}\n{code}\n{fence}\n"
+            f"{heading(i, '######')}\n\n{fence}\n{code}\n{fence}\n"
             "<details><summary><b>答案</b></summary>\n<p>\n"
             f"#### 答案：{key}\nThe example is deliberate.\n</p>\n</details>\n"
             for i, (code, key) in enumerate(examples, 1)
@@ -400,8 +404,8 @@ def test_declared_answers_keep_code_and_hold_only_repeated_stimuli(admin_client,
     monkeypatch.setattr(ai.ai_provider, "generate", classify)
     assert ai.run_next() and not ai.run_next()
     job = db.get(ImportJob, jid, populate_existing=True)
-    heading = "###" if detached else "######"
-    assert [db.get(Content, ident).title for ident in job.result_ids] == [f"{heading} 2. What is the output?"]
+    level = "###" if detached else "######"
+    assert [db.get(Content, ident).title for ident in job.result_ids] == [heading(2, level)]
     review = admin_client.get(f"/api/v2/import/{jid}/review").json()
     assert len(review["drafts"]) == 2 and not review["unassigned"]
     assert all(d["auto_hold"]["reasons"] == ["same_batch_similar"] for d in review["drafts"])
