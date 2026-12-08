@@ -390,7 +390,10 @@ def main():
                     or args.case in ("markdown", "repair"),
                     batch=str(uuid4()),
                     **(dict(table_model=model["id"], table_profile=profile) if args.table_vision else {}),
-                    **(dict(reviewer=model["id"], reviewer_profile=profile) if args.audit else {}),
+                    **(
+                        dict(reviewer=model["id"], reviewer_profile=profile, semantic_duplicates=True)
+                        if args.audit else {}
+                    ),
                 ),
                 files={
                     "file": (
