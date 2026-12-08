@@ -2,9 +2,9 @@ name: Verify application
 on:
   push:
     branches: [main, 'feature/margin-v2', 'codex/margin-import-engine', 'codex/margin-product-refinement']
-    paths-ignore: ['docs/**', '**/*.md']
+    paths-ignore: ['docs/**', '*.md']
   pull_request:
-    paths-ignore: ['docs/**', '**/*.md']
+    paths-ignore: ['docs/**', '*.md']
   workflow_dispatch:
 permissions:
   contents: read
