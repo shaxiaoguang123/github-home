@@ -403,7 +403,7 @@ async function prepare(page: Page, titles: string[], answer?: string) {
   return id;
 }
 
-test("matching visible headings with different anchors require review", async ({ page, browserName }) => {
+test("matching visible headings with different anchors require review", async ({ page, browserName }, info) => {
   await login(page);
   const label = unique("GIL " + browserName);
   const oldTitle = `### ${label}? {#first}`;
@@ -417,6 +417,16 @@ test("matching visible headings with different anchors require review", async ({
   await expect(related.getByRole("radio", { name: `关联 #${existing.id} · ${oldTitle}` })).not.toBeChecked();
   expect((await (await page.request.get(`/api/import/${jid}`)).json()).result_ids).toHaveLength(0);
   expect((await (await page.request.get(`/api/content/${existing.id}`)).json()).answer).toBe("Original answer.");
+  for (const [width, height] of [[1440, 900], [390, 844]]) {
+    await page.setViewportSize({ width, height });
+    for (const theme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" });
+      await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+      await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      await related.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: info.outputPath(`anchor-review-${width}-${theme}.png`) });
+    }
+  }
 });
 
 test("different operators remain distinct when confirming a similar question", async ({ page, browserName }) => {
