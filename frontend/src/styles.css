@@ -6322,3 +6322,23 @@ label.project-upload input[type=file] { position: absolute; inset: 0; width: 100
     font-size: 13px;
   }
 }
+
+/* Private interview details: preserve the main workflow without global disclosure rules. */
+.interview-extra-details {
+  margin-top: 24px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.interview-extra-details > summary {
+  min-height: 44px;
+  padding-block: 12px;
+  font-size: 15px;
+  font-weight: 550;
+  cursor: pointer;
+}
+.interview-extra-details > .field {
+  margin-top: 22px;
+}
+.interview-extra-details > .field > .field-label {
+  font-size: 14px;
+}

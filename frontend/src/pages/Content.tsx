@@ -1142,6 +1142,18 @@ const questionFields = [
   ["personal_notes", "学习笔记"],
   ["pitfalls", "易错点"],
 ];
+const interviewPrimaryFields = [
+  ["questions", "实际提问"],
+  ["my_answers", "我的回答"],
+  ["weaknesses", "技术薄弱点"],
+  ["next_steps", "后续改进计划"],
+] as const;
+const interviewDetailFields = [
+  ["followups", "后续追问"],
+  ["unanswered", "未回答的问题"],
+  ["feedback", "面试反馈"],
+  ["insights", "个人感悟"],
+] as const;
 export function ContentEditor() {
   const editorCache = useQueryClient();
   const loc = useLocation();
@@ -1149,6 +1161,10 @@ export function ContentEditor() {
   const nav = useNavigate(),
     [converting, setConverting] = useState(false),
     [tab, setTab] = useState("body"),
+    [interviewDetailsChoice, setInterviewDetailsChoice] = useState<{
+      recordKey: string;
+      open: boolean;
+    } | null>(null),
     [history, setHistory] = useState(false),
     [dossierOpen, setDossierOpen] = useState(loc.hash === "#project-dossier"),
     [preview, setPreview] = useState(
@@ -1181,6 +1197,15 @@ export function ContentEditor() {
   } = useContentDraft(id, blank((routeKind || "note") as Kind), query.data);
   const kind = draft.kind as Kind,
     busy = saving || converting;
+  const interviewRecordKey = id ? `content:${id}` : `new:${routeKind || kind}`;
+  const hasInterviewDetails = interviewDetailFields.some(([field]) => {
+    const value = draft.extra?.[field];
+    return typeof value === "string" && value.trim().length > 0;
+  });
+  const interviewDetailsOpen =
+    interviewDetailsChoice?.recordKey === interviewRecordKey
+      ? interviewDetailsChoice.open
+      : hasInterviewDetails;
   const cats = useQuery<PageResult<Category>>({
     queryKey: ["categories"],
     queryFn: () => api("/categories"),
@@ -1666,16 +1691,12 @@ export function ContentEditor() {
                   </div>
                 )}
               </div>
-              {[
-                ["questions", "实际提问"],
-                ["my_answers", "我的回答"],
-                ["followups", "后续追问"],
-                ["unanswered", "未回答的问题"],
-                ["feedback", "面试反馈"],
-                ["weaknesses", "技术薄弱点"],
-                ["insights", "个人感悟"],
-                ["next_steps", "后续改进计划"],
-              ].map(([k, l]) => (
+              <RelatedQuestionPicker
+                ids={draft.extra.related_question_ids || []}
+                onChange={(ids) => extra("related_question_ids", ids)}
+                disabled={busy}
+              />
+              {interviewPrimaryFields.map(([k, l]) => (
                 <Field key={k} label={l}>
                   <MarkdownEditor
                     compact
@@ -1686,6 +1707,30 @@ export function ContentEditor() {
                   />
                 </Field>
               ))}
+              <details
+                key={interviewRecordKey}
+                className="interview-extra-details"
+                open={interviewDetailsOpen}
+                onToggle={(event) =>
+                  setInterviewDetailsChoice({
+                    recordKey: interviewRecordKey,
+                    open: event.currentTarget.open,
+                  })
+                }
+              >
+                <summary>更多面试细节</summary>
+                {interviewDetailFields.map(([k, l]) => (
+                  <Field key={k} label={l}>
+                    <MarkdownEditor
+                      compact
+                      label={l}
+                      value={draft.extra[k] || ""}
+                      onChange={(v) => extra(k, v)}
+                      minHeight="130px"
+                    />
+                  </Field>
+                ))}
+              </details>
               {id && (
                 <Button
                   variant="secondary"
@@ -1698,11 +1743,6 @@ export function ContentEditor() {
                   整理为独立公开经验
                 </Button>
               )}
-              <RelatedQuestionPicker
-                ids={draft.extra.related_question_ids || []}
-                onChange={(ids) => extra("related_question_ids", ids)}
-                disabled={busy}
-              />
               <p className="form-hint">
                 面试原始记录保持私有。公开经验单独编辑，只包含主动填写的标题与正文。
               </p>
