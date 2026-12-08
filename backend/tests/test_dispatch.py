@@ -31,6 +31,43 @@ def install(db):
     db.commit()
 
 
+def test_authored_headings_with_distinct_anchors_are_held(admin_client, db, monkeypatch):
+    from uuid import uuid4
+
+    from app.ocr_worker import process_job
+
+    install(db)
+    profile = admin_client.get("/api/ai/config").json()["active_profiles"]["local-api2"]
+    source = "\n---\n".join(
+        f"###### What happens when the deadline expires? {{#question-{i}}}\n\n"
+        "<details><summary><b>答案</b></summary>\n<p>\n"
+        + "Explanation " * 250 + "\n</p>\n</details>\n"
+        for i in (1, 2)
+    )
+    response = admin_client.post(
+        "/api/v3/imports", params=dict(batch=str(uuid4()), model="local-api2", profile=profile, parallel=True),
+        files={"file": ("anchors.md", source.encode(), "text/markdown")},
+    )
+    assert response.is_success
+    jid = response.json()["id"]
+    process_job(jid)
+
+    def respond(_, prompt, unit, **kwargs):
+        return {"questions": [dict(question=bid, new_category="Systems", certainty="high", rationale="Source")
+                              for bid in unit["source_question_ids"]]}, {}
+
+    monkeypatch.setattr(ai.ai_provider, "generate", respond)
+    for _ in range(10):
+        if not ai.run_next():
+            break
+    else:
+        pytest.fail("Import did not finish")
+    assert not admin_client.get(f"/api/import/{jid}").json()["result_ids"]
+    drafts = admin_client.get(f"/api/v2/import/{jid}/review").json()["drafts"]
+    assert len(drafts) == 2
+    assert all("same_batch_similar" in d["auto_hold"]["reasons"] for d in drafts)
+
+
 def queue(db, p="local-api2"):
     j = ai.enqueue(
         db,
