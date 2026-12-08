@@ -6186,6 +6186,7 @@ label.project-upload input[type=file] { position: absolute; inset: 0; width: 100
   .files-manager-table thead tr {
     display: block;
     width: 100%;
+    min-width: 0;
     white-space: normal;
   }
   .files-manager-table thead {
