@@ -104,6 +104,52 @@ test("an image finishes uploading at its original position and can be dragged", 
   await expect(editor.getByText("另一个位置继续写")).toBeVisible();
 });
 
+test("long pressing an image moves it and cancelled touches keep its position", async ({ page }) => {
+  await login(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const note = await create(page, "note", { body: "第一段\n\n第二段" });
+  await page.goto("/workspace/editor/" + note.id);
+  const editor = page.locator(".v3-document");
+  await editor.getByText("第二段").click();
+  await page.keyboard.press("End");
+  await page.locator('.v3-toolbar input[type="file"]')
+    .setInputFiles(path.resolve("../tests/fixtures/generated/chinese.png"));
+  const image = editor.locator("img");
+  await expect(image).toBeVisible();
+  await image.scrollIntoViewIfNeeded();
+  const [start, end] = await Promise.all([image.boundingBox(), editor.getByText("第一段").boundingBox()]);
+  expect(start && end).toBeTruthy();
+  const points = {
+    sx: start!.x + start!.width / 2, sy: start!.y + start!.height / 2,
+    ex: end!.x + end!.width / 2, ey: end!.y + end!.height / 2,
+  };
+  const fire = async (type: string, x: number, y: number) => page.evaluate(({ type, x, y }) => {
+    const image = document.querySelector(".v3-document img")!;
+    const touch = { identifier: 7, target: image, clientX: x, clientY: y };
+    const event = new Event(type, { bubbles: true, cancelable: true });
+    Object.defineProperties(event, {
+      touches: { value: type === "touchend" || type === "touchcancel" ? [] : [touch] },
+      changedTouches: { value: [touch] },
+    });
+    image.dispatchEvent(event);
+  }, { type, x, y });
+
+  await fire("touchstart", points.sx, points.sy);
+  await expect(page.getByRole("status").filter({ hasText: "移动图片" })).toBeVisible();
+  await fire("touchcancel", points.ex, points.ey);
+  await expect(page.getByRole("status").filter({ hasText: "移动图片" })).toHaveCount(0);
+  await expect(editor.locator(":scope > img:first-child")).toHaveCount(0);
+  await fire("touchstart", points.sx, points.sy);
+  await expect(page.getByRole("status").filter({ hasText: "移动图片" })).toBeVisible();
+  await fire("touchmove", points.ex, points.ey);
+  await fire("touchend", points.ex, points.ey);
+  await expect(editor.locator(":scope > img:first-child")).toHaveCount(1);
+  await expect.poll(async () => (await (await page.request.get("/api/content/" + note.id)).json()).body)
+    .toMatch(/^!\[图片\]/);
+  await page.reload();
+  await expect(editor.locator(":scope > img:first-child")).toHaveCount(1);
+});
+
 test("source fallback preserves unsupported syntax and never contacts external image hosts", async ({
   page,
 }) => {

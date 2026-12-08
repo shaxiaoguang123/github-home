@@ -96,6 +96,7 @@ function RichDocument({
   const [raw, setRaw] = useState(false),
     [menu, show] = useState(false),
     [blocked, block] = useState(false);
+  const [draggingImage, setDraggingImage] = useState(false);
   const [formula, setFormula] = useState<{
     kind: FormulaKind;
     latex: string;
@@ -107,8 +108,8 @@ function RichDocument({
   const sourceVersion = useRef(0);
   const visualActive = useRef(false);
   visualActive.current = !raw && !blocked;
-  const actions = useRef({ insert, save, openFormula });
-  actions.current = { insert, save, openFormula };
+  const actions = useRef({ insert, save, openFormula, move });
+  actions.current = { insert, save, openFormula, move };
   const documentExtensions = useMemo(
     () => [
       ...extensions,
@@ -281,6 +282,89 @@ function RichDocument({
     editor.view.dispatch(tr);
     editor.view.focus();
   }
+  useEffect(() => {
+    if (!editor || editor.isDestroyed || raw || blocked) return;
+    const root = editor.view.dom;
+    let pending: {
+      id: number;
+      x: number;
+      y: number;
+      position: number;
+      document: Editor["state"]["doc"];
+      active: boolean;
+      timer: ReturnType<typeof setTimeout>;
+    } | null = null;
+
+    function clear() {
+      if (pending) clearTimeout(pending.timer);
+      pending = null;
+      setDraggingImage(false);
+    }
+    function start(event: TouchEvent) {
+      if (pending || event.touches.length !== 1 || !(event.target instanceof HTMLImageElement)) return;
+      const image = event.target;
+      if (image.parentElement !== root) return;
+      const touch = event.touches[0];
+      const position = editor!.view.posAtDOM(image, 0);
+      const document = editor!.state.doc;
+      if (document.nodeAt(position)?.type.name !== "image") return;
+      pending = {
+        id: touch.identifier, x: touch.clientX, y: touch.clientY, position, document, active: false,
+        timer: setTimeout(() => {
+          if (!pending || editor!.isDestroyed || editor!.state.doc !== pending.document) {
+            clear();
+            return;
+          }
+          pending.active = true;
+          editor!.view.dispatch(editor!.state.tr.setSelection(NodeSelection.create(pending.document, pending.position)));
+          setDraggingImage(true);
+        }, 500),
+      };
+    }
+    function moving(event: TouchEvent) {
+      if (!pending) return;
+      const touch = Array.from(event.touches).find((item) => item.identifier === pending?.id);
+      if (!touch || event.touches.length !== 1) {
+        clear();
+        return;
+      }
+      if (pending.active) event.preventDefault();
+      else if (Math.hypot(touch.clientX - pending.x, touch.clientY - pending.y) > 10) clear();
+    }
+    function end(event: TouchEvent) {
+      if (!pending) return;
+      const touch = Array.from(event.changedTouches).find((item) => item.identifier === pending?.id);
+      if (touch && pending.active && editor!.state.doc === pending.document) {
+        event.preventDefault();
+        const box = root.getBoundingClientRect();
+        if (touch.clientX >= box.left && touch.clientX <= box.right && touch.clientY >= box.top && touch.clientY <= box.bottom) {
+          const point = editor!.view.posAtCoords({ left: touch.clientX, top: touch.clientY });
+          const selection = editor!.state.selection;
+          if (point && selection instanceof NodeSelection && selection.from === pending.position) {
+            const target = Math.min(editor!.state.doc.childCount - 1, editor!.state.doc.resolve(point.pos).index(0));
+            actions.current.move(target - selection.$from.index(0));
+          }
+        }
+      }
+      clear();
+    }
+    function contextMenu(event: Event) {
+      if (pending?.active) event.preventDefault();
+    }
+    root.addEventListener("touchstart", start);
+    root.addEventListener("touchmove", moving, { passive: false });
+    root.addEventListener("touchend", end, { passive: false });
+    root.addEventListener("touchcancel", clear);
+    root.addEventListener("contextmenu", contextMenu);
+    return () => {
+      if (pending) clearTimeout(pending.timer);
+      root.removeEventListener("touchstart", start);
+      root.removeEventListener("touchmove", moving);
+      root.removeEventListener("touchend", end);
+      root.removeEventListener("touchcancel", clear);
+      root.removeEventListener("contextmenu", contextMenu);
+    };
+  }, [editor, raw, blocked]);
   const selected = editor?.state.selection;
   const selectedMath = selected instanceof NodeSelection ? selected.node.type.name : "";
   const src = editor?.getAttributes("image").src as string | undefined;
@@ -308,6 +392,7 @@ function RichDocument({
       ) : (
         <>
           {outline && createPortal(<Outline editor={editor} />, outline)}
+          {draggingImage && <p role="status">移动图片，松开手指放置</p>}
           {formula && (
             <FormulaEditor
               kind={formula.kind}
