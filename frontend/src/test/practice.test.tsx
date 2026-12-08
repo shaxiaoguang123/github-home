@@ -103,6 +103,26 @@ describe("durable practice answers", () => {
     );
     expect(await screen.findByRole("status")).toHaveTextContent("已自动保存");
   });
+  it("retries a failed time checkpoint without changing the answer", async () => {
+    mocks.post.mockRejectedValueOnce(new Error("offline"));
+    mount();
+    const answer = await screen.findByLabelText("我的回答");
+    await waitFor(() => expect(answer).toHaveValue("之前保存的回答"));
+    const descriptor = Object.getOwnPropertyDescriptor(document, "visibilityState");
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+    try {
+      fireEvent(document, new Event("visibilitychange"));
+      await waitFor(() => expect(screen.getAllByRole("status")[0]).toHaveTextContent("计时保存失败，稍后重试"));
+      fireEvent(document, new Event("visibilitychange"));
+      await waitFor(() => expect(screen.getAllByRole("status")[0]).toHaveTextContent("已保存"));
+      expect(mocks.post.mock.calls[1][0]).toBe("/v3/practice/7/time");
+      expect(mocks.post.mock.calls[1][1]).not.toHaveProperty("answer");
+      expect(answer).toHaveValue("之前保存的回答");
+    } finally {
+      if (descriptor) Object.defineProperty(document, "visibilityState", descriptor);
+      else delete (document as { visibilityState?: string }).visibilityState;
+    }
+  });
   it("can complete an unrated round without an out-of-range position", async () => {
     mount();
     await screen.findByLabelText("我的回答");

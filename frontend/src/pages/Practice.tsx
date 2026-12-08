@@ -217,6 +217,42 @@ export function PracticePage() {
     s?.status,
     persistAnswer,
   ]);
+  const currentQuestionId = question?.id;
+  useEffect(() => {
+    if (!sessionId || !currentQuestionId || s?.status !== "active" || feedback) return;
+    const questionId = currentQuestionId;
+    let pending = false;
+    function saveTime() {
+      if (pending || loadedQuestion.current !== sessionId + ":" + questionId) return;
+      pending = true;
+      void post("/v3/practice/" + sessionId + "/time", {
+        content_id: questionId,
+        duration_seconds: Math.min(
+          14400,
+          baseDuration.current + Math.floor((Date.now() - start.current) / 1000),
+        ),
+      }).then(() => {
+        if (loadedQuestion.current === sessionId + ":" + questionId)
+          setAnswerStatus((status) => status === "计时保存失败，稍后重试" ? "已保存" : status);
+      }).catch(() => {
+        if (loadedQuestion.current === sessionId + ":" + questionId && !latestDraft.current.rated &&
+            !latestDraft.current.completed)
+          setAnswerStatus("计时保存失败，稍后重试");
+      }).finally(() => { pending = false; });
+    }
+    function onVisibilityChange() {
+      if (document.visibilityState === "hidden") saveTime();
+    }
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") saveTime();
+    }, 10000);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }, [sessionId, currentQuestionId, s?.status, feedback]);
+
   useEffect(() => {
     const guard = (event: BeforeUnloadEvent) => {
       const draft = latestDraft.current;

@@ -192,6 +192,11 @@ class ReviewIn(StrictModel):
     request_id: str | None = Field(default=None, max_length=120)
 
 
+class PracticeTimeIn(StrictModel):
+    content_id: int = Field(gt=0)
+    duration_seconds: int = Field(ge=0, le=28800)
+
+
 class AnswerIn(StrictModel):
     expected_answer: str | None = Field(None, max_length=500_000)
     content_id: int

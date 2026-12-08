@@ -178,6 +178,37 @@ test("practice recap groups real ratings and unanswered questions by category", 
   await expect(groups.nth(0)).toContainText("需要再练 1");
 });
 
+test("practice time checkpoints without saving a rating or changing another device's answer", async ({ page, browser, baseURL }) => {
+  await login(page);
+  const q = await create(page, "question");
+  const session = await (await mutate(page, "/practice", "POST", {
+    question_ids: [q.id], clock: "up",
+  })).json();
+  const other = await browser.newContext({ baseURL, storageState: await page.context().storageState() });
+  try {
+    const mobile = await other.newPage();
+    await page.goto("/workspace/practice?session=" + session.id);
+    await mobile.goto("/workspace/practice?session=" + session.id);
+    await expect(page.locator(".cm-content").first()).toBeVisible();
+    await expect(mobile.locator(".cm-content").first()).toBeVisible();
+    await mobile.locator(".cm-content").first().fill("另一台设备的回答");
+    await expect(mobile.getByText("已自动保存").first()).toBeVisible();
+    await expect.poll(async () => {
+      const data = await (await page.request.get("/api/practice/" + session.id)).json();
+      return data.answers[0]?.duration_seconds || 0;
+    }, { timeout: 18000 }).toBeGreaterThanOrEqual(9);
+    const saved = await (await page.request.get("/api/practice/" + session.id)).json();
+    expect(saved.answers[0].answer).toBe("另一台设备的回答");
+    expect(saved.answers[0].rating).toBeNull();
+    await page.reload();
+    await expect(page.locator(".cm-content").first()).toContainText("另一台设备的回答");
+    const later = await (await page.request.get("/api/practice/" + session.id)).json();
+    expect(later.answers[0].duration_seconds).toBeGreaterThanOrEqual(9);
+  } finally {
+    await other.close();
+  }
+});
+
 test("two devices resume the same practice and stale work cannot overwrite the answer", async ({
   page,
   browser,

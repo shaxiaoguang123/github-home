@@ -25,7 +25,7 @@ from .models import (
     ReviewLog,
     utcnow,
 )
-from .schemas import AnswerIn, PracticeIn, PracticePatch, PresetIn, ReviewIn, ReviewPatch
+from .schemas import AnswerIn, PracticeIn, PracticePatch, PracticeTimeIn, PresetIn, ReviewIn, ReviewPatch
 
 router = APIRouter(prefix="/api", tags=["learning and review"], dependencies=[Depends(require_admin)])
 
@@ -384,6 +384,34 @@ def patch_practice(id: int, payload: PracticePatch, db: Session = Depends(get_db
         session.finished_at = utcnow() if payload.status == "completed" else None
     db.commit()
     return practice_view(db, session)
+
+
+@router.post("/v3/practice/{id}/time")
+def save_practice_time(id: int, payload: PracticeTimeIn, db: Session = Depends(get_db)):
+    db.execute(
+        update(PracticeSession)
+        .where(PracticeSession.id == id)
+        .values(updated_at=PracticeSession.updated_at)
+    )
+    session = require_item(db, PracticeSession, id)
+    if (
+        session.status != "active"
+        or session.position >= len(session.question_ids)
+        or session.question_ids[session.position] != payload.content_id
+    ):
+        raise HTTPException(409, "练习状态或当前题目已变化")
+    require_item(db, Content, payload.content_id)
+    answer = db.scalar(
+        select(PracticeAnswer).where(PracticeAnswer.session_id == id, PracticeAnswer.content_id == payload.content_id)
+    )
+    if answer and answer.rating is not None:
+        raise HTTPException(409, "本题已评分")
+    if not answer:
+        answer = PracticeAnswer(session_id=id, content_id=payload.content_id, answer="", duration_seconds=0)
+        db.add(answer)
+    answer.duration_seconds = max(answer.duration_seconds or 0, payload.duration_seconds)
+    db.commit()
+    return {"duration_seconds": answer.duration_seconds}
 
 
 @router.post("/practice/{id}/answer")

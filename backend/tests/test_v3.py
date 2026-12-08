@@ -367,6 +367,32 @@ def test_stale_practice_cannot_overwrite_or_rate(admin_client):
     assert answer["answer"] == "first device" and answer["rating"] is None
 
 
+def test_practice_time_checkpoint_preserves_answers_and_never_rates(admin_client):
+    c = admin_client
+    first = c.post("/api/content", json={"kind": "question", "title": "Time one"}).json()["id"]
+    second = c.post("/api/content", json={"kind": "question", "title": "Time two"}).json()["id"]
+    sid = c.post("/api/practice", json={"question_ids": [first, second], "order": "sequential"}).json()["id"]
+    time_path = f"/api/v3/practice/{sid}/time"
+    answer_path = f"/api/practice/{sid}/answer"
+    assert c.post(time_path, json={"content_id": first, "duration_seconds": 11}).json()["duration_seconds"] == 11
+    assert c.get("/api/content", params={"question_state": "unpracticed"}).json()["total"] == 2
+    c.post(answer_path, json={"content_id": first, "expected_answer": "", "answer": "我的草稿"}).raise_for_status()
+    assert c.post(time_path, json={"content_id": first, "duration_seconds": 25}).json()["duration_seconds"] == 25
+    assert c.post(time_path, json={"content_id": first, "duration_seconds": 8}).json()["duration_seconds"] == 25
+    saved = c.get(f"/api/practice/{sid}").json()["answers"][0]
+    assert (saved["answer"], saved["rating"], saved["duration_seconds"]) == ("我的草稿", None, 25)
+    assert c.post(time_path, json={"content_id": second, "duration_seconds": 30}).status_code == 409
+    assert c.post(time_path, json={"content_id": first, "duration_seconds": 28801}).status_code == 422
+    c.patch(f"/api/practice/{sid}", json={"status": "paused"}).raise_for_status()
+    assert c.post(time_path, json={"content_id": first, "duration_seconds": 40}).status_code == 409
+    c.patch(f"/api/practice/{sid}", json={"status": "active"}).raise_for_status()
+    c.post(answer_path, json={"content_id": first, "answer": "我的草稿", "rating": 2}).raise_for_status()
+    assert c.post(time_path, json={"content_id": first, "duration_seconds": 40}).status_code == 409
+    data = c.get(f"/api/practice/{sid}").json()
+    assert data["answers"][0]["duration_seconds"] == 25
+    assert data["answers"][0]["rating"] == 2
+
+
 def test_lease_fences_delayed_result(db, admin_client):
     from datetime import timedelta
 
