@@ -1,0 +1,62 @@
+{
+  "go": {
+    "counts": {
+      "questions": 32,
+      "private_source_answers": 32,
+      "checked_code_blocks": 15,
+      "exact_code_blocks": 15,
+      "exact_formatted_questions": 32
+    },
+    "problems": []
+  },
+  "python": {
+    "counts": {
+      "questions": 26,
+      "private_source_answers": 26,
+      "checked_code_blocks": 27,
+      "exact_code_blocks": 27,
+      "exact_formatted_questions": 26
+    },
+    "problems": []
+  },
+  "git": {
+    "counts": {
+      "questions": 20,
+      "private_source_answers": 20,
+      "checked_code_blocks": 8,
+      "exact_code_blocks": 8,
+      "exact_formatted_questions": 20
+    },
+    "problems": []
+  },
+  "sqlite": {
+    "counts": {
+      "questions": 26,
+      "private_source_answers": 26,
+      "checked_code_blocks": 4,
+      "exact_code_blocks": 4,
+      "exact_formatted_questions": 26
+    },
+    "problems": []
+  },
+  "js-zh": {
+    "counts": {
+      "questions": 146,
+      "private_source_answers": 146,
+      "checked_code_blocks": 157,
+      "exact_code_blocks": 157,
+      "exact_formatted_questions": 146
+    },
+    "problems": []
+  },
+  "exercism-key": {
+    "counts": {
+      "questions": 32,
+      "private_source_answers": 32,
+      "checked_code_blocks": 67,
+      "exact_code_blocks": 67,
+      "exact_formatted_questions": 32
+    },
+    "problems": []
+  }
+}

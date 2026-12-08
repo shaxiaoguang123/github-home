@@ -1,0 +1,74 @@
+{
+  "duplicate_pairs.json": {
+    "same": {
+      "total": 10,
+      "current": 7,
+      "reference": 10
+    },
+    "different": {
+      "total": 10,
+      "current": 8,
+      "reference": 10
+    },
+    "uncertain": {
+      "total": 4,
+      "current": 4,
+      "reference": 4
+    }
+  },
+  "duplicate_pairs_holdout.json": {
+    "same": {
+      "total": 10,
+      "current": 9,
+      "reference": 10
+    },
+    "different": {
+      "total": 10,
+      "current": 9,
+      "reference": 10
+    },
+    "uncertain": {
+      "total": 4,
+      "current": 4,
+      "reference": 4
+    }
+  },
+  "cross_source_titles": {
+    "go": {
+      "queries": 36,
+      "current_any": 2,
+      "reference_any": 36,
+      "reference_three": 36
+    },
+    "python": {
+      "queries": 28,
+      "current_any": 1,
+      "reference_any": 28,
+      "reference_three": 28
+    },
+    "git": {
+      "queries": 22,
+      "current_any": 0,
+      "reference_any": 22,
+      "reference_three": 22
+    },
+    "sqlite": {
+      "queries": 28,
+      "current_any": 0,
+      "reference_any": 28,
+      "reference_three": 28
+    },
+    "js-zh": {
+      "queries": 155,
+      "current_any": 0,
+      "reference_any": 155,
+      "reference_three": 139
+    },
+    "exercism-key": {
+      "queries": 32,
+      "current_any": 0,
+      "reference_any": 32,
+      "reference_three": 32
+    }
+  }
+}
