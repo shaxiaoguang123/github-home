@@ -1,6 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { create, login } from "./helpers";
 import { evidencePath } from "./evidence";
+import fs from "node:fs";
 import path from "node:path";
 
 test("document outline, image order, caption and source survive a real save", async ({
@@ -48,6 +49,94 @@ test("document outline, image order, caption and source survive a real save", as
   await page.getByRole("button", { name: "预览内容" }).click();
   await expect(page.getByText("原始图片", { exact: true })).toBeVisible();
 });
+
+test("visual editor uploads pasted and dropped images as private attachments", async ({
+  page,
+}) => {
+  await login(page);
+  const note = await create(page, "note", { body: "插入图片\n\n放置位置" });
+  await page.goto("/workspace/editor/" + note.id);
+  const editor = page.locator(".v3-document");
+  const image = fs
+    .readFileSync(path.resolve("../tests/fixtures/generated/chinese.png"))
+    .toString("base64");
+  await editor.getByText("插入图片", { exact: true }).click();
+  await page.keyboard.press("End");
+  const sendImage = (type: "paste" | "drop", name: string, x = 0, y = 0) =>
+    page.evaluate(
+      ({ type, name, data, x, y }) => {
+        const target = document.querySelector<HTMLElement>(".v3-document");
+        if (!target) throw Error("document editor not found");
+        const transfer = new DataTransfer();
+        transfer.items.add(
+          new File(
+            [Uint8Array.from(atob(data), (char) => char.charCodeAt(0))],
+            name,
+            { type: "image/png" },
+          ),
+        );
+        const event =
+          type === "paste"
+            ? new Event("paste", { bubbles: true, cancelable: true })
+            : new MouseEvent("drop", {
+                bubbles: true,
+                cancelable: true,
+                clientX: x,
+                clientY: y,
+              });
+        Object.defineProperty(
+          event,
+          type === "paste" ? "clipboardData" : "dataTransfer",
+          {
+            value: transfer,
+          },
+        );
+        target.dispatchEvent(event);
+      },
+      { type, name, data: image, x, y },
+    );
+  const pasted = page.waitForResponse(
+    (r) => r.url().includes("/api/files") && r.request().method() === "POST",
+  );
+  await sendImage("paste", "pasted.png");
+  const pastedResponse = await pasted;
+  expect(pastedResponse.ok()).toBeTruthy();
+  const pastedFile = await pastedResponse.json();
+  await expect(editor.locator("img")).toHaveCount(1);
+
+  const destination = editor.getByText("放置位置", { exact: true });
+  await destination.scrollIntoViewIfNeeded();
+  const box = await destination.boundingBox();
+  expect(box).toBeTruthy();
+  const dropped = page.waitForResponse(
+    (r) => r.url().includes("/api/files") && r.request().method() === "POST",
+  );
+  await sendImage(
+    "drop",
+    "dropped.png",
+    box!.x + box!.width / 2,
+    box!.y + box!.height / 2,
+  );
+  const droppedResponse = await dropped;
+  expect(droppedResponse.ok()).toBeTruthy();
+  const droppedFile = await droppedResponse.json();
+  await expect(editor.locator("img")).toHaveCount(2);
+  await expect
+    .poll(async () => {
+      const saved = await (
+        await page.request.get("/api/content/" + note.id)
+      ).json();
+      return [pastedFile.id, droppedFile.id].every((id) =>
+        saved.body.includes(`/api/files/${id}/download`),
+      );
+    })
+    .toBeTruthy();
+  for (const file of [pastedFile, droppedFile])
+    expect(
+      (await page.request.get(`/api/files/${file.id}/download`)).ok(),
+    ).toBeTruthy();
+});
+
 test("an image finishes uploading at its original position and can be dragged", async ({
   page, browserName,
 }, info) => {

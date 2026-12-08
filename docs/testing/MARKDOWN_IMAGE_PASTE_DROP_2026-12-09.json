@@ -1,0 +1,37 @@
+{
+  "run_date": "2026-12-09",
+  "base_revision": "20f2f31c792ccf82854b85f869f53f84e370bffa",
+  "application_code_revision": "b72b43ba6398264cc296a8ea0defce04c9d7ae00",
+  "test_tree_changes": ["frontend/e2e/v3_documents.spec.ts"],
+  "browser_runs": [
+    {
+      "browser": "Playwright Chromium",
+      "command": "E2E_SUITE=flows pnpm --dir frontend exec playwright test e2e/v3_documents.spec.ts --grep 'visual editor uploads pasted' --project=chromium --workers=1",
+      "playwright_tests": 1,
+      "passed": 1,
+      "failed": 0,
+      "test_duration_ms": 5300,
+      "process_duration_ms": 9900
+    },
+    {
+      "browser": "Playwright WebKit",
+      "command": "E2E_SUITE=flows E2E_WEBKIT=1 pnpm --dir frontend exec playwright test e2e/v3_documents.spec.ts --grep 'visual editor uploads pasted' --project=webkit --workers=1",
+      "playwright_tests": 1,
+      "passed": 1,
+      "failed": 0,
+      "test_duration_ms": 6100,
+      "process_duration_ms": 10700
+    }
+  ],
+  "verified": [
+    "Paste an image file event into the visual Markdown editor",
+    "Drop a second image file event at a document position",
+    "Upload both files through the authenticated private attachment API",
+    "Save Markdown references to both attachment IDs and read each file while authenticated"
+  ],
+  "limitations": [
+    "Paste and drop events use synthetic browser DataTransfer objects",
+    "Operating-system clipboard integration and physical-device drag gestures were not tested"
+  ],
+  "data": "Each browser run used an isolated E2E SQLite database."
+}
