@@ -428,6 +428,48 @@ test("different operators remain distinct when confirming a similar question", a
     .toBe(newTitle);
 });
 
+test("same titles require an explicit decision before linking or creating", async ({ page, browserName }, info) => {
+  await page.addInitScript(() => localStorage.setItem("margin-theme", "system"));
+  await login(page);
+  const title = unique("这个函数为什么会阻塞 " + browserName);
+  const existing = await (await mutate(page, "/content", "POST", {
+    kind: "question", title, body: "旧题：等待通道读取。", answer: "旧题的参考答案。",
+  })).json();
+  const jid = await prepare(page, [title], "新题：等待互斥锁。 ");
+  await expect(page.getByText(`题库已有同名题 #${existing.id}`, { exact: false })).toBeVisible();
+  await expect(page.getByLabel("入库方式")).toHaveValue("unselected");
+  await page.getByLabel("选择草稿 " + title).check();
+  let confirms = 0;
+  page.on("request", (request) => {
+    if (request.method() === "POST" && request.url().endsWith(`/api/import/${jid}/confirm`)) confirms++;
+  });
+  await page.getByRole("button", { name: "确认入库（1）" }).click();
+  await expect(page.getByText("请先为同名题选择处理方式")).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "确认所选草稿" })).toHaveCount(0);
+  expect(confirms).toBe(0);
+  for (const [width, height] of [[1440, 900], [390, 844]]) {
+    await page.setViewportSize({ width, height });
+    for (const theme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" });
+      await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+      await page.getByLabel("入库方式").scrollIntoViewIfNeeded();
+      await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      await page.screenshot({ path: info.outputPath(`duplicate-choice-${width}-${theme}.png`) });
+    }
+  }
+  await page.getByLabel("入库方式").selectOption("create_question");
+  await page.getByRole("button", { name: "确认入库（1）" }).click();
+  await page.getByRole("button", { name: "确认处理所选草稿" }).click();
+  await expect(page.getByText("这份资料已经整理入库")).toBeVisible();
+  const saved = await (await page.request.get(`/api/import/${jid}`)).json();
+  expect(saved.result_ids).toHaveLength(1);
+  expect(saved.result_ids[0]).not.toBe(existing.id);
+  const old = await (await page.request.get(`/api/content/${existing.id}`)).json();
+  expect(old.body).toBe("旧题：等待通道读取。");
+  expect(old.answer).toBe("旧题的参考答案。");
+  expect(confirms).toBe(1);
+});
+
 test("fresh OCR replays the approved cross-page question in a separate review", async ({
   page,
   browserName,
@@ -1532,7 +1574,8 @@ test("recheck matches before committing and reparse a partially confirmed docume
   await page.keyboard.press("Escape");
   await expect(comparison).not.toBeVisible();
   await expect(compare).toBeFocused();
-  await expect(page.getByLabel("入库方式")).toHaveValue("link_existing");
+  await expect(page.getByLabel("入库方式")).toHaveValue("unselected");
+  await page.getByLabel("入库方式").selectOption("link_existing");
   await page.getByRole("button", { name: "确认入库（1）" }).click();
   await confirm.click();
   await expect(page.getByText("这份资料已经整理入库")).toBeVisible();

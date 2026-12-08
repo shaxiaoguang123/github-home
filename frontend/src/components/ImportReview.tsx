@@ -74,6 +74,7 @@ type Job = {
 };
 type Decision = {
   action:
+    | "unselected"
     | "create_question"
     | "append_source_answer"
     | "link_existing"
@@ -89,6 +90,7 @@ type Props = {
   categories: Category[];
 };
 const labels: Record<Decision["action"], string> = {
+  unselected: "请选择处理方式",
   create_question: "新建题目",
   append_source_answer: "添加来源答案",
   link_existing: "仅关联已有题目",
@@ -96,11 +98,7 @@ const labels: Record<Decision["action"], string> = {
   defer: "暂缓处理",
 };
 const emptyDecision = (d: Draft): Decision => ({
-  action: d.duplicate_id
-    ? d.answer_block_ids.length
-      ? "append_source_answer"
-      : "link_existing"
-    : "create_question",
+  action: d.duplicate_id ? "unselected" : "create_question",
   target_question_id: d.duplicate_id || null,
   expected_duplicate_id: d.duplicate_id ?? null,
 });
@@ -648,6 +646,8 @@ function Workbench({
     );
   }
   async function confirm() {
+    if (rows.some((d) => checked.includes(d.id) && (actions[d.id] || emptyDecision(d)).action === "unselected"))
+      throw new Error("请先为同名题选择处理方式");
     const version = await save();
     const items = rows
       .filter((d) => checked.includes(d.id))
@@ -1307,6 +1307,9 @@ function Workbench({
                       </Button>
                     </p>
                   )}
+                  {action.action === "unselected" && (
+                    <p role="status">题名相同不一定是同一道题，请对照后选择处理方式。</p>
+                  )}
                   <Field label="入库方式">
                     <select
                       value={action.action}
@@ -1318,7 +1321,7 @@ function Workbench({
                       }
                     >
                       {Object.entries(labels).map(([v, l]) => (
-                        <option value={v} key={v}>
+                        <option value={v} key={v} disabled={v === "unselected"}>
                           {l}
                         </option>
                       ))}
@@ -1494,7 +1497,18 @@ function Workbench({
               disabled={
                 pending || conflict || !checked.some((k) => byId.has(k))
               }
-              onClick={() => setDialog(true)}
+              onClick={() => {
+                const unresolved = selections.find(
+                  (d) => (actions[d.id] || emptyDecision(d)).action === "unselected",
+                );
+                if (unresolved) {
+                  show(unresolved);
+                  document.getElementById("review-editor")?.scrollIntoView({ block: "nearest" });
+                  toast("请先为同名题选择处理方式", true);
+                  return;
+                }
+                setDialog(true);
+              }}
             >
               确认入库（{checked.filter((k) => byId.has(k)).length}）
             </Button>

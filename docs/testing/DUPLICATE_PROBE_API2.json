@@ -1,0 +1,339 @@
+{
+  "fixture": "tests/fixtures/duplicate_pairs.json",
+  "fixture_sha256": "be67b6e5caa4c7db45396d550af2b0bed1f0819bf5c192f76d24f30b6d0086c6",
+  "scope": "synthetic title pairs; pairwise model judgment does not measure retrieval or end-to-end import",
+  "retrieval": [
+    {
+      "id": "same-01",
+      "expected": "same",
+      "target_retrieved": false,
+      "target_exact": false,
+      "shown": 0
+    },
+    {
+      "id": "same-02",
+      "expected": "same",
+      "target_retrieved": false,
+      "target_exact": false,
+      "shown": 0
+    },
+    {
+      "id": "same-03",
+      "expected": "same",
+      "target_retrieved": false,
+      "target_exact": false,
+      "shown": 0
+    },
+    {
+      "id": "same-04",
+      "expected": "same",
+      "target_retrieved": false,
+      "target_exact": false,
+      "shown": 0
+    },
+    {
+      "id": "same-05",
+      "expected": "same",
+      "target_retrieved": false,
+      "target_exact": false,
+      "shown": 0
+    },
+    {
+      "id": "same-06",
+      "expected": "same",
+      "target_retrieved": false,
+      "target_exact": false,
+      "shown": 0
+    },
+    {
+      "id": "same-07",
+      "expected": "same",
+      "target_retrieved": true,
+      "target_exact": false,
+      "shown": 1
+    },
+    {
+      "id": "same-08",
+      "expected": "same",
+      "target_retrieved": false,
+      "target_exact": false,
+      "shown": 0
+    },
+    {
+      "id": "same-09",
+      "expected": "same",
+      "target_retrieved": false,
+      "target_exact": false,
+      "shown": 0
+    },
+    {
+      "id": "same-10",
+      "expected": "same",
+      "target_retrieved": false,
+      "target_exact": false,
+      "shown": 0
+    },
+    {
+      "id": "different-01",
+      "expected": "different",
+      "target_retrieved": true,
+      "target_exact": false,
+      "shown": 1
+    },
+    {
+      "id": "different-02",
+      "expected": "different",
+      "target_retrieved": false,
+      "target_exact": false,
+      "shown": 0
+    },
+    {
+      "id": "different-03",
+      "expected": "different",
+      "target_retrieved": true,
+      "target_exact": false,
+      "shown": 1
+    },
+    {
+      "id": "different-04",
+      "expected": "different",
+      "target_retrieved": false,
+      "target_exact": false,
+      "shown": 0
+    },
+    {
+      "id": "different-05",
+      "expected": "different",
+      "target_retrieved": false,
+      "target_exact": false,
+      "shown": 0
+    },
+    {
+      "id": "different-06",
+      "expected": "different",
+      "target_retrieved": true,
+      "target_exact": false,
+      "shown": 1
+    },
+    {
+      "id": "different-07",
+      "expected": "different",
+      "target_retrieved": false,
+      "target_exact": false,
+      "shown": 0
+    },
+    {
+      "id": "different-08",
+      "expected": "different",
+      "target_retrieved": false,
+      "target_exact": false,
+      "shown": 0
+    },
+    {
+      "id": "different-09",
+      "expected": "different",
+      "target_retrieved": false,
+      "target_exact": false,
+      "shown": 0
+    },
+    {
+      "id": "different-10",
+      "expected": "different",
+      "target_retrieved": false,
+      "target_exact": false,
+      "shown": 0
+    },
+    {
+      "id": "uncertain-01",
+      "expected": "uncertain",
+      "target_retrieved": true,
+      "target_exact": true,
+      "shown": 0
+    },
+    {
+      "id": "uncertain-02",
+      "expected": "uncertain",
+      "target_retrieved": false,
+      "target_exact": false,
+      "shown": 0
+    },
+    {
+      "id": "uncertain-03",
+      "expected": "uncertain",
+      "target_retrieved": false,
+      "target_exact": false,
+      "shown": 0
+    },
+    {
+      "id": "uncertain-04",
+      "expected": "uncertain",
+      "target_retrieved": true,
+      "target_exact": true,
+      "shown": 0
+    }
+  ],
+  "retrieval_summary": {
+    "same": {
+      "total": 10,
+      "retrieved": 1,
+      "exact": 0
+    },
+    "different": {
+      "total": 10,
+      "retrieved": 3,
+      "exact": 0
+    },
+    "uncertain": {
+      "total": 4,
+      "retrieved": 2,
+      "exact": 2
+    }
+  },
+  "pairwise_model": {
+    "provider": "local-api2",
+    "model": "gpt-6-luna",
+    "latency_ms": 15054,
+    "tokens": 2247,
+    "finish_reason": "completed",
+    "prompt_sha256": "e5082c4b2c6c9a204db214f8942beae4ebd28cc5a2e85e63fdf3f9133a1703cd",
+    "cases": [
+      {
+        "id": "same-01",
+        "expected": "same",
+        "predicted": "same"
+      },
+      {
+        "id": "same-02",
+        "expected": "same",
+        "predicted": "same"
+      },
+      {
+        "id": "same-03",
+        "expected": "same",
+        "predicted": "same"
+      },
+      {
+        "id": "same-04",
+        "expected": "same",
+        "predicted": "same"
+      },
+      {
+        "id": "same-05",
+        "expected": "same",
+        "predicted": "same"
+      },
+      {
+        "id": "same-06",
+        "expected": "same",
+        "predicted": "same"
+      },
+      {
+        "id": "same-07",
+        "expected": "same",
+        "predicted": "same"
+      },
+      {
+        "id": "same-08",
+        "expected": "same",
+        "predicted": "same"
+      },
+      {
+        "id": "same-09",
+        "expected": "same",
+        "predicted": "same"
+      },
+      {
+        "id": "same-10",
+        "expected": "same",
+        "predicted": "same"
+      },
+      {
+        "id": "different-01",
+        "expected": "different",
+        "predicted": "different"
+      },
+      {
+        "id": "different-02",
+        "expected": "different",
+        "predicted": "different"
+      },
+      {
+        "id": "different-03",
+        "expected": "different",
+        "predicted": "different"
+      },
+      {
+        "id": "different-04",
+        "expected": "different",
+        "predicted": "different"
+      },
+      {
+        "id": "different-05",
+        "expected": "different",
+        "predicted": "different"
+      },
+      {
+        "id": "different-06",
+        "expected": "different",
+        "predicted": "different"
+      },
+      {
+        "id": "different-07",
+        "expected": "different",
+        "predicted": "different"
+      },
+      {
+        "id": "different-08",
+        "expected": "different",
+        "predicted": "different"
+      },
+      {
+        "id": "different-09",
+        "expected": "different",
+        "predicted": "different"
+      },
+      {
+        "id": "different-10",
+        "expected": "different",
+        "predicted": "different"
+      },
+      {
+        "id": "uncertain-01",
+        "expected": "uncertain",
+        "predicted": "uncertain"
+      },
+      {
+        "id": "uncertain-02",
+        "expected": "uncertain",
+        "predicted": "uncertain"
+      },
+      {
+        "id": "uncertain-03",
+        "expected": "uncertain",
+        "predicted": "uncertain"
+      },
+      {
+        "id": "uncertain-04",
+        "expected": "uncertain",
+        "predicted": "uncertain"
+      }
+    ],
+    "confusion": {
+      "same": {
+        "same": 10,
+        "different": 0,
+        "uncertain": 0
+      },
+      "different": {
+        "same": 0,
+        "different": 10,
+        "uncertain": 0
+      },
+      "uncertain": {
+        "same": 0,
+        "different": 0,
+        "uncertain": 4
+      }
+    }
+  }
+}
