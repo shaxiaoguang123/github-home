@@ -76,12 +76,17 @@ def snapshot_matches(db, drafts, matches=None):
 def mark_duplicates(db, drafts, *, same_batch_ids=()):
     """Surface lexical neighbours for review. Only exact normalized titles have a default target."""
     from .imports import _normalized
+    from .question_extraction import ATX_HEADING
 
     if not drafts:
         return drafts
 
     def fuzzy_title(title):
         return _normalized(re.sub(r"^\s{0,3}#{1,6}\s+", "", title))
+
+    def visible_title(title):
+        heading = ATX_HEADING.fullmatch(title)
+        return _normalized(heading[2] if heading else title)
 
     def grams(title):
         return {title[i : i + 3] for i in range(len(title) - 2)} if len(title) >= 7 else set()
@@ -92,6 +97,7 @@ def mark_duplicates(db, drafts, *, same_batch_ids=()):
 
     exact, titles, normalized_titles, fingerprints, gram_ids = {}, {}, {}, {}, {}
     postings = defaultdict(list)
+    visible = defaultdict(list)
     for cid, title in db.execute(
         select(Content.id, Content.title)
         .where(Content.kind == "question", Content.deleted_at.is_(None))
@@ -101,6 +107,8 @@ def mark_duplicates(db, drafts, *, same_batch_ids=()):
         if cid not in same_batch_ids:
             key = fuzzy_title(title)
             titles[cid] = title
+            if visible_key := visible_title(title):
+                visible[visible_key].append(cid)
             normalized_titles[cid] = key
             fingerprints[cid] = set()
             for gram in grams(key):
@@ -116,12 +124,17 @@ def mark_duplicates(db, drafts, *, same_batch_ids=()):
         candidates = set()
         for gram in rare:
             candidates.update(postings[gram])
+        visible_matches = set(visible.get(visible_title(draft["title"]), ()))
+        candidates.update(visible_matches)
         candidates.discard(duplicate)
         known_tokens = {gram_ids[gram] for gram in tokens if gram in gram_ids}
         query_pairs = pairs(key)
 
         def qualifying():
             for cid in candidates:
+                if cid in visible_matches:
+                    yield -1, -1.0, cid
+                    continue
                 other = fingerprints[cid]
                 similarity = 2 * len(known_tokens & other) / (len(tokens) + len(other))
                 if similarity >= 0.72:

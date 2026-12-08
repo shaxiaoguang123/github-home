@@ -228,6 +228,15 @@ def test_opposite_operator_questions_are_similar_but_not_exact_matches(admin_cli
     assert "duplicate_candidate" in candidate["flags"]
 
 
+def test_same_visible_heading_with_different_anchors_is_a_review_candidate(admin_client, db):
+    title = "### GIL? {#first}"
+    qid = admin_client.post("/api/content", json={"kind": "question", "title": title}).json()["id"]
+    candidate, = ingestion.mark_duplicates(db, [{"title": "### GIL? {#second}"}])
+    assert candidate["duplicate_id"] is None
+    assert candidate["similar_questions"] == [{"id": qid, "title": title}]
+    assert "duplicate_candidate" in candidate["flags"]
+
+
 def test_candidate_recall_keeps_rephrasing_when_a_closer_distractor_exists(admin_client, db):
     from app.models import Content
 

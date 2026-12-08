@@ -403,6 +403,22 @@ async function prepare(page: Page, titles: string[], answer?: string) {
   return id;
 }
 
+test("matching visible headings with different anchors require review", async ({ page, browserName }) => {
+  await login(page);
+  const label = unique("GIL " + browserName);
+  const oldTitle = `### ${label}? {#first}`;
+  const newTitle = `### ${label}? {#second}`;
+  const existing = await (await mutate(page, "/content", "POST", {
+    kind: "question", title: oldTitle, answer: "Original answer.",
+  })).json();
+  const jid = await prepare(page, [newTitle]);
+  const related = page.getByRole("group", { name: "可能相似的已有题目" });
+  await expect(related).toContainText(oldTitle);
+  await expect(related.getByRole("radio", { name: `关联 #${existing.id} · ${oldTitle}` })).not.toBeChecked();
+  expect((await (await page.request.get(`/api/import/${jid}`)).json()).result_ids).toHaveLength(0);
+  expect((await (await page.request.get(`/api/content/${existing.id}`)).json()).answer).toBe("Original answer.");
+});
+
 test("different operators remain distinct when confirming a similar question", async ({ page, browserName }) => {
   await login(page);
   const prefix = unique("Compare conditions " + browserName);

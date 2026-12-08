@@ -241,7 +241,7 @@ def apply_safe(db, job, review, *, only=None, candidate_ids=None, receipt_suffix
     from .markdown_checks import question_title
     from .parallel_import import has_separate_answers
     from .pdf_scan_layout import wrap_gap_marks
-    from .question_extraction import text_question_sections
+    from .question_extraction import ATX_HEADING, text_question_sections
 
     jid = review.import_id
     request = job.payload["request"]
@@ -282,6 +282,17 @@ def apply_safe(db, job, review, *, only=None, candidate_ids=None, receipt_suffix
                 )
     titles = [(_normalized(d["title"]), d) for d in comparison.values()]
     counts = Counter(title for title, _ in titles)
+    visible_titles = {
+        title: _normalized(f"{heading[1]} {heading[2]}" if (heading := ATX_HEADING.fullmatch(d["title"])) else d["title"])
+        for title, d in titles
+    }
+
+    def similar(a, b):
+        return (
+            abs(len(b) - len(a)) <= max(len(a), 1) * 0.25
+            and (matcher := SequenceMatcher(None, a, b)).quick_ratio() >= 0.9
+            and matcher.ratio() >= 0.9
+        )
     stimuli = {
         title: code for title, d in titles if counts[title] == 1 and (code := code_stimulus(d, blocks))
     }
@@ -374,9 +385,7 @@ def apply_safe(db, job, review, *, only=None, candidate_ids=None, receipt_suffix
             holds.append("tag_conflict")
         if any(
             other != title
-            and abs(len(other) - len(title)) <= max(len(title), 1) * 0.25
-            and (matcher := SequenceMatcher(None, title, other)).quick_ratio() >= 0.9
-            and matcher.ratio() >= 0.9
+            and (similar(title, other) or similar(visible_titles[title], visible_titles[other]))
             and (
                 title not in stimuli
                 or other not in stimuli
