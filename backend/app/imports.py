@@ -218,10 +218,14 @@ def job_out(job: ImportJob, db: Session, *, detail: bool = True) -> dict:
 
         from .formatting import revision_states
 
-        formats = Counter(
-            state for state, _ in revision_states(db, job, review, include_generated=False).values()
-        )
+        format_rows = revision_states(db, job, review, include_generated=False)
+        formats = Counter(state for state, _ in format_rows.values())
         formatting = formats["waiting"]
+        waiting_format_jobs = [pending for state, pending in format_rows.values() if state == "waiting" and pending]
+        running_format_jobs = (
+            set(db.scalars(select(AIJob.id).where(AIJob.id.in_(waiting_format_jobs), AIJob.status == "running")))
+            if waiting_format_jobs else set()
+        )
 
         def stage_progress(task):
             children = task.payload.get("children", []) if task.payload.get("joining") else []
@@ -241,6 +245,9 @@ def job_out(job: ImportJob, db: Session, *, detail: bool = True) -> dict:
             audit_progress=stage_progress(reviewer) if overlapping else None,
             review_revision=review.version if review and review.document_version == version else 0,
             formatting=formatting,
+            format_running=sum(
+                pending in running_format_jobs for state, pending in format_rows.values() if state == "waiting"
+            ),
             format_passed=formats["passed"],
             format_review=formats["review"],
             id=stage.id,

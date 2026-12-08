@@ -87,11 +87,12 @@ def answer_progress(db, automatic):
             .order_by(AIJob.id)
         )
         latest = {j.question: j for j in attempts}
-    waiting = completed = 0
+    waiting = running = completed = 0
     for qid, job in latest.items():
         failures.pop(qid, None)
         if job.status in ("queued", "running"):
             waiting += 1
+            running += job.status == "running"
             continue
         if job.status == "completed" and not (job.format_hold or job.answer_skipped):
             completed += 1
@@ -151,6 +152,7 @@ def answer_progress(db, automatic):
         )
     return dict(
         waiting_answers=waiting,
+        running_answers=running,
         completed_answers=completed,
         existing_answers=len(existing),
         failed_answers=list(failures),

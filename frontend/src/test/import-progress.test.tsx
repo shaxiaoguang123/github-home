@@ -121,9 +121,51 @@ it("shows running child groups during a pause but not after cancellation", () =>
   const { rerender } = render(<ImportProgress job={running} />);
   expect(screen.getByText("暂停派发 · 已开始的模型任务仍在处理")).toBeVisible();
   const stage = within(screen.getByLabelText("导入进度"))
-    .getByText("拆题分类").closest("li");
+    .getByText("拆题分类")
+    .closest("li");
   expect(stage).toHaveAttribute("aria-current", "step");
-  rerender(<ImportProgress job={{ ...running, scopes: [{ state: "cancelled" }] }} />);
+  rerender(
+    <ImportProgress job={{ ...running, scopes: [{ state: "cancelled" }] }} />,
+  );
   expect(screen.getByText("已停止剩余处理")).toBeVisible();
   expect(stage).not.toHaveAttribute("aria-current");
+});
+
+it("shows running and queued formatting and answer jobs separately during a pause", () => {
+  const job = {
+    ...completed,
+    scopes: [{ state: "paused" }],
+    extraction: {
+      ...completed.extraction!,
+      formatting: 2,
+      format_running: 1,
+      waiting_answers: 2,
+      running_answers: 1,
+    },
+  };
+  const { rerender } = render(<ImportProgress job={job} />);
+  expect(screen.getByText("暂停派发 · 已开始的模型任务仍在处理")).toBeVisible();
+  const stages = screen.getByLabelText("导入进度");
+  const formatting = within(stages).getByText("格式审查").closest("li")!;
+  const answer = within(stages).getByText("补充答案").closest("li")!;
+  expect(formatting).toHaveAttribute("aria-current", "step");
+  expect(formatting).toHaveTextContent("1 处理中 · 1 等待");
+  expect(answer).toHaveAttribute("aria-current", "step");
+  expect(answer).toHaveTextContent("1 处理中 · 1 等待");
+
+  rerender(
+    <ImportProgress
+      job={{
+        ...job,
+        extraction: {
+          ...job.extraction,
+          format_running: 0,
+          running_answers: 0,
+        },
+      }}
+    />,
+  );
+  expect(screen.getByText("暂停派发")).toBeVisible();
+  expect(formatting).toHaveAttribute("data-state", "waiting");
+  expect(answer).toHaveAttribute("data-state", "waiting");
 });

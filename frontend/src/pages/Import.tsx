@@ -1571,7 +1571,7 @@ export default function ImportPage() {
           {(j.extraction.completed_answers > 0 ||
             j.extraction.waiting_answers > 0) && (
             <p>
-              答案草稿已生成 {j.extraction.completed_answers} 份，处理中{" "}
+              答案草稿已生成 {j.extraction.completed_answers} 份，待完成{" "}
               {j.extraction.waiting_answers} 份。
             </p>
           )}

@@ -102,6 +102,22 @@ def answer(c, qid, label, body):
     c.post(f"/api/v3/answers/{qid}", json=dict(kind="source", label=label, body_md=body)).raise_for_status()
 
 
+def test_import_progress_distinguishes_queued_and_running_answers(admin_client, db, monkeypatch):
+    jid, _ = stored_import(admin_client, db, monkeypatch, old_authorization=False, answer_output=lambda _: {})
+    jobs = db.scalars(select(AIJob).where(AIJob.kind == "ai").order_by(AIJob.id)).all()
+    assert len(jobs) == 3
+    def progress():
+        return read_import(admin_client, jid)["extraction"]
+
+    assert (progress()["waiting_answers"], progress()["running_answers"]) == (3, 0)
+    jobs[0].status = "running"
+    db.commit()
+    assert (progress()["waiting_answers"], progress()["running_answers"]) == (3, 1)
+    jobs[0].status = "failed"
+    db.commit()
+    assert (progress()["waiting_answers"], progress()["running_answers"]) == (2, 0)
+
+
 def test_recover_missing_answers_only_after_current_approval(admin_client, db, monkeypatch):
     c = admin_client
     called = []

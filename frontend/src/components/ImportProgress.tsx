@@ -23,6 +23,7 @@ export type ImportJobProgress = {
     stage: string;
     audit_progress?: GroupProgress | null;
     formatting?: number;
+    format_running?: number;
     format_passed?: number;
     format_review?: number;
     pending: number;
@@ -33,6 +34,7 @@ export type ImportJobProgress = {
     extracting_total: number;
     failed_answers: number[];
     waiting_answers: number;
+    running_answers?: number;
     completed_answers: number;
     existing_answers?: number;
   };
@@ -174,18 +176,27 @@ export function ImportProgress({ job: j }: { job: ImportJobProgress }) {
     );
   const passed = x?.format_passed || 0,
     review = x?.format_review || 0,
-    checking = x?.formatting || 0;
+    checking = x?.formatting || 0,
+    formatRunning = Math.min(checking, x?.format_running || 0);
   if (passed + review + checking)
     add(
       "格式审查",
-      checking ? "active" : review ? "attention" : "done",
+      checking
+        ? formatRunning
+          ? "active"
+          : "waiting"
+        : review
+          ? "attention"
+          : "done",
       [
         passed + " 通过",
-        checking ? checking + " 处理中" : "",
+        formatRunning ? formatRunning + " 处理中" : "",
+        checking > formatRunning ? checking - formatRunning + " 等待" : "",
         review ? review + " 待核对" : "",
       ]
         .filter(Boolean)
         .join(" · "),
+      !!formatRunning,
     );
   const saved = j.status === "imported",
     pending = x?.pending || 0;
@@ -202,23 +213,42 @@ export function ImportProgress({ job: j }: { job: ImportJobProgress }) {
   );
   const failed = x?.failed_answers.length || 0,
     waiting = x?.waiting_answers || 0,
+    answerRunning = Math.min(waiting, x?.running_answers || 0),
     complete = (x?.completed_answers || 0) + (x?.existing_answers || 0);
   if (request?.answer || x?.generate_requested || failed + waiting + complete)
     add(
       "补充答案",
-      waiting ? "active" : failed ? "attention" : saved ? "done" : "waiting",
+      waiting
+        ? answerRunning
+          ? "active"
+          : "waiting"
+        : failed
+          ? "attention"
+          : saved
+            ? "done"
+            : "waiting",
       waiting + failed + complete
-        ? complete + "/" + (waiting + failed + complete) + " 份"
+        ? [
+            complete + "/" + (waiting + failed + complete) + " 份",
+            answerRunning ? answerRunning + " 处理中" : "",
+            waiting > answerRunning ? waiting - answerRunning + " 等待" : "",
+          ]
+            .filter(Boolean)
+            .join(" · ")
         : saved
           ? "无需补充"
           : "",
+      !!answerRunning,
     );
   function summary() {
     if (scopeStatus === "暂停派发")
       return [
         scopeStatus,
         j.status === "processing" ? "原文识别仍在处理" : "",
-        groupRunning(x) || groupRunning(concurrentAudit)
+        groupRunning(x) ||
+        groupRunning(concurrentAudit) ||
+        formatRunning ||
+        answerRunning
           ? "已开始的模型任务仍在处理"
           : "",
       ]
@@ -247,8 +277,9 @@ export function ImportProgress({ job: j }: { job: ImportJobProgress }) {
         .join(" · ");
     if (x && state === "active")
       return (x.status === "queued" ? "等待" : "正在") + x.stage;
-    if (x?.formatting) return "正在审查 Markdown";
-    if (waiting) return "生成答案中";
+    if (checking)
+      return formatRunning ? "正在审查 Markdown" : "等待 Markdown 审查";
+    if (waiting) return answerRunning ? "生成答案中" : "等待生成答案";
     if (failed) return "答案待处理";
     if (failedPages) return "部分页面待重识别";
     if (j.error) return "需要检查";
@@ -270,6 +301,8 @@ export function ImportProgress({ job: j }: { job: ImportJobProgress }) {
         !pending &&
         !unassigned &&
         !failed &&
+        !checking &&
+        !waiting &&
         !j.error &&
         !stages.some((s) => s.state === "attention")
       ? "done"

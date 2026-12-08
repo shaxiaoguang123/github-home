@@ -113,6 +113,10 @@ test("one authorization imports a file, audits it, generates only missing answer
   const hold = new Promise<void>((resolve) => {
     release = resolve;
   });
+  let releaseAnswer!: () => void;
+  const holdAnswer = new Promise<void>((resolve) => {
+    releaseAnswer = resolve;
+  });
   const calls: string[] = [];
   const server = createServer(async (req, res) => {
     const chunks: Buffer[] = [];
@@ -201,6 +205,7 @@ test("one authorization imports a file, audits it, generates only missing answer
       };
     } else {
       calls.push("answer");
+      await holdAnswer;
       output = { body_md: "模型生成的独立草稿" };
     }
     res.setHeader("Content-Type", "application/json");
@@ -354,6 +359,24 @@ test("one authorization imports a file, audits it, generates only missing answer
     const result = await (await page.request.get(path)).json();
     expect(result.result_ids).toHaveLength(2);
     const second = result.result_ids[1];
+    await page.goto("/workspace/import/" + upload.id);
+    await page.getByRole("button", { name: "暂停文件", exact: true }).click();
+    await expect(page.locator(".intake-status")).toHaveText("暂停派发 · 已开始的模型任务仍在处理");
+    const answerStage = page.getByLabel("导入进度").getByRole("listitem").filter({ hasText: "补充答案" });
+    await expect(answerStage).toHaveAttribute("aria-current", "step");
+    await expect(answerStage).toContainText("1 处理中");
+    for (const [width, height, theme] of [
+      [1440, 900, "light"], [1440, 900, "dark"], [390, 844, "light"], [390, 844, "dark"],
+    ] as const) {
+      await page.setViewportSize({ width, height });
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" });
+      await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      await page.locator(".intake-status").scrollIntoViewIfNeeded();
+      await page.screenshot({ path: info.outputPath(`paused-answer-${width}-${theme}.png`) });
+    }
+    page.once("dialog", (d) => d.accept());
+    await page.getByRole("button", { name: "继续文件安全部分" }).click();
+    releaseAnswer();
     await expect
       .poll(
         async () =>
@@ -365,7 +388,7 @@ test("one authorization imports a file, audits it, generates only missing answer
     await expect(page.getByLabel("导入进度")).toContainText("独立复核");
     await expect(page.getByLabel("导入进度")).toContainText("补充答案");
     await expect(
-      page.getByText("答案草稿已生成 1 份，处理中 0 份。"),
+      page.getByText("答案草稿已生成 1 份，待完成 0 份。"),
     ).toBeVisible();
     await page.getByRole("button", { name: /展开分片与执行记录/ }).click();
     await expect(
@@ -617,6 +640,7 @@ assert b"Measured data" not in z.read(md)
     await expect(page.getByText("这份资料已经整理入库")).toBeVisible();
   } finally {
     release();
+    releaseAnswer();
     await mutate(page, "/ai/config/roles", "PUT", { roles: original.roles });
     server.closeAllConnections();
     server.close();

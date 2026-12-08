@@ -613,6 +613,8 @@ test("a truncated result is held until the owner approves smaller question range
 }, info) => {
   const requests: string[][] = [];
   const followup: string[] = [];
+  let releaseFormat!: () => void;
+  const holdFormat = new Promise<void>((resolve) => { releaseFormat = resolve; });
   const server = createServer(async (req, res) => {
     const chunks: Buffer[] = [];
     for await (const chunk of req) chunks.push(chunk);
@@ -638,6 +640,7 @@ test("a truncated result is held until the owner approves smaller question range
       };
     } else if (unit.fields) {
       followup.push("format");
+      await holdFormat;
       output = { decision: "pass", edits: [], reason: "已核对行内公式" };
     } else {
       requests.push(blocks.map(([, value]) => value));
@@ -830,6 +833,16 @@ test("a truncated result is held until the owner approves smaller question range
     await phases.getByRole("button", { name: /格式审查/ }).click();
     await expect(page.getByText("第 1 段", { exact: true })).toBeVisible();
     await expect.poll(() => followup).toEqual(["audit", "audit", "format"]);
+    await page.getByRole("button", { name: "暂停文件", exact: true }).click();
+    await expect(page.locator(".intake-status")).toHaveText("暂停派发 · 已开始的模型任务仍在处理");
+    const formatStage = page.getByLabel("导入进度").getByRole("listitem").filter({ hasText: "格式审查" });
+    await expect(formatStage).toHaveAttribute("aria-current", "step");
+    await expect(formatStage).toContainText("1 处理中");
+    await page.locator(".intake-status").scrollIntoViewIfNeeded();
+    await page.screenshot({ path: info.outputPath("paused-format.png") });
+    page.once("dialog", (dialog) => dialog.accept());
+    await page.getByRole("button", { name: "继续文件安全部分" }).click();
+    releaseFormat();
     await expect
       .poll(async () => {
         const detail = await (
@@ -858,6 +871,7 @@ test("a truncated result is held until the owner approves smaller question range
       (await (await page.request.get("/api" + path)).json()).drafts[0].answer,
     ).toBe(ownerText);
   } finally {
+    releaseFormat();
     if (priorRoles)
       await mutate(page, "/ai/config/roles", "PUT", { roles: priorRoles });
     server.closeAllConnections();

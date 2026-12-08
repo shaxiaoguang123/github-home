@@ -450,6 +450,22 @@ def test_approved_format_and_partial_receipts(admin_client, db, monkeypatch):
     assert sorted(c.post(path + "/withdraw").json()["removed"]) == sorted(ids)
 
 
+def test_import_progress_distinguishes_queued_and_running_format_checks(admin_client, db, monkeypatch):
+    jid = start(admin_client, db, monkeypatch)
+    task = db.scalar(select(AIJob).where(AIJob.kind == "format"))
+    def progress():
+        return admin_client.get(f"/api/import/{jid}").json()["extraction"]
+
+    assert (progress()["formatting"], progress()["format_running"]) == (1, 0)
+    task.status = "running"
+    db.commit()
+    assert (progress()["formatting"], progress()["format_running"]) == (1, 1)
+    task.status = "failed"
+    db.commit()
+    assert (progress()["formatting"], progress()["format_running"]) == (0, 0)
+    assert progress()["format_review"] == 1
+
+
 @pytest.mark.parametrize("incomplete", [False, True])
 def test_asciidoc_answers_preserve_listing_and_hold_incomplete_source(
     admin_client, db, monkeypatch, incomplete

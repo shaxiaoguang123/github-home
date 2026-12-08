@@ -42,7 +42,7 @@ type List = {
 const labels: Record<string, string> = {
   all: "全部",
   passed: "已通过",
-  waiting: "模型处理中",
+  waiting: "待完成",
   review: "需核对",
   owner: "人工",
   model: "模型",
@@ -549,7 +549,7 @@ export function FormatReview({ jid }: { jid: number }) {
         </Button>
       </div>
       <p>
-        已通过 {counts.passed} · 模型处理中 {counts.waiting} · 需核对{" "}
+        已通过 {counts.passed} · 待完成 {counts.waiting} · 需核对{" "}
         {counts.review}
       </p>
       {open && (
