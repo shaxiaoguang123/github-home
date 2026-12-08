@@ -77,6 +77,12 @@ test("an image finishes uploading at its original position and can be dragged", 
     await editor.getByText("另一个位置", { exact: true }).click();
     await page.keyboard.press("End");
     await page.keyboard.insertText("继续写");
+    await expect(
+      editor.getByText("附注 图片插入点", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      editor.getByText("另一个位置继续写", { exact: true }),
+    ).toBeVisible();
   } finally {
     allowUpload();
   }
