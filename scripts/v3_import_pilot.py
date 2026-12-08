@@ -14,6 +14,7 @@ import unicodedata
 from collections import Counter
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from evaluate_v2_extraction import score as score_ownership
 from public_faq_fixture import (
@@ -253,6 +254,19 @@ def provider_receipts(jobs):
     return [receipt for job in jobs for receipt in job.runs if "child" not in receipt]
 
 
+def designated_api2(provider):
+    try:
+        url = urlsplit(provider.get("base_url", ""))
+        return (
+            provider.get("id") == "local-api2" and url.scheme == "http"
+            and url.hostname in ("localhost", "127.0.0.1", "::1") and url.port == 52011
+            and url.path.rstrip("/") == "/v1" and not url.username and not url.password
+            and not url.query and not url.fragment
+        )
+    except (AttributeError, TypeError, ValueError):
+        return False
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--live-api2", action="store_true", required=True)
@@ -342,6 +356,9 @@ def main():
             preview = post("ai/config/preview", source="local")
             registry = post("ai/config/confirm", source="local", preview_hash=preview["preview_hash"])
             model = next(m for m in registry["models"] if m["provider_id"] == "local-api2")
+            provider = next(p for p in registry["providers"] if p["id"] == "local-api2")
+            if not designated_api2(provider):
+                raise RuntimeError("The benchmark requires local-api2 at localhost:52011/v1")
             if (args.public_faq or args.boundary_pdf) and model["model_id"] != "gpt-6-luna":
                 raise RuntimeError("The frozen public benchmark requires gpt-6-luna on local-api2")
             if args.workers > 1:
@@ -409,7 +426,7 @@ def main():
 
             def measured(snapshot, *args, **kwargs):
                 nonlocal active, peak
-                if snapshot["provider"]["id"] != "local-api2" or snapshot["model_id"] != model["model_id"]:
+                if not designated_api2(snapshot["provider"]) or snapshot["model_id"] != model["model_id"]:
                     raise RuntimeError("Unexpected provider or model")
                 with lock:
                     active += 1
@@ -425,7 +442,7 @@ def main():
             def has_queued():
                 with SessionLocal() as db:
                     jobs = db.execute(select(AIJob.status, AIJob.model_snapshot, AIJob.payload["joining"].as_boolean())).all()
-                    if any(snapshot["provider"]["id"] != "local-api2" for _, snapshot, _ in jobs):
+                    if any(not designated_api2(snapshot["provider"]) for _, snapshot, _ in jobs):
                         raise RuntimeError("Unexpected provider")
                     return any(status == "queued" and not joining for status, _, joining in jobs)
 

@@ -33,6 +33,21 @@ def test_public_faq_suite_keeps_missing_questions_in_the_denominator(tmp_path, m
     assert not totals["strict_gate"]
 
 
+def test_live_import_pilot_requires_designated_local_api2(monkeypatch):
+    monkeypatch.syspath_prepend(str(module.parent))
+    from v3_import_pilot import designated_api2
+
+    for url in ("http://localhost:52011/v1", "http://127.0.0.1:52011/v1/", "http://[::1]:52011/v1"):
+        assert designated_api2({"id": "local-api2", "base_url": url})
+    for url in (
+        "https://localhost:52011/v1", "http://localhost:52012/v1", "http://localhost:52011/v2",
+        "http://example.com:52011/v1", "http://localhost:52011/v1?other=1",
+        "http://user@localhost:52011/v1", "http://localhost:invalid/v1", None,
+    ):
+        assert not designated_api2({"id": "local-api2", "base_url": url})
+    assert not designated_api2({"id": "other", "base_url": "http://localhost:52011/v1"})
+
+
 def test_public_faq_taxonomy_keeps_frozen_aliases_separate_from_canonical_names(monkeypatch):
     monkeypatch.syspath_prepend(str(module.parent))
     from public_faq_fixture import bind_reference, score_faq
