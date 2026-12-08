@@ -1,0 +1,179 @@
+{
+  "revision": "15727cdd6314627592f583d3f7c150281de2059a",
+  "clean_checkout": true,
+  "workers": 2,
+  "cohort": "regression",
+  "audit": true,
+  "files": {
+    "go": {
+      "extracted": 0,
+      "stem_exact": 0,
+      "answer_exact": 0,
+      "category_exact": 0,
+      "canonical_category_exact": 0,
+      "stored_exact": 0,
+      "stored_inexact": 0,
+      "stored_duplicates": 0,
+      "reference_leaks": 0,
+      "calls": 6,
+      "reported_tokens": 31531,
+      "calls_with_usage": 5,
+      "strict_gate": false,
+      "seconds": 111.47,
+      "held_reasons": {},
+      "peak_in_flight": 1,
+      "errors": {
+        "http_502": 1
+      },
+      "expected": 36,
+      "exit_code": 1
+    },
+    "python": {
+      "extracted": 26,
+      "stem_exact": 26,
+      "answer_exact": 26,
+      "category_exact": 26,
+      "canonical_category_exact": 26,
+      "stored_exact": 24,
+      "stored_inexact": 0,
+      "stored_duplicates": 0,
+      "reference_leaks": 0,
+      "calls": 26,
+      "reported_tokens": 114748,
+      "calls_with_usage": 25,
+      "strict_gate": false,
+      "seconds": 130.41,
+      "held_reasons": {
+        "page_unassigned": 1,
+        "format_review": 1
+      },
+      "peak_in_flight": 2,
+      "errors": {
+        "http_502": 1
+      },
+      "expected": 28,
+      "exit_code": 1
+    },
+    "git": {
+      "extracted": 22,
+      "stem_exact": 22,
+      "answer_exact": 22,
+      "category_exact": 22,
+      "canonical_category_exact": 22,
+      "stored_exact": 20,
+      "stored_inexact": 0,
+      "stored_duplicates": 0,
+      "reference_leaks": 0,
+      "calls": 23,
+      "reported_tokens": 103290,
+      "calls_with_usage": 23,
+      "strict_gate": true,
+      "seconds": 77.6,
+      "held_reasons": {
+        "same_batch_similar": 2
+      },
+      "peak_in_flight": 2,
+      "errors": {},
+      "expected": 22,
+      "exit_code": 0
+    },
+    "sqlite": {
+      "extracted": 28,
+      "stem_exact": 28,
+      "answer_exact": 28,
+      "category_exact": 27,
+      "canonical_category_exact": 27,
+      "stored_exact": 26,
+      "stored_inexact": 0,
+      "stored_duplicates": 0,
+      "reference_leaks": 0,
+      "calls": 22,
+      "reported_tokens": 80652,
+      "calls_with_usage": 21,
+      "strict_gate": true,
+      "seconds": 98.74,
+      "held_reasons": {
+        "page_unassigned": 2
+      },
+      "peak_in_flight": 2,
+      "errors": {
+        "invalid_output": 1
+      },
+      "expected": 28,
+      "exit_code": 0
+    },
+    "js-zh": {
+      "extracted": 154,
+      "stem_exact": 154,
+      "answer_exact": 154,
+      "category_exact": 154,
+      "canonical_category_exact": 154,
+      "stored_exact": 142,
+      "stored_inexact": 0,
+      "stored_duplicates": 0,
+      "reference_leaks": 0,
+      "calls": 91,
+      "reported_tokens": 495871,
+      "calls_with_usage": 88,
+      "strict_gate": false,
+      "seconds": 625.7,
+      "held_reasons": {
+        "unresolved_image": 4,
+        "format_review": 6,
+        "same_batch_similar": 2
+      },
+      "peak_in_flight": 2,
+      "errors": {
+        "invalid_output": 1,
+        "http_503": 2
+      },
+      "expected": 155,
+      "exit_code": 1
+    },
+    "exercism-key": {
+      "extracted": 30,
+      "stem_exact": 30,
+      "answer_exact": 30,
+      "category_exact": 27,
+      "canonical_category_exact": 27,
+      "stored_exact": 26,
+      "stored_inexact": 0,
+      "stored_duplicates": 0,
+      "reference_leaks": 0,
+      "calls": 38,
+      "reported_tokens": 171949,
+      "calls_with_usage": 35,
+      "strict_gate": false,
+      "seconds": 284.65,
+      "held_reasons": {},
+      "peak_in_flight": 2,
+      "errors": {
+        "invalid_output": 1,
+        "http_502": 2
+      },
+      "expected": 32,
+      "exit_code": 1
+    }
+  },
+  "totals": {
+    "extracted": 260,
+    "stem_exact": 260,
+    "answer_exact": 260,
+    "category_exact": 256,
+    "canonical_category_exact": 256,
+    "stored_exact": 238,
+    "stored_inexact": 0,
+    "stored_duplicates": 0,
+    "reference_leaks": 0,
+    "calls": 206,
+    "reported_tokens": 998041,
+    "calls_with_usage": 197,
+    "expected": 301,
+    "evaluated": 301,
+    "precision": 1.0,
+    "recall": 0.8637873754152824,
+    "answer_accuracy": 0.8637873754152824,
+    "automatic_rate": 0.7906976744186046,
+    "strict_gate": false
+  }
+}

@@ -271,7 +271,7 @@ test("one authorization imports a file, audits it, generates only missing answer
   await login(page);
   const original = await (await page.request.get("/api/ai/config")).json();
   const id = "import-" + Date.now(),
-    title = unique("事务回滚"),
+    title = unique("事务回滚") + " " + randomUUID(),
     missing = (
       browserName === "webkit"
         ? "事务隔离级别有哪些"

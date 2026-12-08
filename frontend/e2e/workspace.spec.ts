@@ -389,7 +389,13 @@ test("D2 @ocr · real image/scan cancellation, retry, page results and failed-fi
     .toBe("failed");
   await page.goto(`/workspace/import/${broken.id}`);
   await expect(page.locator(".inline-error")).toContainText("页识别失败");
-  await page.getByRole("button", { name: "重新识别", exact: true }).click();
+  const failed = await (await page.request.get(`/api/import/${broken.id}`)).json();
+  await page
+    .getByRole("button", {
+      name: failed.retriable_failed_pages?.length ? "重试失败页" : "重新识别",
+      exact: true,
+    })
+    .click();
   await expect
     .poll(async () => {
       const current = await (
