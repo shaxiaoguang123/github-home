@@ -110,10 +110,15 @@ def test_pdf_render_scale_is_bounded_for_extreme_media_boxes():
 
 
 @pytest.mark.ocr
-def test_actual_extreme_pdf_page_is_rendered_with_pixel_bound(admin_client):
+def test_actual_extreme_pdf_page_is_rendered_with_pixel_bound(admin_client, monkeypatch):
     from pypdf import PdfWriter
 
-    from app.ocr_worker import process_job
+    from app import ocr_worker
+
+    def unexpected_ocr():
+        raise AssertionError("a uniform page must not load the OCR model")
+
+    monkeypatch.setattr(ocr_worker, "get_ocr", unexpected_ocr)
     writer = PdfWriter()
     writer.add_blank_page(width=10_000_000, height=10_000_000)
     data = io.BytesIO()
@@ -121,11 +126,13 @@ def test_actual_extreme_pdf_page_is_rendered_with_pixel_bound(admin_client):
     uploaded = admin_client.post('/api/import', files={'file': ('extreme-original.pdf', data.getvalue(), 'application/pdf')})
     assert uploaded.status_code == 200
     job_id = uploaded.json()['id']
-    process_job(job_id)
+    ocr_worker.process_job(job_id)
     result = admin_client.get(f'/api/import/{job_id}').json()
     assert result['status'] == 'ready'
     assert result['pages'][0]['width'] <= 2200
     assert result['pages'][0]['height'] <= 2200
+    assert result['pages'][0]['method'] == 'blank-page'
+    assert admin_client.get(result['pages'][0]['preview_url']).status_code == 200
     assert result['pages'][0]['blocks'] == []
     assert '未识别到文字' in result['error']
 

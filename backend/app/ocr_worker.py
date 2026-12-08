@@ -552,13 +552,17 @@ def read_page(source, pdf, renderer, number, job_id, attempt, *, forced=False, p
             if method == "native-pdf" and any(b.get("kind") == "image" for b in blocks):
                 method = "native-pdf-artwork"
         else:
-            if source_error is not None and image.getextrema() == ((255, 255),) * 3:
+            extrema = image.getextrema()
+            if source_error is not None and extrema == ((255, 255),) * 3:
                 raise source_error
-            image, rotation = orient_page(image)
-            text, blocks, confidence = recognize_image(image, classify_lines=classify_lines)
+            if all(low == high for low, high in extrema):
+                text, method = "", "blank-page"
+            else:
+                image, rotation = orient_page(image)
+                text, blocks, confidence = recognize_image(image, classify_lines=classify_lines)
+                method = "rapidocr-cpu"
             if source_error is not None and not reliable_text(text):
                 raise source_error
-            method = "rapidocr-cpu"
             if forced:
                 retained = retained_page_images(previous or {}, image.size, rotation)
                 if retained:

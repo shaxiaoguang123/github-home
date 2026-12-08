@@ -459,6 +459,95 @@ def test_actual_cpu_ocr(admin_client, materials, filename, mime, expected, pages
         assert result["raw_text"].startswith("1.")
 
 
+@pytest.mark.parametrize("color", [(255, 255, 255), (0, 0, 0), (21, 34, 55)])
+def test_uniform_images_keep_preview_without_loading_ocr(admin_client, monkeypatch, color):
+    from app import ocr_worker
+
+    source = io.BytesIO()
+    Image.new("RGB", (64, 48), color).save(source, format="PNG")
+    response = admin_client.post("/api/import", files={"file": ("solid.png", source.getvalue(), "image/png")})
+    response.raise_for_status()
+
+    def unexpected_ocr():
+        raise AssertionError("uniform image must not load OCR")
+
+    monkeypatch.setattr(ocr_worker, "get_ocr", unexpected_ocr)
+    jid = response.json()["id"]
+    process_job(jid)
+    result = admin_client.get(f"/api/import/{jid}").json()
+    assert result["status"] == "ready" and "未识别到文字" in result["error"]
+    (page,) = result["pages"]
+    assert page["method"] == "blank-page" and not page["blocks"]
+    preview = admin_client.get(page["preview_url"])
+    assert preview.status_code == 200
+    assert Image.open(io.BytesIO(preview.content)).convert("RGB").getpixel((0, 0)) == color
+    assert admin_client.get(f"/api/import/{jid}/ir").json()["blocks"] == []
+
+
+def test_a_single_changed_pixel_still_uses_the_ocr_path(tmp_path, monkeypatch):
+    from app import ocr_worker
+
+    image = Image.new("RGB", (40, 40), "white")
+    image.putpixel((20, 20), (254, 255, 255))
+    path = tmp_path / "not-uniform.png"
+    image.save(path)
+    calls = []
+    monkeypatch.setattr(ocr_worker, "orient_page", lambda img: (img, 0))
+    monkeypatch.setattr(ocr_worker, "recognize_image", lambda *_a, **_kw: (calls.append(True) or "", [], None))
+    page, _ = ocr_worker.read_page(path, None, None, 1, 1, 1)
+    assert calls == [True] and page["method"] == "rapidocr-cpu"
+
+
+def test_uniform_forced_retry_retains_previous_image_blocks(tmp_path, monkeypatch):
+    from app import ocr_worker
+
+    path = tmp_path / "solid.png"
+    Image.new("RGB", (40, 40), "white").save(path)
+    prior = {"width": 40, "height": 40, "rotation": 0, "blocks": [{
+        "kind": "image", "text": "![source](/private-image)",
+        "box": [[2, 3], [8, 3], [8, 9], [2, 9]],
+    }]}
+
+    def unexpected_ocr():
+        raise AssertionError("uniform image must not load OCR")
+
+    monkeypatch.setattr(ocr_worker, "get_ocr", unexpected_ocr)
+    page, _ = ocr_worker.read_page(path, None, None, 1, 1, 1, forced=True, previous=prior)
+    assert page["method"] == "blank-page" and page["blocks"] == prior["blocks"]
+
+
+def test_blank_pdf_pages_keep_numbering_and_neighboring_source(admin_client, materials, monkeypatch):
+    from pypdf import PdfReader, PdfWriter
+
+    from app import ocr_worker
+
+    writer = PdfWriter()
+    writer.add_blank_page(width=612, height=792)
+    writer.add_page(PdfReader(materials / "native.pdf").pages[0])
+    writer.add_blank_page(width=612, height=792)
+    data = io.BytesIO()
+    writer.write(data)
+    response = admin_client.post(
+        "/api/import", files={"file": ("mixed-blank.pdf", data.getvalue(), "application/pdf")}
+    )
+    response.raise_for_status()
+
+    def unexpected_ocr():
+        raise AssertionError("blank or native text pages must not load OCR")
+
+    monkeypatch.setattr(ocr_worker, "get_ocr", unexpected_ocr)
+    jid = response.json()["id"]
+    process_job(jid)
+    result = admin_client.get(f"/api/import/{jid}").json()
+    assert result["status"] == "ready" and not result["failed_pages"]
+    assert [p["method"] for p in result["pages"]] == ["blank-page", "native-pdf", "blank-page"]
+    assert "RAII" in result["pages"][1]["text"]
+    assert all(admin_client.get(p["preview_url"]).status_code == 200 for p in result["pages"])
+    ir = admin_client.get(f"/api/import/{jid}/ir").json()
+    assert [p["page"] for p in ir["pages"]] == [1, 2, 3]
+    assert ir["blocks"] and all(b["page"] == 2 for b in ir["blocks"])
+
+
 @pytest.mark.parametrize("start_fails", [False, True])
 def test_ocr_worker_child_crash_is_recoverable(admin_client, materials, monkeypatch, start_fails):
     from types import SimpleNamespace
@@ -637,6 +726,7 @@ def test_ocr_worker_stops_waiting_when_parent_disappears(admin_client, materials
 @pytest.mark.skipif(os.name != "posix", reason="POSIX parent and child process check")
 @pytest.mark.ocr
 def test_ocr_exits_after_parent_disappears_and_resumes(admin_client, materials):
+    import signal
     import time
 
     job = upload(admin_client, materials, "chinese.png", "image/png")
@@ -666,6 +756,10 @@ def test_ocr_exits_after_parent_disappears_and_resumes(admin_client, materials):
                 break
             time.sleep(0.05)
         assert child_id is not None
+        # Freeze only this test's child so a fast OCR completion cannot win the crash race.
+        assert os.getpgid(child_id) == worker_id
+        os.kill(child_id, signal.SIGSTOP)
+        assert admin_client.get(f"/api/import/{job['id']}").json()["status"] == "processing"
         parent.kill()
         parent.wait(timeout=5)
         deadline = time.monotonic() + 10
@@ -705,21 +799,35 @@ def test_ocr_exits_after_parent_disappears_and_resumes(admin_client, materials):
 
 @pytest.mark.ocr
 def test_ocr_worker_processes_two_images_and_releases_children(admin_client, materials):
+    import signal
+
     jobs = [
         upload(admin_client, materials, "mixed-questions.png", "image/png"),
         upload(admin_client, materials, "chinese.png", "image/png"),
     ]
     env = {**os.environ, "WORKSPACE_DATA_DIR": str(DATA_DIR), "DATABASE_URL": str(engine.url)}
-    result = subprocess.run(
+    worker = subprocess.Popen(
         [sys.executable, "-m", "app.ocr_worker", "--once"],
         cwd=Path(__file__).resolve().parents[1],
         env=env,
-        capture_output=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
         text=True,
-        timeout=120,
-        check=False,
+        start_new_session=os.name == "posix",
     )
-    assert result.returncode == 0, result.stderr
+    try:
+        _, error = worker.communicate(timeout=120)
+    except subprocess.TimeoutExpired:
+        if os.name == "posix":
+            os.killpg(worker.pid, signal.SIGKILL)
+        else:
+            worker.kill()
+        worker.communicate()
+        raise
+    assert worker.returncode == 0, error
+    if os.name == "posix":
+        with pytest.raises(ProcessLookupError):
+            os.killpg(worker.pid, 0)
     for job, expected in zip(jobs, ("TCP", "虚拟内存"), strict=True):
         data = admin_client.get(f"/api/import/{job['id']}").json()
         assert data["status"] == "ready", data["error"]

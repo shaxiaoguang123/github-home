@@ -98,6 +98,7 @@ interface ImportEdits {
 }
 function extractionLabel(method?: string) {
   if (method === "failed") return "识别失败";
+  if (method === "blank-page") return "纯色页";
   if (method === "hybrid-pdf") return "原生文本 + OCR";
   if (method === "native-pdf-artwork") return "原生文本 + 图像";
   return method === "rapidocr-cpu" ? "OCR" : "原生文本";
@@ -1785,9 +1786,11 @@ export default function ImportPage() {
                     />
                   )}
                   <div className="ocr-page-details">
-                    {page?.confidence !== undefined && page?.confidence !== null
-                      ? `平均置信度 ${Math.round(page.confidence * 100)}%`
-                      : "原生文本提取"}{" "}
+                    {page?.method === "blank-page"
+                      ? "纯色页，未调用 OCR"
+                      : page?.confidence !== undefined && page?.confidence !== null
+                        ? `平均置信度 ${Math.round(page.confidence * 100)}%`
+                        : "原生文本提取"}{" "}
                     · {(page?.blocks?.length || 0) - pageImages} 个文字块
                     {pageImages > 0 && " · " + pageImages + " 个图像块"}
                   </div>

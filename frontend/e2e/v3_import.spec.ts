@@ -5,6 +5,44 @@ import { execFileSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { csrf, login, mutate, unique } from "./helpers";
 
+test("uniform image keeps its preview and identifies the skipped OCR", async ({ page }, info) => {
+  await page.addInitScript(() => localStorage.setItem("margin-theme", "system"));
+  await login(page);
+  const image = await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 320;
+    canvas.height = 200;
+    const context = canvas.getContext("2d")!;
+    context.fillStyle = "white";
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL("image/png").split(",")[1];
+  });
+  const upload = await page.request.post("/api/import", {
+    headers: { "X-CSRF-Token": await csrf(page) },
+    multipart: { file: { name: "uniform.png", mimeType: "image/png", buffer: Buffer.from(image, "base64") } },
+  });
+  expect(upload.ok()).toBeTruthy();
+  const { id } = await upload.json();
+  await expect.poll(async () => (await (await page.request.get(`/api/import/${id}`)).json()).status).toBe("ready");
+  const result = await (await page.request.get(`/api/import/${id}`)).json();
+  expect(result.pages[0].method).toBe("blank-page");
+  expect((await page.request.get(result.pages[0].preview_url)).ok()).toBeTruthy();
+  await page.goto(`/workspace/import/${id}`);
+  await page.getByRole("button", { name: "文字校对", exact: true }).click();
+  await expect(page.getByLabel("原始资料页码").locator("option").first()).toHaveText("第 1 页 · 纯色页");
+  await expect(page.getByText("纯色页，未调用 OCR", { exact: false })).toBeVisible();
+  for (const theme of ["light", "dark"] as const) {
+    await page.setViewportSize(theme === "light" ? { width: 1440, height: 900 } : { width: 390, height: 844 });
+    await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" });
+    await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+    await page.getByText("纯色页，未调用 OCR", { exact: false }).scrollIntoViewIfNeeded();
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      theme === "light" ? 1440 : 390,
+    );
+    await page.screenshot({ path: info.outputPath(`uniform-${theme}.png`) });
+  }
+});
+
 test("a hybrid PDF shows the screenshot text in its original location", async ({
   page,
 }, info) => {
