@@ -442,7 +442,7 @@ def test_files_sniff_duplicate_refs_permissions_and_delete(admin_client):
     )
     create(
         admin_client,
-        kind="note",
+        kind="article",
         title="Public image",
         body=f"![image]({file['url']})",
         visibility="public",
@@ -453,7 +453,7 @@ def test_files_sniff_duplicate_refs_permissions_and_delete(admin_client):
     assert visitor.get(file["url"]).status_code == 404
     admin_client.patch(f"/api/files/{file['id']}", json={"is_public": True})
     assert visitor.get(file["url"]).status_code == 200
-    admin_client.patch("/api/settings", json={"modules": {"notes": False}})
+    admin_client.patch("/api/settings", json={"modules": {"articles": False}})
     assert visitor.get(file["url"]).status_code == 404
     assert admin_client.delete(f"/api/files/{file['id']}", params={"confirm": "true"}).status_code == 409
     assert admin_client.patch(f"/api/files/{file['id']}", json={"name": "../evil.png"}).status_code == 422

@@ -1,5 +1,7 @@
 """Domain-named REST collections reuse the content service and validators."""
 
+from typing import Literal
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
@@ -30,6 +32,8 @@ def collection_router(path, kind):
         page: int = Query(1, ge=1),
         page_size: int = Query(30, ge=1, le=200),
         sort: str = "updated_at",
+        view: Literal["full", "summary"] = "full",
+        deleted: bool = False,
         db: Session = Depends(get_db),
     ):
         return list_content_data(
@@ -48,6 +52,8 @@ def collection_router(path, kind):
             mastery=mastery,
             frequency=frequency,
             sort=sort,
+            view=view,
+            deleted=deleted,
         )
 
     @router.post("", status_code=201)

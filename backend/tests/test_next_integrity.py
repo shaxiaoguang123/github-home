@@ -16,9 +16,18 @@ def create(c, **fields):
     return r.json()
 
 
-def test_import_update_requires_private_target(admin_client):
+def test_import_update_requires_private_target(admin_client, db):
+    from app.content import index_content
+    from app.models import Content
+
     c = admin_client
-    original = create(c, body="Reviewed text", visibility="public", status="published")
+    original = create(c, body="Reviewed text")
+    # Persisted legacy public notes remain readable. New note publication now
+    # creates an independent article, so seed the historical state explicitly.
+    legacy = db.get(Content, original["id"])
+    legacy.visibility, legacy.status = "public", "published"
+    index_content(db, legacy)
+    db.commit()
     visitor = TestClient(c.app)
     url = f"/api/public/content/{original['id']}"
     assert visitor.get(url).json()["body"] == "Reviewed text"
@@ -67,7 +76,7 @@ def test_reference_public_order_and_private_fields(admin_client):
     f = upload(c, "approved.txt", b"approved")
     visitor = TestClient(c.app)
     assert c.patch(f"/api/files/{f['id']}", json={"is_public": True}).is_success
-    q = create(c, visibility="public", status="published", personal_notes=f["url"])
+    q = create(c, kind="article", visibility="public", status="published", personal_notes=f["url"])
     assert visitor.get(f["url"]).status_code == 404
     assert c.patch(f"/api/content/{q['id']}", json={"body": f"[reference]({f['url']})"}).is_success
     assert visitor.get(f["url"]).status_code == 200
@@ -321,7 +330,7 @@ def test_migrated_public_files_require_new_consent_for_future_uses(admin_client,
     a = upload(c, "old.txt", b"existing legacy grant")
     db.get(Attachment, a["id"]).is_public = True
     db.commit()
-    create(c, body=a["url"], visibility="public", status="published")
+    create(c, kind="article", body=a["url"], visibility="public", status="published")
     anon = TestClient(c.app)
     assert anon.get(a["url"]).status_code == 404
     assert c.patch(f"/api/files/{a['id']}", json={"is_public": True}).json()["public_reusable"]

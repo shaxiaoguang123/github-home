@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import Field, field_validator
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -9,7 +9,7 @@ from .common import audit, require_item, serialize
 from .content import content_view, create_content, update_content
 from .db import get_db
 from .models import AuditLog, Content
-from .schemas import ContentIn, ContentPatch, TaskIn
+from .schemas import ContentIn, ContentPatch, StrictModel, TaskIn
 
 router = APIRouter(prefix="/api", tags=["administration"], dependencies=[Depends(require_admin)])
 
@@ -30,11 +30,16 @@ def demo(db: Session = Depends(get_db)):
     return seed_demo(db)
 
 
-class QuestionConversion(BaseModel):
+class QuestionConversion(StrictModel):
     title: str = Field(min_length=1, max_length=500)
-    body: str = ""
-    answer: str = ""
-    category_id: int | None = None
+    body: str = Field(default="", max_length=2_000_000)
+    answer: str = Field(default="", max_length=1_000_000)
+    category_id: int | None = Field(default=None, gt=0)
+
+    @field_validator("title")
+    @classmethod
+    def nonblank(cls, value):
+        return ContentIn.nonblank(value)
 
 
 @router.post("/interviews/{id}/convert-question", status_code=201)
@@ -88,9 +93,14 @@ def interview_task(id: int, payload: TaskIn, db: Session = Depends(get_db)):
     return task_view(db, task)
 
 
-class SummaryIn(BaseModel):
+class SummaryIn(StrictModel):
     title: str = Field(min_length=1, max_length=500)
     body: str = Field(min_length=1, max_length=1_000_000)
+
+    @field_validator("title")
+    @classmethod
+    def nonblank(cls, value):
+        return ContentIn.nonblank(value)
 
 
 @router.post("/interviews/{id}/publish-summary", status_code=201)

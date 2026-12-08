@@ -241,6 +241,7 @@ def change_trash(ident: int, request: Request, db: Session = Depends(get_db)):
                 continue
             note.deleted_at = None
             note.visibility = "private"
+            note.status = "draft"
         else:
             if note.deleted_at:
                 continue

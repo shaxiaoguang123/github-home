@@ -95,9 +95,38 @@ def get_settings(db):
     stored = db.get(SiteSetting, "site")
     values = dict(DEFAULT_SETTINGS)
     values["modules"] = dict(DEFAULT_SETTINGS["modules"])
-    if stored:
+    if stored and isinstance(stored.value, dict):
         values.update(stored.value)
-        values["modules"] = {**DEFAULT_SETTINGS["modules"], **stored.value.get("modules", {})}
+        modules = stored.value.get("modules", {})
+        values["modules"] = {
+            **DEFAULT_SETTINGS["modules"],
+            **(
+                {
+                    k: v if type(v) is bool else False
+                    for k, v in modules.items()
+                    if k in DEFAULT_SETTINGS["modules"]
+                }
+                if isinstance(modules, dict)
+                else {k: False for k in DEFAULT_SETTINGS["modules"]}
+            ),
+        }
+    # Old backups may predate strict member validation. Project safe navigation
+    # without mutating stored user configuration or exposing private modules.
+    for key, allowed in (
+        ("home_modules", {"intro", *DEFAULT_SETTINGS["modules"]}),
+        ("nav_order", set(DEFAULT_SETTINGS["modules"])),
+        ("dashboard_modules", set(DEFAULT_SETTINGS["dashboard_modules"])),
+    ):
+        raw = values.get(key)
+        values[key] = (
+            list(dict.fromkeys(x for x in raw if isinstance(x, str) and x in allowed))
+            if isinstance(raw, list)
+            else list(DEFAULT_SETTINGS[key])
+        )
+    if not isinstance(values.get("skills"), list):
+        values["skills"] = []
+    else:
+        values["skills"] = [x for x in values["skills"] if isinstance(x, str)]
     return values
 
 

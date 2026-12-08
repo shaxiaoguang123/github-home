@@ -1,9 +1,11 @@
 import json
 import re
+from typing import Annotated, Any, Literal
 from urllib.parse import urlparse
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, HTTPException
+from pydantic import Field, StrictBool, model_validator
 from sqlalchemy.orm import Session
 
 from .auth import require_admin
@@ -11,8 +13,83 @@ from .common import DEFAULT_SETTINGS, audit, get_settings
 from .db import get_db
 from .file_usage import profile_ids
 from .models import Attachment, SiteSetting
+from .schemas import StrictModel
 
 router = APIRouter(prefix="/api/settings", tags=["settings"], dependencies=[Depends(require_admin)])
+
+ModuleName = Literal[
+    "home",
+    "about",
+    "projects",
+    "articles",
+    "notes",
+    "questions",
+    "algorithms",
+    "interviews",
+    "plans",
+    "analytics",
+    "pages",
+]
+HomeModule = Literal[
+    "intro",
+    "home",
+    "about",
+    "projects",
+    "articles",
+    "notes",
+    "questions",
+    "algorithms",
+    "interviews",
+    "plans",
+    "analytics",
+    "pages",
+]
+DashboardModule = Literal["today", "reviews", "heatmap", "goals", "recent"]
+SettingText = Annotated[str, Field(max_length=100_000)]
+
+
+class SettingsPatch(StrictModel):
+    """Validate members as well as containers before persisting site settings."""
+
+    site_name: SettingText | None = None
+    description: SettingText | None = None
+    nickname: SettingText | None = None
+    bio: SettingText | None = None
+    about: SettingText | None = None
+    hero_title: SettingText | None = None
+    hero_subtitle: SettingText | None = None
+    avatar: SettingText | None = None
+    logo: SettingText | None = None
+    favicon: SettingText | None = None
+    github: SettingText | None = None
+    contact: SettingText | None = None
+    footer: SettingText | None = None
+    font: SettingText | None = None
+    theme: Literal["light", "dark", "system"] | None = None
+    motion: Literal["standard", "enhanced", "reduced", "low"] | None = None
+    density: Literal["comfortable", "compact"] | None = None
+    accent_color: Annotated[str, Field(pattern=r"^#[0-9a-fA-F]{6}$")] | None = None
+    timezone: Annotated[str, Field(max_length=100)] | None = None
+    review_retention: Annotated[float, Field(ge=0.7, le=0.99, strict=True)] | None = None
+    review_daily_limit: Annotated[int, Field(ge=1, le=500, strict=True)] | None = None
+    modules: dict[ModuleName, StrictBool] | None = None
+    home_modules: list[HomeModule] | None = Field(None, max_length=100)
+    nav_order: list[ModuleName] | None = Field(None, max_length=100)
+    dashboard_modules: list[DashboardModule] | None = Field(None, max_length=100)
+    skills: list[Annotated[str, Field(max_length=120)]] | None = Field(None, max_length=100)
+    social_links: list[dict[str, Any]] | None = Field(None, max_length=30)
+    education: SettingText | list[dict[str, Any]] | None = None
+    navigation: list[dict[str, Any]] | None = Field(None, max_length=100)
+    page_titles: dict[str, str] | None = None
+    dashboard_sizes: dict[DashboardModule, Literal["normal", "wide"]] | None = None
+    dashboard_range: Annotated[int, Field(ge=1, le=365, strict=True)] | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def reject_explicit_null(cls, values):
+        if isinstance(values, dict) and any(value is None for value in values.values()):
+            raise ValueError("设置字段不能为 null；清空文字或列表请使用空字符串或空列表")
+        return values
 
 
 def safe_url(value):
@@ -101,7 +178,8 @@ def read_settings(db: Session = Depends(get_db)):
 
 
 @router.patch("")
-def patch_settings(payload: dict, db: Session = Depends(get_db)):
+def patch_settings(payload: SettingsPatch, db: Session = Depends(get_db)):
+    payload = payload.model_dump(exclude_unset=True)
     allowed = set(DEFAULT_SETTINGS) | {"navigation", "page_titles", "dashboard_sizes", "dashboard_range"}
     if set(payload) - allowed:
         raise HTTPException(422, {"message": "不支持的设置字段", "fields": list(set(payload) - allowed)})

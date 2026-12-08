@@ -181,8 +181,8 @@ def seed_demo(db):
             "body": '# RAII\n\n把资源的生命周期绑定到对象的生命周期。构造时获取资源，析构时释放资源。\n\n```cpp\nvoid read_file() {\n    std::ifstream input("notes.txt");\n    // 离开作用域时自动关闭文件。\n}\n```\n\n## 我的检查清单\n\n- [ ] 资源是否有明确所有者？\n- [ ] 异常发生时能否正确释放？\n- [ ] 是否可以避免裸指针所有权？\n\n这是一条可编辑的原创演示笔记。',
             "category_id": categories.get("C++ 开发"),
             "tags": ["C++", "RAII"],
-            "visibility": "public",
-            "status": "published",
+            "visibility": "private",
+            "status": "draft",
         },
         {
             "kind": "question",

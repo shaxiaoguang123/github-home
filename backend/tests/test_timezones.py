@@ -23,10 +23,10 @@ def test_sqlite_reload_exports_explicit_utc_across_modules(admin_client, db):
     question = ok(
         admin_client.post("/api/content", json={"kind": "question", "title": "时区回归题"}), 201
     )
-    note = ok(
+    article = ok(
         admin_client.post(
             "/api/content",
-            json={"kind": "note", "title": "公开时间", "visibility": "public", "status": "published"},
+            json={"kind": "article", "title": "公开时间", "visibility": "public", "status": "published"},
         ),
         201,
     )
@@ -47,7 +47,7 @@ def test_sqlite_reload_exports_explicit_utc_across_modules(admin_client, db):
     utc_value(ok(admin_client.get("/api/import"))["items"][0]["created_at"])
     utc_value(reloaded_job["updated_at"])
 
-    for path in [f"/api/content/{question['id']}", f"/api/public/content/{note['id']}"]:
+    for path in [f"/api/content/{question['id']}", f"/api/public/content/{article['id']}"]:
         content = ok(admin_client.get(path))
         utc_value(content["created_at"])
         utc_value(content["updated_at"])
