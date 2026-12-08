@@ -1,0 +1,35 @@
+{
+  "run_date": "2026-12-09",
+  "base_revision": "31dd4ac237d6a0c9553d7b190a5b16249ee2bc3e",
+  "application_code_revision": "b72b43ba6398264cc296a8ea0defce04c9d7ae00",
+  "test_tree_changes": ["frontend/e2e/v3_taxonomy.spec.ts"],
+  "browser_runs": [
+    {
+      "browser": "Playwright Chromium",
+      "command": "E2E_SUITE=flows pnpm --dir frontend exec playwright test e2e/v3_taxonomy.spec.ts --project=chromium --workers=1",
+      "playwright_tests": 1,
+      "passed": 1,
+      "failed": 0,
+      "test_duration_ms": 3300,
+      "process_duration_ms": 7900
+    },
+    {
+      "browser": "Playwright WebKit",
+      "command": "E2E_SUITE=flows E2E_WEBKIT=1 pnpm --dir frontend exec playwright test e2e/v3_taxonomy.spec.ts --project=webkit --workers=1",
+      "playwright_tests": 1,
+      "passed": 1,
+      "failed": 0,
+      "test_duration_ms": 3900,
+      "process_duration_ms": 8500
+    }
+  ],
+  "verified": [
+    "Edit a category's parent, alias, icon and sort value in the management UI",
+    "Merge the edited category into its parent",
+    "Transfer the linked question and alias to the target category"
+  ],
+  "limitations": [
+    "Color input, sibling reorder controls and tag merge UI were not individually exercised",
+    "Each browser run used an isolated E2E SQLite database"
+  ]
+}
