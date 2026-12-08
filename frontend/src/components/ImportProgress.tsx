@@ -56,6 +56,9 @@ function groupState(stage?: GroupProgress | null): State {
     return "attention";
   return stage.status === "completed" ? "done" : "active";
 }
+function groupRunning(stage?: GroupProgress | null) {
+  return stage?.status === "running" || !!stage?.parallel_running;
+}
 export function ImportProgress({ job: j }: { job: ImportJobProgress }) {
   const x = j.extraction,
     request = j.options?.automatic_request;
@@ -68,23 +71,41 @@ export function ImportProgress({ job: j }: { job: ImportJobProgress }) {
       ? "暂停派发"
       : "";
   const stages: { name: string; state: State; detail: string }[] = [];
-  const add = (name: string, state: State, detail = "") =>
+  const add = (name: string, state: State, detail = "", inFlight = false) =>
     stages.push({
       name,
-      state: scopeStatus && state === "active" ? "waiting" : state,
+      state:
+        scopeStatus &&
+        state === "active" &&
+        !(scopeStatus === "暂停派发" && inFlight)
+          ? "waiting"
+          : state,
       detail,
     });
   const interrupted = labels[j.status];
   add(
     "解析原文",
-    interrupted ? "attention" : parsing ? "active" : failedPages ? "attention" : "done",
+    interrupted
+      ? "attention"
+      : parsing
+        ? "active"
+        : failedPages
+          ? "attention"
+          : "done",
     j.status === "queued"
       ? scopeStatus || "排队中"
       : parsing
         ? j.progress + "%"
         : failedPages
-          ? j.page_count - failedPages + "/" + j.page_count + " 页 · " + failedPages + " 页失败"
+          ? j.page_count -
+            failedPages +
+            "/" +
+            j.page_count +
+            " 页 · " +
+            failedPages +
+            " 页失败"
           : interrupted || j.page_count + " 页",
+    j.status === "processing",
   );
   const audit = x?.stage === "独立复核";
   const concurrentAudit = x?.audit_progress;
@@ -126,6 +147,7 @@ export function ImportProgress({ job: j }: { job: ImportJobProgress }) {
         : j.status === "ready"
           ? "等待校对"
           : "",
+    !audit && groupRunning(x),
   );
   if (audit || x?.audit_requested || request?.reviewer)
     add(
@@ -148,6 +170,7 @@ export function ImportProgress({ job: j }: { job: ImportJobProgress }) {
             .filter(Boolean)
             .join("\n")
         : "",
+      groupRunning(reviewStep),
     );
   const passed = x?.format_passed || 0,
     review = x?.format_review || 0,
@@ -191,6 +214,16 @@ export function ImportProgress({ job: j }: { job: ImportJobProgress }) {
           : "",
     );
   function summary() {
+    if (scopeStatus === "暂停派发")
+      return [
+        scopeStatus,
+        j.status === "processing" ? "原文识别仍在处理" : "",
+        groupRunning(x) || groupRunning(concurrentAudit)
+          ? "已开始的模型任务仍在处理"
+          : "",
+      ]
+        .filter(Boolean)
+        .join(" · ");
     if (scopeStatus) return scopeStatus;
     if (interrupted) return interrupted;
     if (parsing) return j.status === "queued" ? "等待识别" : "正在识别";
@@ -232,7 +265,12 @@ export function ImportProgress({ job: j }: { job: ImportJobProgress }) {
   }
   const tone = stages.some((s) => s.state === "active")
     ? "active"
-    : !scopeStatus && saved && !pending && !unassigned && !failed && !j.error &&
+    : !scopeStatus &&
+        saved &&
+        !pending &&
+        !unassigned &&
+        !failed &&
+        !j.error &&
         !stages.some((s) => s.state === "attention")
       ? "done"
       : "attention";

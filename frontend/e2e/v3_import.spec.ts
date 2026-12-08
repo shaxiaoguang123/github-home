@@ -224,6 +224,7 @@ test("one authorization imports a file, audits it, generates only missing answer
   const address = server.address();
   if (!address || typeof address === "string")
     throw Error("missing provider port");
+  await page.addInitScript(() => localStorage.setItem("margin-theme", "system"));
   await login(page);
   const original = await (await page.request.get("/api/ai/config")).json();
   const id = "import-" + Date.now(),
@@ -303,6 +304,23 @@ test("one authorization imports a file, audits it, generates only missing answer
     await expect(
       page.getByRole("button", { name: "继续文件安全部分" }),
     ).toBeVisible();
+    await expect(page.locator(".intake-status")).toHaveText(
+      "暂停派发 · 已开始的模型任务仍在处理",
+    );
+    await expect(
+      page.getByLabel("导入进度").getByRole("listitem").filter({ hasText: "拆题分类" }),
+    ).toHaveAttribute("aria-current", "step");
+    for (const [width, height] of [[1440, 900], [390, 844]]) {
+      await page.setViewportSize({ width, height });
+      for (const theme of ["light", "dark"] as const) {
+        await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" });
+        await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+        await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+        await page.locator(".intake-status").scrollIntoViewIfNeeded();
+        await page.screenshot({ path: info.outputPath(`paused-inflight-${width}-${theme}.png`) });
+      }
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
     release();
     await page.reload();
     const mobile = await browser.newContext({

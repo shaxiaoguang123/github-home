@@ -1,6 +1,9 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import { expect, it } from "vitest";
-import { ImportProgress, type ImportJobProgress } from "../components/ImportProgress";
+import {
+  ImportProgress,
+  type ImportJobProgress,
+} from "../components/ImportProgress";
 
 const completed: ImportJobProgress = {
   status: "imported",
@@ -27,21 +30,100 @@ it("keeps a partially recognized import in the attention state", () => {
   const { container } = render(
     <ImportProgress job={{ ...completed, failed_pages: [2] }} />,
   );
-  expect(screen.getByText("部分页面待重识别")).toHaveAttribute("data-state", "attention");
-  expect(container.querySelector('[data-state="attention"] b')).toHaveTextContent("解析原文");
+  expect(screen.getByText("部分页面待重识别")).toHaveAttribute(
+    "data-state",
+    "attention",
+  );
+  expect(
+    container.querySelector('[data-state="attention"] b'),
+  ).toHaveTextContent("解析原文");
 });
 
 it("surfaces formatting review even after questions have been imported", () => {
   render(
     <ImportProgress
-      job={{ ...completed, extraction: { ...completed.extraction!, format_review: 1 } }}
+      job={{
+        ...completed,
+        extraction: { ...completed.extraction!, format_review: 1 },
+      }}
     />,
   );
-  expect(screen.getByText("Markdown 格式待核对")).toHaveAttribute("data-state", "attention");
+  expect(screen.getByText("Markdown 格式待核对")).toHaveAttribute(
+    "data-state",
+    "attention",
+  );
   expect(screen.getByText(/1 待核对/)).toBeVisible();
 });
 
 it("keeps a fully completed import in the completed state", () => {
   render(<ImportProgress job={completed} />);
   expect(screen.getByText("已入库")).toHaveAttribute("data-state", "done");
+});
+
+it("distinguishes paused dispatch from an in-flight request", () => {
+  const running = {
+    ...completed,
+    status: "ready",
+    result_ids: [],
+    scopes: [{ state: "paused" }],
+    extraction: { ...completed.extraction!, status: "running", done: 0 },
+  };
+  const { rerender } = render(<ImportProgress job={running} />);
+  expect(screen.getByText("暂停派发 · 已开始的模型任务仍在处理")).toBeVisible();
+  const stage = within(screen.getByLabelText("导入进度"))
+    .getByText("拆题分类")
+    .closest("li");
+  expect(stage).toHaveAttribute("aria-current", "step");
+
+  rerender(
+    <ImportProgress
+      job={{
+        ...running,
+        extraction: { ...running.extraction, status: "queued" },
+      }}
+    />,
+  );
+  expect(screen.getByText("暂停派发")).toBeVisible();
+  expect(stage).toHaveAttribute("data-state", "waiting");
+  expect(stage).not.toHaveAttribute("aria-current");
+});
+
+it("shows recognition already in progress while dispatch is paused", () => {
+  render(
+    <ImportProgress
+      job={{
+        ...completed,
+        status: "processing",
+        scopes: [{ state: "paused" }],
+        extraction: undefined,
+      }}
+    />,
+  );
+  expect(screen.getByText("暂停派发 · 原文识别仍在处理")).toBeVisible();
+  const stage = within(screen.getByLabelText("导入进度"))
+    .getByText("解析原文")
+    .closest("li");
+  expect(stage).toHaveAttribute("aria-current", "step");
+});
+
+it("shows running child groups during a pause but not after cancellation", () => {
+  const running = {
+    ...completed,
+    status: "ready",
+    scopes: [{ state: "paused" }],
+    extraction: {
+      ...completed.extraction!,
+      status: "queued",
+      done: 0,
+      parallel_running: 1,
+    },
+  };
+  const { rerender } = render(<ImportProgress job={running} />);
+  expect(screen.getByText("暂停派发 · 已开始的模型任务仍在处理")).toBeVisible();
+  const stage = within(screen.getByLabelText("导入进度"))
+    .getByText("拆题分类").closest("li");
+  expect(stage).toHaveAttribute("aria-current", "step");
+  rerender(<ImportProgress job={{ ...running, scopes: [{ state: "cancelled" }] }} />);
+  expect(screen.getByText("已停止剩余处理")).toBeVisible();
+  expect(stage).not.toHaveAttribute("aria-current");
 });
