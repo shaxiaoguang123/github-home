@@ -141,7 +141,7 @@ async function checkGroupRecovery(
           ]
         : ["What makes an index sparse", "How can a mutex prevent races"];
     const titles = names.map(
-      (title, i) => `###### ${i + 1}. ${unique(`${mode} ${title} ${browserName}`)}?`,
+      (title, i) => `###### ${i + 1}. ${title} (${browserName} ${randomUUID()})?`,
     );
     const body = titles
       .map(
