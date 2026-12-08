@@ -12,6 +12,8 @@
 
 程序回归包括 552 项非 OCR 后端测试，独立新增的带锚点原文导入和原有分组恢复共 5 项，以及 Chromium、WebKit 中相似题对照和不同运算符题目各 2 项。相同标题不同锚点的题继续人工判断，不能视作已自动判断语义重复。
 
+内存对照使用 9,999 条自编的高重复主题题和 1 条带锚点短题，依次检查 39 条其他候选和 1 条不同锚点的相同可见标题。旧版 `c196e86` 与当前查重各运行一次，Python tracemalloc 峰值均约 30.4 MiB，耗时分别 3.44 秒与 3.60 秒；39 条其他结果一致，新版发现了旧版漏掉的短题。该数据仅为本机单次合成检索的 Python 跟踪增量，不含进程其他内存、OCR、模型请求或真实题库，不能外推。
+
 基础四份输入来自作者已编写并公开的问答。Go 取 Types 到 Concurrency 的连续五节，共 36 题。Python 取 3.13.5 的完整 Design and History FAQ，共 28 题。Git 取 v2.51.0 的 Configuration 到 Cross-Platform Issues，共 22 题，独立覆盖 AsciiDoc 定义列表、锚点和例程。Python 与 Git 保持各自原始行并以纯文本上传。SQLite 取官方 FAQ 全部 28 道题，将可见正文转成原生 Word 标题、段落和预格式化示例。每份资料的版本、原始及导入 SHA-256、题干与答案的行号或段落号预先写入 [固定参考](PUBLIC_FAQ_FIXTURES.json)。
 
 - Go FAQ 内容许可为 CC BY 4.0，代码许可见原站说明。选用 Go 官方网站源码修订。 [Go FAQ](https://go.dev/doc/faq) · [源码](https://github.com/golang/website/blob/4442517f30af4a467ed3ae6477f428523546470c/_content/doc/faq.md#L507-L1405) · [Go 许可](https://go.dev/doc/copyright)
