@@ -49,3 +49,7 @@
 ## V3 导入分支：全量门禁复跑通过
 
 导入重构分支提交 `b72b43ba6398264cc296a8ea0defce04c9d7ae00`，run [48111648774](https://github.com/shaxiaoguang123/github-home/actions/runs/48111648774) 的 Flows 与 Visual 两个 job 均为 `success`。Flows job 后端 **573 passed**、前端单测 **73 passed**，Chromium 浏览器 **135 passed、3 skipped**；Visual job 的浏览器/截图/axe 套件 **13 passed**。两套 job 重复执行的后端与前端测试不重复累计。跳过项仍为配置好的联网阅读/单页视觉场景。此 run 覆盖 E2E PDF 同名隔离及跨平台图片插入 caret 修复；真实模型质量评测另行记录，未计入 CI 结果。
+
+## V3 响应式矩阵扩展：完整门禁通过
+
+测试提交 `db167432586e4ca8345e3c33965ced58d23588ab`，run [48141701490](https://github.com/shaxiaoguang123/github-home/actions/runs/48141701490) 的 Flows 与 Visual 两个 job 均为 `success`。Flows 后端 **573 passed**、前端 **73 passed**、Chromium 浏览器 **135 passed、3 skipped**（14.8 分钟）；Visual 浏览器/截图/axe **13 passed**（16.3 分钟）。Flows 含新增的13视口响应式分类矩阵，仍以一个 Playwright 用例执行；远端 CI 默认只跑 Chromium。WebKit 的相同矩阵及粘贴导入用例另在本机定向通过，结果见[响应式与导入记录](RESPONSIVE_IMPORT_MATRIX_2026-12-09.json)。该 run 不覆盖真实 API2 模型质量评测。

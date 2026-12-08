@@ -5,6 +5,7 @@
     "runs": {
       "chromium": {
         "base_revision": "344b8d1535a1af6df2ed3ea7b84dd6927d285a82",
+        "test_tree_changes": ["frontend/e2e/responsive.spec.ts"],
         "command": "E2E_SUITE=flows pnpm --dir frontend exec playwright test e2e/responsive.spec.ts --project=chromium",
         "playwright_tests": 1,
         "passed": 1,
@@ -13,6 +14,7 @@
       },
       "webkit": {
         "base_revision": "db167432586e4ca8345e3c33965ced58d23588ab",
+        "test_tree_changes": ["frontend/e2e/responsive.spec.ts", "frontend/playwright.config.ts"],
         "command": "E2E_SUITE=flows E2E_WEBKIT=1 pnpm --dir frontend exec playwright test e2e/responsive.spec.ts --project=webkit",
         "playwright_tests": 1,
         "passed": 1,
@@ -48,6 +50,7 @@
     "runs": {
       "chromium": {
         "base_revision": "344b8d1535a1af6df2ed3ea7b84dd6927d285a82",
+        "test_tree_changes": [],
         "command": "E2E_SUITE=flows pnpm --dir frontend exec playwright test e2e/v3_import.spec.ts --grep paste --project=chromium",
         "playwright_tests": 2,
         "passed": 2,
@@ -56,6 +59,7 @@
       },
       "webkit": {
         "base_revision": "db167432586e4ca8345e3c33965ced58d23588ab",
+        "test_tree_changes": ["frontend/playwright.config.ts"],
         "command": "E2E_SUITE=flows E2E_WEBKIT=1 pnpm --dir frontend exec playwright test e2e/v3_import.spec.ts --grep paste --project=webkit",
         "playwright_tests": 2,
         "passed": 2,
