@@ -175,5 +175,54 @@
     "answer_accuracy": 0.8637873754152824,
     "automatic_rate": 0.7906976744186046,
     "strict_gate": false
+  },
+  "saved_content_verification": {
+    "read_only": true,
+    "questions": 238,
+    "private_source_answers": 238,
+    "exact_formatted_questions": 238,
+    "checked_code_blocks": 248,
+    "exact_code_blocks": 248,
+    "problems": 0,
+    "database_integrity_failures": 0,
+    "foreign_key_violations": 0,
+    "files": {
+      "go": {
+        "questions": 0,
+        "private_source_answers": 0,
+        "formatted_questions": 0,
+        "checked_code_blocks": 0
+      },
+      "python": {
+        "questions": 24,
+        "private_source_answers": 24,
+        "formatted_questions": 24,
+        "checked_code_blocks": 23
+      },
+      "git": {
+        "questions": 20,
+        "private_source_answers": 20,
+        "formatted_questions": 20,
+        "checked_code_blocks": 8
+      },
+      "sqlite": {
+        "questions": 26,
+        "private_source_answers": 26,
+        "formatted_questions": 26,
+        "checked_code_blocks": 4
+      },
+      "js-zh": {
+        "questions": 142,
+        "private_source_answers": 142,
+        "formatted_questions": 142,
+        "checked_code_blocks": 153
+      },
+      "exercism-key": {
+        "questions": 26,
+        "private_source_answers": 26,
+        "formatted_questions": 26,
+        "checked_code_blocks": 60
+      }
+    }
   }
 }
