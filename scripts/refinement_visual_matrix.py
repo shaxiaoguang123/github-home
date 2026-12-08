@@ -337,9 +337,7 @@ async def main():
                         if await tab.count():
                             await tab.click()
                     elif action == "dossier":
-                        selects = page.locator("select")
-                        if await selects.count():
-                            await selects.last.select_option(str(project["id"]))
+                        await page.get_by_label("选择项目", exact=True).select_option(str(project["id"]))
                     await page.evaluate("document.fonts.ready")
                     await page.evaluate(
                         "() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))"

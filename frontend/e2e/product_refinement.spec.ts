@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { readFile } from "node:fs/promises";
 import { login, fillEditor, mutate, unique } from "./helpers";
 
 async function saveNew(page: Page) {
@@ -50,7 +51,7 @@ test("refinement A · UI trash search and restore retain question fields and col
   await page.getByRole("button", { name: "回收站", exact: true }).click();
   await expect(page.getByLabel("搜索内容")).toHaveValue(title);
   await expect(selected).toBeVisible();
-  await page.locator(".content-title-cell").filter({ hasText: title }).click();
+  await page.getByRole("button", { name: new RegExp(title) }).click();
   await page.getByRole("link", { name: "全屏查看" }).click();
   await expect(
     page.getByRole("heading", { name: title, exact: true }),
@@ -103,10 +104,7 @@ test("refinement E–F · project image authorization, genuine visitor preview a
     await page.getByLabel("上传项目封面", { exact: true }).setInputFiles({
       name: imageName,
       mimeType: "image/png",
-      buffer: Buffer.from(
-        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jL1sAAAAASUVORK5CYII=",
-        "base64",
-      ),
+      buffer: await readFile("../tests/fixtures/generated/chinese.png"),
     });
     const fileResponse = await uploaded;
     expect(fileResponse.ok(), await fileResponse.text()).toBeTruthy();

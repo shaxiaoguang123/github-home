@@ -15,6 +15,7 @@
 - `navigation-media-followup/`：媒体区域移入项目主内容后，桌面/平板/手机深浅主题定向复核。
 - `navigation-reader-followup/`：补充等待 Markdown 与答案加载完成后的题目阅读截图。
 - `navigation-race-regression/`、`navigation-race-fixed/`、`navigation-final-check/`：中央独立审查发现快速筛选/重复答案区后的失败记录与修复回归。
+- `navigation-final-targeted/`：固定产品提交 `7dcb681325399f09814b4e4b557328bb455d479e` 上的最终快速筛选与个人答案专项，结果和三张实际截图完整落盘。
 
 各目录 `results.json` 记录每条操作的通过/失败、视口、URL 和页面错误；`screenshots/` 保存真实截图。关键对照图由集成验收选择进入 `docs/testing/refinement/screenshots/`。不得将没有相应截图的浏览器或屏幕尺寸标为已验收。
 
@@ -110,6 +111,7 @@
 | 媒体定向复核 | 5/5 专项流程通过；18/18 截图，包含 1440/768/390 深浅主题；0 页面异常、0 横向溢出 | 媒体区移入主内容后实际复核，桌面不再只用狭窄右列、手机不再挤半列；匿名发布与封面继续通过；新增真实滚动恢复断言通过 |
 | 阅读定向复核 | 5/5 操作通过、12/12 截图完成；单独等待 `.loading-content` 消失，再采集全屏与侧详情的三尺寸深浅主题 | 已实际打开手机侧详情，题干/代码/公式加载完整。原骨架截图保留用于解释等待条件修正 |
 | 快速筛选严格复核 | `navigation-race-regression` 5/6 通过，快速筛选请求集合断言失败；加稳定查询条件后 `navigation-race-fixed` 6/6 通过、12/12 截图完成 | 前者 URL 已正确但旧 debounce 查询发出中间第 2 页请求；后者仅 1 条第 2 页请求，含 `q=Alpha/status=draft/sort=title`，总数 55、该页 25 条 |
+| 最终个人答案定向验收 | `navigation-final-targeted` 2/2 选定流程通过、其余 5 条明确跳过；exit 0、0 页面异常，三张截图完整写入 | 固定产品 SHA `7dcb681`，快速筛选精确请求通过；1440/390 均切换“我的答案”→撰写→保存→刷新→保存感悟→再次刷新，答案库/感悟保持单例与持久化 |
 
 第一轮旧脚本没有以退出码表达软断言失败，因此必须读取 `results.json`，不能以其 exit 0 声称通过。当前脚本遇到流程、截图或页面异常会返回非零退出码。
 
@@ -118,6 +120,8 @@
 中央原始 E2E 暴露了两个不能通过放宽定位解决的问题。其一，`useSearchParams` 的 setter 不是可累积的 React state queue，连续填写搜索、选择发布状态、选择排序可能共同读取旧 URL；新增单测在修复前明确失败（`q=null`），修复后同一事件内连续三次更新及浏览器后退再筛选均通过。真实浏览器进一步检出未稳定的 debounce 词触发中间请求，增加 query `enabled` 条件后精确请求断言通过。
 
 其二，本轮抽取的 `QuestionReader` 曾给兄弟 `AnswerLibrary` 和 `KnowledgeLinks` 使用相同的数字 key，导致 React 在内容重新验证时产生重复答案区。已改为不同前缀；新增 12 次重新验证/切题单测，断言答案库、来源、引用区始终各一个，并检查无重复 key 警告。实际浏览器同时严格检查侧栏返回后的唯一答案库/来源，不采用 `.first()` 规避。该缺陷属于本轮集成中发现并修复的问题，不计入旧报告 31 项原始问题。
+
+追加个人答案脚本第一次使用了过宽的 label 定位，匹配到 CodeMirror 容器与内部输入框；改为唯一 `role=textbox` 定位后真实写入、保存与刷新均通过，不修改原有业务断言。随后一次完整尝试的 7 条 UI 操作全部完成，但截图阶段因工作盘 `ENOSPC` 返回 exit 1，结果文件未成功保存，不能记为完整成功。保留该执行输出，并在空间恢复后于上述固定提交只重跑个人答案/快速筛选，2 条通过、5 条明确跳过。最终定向结果不覆盖先前完整两轮与中央生产 E2E。
 
 实际视觉复审重点：完整标题与代码/公式、桌面搜索排序同排、手机操作触摸高度、分页目录密度、项目选图弹窗、媒体区域空间使用、面试关联与复习入口、公开博客/项目不同布局、深色主题。两个主要轮次使用 **1440×900、768×1024、390×844** 的深浅模式。其余四种尺寸由中央完整矩阵记录。
 
@@ -145,6 +149,10 @@ python3 scripts/refinement_notebook_browser.py --output /tmp/margin-notebook-evi
 python3 scripts/refinement_navigation_browser.py --output /tmp/margin-navigation-evidence
 # 使用已构建 frontend/dist 时可加 --production；本专项记录使用开发服务。
 # 修复后的局部追检可用 --only project-editor,project-media-picker,public-project
+# 仅重跑关键业务并显式记录其他跳过：
+python3 scripts/refinement_navigation_browser.py \
+  --output /tmp/margin-navigation-targeted \
+  --flows rapid-filter-merging,personal-answer-single-instance --only none
 ```
 
 ## 7. 源码位置与外部依据

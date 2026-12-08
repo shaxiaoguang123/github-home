@@ -29,6 +29,9 @@ def main():
     parser.add_argument("--chromium", default="/tmp/chromium")
     parser.add_argument("--production", action="store_true")
     parser.add_argument("--only", default="", help="Comma separated visual page names; workflows still run")
+    parser.add_argument(
+        "--flows", default="", help="Comma separated workflow names; omitted workflows are explicitly skipped"
+    )
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
     args.output.mkdir(parents=True, exist_ok=True)
@@ -40,6 +43,7 @@ def main():
         "flows": [],
         "screenshots": [],
         "page_errors": [],
+        "git_commit": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip(),
     }
     processes = []
     base = "http://127.0.0.1:" + ("8157" if args.production else "5178")
@@ -219,6 +223,11 @@ def main():
                     }
 
                     def record(name, callback):
+                        if args.flows and name not in args.flows.split(","):
+                            result["flows"].append(
+                                {"name": name, "status": "skipped", "reason": "Not selected by --flows"}
+                            )
+                            return
                         started = time.perf_counter()
                         try:
                             detail = callback() or {}
@@ -275,6 +284,7 @@ def main():
                                 and query.get("sort") == ["title"]
                                 for query in page_two_urls
                             ), f"Unexpected page-two query parameters: {page_two_urls}"
+                            page.screenshot(path=str(shots / "rapid-filter-page2.png"), animations="disabled")
                             return {
                                 "query": "Alpha",
                                 "status": "draft",
@@ -375,6 +385,9 @@ def main():
                             page.get_by_role("button", name="保存感悟", exact=True).click()
                             expect(page.locator(".answer-reflection")).to_contain_text(
                                 f"合成学习感悟 {width}"
+                            )
+                            page.screenshot(
+                                path=str(shots / f"personal-answer-{width}.png"), animations="disabled"
                             )
                             page.reload()
                             expect(library).to_have_count(1)
