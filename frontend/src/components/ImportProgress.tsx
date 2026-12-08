@@ -219,6 +219,7 @@ export function ImportProgress({ job: j }: { job: ImportJobProgress }) {
     if (failed) return "答案待处理";
     if (failedPages) return "部分页面待重识别";
     if (j.error) return "需要检查";
+    if (review) return "Markdown 格式待核对";
     if (unassigned || pending)
       return [
         unassigned ? unassigned + " 块原文待处理" : "",
@@ -231,7 +232,8 @@ export function ImportProgress({ job: j }: { job: ImportJobProgress }) {
   }
   const tone = stages.some((s) => s.state === "active")
     ? "active"
-    : !scopeStatus && saved && !pending && !unassigned && !failed && !j.error
+    : !scopeStatus && saved && !pending && !unassigned && !failed && !j.error &&
+        !stages.some((s) => s.state === "attention")
       ? "done"
       : "attention";
   const fraction = parsing
