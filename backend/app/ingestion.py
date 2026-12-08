@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import heapq
 import re
 from collections import defaultdict
 from typing import Literal
@@ -82,7 +83,7 @@ def mark_duplicates(db, drafts, *, same_batch_ids=()):
     def grams(title):
         return {title[i : i + 3] for i in range(len(title) - 2)} if len(title) >= 7 else set()
 
-    exact, titles, fingerprints = {}, {}, {}
+    exact, titles, fingerprints, gram_ids = {}, {}, {}, {}
     postings = defaultdict(list)
     for cid, title in db.execute(
         select(Content.id, Content.title)
@@ -93,8 +94,10 @@ def mark_duplicates(db, drafts, *, same_batch_ids=()):
         exact.setdefault(key, cid)
         if cid not in same_batch_ids:
             titles[cid] = title
-            fingerprints[cid] = grams(key)
-            for gram in fingerprints[cid]:
+            fingerprints[cid] = set()
+            for gram in grams(key):
+                ident = gram_ids.setdefault(gram, len(gram_ids))
+                fingerprints[cid].add(ident)
                 postings[gram].append(cid)
     for draft in drafts:
         key = _normalized(draft["title"])
@@ -103,13 +106,17 @@ def mark_duplicates(db, drafts, *, same_batch_ids=()):
         # Even common grams must remain searchable when a large bank shares a topic.
         rare = sorted((g for g in tokens if postings.get(g)), key=lambda g: (len(postings[g]), g))[:4]
         candidates = {cid for g in rare for cid in postings[g] if cid != duplicate}
-        ranked = []
-        for cid in candidates:
-            other = fingerprints[cid]
-            similarity = 2 * len(tokens & other) / (len(tokens) + len(other))
-            if similarity >= 0.72:
-                ranked.append((-similarity, cid))
-        draft["similar_questions"] = [{"id": cid, "title": titles[cid]} for _, cid in sorted(ranked)[:3]]
+        known_tokens = {gram_ids[gram] for gram in tokens if gram in gram_ids}
+
+        def qualifying():
+            for cid in candidates:
+                other = fingerprints[cid]
+                similarity = 2 * len(known_tokens & other) / (len(tokens) + len(other))
+                if similarity >= 0.72:
+                    yield -similarity, cid
+
+        ranked = heapq.nsmallest(3, qualifying())
+        draft["similar_questions"] = [{"id": cid, "title": titles[cid]} for _, cid in ranked]
         draft["duplicate_id"] = duplicate
         flags = [f for f in draft.get("flags", []) if f != "duplicate_candidate"]
         draft["flags"] = [*flags, "duplicate_candidate"] if duplicate or ranked else flags

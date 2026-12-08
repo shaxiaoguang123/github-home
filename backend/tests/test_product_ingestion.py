@@ -222,14 +222,17 @@ def test_similar_candidates_never_preselect_a_question(admin_client, db):
 def test_similar_candidates_are_found_when_all_postings_are_common(admin_client, db):
     from app.models import Content
 
-    for n in range(140):
-        db.add(Content(kind="question", title=f"Explain shared database lock timeout case {n}"))
+    questions = [Content(kind="question", title=f"Explain shared database lock timeout case {n}") for n in range(140)]
+    db.add_all(questions)
     db.flush()
     (candidate,) = ingestion.mark_duplicates(db, [{"title": "Explain shared database lock timeout case"}])
     assert candidate["duplicate_id"] is None
     assert "duplicate_candidate" in candidate["flags"]
-    assert len(candidate["similar_questions"]) == 3
-    assert all(item["title"].startswith("Explain shared database lock timeout case ") for item in candidate["similar_questions"])
+    assert [item["id"] for item in candidate["similar_questions"]] == [q.id for q in questions[:3]]
+    (excluded,) = ingestion.mark_duplicates(
+        db, [{"title": "Explain shared database lock timeout case"}], same_batch_ids=[questions[0].id]
+    )
+    assert [item["id"] for item in excluded["similar_questions"]] == [q.id for q in questions[1:4]]
 
 
 def test_sources_are_private_and_require_a_question(client):
