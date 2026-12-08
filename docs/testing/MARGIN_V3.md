@@ -88,3 +88,13 @@ uv run python scripts/v3_import_pilot.py --live-api2 --api-file /path/to/.api --
 - 中间回归出现复核任务沿用旧上限的问题，统一在创建任务时判断后重新测试。跨页校对测试曾因直接填充可编辑 DOM 多出尾换行，改用全选和文本输入，保留数据库原文精确断言。取消任务的状态断言移至新的进度区。
 
 最终执行 `bash scripts/test.sh --ocr`，Ruff、类型检查、Lint、生产构建通过，后端 266 项、CPU OCR 11 项、Vitest 65 项通过。在 frontend 执行 `E2E_WEBKIT=1 pnpm exec playwright test v3_import.spec.ts v3_sizes.spec.ts v2_ingestion.spec.ts product_review.spec.ts workspace.spec.ts`，30 项全部通过。WebKit 和 Chromium 均覆盖 V3 粘贴、任务阶段和尺寸矩阵，旧流程由 Chromium 验证。检查了桌面与手机亮暗截图。未做实体手机或系统文件管理器剪贴板联调。
+
+## 笔记公式与图片位置
+
+行内及块级 LaTeX 公式用原有 Markdown 定界保存，编辑弹窗可预览和取消。公式插在文末时，编辑器为继续输入保留的空段不写入正文。已有文档若无法安全按原文往返，仍可通过源码编辑。公式和附件更新沿用原笔记的自动保存与版本机制。公式渲染使用本地 KaTeX，禁用受信任命令。 [Tiptap 公式组件](https://tiptap.dev/docs/editor/extensions/nodes/mathematics)
+
+图片正在上传时，用编辑事务跟踪原位置。光标移开后，继续编辑其他段落不会改变图片的插入目标。测试暂停真实上传请求，完成前置和后置编辑后放行。浏览器随后拖动图片，读取真实 SQLite 对应的 API 确认正文顺序，刷新再次核对。位置菜单和上移、下移仍可用于调整图片。
+
+中间回归发现公式弹窗取消后立刻重开会丢失点击，改用数学节点提供的点击处理。末尾插公式时多出的两个换行已通过正文逐字符比较捕获并修复。快照检查还发现初始公式预览漏载 KaTeX 样式，增加样式加载和实际显示断言。图片位置测试用方向键设置起始光标，避免浏览器对 Home 键的不同处理。
+
+最终源码 `dabc647` 的 Chromium 和 WebKit 笔记编辑与尺寸矩阵合计 12 项通过，测试使用真实服务及 SQLite。前端类型检查、Lint、65 项单测与构建通过。笔记目录、回收站和发布版本相关后端 3 项通过。已检查桌面亮色及手机暗色公式弹窗。手机真机、直接长按图片拖动仍待完成。
