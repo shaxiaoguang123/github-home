@@ -6342,3 +6342,9 @@ label.project-upload input[type=file] { position: absolute; inset: 0; width: 100
 .interview-extra-details > .field > .field-label {
   font-size: 14px;
 }
+
+/* Keep pasted identifiers and long plan text inside the existing card grid. */
+.plans-layout > .plan-card {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
