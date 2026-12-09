@@ -78,6 +78,7 @@ test("notes, practice and plans work while non-local browser requests are blocke
   expect(history.total).toBe(2);
 
   const today = new Date().toISOString().slice(0, 10);
+  const tomorrow = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
   const planTitle = unique("断网学习计划");
   await page.goto("/workspace/plans");
   await page.getByRole("tab", { name: /^短期计划/ }).click();
@@ -87,13 +88,67 @@ test("notes, practice and plans work while non-local browser requests are blocke
   await dialog.getByLabel("计划类型", { exact: true }).selectOption("short");
   await dialog.getByLabel("周期", { exact: true }).selectOption("每周");
   await dialog.getByLabel("开始日期", { exact: true }).fill(today);
-  await dialog.getByLabel("截止日期", { exact: true }).fill(today);
+  await dialog
+    .getByLabel("截止日期", { exact: true })
+    .fill(new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10));
   await fillEditor(page, "离线时创建的本地学习计划。");
   await dialog.getByRole("button", { name: "保存计划", exact: true }).click();
   await expect(dialog).toBeHidden();
-  expect(
-    (await (await page.request.get("/api/plans")).json()).items.some(
-      (item: { title: string }) => item.title === planTitle,
-    ),
-  ).toBe(true);
+  const plan = (await (await page.request.get("/api/plans")).json()).items.find(
+    (item: { title: string }) => item.title === planTitle,
+  );
+  expect(plan).toBeTruthy();
+  await page
+    .locator(".plan-card")
+    .filter({
+      has: page.getByRole("heading", { name: planTitle, exact: true }),
+    })
+    .getByRole("link", { name: "查看任务", exact: true })
+    .click();
+
+  const taskTitle = unique("断网计划任务");
+  await page.getByRole("button", { name: "新建任务", exact: true }).click();
+  const taskDialog = page.getByRole("dialog", { name: "新建学习任务" });
+  await taskDialog.getByLabel("任务标题", { exact: true }).fill(taskTitle);
+  await taskDialog
+    .getByLabel("关联计划", { exact: true })
+    .selectOption(String(plan.id));
+  await taskDialog.getByLabel("截止日期", { exact: true }).fill(today);
+  await taskDialog.getByLabel("预计学习分钟", { exact: true }).fill("20");
+  await taskDialog.getByLabel("优先级", { exact: true }).selectOption("medium");
+  const taskCreated = page.waitForResponse(
+    (response) =>
+      response.url().endsWith("/api/tasks") &&
+      response.request().method() === "POST",
+  );
+  await taskDialog
+    .getByRole("button", { name: "保存任务", exact: true })
+    .click();
+  const createdResponse = await taskCreated;
+  expect(createdResponse.ok()).toBeTruthy();
+  const task = await createdResponse.json();
+  await expect(taskDialog).toBeHidden();
+
+  const taskRow = page
+    .locator(".task-work-list .task-row")
+    .filter({ hasText: taskTitle });
+  await taskRow.getByRole("button", { name: "编辑任务" }).click();
+  const editTask = page.getByRole("dialog", { name: "编辑学习任务" });
+  await editTask.getByLabel("截止日期", { exact: true }).fill(tomorrow);
+  await editTask.getByLabel("预计学习分钟", { exact: true }).fill("40");
+  await editTask.getByLabel("优先级", { exact: true }).selectOption("high");
+  const taskUpdated = page.waitForResponse(
+    (response) =>
+      response.url().endsWith(`/api/tasks/${task.id}`) &&
+      response.request().method() === "PATCH",
+  );
+  await editTask.getByRole("button", { name: "保存任务", exact: true }).click();
+  const updated = await (await taskUpdated).json();
+  expect(updated).toMatchObject({
+    due_date: tomorrow,
+    estimated_minutes: 40,
+    priority: "high",
+  });
+  await expect(editTask).toBeHidden();
+  expect([...externalOrigins]).toEqual(["https://offline.invalid"]);
 });

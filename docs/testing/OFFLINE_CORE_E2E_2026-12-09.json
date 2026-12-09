@@ -1,6 +1,6 @@
 {
   "run_date": "2026-12-09",
-  "base_revision": "81ec6d84d23d5017e9adec7852e92f908c777078",
+  "base_revision": "1847374cb3f841469921ec38037d836320844e4b",
   "application_code_revision": "05c65506be0c813e366305a79a8a82dd6402834b",
   "test_tree_changes": ["frontend/e2e/v3_offline_core.spec.ts"],
   "network_scope": "Block every browser request outside the local application origin while the local service remains reachable",
@@ -11,7 +11,7 @@
       "playwright_tests": 1,
       "passed": 1,
       "failed": 0,
-      "test_duration_ms": 15400
+      "test_duration_ms": 17100
     },
     {
       "browser": "Playwright WebKit",
@@ -19,13 +19,14 @@
       "playwright_tests": 1,
       "passed": 1,
       "failed": 0,
-      "test_duration_ms": 15700
+      "test_duration_ms": 18100
     }
   ],
   "verified": [
     "Save and reload a local Markdown note",
     "Submit a self-rating from the local FSRS review queue and retain its review log",
-    "Create a study plan through the local UI and verify it is stored",
+    "Create a study plan and linked task through the local UI",
+    "Edit the task deadline, estimated minutes and priority through the local UI and verify persistence",
     "Block the intentional external connectivity probe and verify no other browser origin is requested"
   ],
   "limitations": [
