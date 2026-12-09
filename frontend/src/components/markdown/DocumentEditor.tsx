@@ -88,6 +88,41 @@ function syncNativeTextSelection(view: EditorView) {
     view.dispatch(view.state.tr.setSelection(selection));
 }
 
+type NativeSelection = Selection & {
+  modify?: (
+    alter: "move" | "extend",
+    direction: "backward" | "forward",
+    granularity: "lineboundary" | "documentboundary",
+  ) => void;
+};
+
+// Use the browser's own visual-line geometry, then commit that native caret
+// before ProseMirror's short post-focus recovery can restore the old range.
+function moveNativeBoundary(view: EditorView, event: KeyboardEvent) {
+  if (view.isDestroyed || view.composing || event.isComposing) return false;
+  const selection = view.dom.ownerDocument.getSelection() as NativeSelection | null;
+  if (
+    !selection?.modify ||
+    !selection.anchorNode ||
+    !selection.focusNode ||
+    !view.dom.contains(selection.anchorNode) ||
+    !view.dom.contains(selection.focusNode)
+  )
+    return false;
+  try {
+    selection.modify(
+      event.shiftKey ? "extend" : "move",
+      event.key === "Home" ? "backward" : "forward",
+      event.ctrlKey || event.metaKey ? "documentboundary" : "lineboundary",
+    );
+  } catch {
+    return false;
+  }
+  event.preventDefault();
+  syncNativeTextSelection(view);
+  return true;
+}
+
 export default function DocumentEditor(
   props: Parameters<typeof RichDocument>[0],
 ) {
@@ -123,7 +158,6 @@ function RichDocument({
     [menu, show] = useState(false),
     [blocked, block] = useState(false);
   const [draggingImage, setDraggingImage] = useState(false);
-  const nativeBoundaryCleanup = useRef<(() => void) | null>(null);
   const [formula, setFormula] = useState<{
     kind: FormulaKind;
     latex: string;
@@ -161,43 +195,8 @@ function RichDocument({
       attributes: { class: "markdown v3-document", "aria-label": "文档正文" },
       handleDOMEvents: {
         keydown: (view, event) => {
-          clearNativeBoundary();
-          if (
-            !event.isComposing &&
-            !view.composing &&
-            ["Home", "End"].includes(event.key)
-          ) {
-            // Register only while a native boundary key is held. The event's
-            // view is mounted; a React effect may run before Tiptap has a view.
-            const document = view.dom.ownerDocument;
-            const window = document.defaultView;
-            const syncBoundarySelection = () => syncNativeTextSelection(view);
-            // selectionchange may precede keyup. Capture the intentional native
-            // caret before recent-focus recovery restores the previous range.
-            document.addEventListener("selectionchange", syncBoundarySelection, true);
-            window?.addEventListener("blur", clearNativeBoundary);
-            nativeBoundaryCleanup.current = () => {
-              document.removeEventListener("selectionchange", syncBoundarySelection, true);
-              window?.removeEventListener("blur", clearNativeBoundary);
-            };
-          }
-          return false;
-        },
-        keyup: (view, event) => {
-          if (!["Home", "End"].includes(event.key)) return false;
-          clearNativeBoundary();
-          // Keyup can arrive before selectionchange. Read the browser's actual
-          // result, retaining native wrapped-line and Shift/Ctrl/Meta semantics.
-          if (!event.isComposing) syncNativeTextSelection(view);
-          return false;
-        },
-        blur: () => {
-          clearNativeBoundary();
-          return false;
-        },
-        compositionstart: () => {
-          clearNativeBoundary();
-          return false;
+          if (event.key !== "Home" && event.key !== "End") return false;
+          return moveNativeBoundary(view, event);
         },
       },
       handleKeyDown: (_, e) => {
@@ -246,18 +245,6 @@ function RichDocument({
       },
     },
   });
-  function clearNativeBoundary() {
-    nativeBoundaryCleanup.current?.();
-    nativeBoundaryCleanup.current = null;
-  }
-  useEffect(() => {
-    // Do not access editor.view during mount or teardown. Tiptap can briefly
-    // expose an editor without a mounted view when React remounts the document.
-    return () => {
-      nativeBoundaryCleanup.current?.();
-      nativeBoundaryCleanup.current = null;
-    };
-  }, [editor]);
   useLayoutEffect(() => {
     if (!editor || value === last.current) return;
     const initial = last.current === null;
