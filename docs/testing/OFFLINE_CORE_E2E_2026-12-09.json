@@ -1,0 +1,36 @@
+{
+  "run_date": "2026-12-09",
+  "base_revision": "81ec6d84d23d5017e9adec7852e92f908c777078",
+  "application_code_revision": "05c65506be0c813e366305a79a8a82dd6402834b",
+  "test_tree_changes": ["frontend/e2e/v3_offline_core.spec.ts"],
+  "network_scope": "Block every browser request outside the local application origin while the local service remains reachable",
+  "browser_runs": [
+    {
+      "browser": "Playwright Chromium",
+      "command": "E2E_SUITE=flows pnpm --dir frontend exec playwright test e2e/v3_offline_core.spec.ts --project=chromium --workers=1 --reporter=line",
+      "playwright_tests": 1,
+      "passed": 1,
+      "failed": 0,
+      "test_duration_ms": 15400
+    },
+    {
+      "browser": "Playwright WebKit",
+      "command": "E2E_SUITE=flows E2E_WEBKIT=1 pnpm --dir frontend exec playwright test e2e/v3_offline_core.spec.ts --project=webkit --workers=1 --reporter=line",
+      "playwright_tests": 1,
+      "passed": 1,
+      "failed": 0,
+      "test_duration_ms": 15700
+    }
+  ],
+  "verified": [
+    "Save and reload a local Markdown note",
+    "Submit a self-rating from the local FSRS review queue and retain its review log",
+    "Create a study plan through the local UI and verify it is stored",
+    "Block the intentional external connectivity probe and verify no other browser origin is requested"
+  ],
+  "limitations": [
+    "The local application service remained reachable; operating-system networking was not disabled",
+    "Physical devices and cross-device access were not tested",
+    "Each run used an isolated E2E SQLite database"
+  ]
+}
