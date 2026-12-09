@@ -1,0 +1,36 @@
+{
+  "run_date": "2026-12-09",
+  "base_revision": "651c2f89b56b62d2bb86cd88116baf567286424a",
+  "application_code_revision": "651c2f89b56b62d2bb86cd88116baf567286424a",
+  "test_tree_changes": ["frontend/e2e/v3_study.spec.ts"],
+  "viewport": { "width": 390, "height": 844 },
+  "theme": "dark",
+  "reduced_motion": true,
+  "browser_runs": [
+    {
+      "browser": "Playwright Chromium",
+      "command": "pnpm --dir frontend exec playwright test e2e/v3_study.spec.ts --project=chromium --workers=1 --reporter=line",
+      "playwright_tests": 1,
+      "passed": 1,
+      "failed": 0,
+      "test_duration_ms": 7500
+    },
+    {
+      "browser": "Playwright WebKit",
+      "command": "E2E_WEBKIT=1 pnpm --dir frontend exec playwright test e2e/v3_study.spec.ts --project=webkit --workers=1 --reporter=line",
+      "playwright_tests": 1,
+      "passed": 1,
+      "failed": 0,
+      "test_duration_ms": 9000
+    }
+  ],
+  "verified": [
+    "Create and end a focus session through the UI",
+    "Correct an ended session through the UI and verify its title, duration and note are persisted",
+    "Edit and save the daily Markdown reflection, reload and verify the saved content"
+  ],
+  "limitations": [
+    "Each run used an isolated E2E SQLite database; no personal database was changed",
+    "These browser runs do not cover physical devices, cross-device synchronization or the remaining study maintenance controls"
+  ]
+}
