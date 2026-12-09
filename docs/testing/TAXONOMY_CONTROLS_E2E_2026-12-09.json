@@ -1,0 +1,33 @@
+{
+  "run_date": "2026-12-09",
+  "base_revision": "cebfc9b6713c22dbe8256ff2190ed8d954c09b7c",
+  "application_code_revision": "05c65506be0c813e366305a79a8a82dd6402834b",
+  "test_tree_changes": ["frontend/e2e/v3_taxonomy.spec.ts"],
+  "browser_runs": [
+    {
+      "browser": "Playwright Chromium",
+      "command": "E2E_SUITE=flows pnpm --dir frontend exec playwright test e2e/v3_taxonomy.spec.ts --project=chromium --workers=1 --reporter=line",
+      "playwright_tests": 2,
+      "passed": 2,
+      "failed": 0,
+      "test_duration_ms": 11400
+    },
+    {
+      "browser": "Playwright WebKit",
+      "command": "E2E_SUITE=flows E2E_WEBKIT=1 pnpm --dir frontend exec playwright test e2e/v3_taxonomy.spec.ts --project=webkit --workers=1 --reporter=line",
+      "playwright_tests": 2,
+      "passed": 2,
+      "failed": 0,
+      "test_duration_ms": 12500
+    }
+  ],
+  "verified": [
+    "Edit category parent, alias, icon, sort value and color, then merge it while preserving question assignment",
+    "Reorder root sibling categories through the up/down controls",
+    "Edit a tag color and merge the tag, carrying its alias and linked question tag to the target"
+  ],
+  "limitations": [
+    "Sibling reordering was exercised for root categories; nested sibling order was not separately tested",
+    "Each browser run used an isolated E2E SQLite database"
+  ]
+}
