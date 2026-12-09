@@ -1,0 +1,33 @@
+{
+  "run_date": "2026-12-09",
+  "base_revision": "4e1c31fd76f1bbd41382d54ccb3038ba455e90d0",
+  "application_code_revision": "05c65506be0c813e366305a79a8a82dd6402834b",
+  "test_tree_changes": ["frontend/e2e/v3_review_controls.spec.ts"],
+  "browser_runs": [
+    {
+      "browser": "Playwright Chromium",
+      "command": "E2E_SUITE=flows pnpm --dir frontend exec playwright test e2e/v3_review_controls.spec.ts --project=chromium --workers=1 --reporter=line",
+      "playwright_tests": 1,
+      "passed": 1,
+      "failed": 0,
+      "test_duration_ms": 8400
+    },
+    {
+      "browser": "Playwright WebKit",
+      "command": "E2E_SUITE=flows E2E_WEBKIT=1 pnpm --dir frontend exec playwright test e2e/v3_review_controls.spec.ts --project=webkit --workers=1 --reporter=line",
+      "playwright_tests": 1,
+      "passed": 1,
+      "failed": 0,
+      "test_duration_ms": 9200
+    }
+  ],
+  "verified": [
+    "Pause and resume a review card through the UI",
+    "Set a future review date through the UI and verify persistence",
+    "Confirm review reset, verify the count returns to zero and retain the review history"
+  ],
+  "limitations": [
+    "Each browser run used an isolated E2E SQLite database",
+    "Plan task maintenance controls and physical devices were not covered by this run"
+  ]
+}

@@ -16,6 +16,8 @@
 
 本地学习数据维护补充 E2E 在 390×844 深色、减少动态视图下分别通过 Chromium 与 WebKit，各 1/1。用 UI 开始／结束专注，修正已结束记录并核对持久化，再编辑每日 Markdown 复盘、保存、刷新后核对。每次运行使用隔离 SQLite；FSRS 手动控制和部分计划任务维护仍未覆盖。见[学习记录维护结果](STUDY_MAINTENANCE_E2E_2026-12-09.json)。
 
+FSRS 维护补充 E2E 在 Chromium 与 WebKit 各 1/1，通过真实界面暂停、恢复、调整下次复习日期并确认重置；重置后计数归零，复习历史保留。每次运行使用隔离 SQLite。见[FSRS 控件结果](REVIEW_CONTROLS_E2E_2026-12-09.json)。
+
 分类维护补充 E2E 在 Chromium、WebKit 各 2/2 通过，覆盖分类和标签颜色、根级同级移动、分类／标签合并及关联题目迁移。标签合并后，题目标签与来源别名均正确。每次运行使用隔离 SQLite。见[分类控件结果](TAXONOMY_CONTROLS_E2E_2026-12-09.json)。
 
 ## 智能导入增量
