@@ -62,6 +62,10 @@
 
 测试提交 `0f136ed8b60aa2006e611f144095dfcbfeb76638`，run [48177976311](https://github.com/shaxiaoguang123/github-home/actions/runs/48177976311) 的两个 job 均为 `success`。Flows 后端 **575 passed**、前端 **73 passed**、Chromium 浏览器 **139 passed、3 skipped**（14.7 分钟）；Visual 后端 **575 passed**、前端 **73 passed**、浏览器/截图/axe **13 passed**（17.5 分钟）。新增的 HTTP 503 参数与其他结果未知恢复用例一起进入全量后端测试。两个 job 重复执行的后端和前端项不重复累计；CI 仍使用 provider 测试替身，不替代真实模型质量评测。
 
-## V3 分类维护回归：最新完整门禁通过
+## V3 分类维护回归
 
 测试提交 `236d0453f06ad4cd654a9203be4ddf0fd11da9c2`，run [48186661312](https://github.com/shaxiaoguang123/github-home/actions/runs/48186661312) 的 Flows 与 Visual 均为 `success`。Flows 后端 **575 passed**、前端 **73 passed**、Chromium 浏览器 **140 passed、3 skipped**（17.9 分钟）；Visual 后端 **575 passed**、前端 **73 passed**、浏览器/截图/axe **13 passed**（16.4 分钟）。本轮 E2E 覆盖分类父级／别名／图标／排序编辑、关联题目随分类合并迁移，以及 HTTP 502／503 的未知结果恢复。CI 的 provider 仍是测试替身，不替代真实模型质量评测。
+
+## V3 学习记录维护：最新完整门禁通过
+
+测试提交 `4cd6e2e6c235285e09452398f015092905adf493`，run [48199746645](https://github.com/shaxiaoguang123/github-home/actions/runs/48199746645) 的 Flows 与 Visual 均为 `success`。Flows 后端 **575 passed**、前端 **73 passed**、Chromium 浏览器 **141 passed、3 skipped**（17.4 分钟）；Visual 后端 **575 passed**、前端 **73 passed**、浏览器／截图／axe **13 passed**（15.9 分钟）。本轮新增 E2E 在隔离 SQLite 和 390×844 深色、减少动态视图下实际修正结束的学习记录并保存每日复盘；本地 Chromium 与 WebKit 各 1/1 通过。CI 使用 provider 测试替身，不替代真实模型质量评测。
