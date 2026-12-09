@@ -92,6 +92,9 @@ function Blog({
 
 function Project({ body, extra }: ReadingContent) {
   const stack = list(extra.tech_stack);
+  const cover = /^\/api\/files\/\d+\/download$/.test(text(extra.cover))
+    ? text(extra.cover)
+    : "";
   return (
     <div className="project-brief">
       <aside aria-label="项目档案" className="project-facts">
@@ -107,12 +110,17 @@ function Project({ body, extra }: ReadingContent) {
         <SiteLink url={extra.demo_url}>在线体验</SiteLink>
       </aside>
       <div>
+        {cover && (
+          <div className="project-cover">
+            <Markdown content={`![项目封面](${cover})`} />
+          </div>
+        )}
         {text(extra.summary) && (
           <p className="project-summary">{text(extra.summary)}</p>
         )}
         <Markdown images={extra.image_layout} content={body} />
         {list(extra.images)
-          .filter((u) => /^\/api\/files\/\d+\/download$/.test(u))
+          .filter((u) => u !== cover && /^\/api\/files\/\d+\/download$/.test(u))
           .map((url, i) => (
             <Markdown key={url + i} content={`![项目截图 ${i + 1}](${url})`} />
           ))}

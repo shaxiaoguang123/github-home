@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from fastapi.responses import Response
 from pydantic import ValidationError
 from sqlalchemy import String, case, cast, func, or_, select, text
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, load_only
 
 from .answer_models import AnswerEntry, AnswerRevision, QuestionReflection
 from .answers import entries_stmt, followup_text, public_answer, sync_legacy
@@ -27,6 +27,7 @@ from .models import (
     Content,
     ContentCreateReceipt,
     ContentRevision,
+    ImportJob,
     LearningEvent,
     PersonalState,
     PublicFileReuse,
@@ -37,7 +38,15 @@ from .models import (
     Tag,
     utcnow,
 )
-from .schemas import BatchContent, ContentIn, ContentPatch, PersonalPatch
+from .schemas import (
+    BatchContent,
+    ContentIn,
+    ContentListItem,
+    ContentPatch,
+    PersonalPatch,
+    PublicationFiles,
+    RestoreContent,
+)
 
 router = APIRouter(prefix="/api/content", tags=["content"], dependencies=[Depends(require_admin)])
 CONTENT_FIELDS = list(ContentIn.model_fields)
@@ -78,6 +87,16 @@ PUBLIC_EXTRA = {
     "language",
     "approach",
     "boundaries",
+}
+LIST_OMITTED_FIELDS = {
+    "answer",
+    "oral_answer",
+    "explanation",
+    "followups",
+    "code",
+    "personal_notes",
+    "pitfalls",
+    "source",
 }
 
 
@@ -151,9 +170,9 @@ def rebuild_fts(db):
         index_content(db, c)
 
 
-def content_search_condition(db, q, public=False):
+def content_search_condition(db, q, public=False, *, indexed=True):
     q = q.strip()[:200]
-    if len(q) >= 3 and db.bind.dialect.name == "sqlite":
+    if indexed and len(q) >= 3 and db.bind.dialect.name == "sqlite":
         phrase = '"' + q.replace('"', '""') + '"'
         if public:
             phrase = "{title body tags} : " + phrase
@@ -279,8 +298,8 @@ def record_revision(db, c, reason):
     record_files(db, revision, set(data["attachment_ids"]) | inline_ids(data))
 
 
-def content_view(db, c, public=False):
-    values = serialize(c)
+def content_view(db, c, public=False, *, lookups=None, summary=False):
+    values = serialize(c, exclude=LIST_OMITTED_FIELDS if summary else ())
     if public:
         result = {k: v for k, v in values.items() if k in PUBLIC_FIELDS}
         if c.kind == "question":
@@ -295,14 +314,24 @@ def content_view(db, c, public=False):
                 for row in (solutions if isinstance(solutions, list) else [])
                 if isinstance(row, dict)
             ]
-        result["category_name"] = (
-            db.get(Category, c.category_id).name
-            if c.category_id and db.get(Category, c.category_id)
+        category = (
+            lookups["categories"].get(c.category_id)
+            if lookups is not None
+            else db.get(Category, c.category_id)
+            if c.category_id
             else None
         )
+        result["category_name"] = category.name if category else None
         return result
-    state = db.get(PersonalState, c.id)
-    card = db.get(ReviewCard, c.id)
+    state = lookups["states"].get(c.id) if lookups is not None else db.get(PersonalState, c.id)
+    card = lookups["cards"].get(c.id) if lookups is not None else db.get(ReviewCard, c.id)
+    category = (
+        lookups["categories"].get(c.category_id)
+        if lookups is not None
+        else db.get(Category, c.category_id)
+        if c.category_id
+        else None
+    )
     values.update(
         {
             "favorite": state.favorite if state else False,
@@ -313,9 +342,8 @@ def content_view(db, c, public=False):
             "review_suspended": card.suspended if card else False,
             "is_published_summary": bool((c.extra or {}).get("_published_summary")),
             "attachment_ids": list((c.extra or {}).get("_explicit_attachment_ids", [])),
-            "category_name": db.get(Category, c.category_id).name
-            if c.category_id and db.get(Category, c.category_id)
-            else None,
+            "category_name": category.name if category else None,
+            "legacy_public_note": c.kind == "note" and c.visibility == "public",
         }
     )
     values["extra"] = {k: v for k, v in (c.extra or {}).items() if not k.startswith("_")}
@@ -364,6 +392,8 @@ def create_content(db, payload, reason="create"):
     ensure_foreign(db, Category, payload.category_id)
     if payload.kind == "interview" and payload.visibility == "public" and reason != "publish-summary":
         raise HTTPException(422, "面试原始记录保持私有；请单独发布整理后的面试总结")
+    if payload.kind == "note" and payload.visibility == "public":
+        raise HTTPException(422, "笔记原文保持私有；请另存为独立博客文章后发布")
     values = payload.model_dump()
     values["extra"] = {k: v for k, v in values["extra"].items() if not k.startswith("_")}
     if reason == "publish-summary":
@@ -414,6 +444,8 @@ def update_content(db, c, payload, reason="save"):
     ensure_foreign(db, Category, checked.category_id)
     if c.kind == "interview" and checked.visibility == "public" and not c.extra.get("_published_summary"):
         raise HTTPException(422, "面试原始记录保持私有；请发布独立整理稿")
+    if c.kind == "note" and checked.visibility == "public" and c.visibility != "public":
+        raise HTTPException(422, "笔记原文保持私有；请另存为独立博客文章后发布")
     private_metadata = {k: v for k, v in c.extra.items() if k.startswith("_")}
     for field, value in checked.model_dump().items():
         if field == "extra":
@@ -452,7 +484,9 @@ def content_statement(
     if kind:
         stmt = stmt.where(Content.kind == kind)
     if q.strip():
-        condition = content_search_condition(db, q, public)
+        # Deleted rows intentionally leave FTS. Trash must search the durable fields
+        # and answer relations instead of an index that only contains live content.
+        condition = content_search_condition(db, q, public, indexed=not deleted)
         aliases = [
             tag.name
             for tag in db.scalars(select(Tag))
@@ -518,6 +552,7 @@ def list_content_data(
     mastery=None,
     frequency=None,
     question_state=None,
+    view="full",
 ):
     stmt = content_statement(
         db,
@@ -567,12 +602,93 @@ def list_content_data(
             .scalar_subquery()
         )
         order = func.coalesce(personal_mastery, 0).asc()
+    if view == "summary" and not public:
+        stmt = stmt.options(
+            load_only(
+                *(
+                    getattr(Content, col.name)
+                    for col in Content.__table__.columns
+                    if col.name not in LIST_OMITTED_FIELDS
+                )
+            )
+        )
     rows = db.scalars(
         stmt.order_by(Content.pinned.desc(), order, Content.id.desc())
         .offset((page - 1) * page_size)
         .limit(page_size)
     ).all()
-    return {"items": [content_view(db, c, public) for c in rows], "total": total}
+    ids = [c.id for c in rows]
+    category_ids = {c.category_id for c in rows if c.category_id}
+    lookups = {
+        "categories": {c.id: c for c in db.scalars(select(Category).where(Category.id.in_(category_ids)))}
+        if category_ids
+        else {},
+        "states": {
+            s.content_id: s
+            for s in db.scalars(select(PersonalState).where(PersonalState.content_id.in_(ids)))
+        }
+        if ids and not public
+        else {},
+        "cards": {
+            c.content_id: c for c in db.scalars(select(ReviewCard).where(ReviewCard.content_id.in_(ids)))
+        }
+        if ids and not public
+        else {},
+    }
+    items = [
+        content_view(db, c, public, lookups=lookups, summary=view == "summary" and not public) for c in rows
+    ]
+    if view == "summary":
+        items = [content_list_item(item) for item in items]
+    return {"items": items, "total": total}
+
+
+def content_list_item(item):
+    """Opt-in list DTO. Full readers and legacy API clients keep their contract."""
+    keys = {
+        "id",
+        "kind",
+        "title",
+        "category_id",
+        "category_name",
+        "tags",
+        "difficulty",
+        "frequency",
+        "visibility",
+        "status",
+        "pinned",
+        "sort_order",
+        "deleted_at",
+        "version",
+        "created_at",
+        "updated_at",
+        "favorite",
+        "wrong",
+        "mastery",
+        "review_due",
+        "review_suspended",
+        "is_published_summary",
+        "legacy_public_note",
+    }
+    result = {key: value for key, value in item.items() if key in keys}
+    result["body"] = item.get("body", "")[:320]
+    result["is_summary"] = True
+    fields = {
+        "summary",
+        "cover",
+        "tech_stack",
+        "project_status",
+        "company",
+        "role",
+        "round",
+        "interview_date",
+    }
+    result["extra"] = {
+        key: value[:2000] if isinstance(value, str) else [x[:120] for x in value[:20] if isinstance(x, str)]
+        for key, value in item.get("extra", {}).items()
+        if key in fields and isinstance(value, (str, list))
+    }
+    return ContentListItem.model_validate(result).model_dump(exclude_unset=True)
 
 
 @router.get("")
@@ -593,6 +709,7 @@ def list_contents(
     mastery: int | None = Query(None, ge=0, le=3),
     frequency: int | None = Query(None, ge=1, le=5),
     question_state: Literal["unpracticed", "missing"] | None = None,
+    view: Literal["full", "summary"] = "full",
     db: Session = Depends(get_db),
 ):
     return list_content_data(
@@ -613,6 +730,7 @@ def list_contents(
         mastery=mastery,
         frequency=frequency,
         question_state=question_state,
+        view=view,
     )
 
 
@@ -715,9 +833,12 @@ def export_contents(
 
 @router.post("/batch")
 def batch_contents(payload: BatchContent, db: Session = Depends(get_db)):
-    allowed = {"category_id", "tags", "visibility", "status", "pinned", "sort_order"}
-    if set(payload.changes) - allowed:
-        raise HTTPException(422, "批量修改含不支持的字段")
+    changes = payload.changes.model_dump(exclude_unset=True)
+    patch = ContentPatch.model_validate(changes)
+    if payload.action != "update" and changes:
+        raise HTTPException(422, "删除和恢复不能同时修改内容字段")
+    if payload.action != "restore" and payload.republish:
+        raise HTTPException(422, "重新公开确认仅适用于恢复操作")
     rows = [require_item(db, Content, id) for id in set(payload.ids)]
     for c in rows:
         if payload.action == "delete":
@@ -725,9 +846,9 @@ def batch_contents(payload: BatchContent, db: Session = Depends(get_db)):
             retire_content_links(db, c.id)
             index_content(db, c)
         elif payload.action == "restore":
-            restore_item(db, c)
+            restore_item(db, c, republish=payload.republish)
         else:
-            update_content(db, c, ContentPatch.model_validate(payload.changes), reason="batch")
+            update_content(db, c, patch, reason="batch")
     audit(db, "content.batch", "content", details={"action": payload.action, "ids": payload.ids})
     db.commit()
     return {"updated": len(rows)}
@@ -793,21 +914,169 @@ def duplicate_content(id: int, db: Session = Depends(get_db)):
     return content_view(db, result)
 
 
-def restore_item(db, c):
+def publication_dependencies(db, c):
+    """Inspect only the visitor projection; private source/answer links stay private."""
+    from .files import attachment_path
+
+    projection = content_view(db, c, public=True)
+    ids = inline_ids(projection) | set((c.extra or {}).get("_explicit_attachment_ids", []))
+    attachments = {a.id: a for a in db.scalars(select(Attachment).where(Attachment.id.in_(ids)))}
+    refs = {
+        r.attachment_id: r
+        for r in db.scalars(select(AttachmentReference).where(AttachmentReference.content_id == c.id))
+    }
+    originals = set(db.scalars(select(ImportJob.attachment_id).where(ImportJob.attachment_id.in_(ids))))
+    reusable = set(
+        db.scalars(select(PublicFileReuse.attachment_id).where(PublicFileReuse.attachment_id.in_(ids)))
+    )
+    items = []
+    for ident in sorted(ids):
+        attachment = attachments.get(ident)
+        try:
+            available = bool(attachment and attachment_path(attachment).is_file())
+        except HTTPException:
+            available = False
+        source = ident in originals
+        authorized = bool(
+            attachment
+            and attachment.is_public
+            and ((refs.get(ident) and refs[ident].public) or ident in reusable)
+        )
+        reason = (
+            "附件文件缺失，请重新上传"
+            if not available
+            else "原始导入资料可能包含私人信息，请另行上传经过整理的公开图片或附件"
+            if source and not authorized
+            else "尚未授权此附件在当前公开内容中展示"
+            if not authorized
+            else ""
+        )
+        items.append(
+            dict(
+                id=ident,
+                original_name=attachment.name if attachment else f"缺失附件 #{ident}",
+                mime_type=attachment.mime_type if attachment else "application/octet-stream",
+                is_public=authorized,
+                is_import_source=source,
+                available=available,
+                can_publish=available and not source,
+                reason=reason,
+            )
+        )
+    module_enabled = module_open(db, c.kind)
+    published = bool(
+        not c.deleted_at
+        and c.visibility == "public"
+        and c.status == "published"
+        and module_enabled
+        and (c.kind != "interview" or (c.extra or {}).get("_published_summary"))
+    )
+    routes = {
+        "project": "projects",
+        "article": "blog",
+        "note": "notes",
+        "question": "knowledge",
+        "algorithm": "algorithms",
+        "interview": "interviews",
+        "page": "pages",
+    }
+    warnings = []
+    if not module_enabled:
+        warnings.append("对应公开模块尚未开启，内容发布后访客仍无法访问")
+    if c.kind == "note":
+        warnings.append("笔记原文保留私有；请另存博客文章。既有公开笔记保留历史兼容链接")
+    if c.kind == "interview" and not (c.extra or {}).get("_published_summary"):
+        warnings.append("原始面试记录不能直接公开，请另存整理稿")
+    blockers = [
+        dict(attachment_id=x["id"], reason=x["reason"])
+        for x in items
+        if not x["available"] or not x["is_public"]
+    ]
+    return dict(
+        content_id=c.id,
+        version=c.version,
+        published=published,
+        public_url=f"/{routes[c.kind]}/{c.id}",
+        attachments=items,
+        warnings=warnings,
+        blockers=blockers,
+    )
+
+
+@router.get("/{id}/publication-check")
+def publication_check(id: int, db: Session = Depends(get_db)):
+    return publication_dependencies(db, require_item(db, Content, id))
+
+
+@router.post("/{id}/publication-files")
+def authorize_publication_files(id: int, payload: PublicationFiles, db: Session = Depends(get_db)):
+    # Lock the item before the dependency read; a concurrent edit must not swap
+    # private links into the authorized set after the version check.
+    from sqlalchemy import update
+
+    locked = db.execute(
+        update(Content)
+        .where(Content.id == id, Content.version == payload.version)
+        .values(version=Content.version)
+    )
+    c = require_item(db, Content, id)
+    if not locked.rowcount or c.deleted_at:
+        raise HTTPException(409, "内容已变化或在回收站中，请重新保存并检查发布依赖")
+    check = publication_dependencies(db, c)
+    available = {a["id"]: a for a in check["attachments"]}
+    ids = set(payload.attachment_ids)
+    if any(ident not in available or not available[ident]["can_publish"] for ident in ids):
+        raise HTTPException(422, "只能授权当前公开字段中引用的可用附件，原始导入文件须保持私有")
+    # Validate the entire selection before changing any flag. A content-specific
+    # grant does not create PublicFileReuse or authorize unrelated private refs.
+    for ident in ids:
+        db.get(Attachment, ident).is_public = True
+        ref = db.scalar(
+            select(AttachmentReference).where(
+                AttachmentReference.content_id == id, AttachmentReference.attachment_id == ident
+            )
+        )
+        if ref:
+            ref.public = True
+        else:
+            db.add(AttachmentReference(content_id=id, attachment_id=ident, public=True))
+    audit(
+        db,
+        "content.authorize-publication-files",
+        c.kind,
+        id,
+        {"attachment_ids": sorted(ids), "version": payload.version},
+    )
+    db.commit()
+    return publication_dependencies(db, c)
+
+
+def restore_item(db, c, *, republish=False):
     from .models import NotebookFolder, NoteLocation
 
     loc = db.get(NoteLocation, c.id)
     if loc and loc.folder_id and db.get(NotebookFolder, loc.folder_id).trash_batch:
         raise HTTPException(409, "请先在我的文档中恢复所属文件夹")
+    if not c.deleted_at:
+        return
+    if republish and (c.visibility != "public" or c.status != "published"):
+        raise HTTPException(422, "只能明确恢复原本已公开发布的内容；其他内容请在恢复后单独发布")
+    if not republish:
+        c.visibility = "private"
+        c.status = "draft"
     c.deleted_at = None
+    c.version += 1
+    c.updated_at = utcnow()
+    record_revision(db, c, "restore-trash-published" if republish else "restore-trash-private")
     index_content(db, c)
 
 
 @router.post("/{id}/restore-trash")
-def restore_trash(id: int, db: Session = Depends(get_db)):
+def restore_trash(id: int, payload: RestoreContent | None = None, db: Session = Depends(get_db)):
     c = require_item(db, Content, id)
-    restore_item(db, c)
-    audit(db, "content.restore-trash", c.kind, id)
+    republish = payload.republish if payload else False
+    restore_item(db, c, republish=republish)
+    audit(db, "content.restore-trash", c.kind, id, {"republish": republish})
     db.commit()
     return content_view(db, c)
 

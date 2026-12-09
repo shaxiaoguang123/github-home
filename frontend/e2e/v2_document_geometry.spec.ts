@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { evidencePath } from "./evidence";
-import { csrf, login } from "./helpers";
+import { csrf, login, showImportSource } from "./helpers";
 
 for (const width of [390, 768, 1366, 1440, 1920]) {
   for (const theme of ["light", "dark"] as const) {
@@ -42,6 +42,7 @@ for (const width of [390, 768, 1366, 1440, 1920]) {
       const ir = await (await page.request.get(`/api/import/${id}/ir`)).json();
       await page.goto(`/workspace/import/${id}`);
   await page.getByRole("button", {name: "文字校对", exact: true}).click();
+      await showImportSource(page);
       const polygon = page.locator(".document-sheet polygon").first();
       await expect(polygon).toBeVisible();
       await page

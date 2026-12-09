@@ -1,3 +1,4 @@
+import { showImportExecution } from "./helpers";
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -233,6 +234,7 @@ async function checkGroupRecovery(
     await page.getByRole("button", { name: "练习本次导入的 1 道题" }).click();
     await expect(page).toHaveURL(/\/workspace\/practice\?session=\d+/);
     await page.goto("/workspace/import/" + id);
+    await showImportExecution(page);
     await page.getByRole("button", { name: /展开分片与执行记录/ }).click();
     await page
       .getByRole("navigation", { name: "处理阶段" })
@@ -323,7 +325,8 @@ test("a corrupt PDF page stays local while later pages and targeted recovery rem
     page.getByText("第 2 页识别失败，可从资料详情重试。"),
   ).toBeVisible();
   await expect(page.getByAltText("原始资料第 2 页")).toBeVisible();
-  await page.getByRole("button", { name: /展开分片与执行记录/ }).click();
+  await showImportExecution(page);
+    await page.getByRole("button", { name: /展开分片与执行记录/ }).click();
   await expect(
     page.getByRole("link", { name: "第 2 页识别失败" }),
   ).toBeVisible();
@@ -886,6 +889,7 @@ test("a truncated result is held until the owner approves smaller question range
       reducedMotion: "reduce",
     });
     await page.goto("/workspace/import/" + id);
+    await showImportExecution(page);
     await page.getByRole("button", { name: /展开分片与执行记录/ }).click();
     await page
       .getByRole("navigation", { name: "处理阶段" })
@@ -933,6 +937,7 @@ test("a truncated result is held until the owner approves smaller question range
       })),
     });
     await page.reload();
+    await showImportExecution(page);
     await page.getByRole("button", { name: /展开分片与执行记录/ }).click();
     await page
       .getByRole("navigation", { name: "处理阶段" })
@@ -978,6 +983,7 @@ test("a truncated result is held until the owner approves smaller question range
     expect(grant).toContain("独立复核");
     expect(grant).toContain("由你确认入库");
     await expect(page).toHaveURL(new RegExp("/workspace/import/" + copy + "$"));
+    await showImportExecution(page);
     await page.getByRole("button", { name: /展开分片与执行记录/ }).click();
     const phases = page.getByRole("navigation", { name: "处理阶段" });
     await phases.getByRole("button", { name: /独立复核/ }).click();
@@ -1832,6 +1838,7 @@ test("replay one completed review group and compare opinions against current ver
     ).id;
     const record = "/workspace/import/" + id;
     await page.goto(record + "?task=" + original + "&unit=1");
+    await showImportExecution(page);
     const trigger = page.getByRole("button", { name: "仅重跑此段复核" });
     const dialog = page.getByRole("dialog", { name: "重跑独立复核" });
     await trigger.click();

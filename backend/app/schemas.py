@@ -3,7 +3,7 @@
 from datetime import date, datetime
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator, model_validator
 
 Kind = Literal["article", "note", "project", "question", "algorithm", "interview", "page"]
 Status = Literal["draft", "published", "archived"]
@@ -103,10 +103,67 @@ class PersonalPatch(StrictModel):
     notes: str | None = Field(default=None, max_length=500_000)
 
 
+class BatchChanges(StrictModel):
+    category_id: int | None = Field(None, gt=0, strict=True)
+    tags: list[str] | None = Field(None, max_length=100)
+    visibility: Visibility | None = None
+    status: Status | None = None
+    pinned: StrictBool | None = None
+    sort_order: int | None = Field(None, strict=True)
+
+    @model_validator(mode="before")
+    @classmethod
+    def explicit_nulls(cls, value):
+        if isinstance(value, dict) and any(v is None for k, v in value.items() if k != "category_id"):
+            raise ValueError("只有分类可以设置为空")
+        return value
+
+
 class BatchContent(StrictModel):
     ids: list[int] = Field(min_length=1, max_length=500)
     action: Literal["update", "delete", "restore"]
-    changes: dict[str, Any] = Field(default_factory=dict)
+    changes: BatchChanges = Field(default_factory=BatchChanges)
+    republish: StrictBool = False
+
+
+class RestoreContent(StrictModel):
+    republish: StrictBool = False
+
+
+class PublicationFiles(StrictModel):
+    attachment_ids: list[Annotated[int, Field(gt=0)]] = Field(min_length=1, max_length=100)
+    version: int = Field(ge=1)
+
+
+class ContentListItem(StrictModel):
+    """Bounded list projection; editor/reader fields are fetched by item ID."""
+
+    id: int
+    kind: Kind
+    title: str
+    body: str = Field(max_length=320)
+    is_summary: Literal[True] = True
+    category_id: int | None
+    category_name: str | None
+    tags: list[str]
+    difficulty: Literal["easy", "medium", "hard"]
+    frequency: int
+    visibility: Visibility
+    status: Status
+    pinned: bool
+    sort_order: int
+    deleted_at: str | None = None
+    version: int | None = None
+    created_at: str
+    updated_at: str
+    favorite: bool | None = None
+    wrong: bool | None = None
+    mastery: int | None = None
+    review_due: str | None = None
+    review_suspended: bool | None = None
+    is_published_summary: bool | None = None
+    legacy_public_note: bool | None = None
+    extra: dict[str, str | list[str]]
 
 
 AliasName = Annotated[str, Field(min_length=1, max_length=120)]

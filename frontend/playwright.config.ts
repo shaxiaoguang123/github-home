@@ -46,12 +46,12 @@ export default defineConfig({
     baseURL: process.env.E2E_BASE_URL || "http://127.0.0.1:8137",
     trace: "on",
     screenshot: "only-on-failure",
-    video: "retain-on-failure",
+    video: process.env.E2E_VIDEO === "off" ? "off" : "retain-on-failure",
     actionTimeout: 15000,
     launchOptions: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE
       ? {
           executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE,
-          args: ["--no-sandbox"],
+          args: ["--no-sandbox", "--disable-dev-shm-usage"],
         }
       : undefined,
   },

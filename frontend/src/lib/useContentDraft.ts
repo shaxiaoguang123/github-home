@@ -13,6 +13,7 @@ import {
   patchEditorContent,
   type ContentInput,
 } from "./contentApi";
+import { collectionBack, withReturnTo } from "./collectionRoute";
 import { api, ApiError } from "./api";
 import { useDraftGuard } from "../components/DraftNavigation";
 import {
@@ -180,10 +181,20 @@ export function useContentDraft(
       );
       if (!auto) toast("内容已保存");
       if (!id && !stay)
-        nav("/workspace/editor/" + data.id, {
-          replace: true,
-          state: location.state,
-        });
+        nav(
+          withReturnTo(
+            "/workspace/editor/" + data.id,
+            collectionBack(
+              location.state,
+              "/workspace/content/" + data.kind,
+              location.search,
+            ).to,
+          ),
+          {
+            replace: true,
+            state: location.state,
+          },
+        );
       return data;
     } catch (e) {
       if (stillHere()) {
@@ -241,10 +252,20 @@ export function useContentDraft(
       adopt(data);
       qc.setQueryData(["content-detail", String(target)], data);
       if (!id)
-        nav("/workspace/editor/" + target, {
-          replace: true,
-          state: location.state,
-        });
+        nav(
+          withReturnTo(
+            "/workspace/editor/" + target,
+            collectionBack(
+              location.state,
+              "/workspace/content/" + defaults.kind,
+              location.search,
+            ).to,
+          ),
+          {
+            replace: true,
+            state: location.state,
+          },
+        );
     } catch (e) {
       errorToast(e);
     }
@@ -271,7 +292,17 @@ export function useContentDraft(
     if (id) {
       clearDraft(key);
       state.current.dirty = false;
-      nav("/workspace/new/" + copy.kind);
+      nav(
+        withReturnTo(
+          "/workspace/new/" + copy.kind,
+          collectionBack(
+            location.state,
+            "/workspace/content/" + copy.kind,
+            location.search,
+          ).to,
+        ),
+        { state: location.state },
+      );
     } else {
       state.current.draftId = copyId;
       state.current.first = undefined;

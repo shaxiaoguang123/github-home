@@ -1,7 +1,8 @@
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../lib/api";
 import { PageHead, Loading, ErrorState } from "../components/ui";
+import { useCollectionScroll, withReturnTo } from "../lib/collectionRoute";
 type Row = {
   id: number;
   title: string;
@@ -10,10 +11,12 @@ type Row = {
   created_at: string;
 };
 export default function ArticleIndex({ by }: { by: "分类" | "标签" | "归档" }) {
+  const location = useLocation();
   const q = useQuery({
     queryKey: ["article-index"],
     queryFn: () => api<Row[]>("/public/articles/index"),
   });
+  const remember = useCollectionScroll(!!q.data && !q.isFetching);
   if (q.isError) return <ErrorState error={q.error} />;
   if (!q.data) return <Loading />;
   const groups = new Map<string, Row[]>();
@@ -43,7 +46,16 @@ export default function ArticleIndex({ by }: { by: "分类" | "标签" | "归档
           </h2>
           {rows.map((row) => (
             <div className="v3-file" key={row.id}>
-              <Link to={"/blog/" + row.id}>{row.title}</Link>
+              <Link
+                to={withReturnTo(
+                  "/blog/" + row.id,
+                  location.pathname + location.search,
+                )}
+                state={{ collectionKey: location.key }}
+                onClick={remember}
+              >
+                {row.title}
+              </Link>
               <small>{row.created_at.slice(0, 10)}</small>
             </div>
           ))}

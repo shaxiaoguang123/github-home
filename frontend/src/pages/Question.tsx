@@ -5,8 +5,8 @@ import { api, patch, refresh, download } from "../lib/api";
 import { errorToast, useUI } from "../lib/store";
 import { Button, Loading, ErrorState } from "../components/ui";
 import { ExistingFormat } from "../components/FormatReview";
-import { AnswerLibrary } from "../components/AnswerLibrary";
-import { Markdown } from "../components/markdown/Deferred";
+import { QuestionReader } from "../components/QuestionReader";
+import { collectionBack, withReturnTo } from "../lib/collectionRoute";
 import type { Content } from "../lib/types";
 export default function Question() {
   const { id } = useParams(),
@@ -24,28 +24,31 @@ export default function Question() {
   if (!q.data) return <Loading />;
   const item = q.data;
   if (item.kind !== "question") return <p>此内容不属于题库。</p>;
-  const back =
-    typeof loc.state?.back === "string" &&
-    loc.state.back.startsWith("/workspace/")
-      ? loc.state.back
-      : "/workspace/content/question";
+  const back = collectionBack(
+    { ...loc.state, collection: loc.state?.collection || loc.state?.back },
+    "/workspace/content/question",
+    loc.search,
+  );
   const ids: number[] = Array.isArray(loc.state?.ids) ? loc.state.ids : [];
   const index = ids.indexOf(item.id);
-  const url = new URL(back, location.origin);
+  const url = new URL(back.to, location.origin);
   url.searchParams.set("item", String(item.id));
   return (
-    <article
-      style={{ maxWidth: 840, margin: "auto", overflowWrap: "anywhere" }}
-    >
-      <div className="v3-controls">
-        <Link to={url.pathname + url.search}>← 返回题库</Link>
+    <article className="question-page">
+      <div className="question-actions">
+        <Link to={url.pathname + url.search} state={back.state}>
+          ← 返回题库
+        </Link>
         {index >= 0 && (
           <>
             {index > 0 && (
               <Link
                 replace
                 state={loc.state}
-                to={"/workspace/questions/" + ids[index - 1]}
+                to={withReturnTo(
+                  "/workspace/questions/" + ids[index - 1],
+                  back.to,
+                )}
               >
                 上一题
               </Link>
@@ -57,7 +60,10 @@ export default function Question() {
               <Link
                 replace
                 state={loc.state}
-                to={"/workspace/questions/" + ids[index + 1]}
+                to={withReturnTo(
+                  "/workspace/questions/" + ids[index + 1],
+                  back.to,
+                )}
               >
                 下一题
               </Link>
@@ -65,39 +71,56 @@ export default function Question() {
           </>
         )}
         <Link to={"/workspace/practice?question=" + item.id}>练习此题</Link>
-        <Button
-          variant="ghost"
-          onClick={async () => {
-            try {
-              await patch("/content/" + id + "/personal", {
-                favorite: !item.favorite,
-              });
-              await refresh("question", "content", "candidate-audit");
-            } catch (e) {
-              errorToast(e);
-            }
-          }}
-        >
-          {item.favorite ? "★ 已收藏" : "☆ 收藏"}
-        </Button>
-        <Button
-          variant="ghost"
-          onClick={() =>
-            void download("/v3/questions/" + id + "/export").catch(errorToast)
-          }
-        >
-          导出 Markdown
-        </Button>
-        <ExistingFormat key={"format-" + item.id} qid={item.id} />
-        <Link to={"/workspace/editor/" + id}>编辑题目</Link>
-        <Button variant="ghost" onClick={() => setFocus(!focus)}>
-          {focus ? "退出全屏" : "全屏"}
-        </Button>
+        <details className="question-more">
+          <summary>更多操作</summary>
+          <div className="question-more-actions">
+            <Link
+              to={withReturnTo(
+                "/workspace/editor/" + id,
+                url.pathname + url.search,
+              )}
+              state={{
+                collection: url.pathname + url.search,
+                collectionKey: loc.state?.collectionKey,
+              }}
+            >
+              编辑题目
+            </Link>
+            {!focus && (
+              <Button variant="ghost" onClick={() => setFocus(true)}>
+                进入全屏
+              </Button>
+            )}
+            <Button
+              variant="ghost"
+              onClick={async () => {
+                try {
+                  await patch("/content/" + id + "/personal", {
+                    favorite: !item.favorite,
+                  });
+                  await refresh("question", "content", "candidate-audit");
+                } catch (e) {
+                  errorToast(e);
+                }
+              }}
+            >
+              {item.favorite ? "★ 已收藏" : "☆ 收藏"}
+            </Button>
+            <Button
+              variant="ghost"
+              onClick={() =>
+                void download("/v3/questions/" + id + "/export").catch(
+                  errorToast,
+                )
+              }
+            >
+              导出 Markdown
+            </Button>
+            <ExistingFormat key={"format-" + item.id} qid={item.id} />
+          </div>
+        </details>
       </div>
-      <p className="muted">{item.tags?.join(" · ")}</p>
-      <h1>{item.title}</h1>
-      <Markdown content={item.body} />
-      <AnswerLibrary key={id} questionId={item.id} reviewSources />
+      <QuestionReader key={id} item={item} titleAs="h1" />
     </article>
   );
 }

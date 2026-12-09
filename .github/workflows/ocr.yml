@@ -17,11 +17,29 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: '.nvmrc'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: '10.11.0'
       - name: Install CPU dependencies and Chinese fixture fonts
         run: |
           sudo apt-get update
           sudo apt-get install -y fonts-noto-cjk libgl1
           uv sync --locked
+          pnpm --dir frontend install --frozen-lockfile
+      - name: Verify import Markdown renderer
+        env:
+          PYTHONPATH: backend
+          WORKSPACE_DATA_DIR: ${{ runner.temp }}/margin-renderer-preflight
+        run: |
+          uv run --locked python - <<'PYTHON'
+          from app.markdown_checks import render
+          result = render([{"value": "**Renderer check** $x = 1$", "allowed": [], "normalize": False}])
+          assert len(result) == 1 and not result[0]["issues"], result
+          print("Import Markdown renderer ready")
+          PYTHON
       - name: Real engine and generated original documents
         run: .venv/bin/pytest backend/tests -m ocr -v --junitxml=ocr-results.xml
       - if: always()

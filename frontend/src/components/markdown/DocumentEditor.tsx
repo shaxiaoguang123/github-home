@@ -14,7 +14,13 @@ import { Markdown } from "@tiptap/markdown";
 import Image from "@tiptap/extension-image";
 import Mathematics from "@tiptap/extension-mathematics";
 import { TableKit } from "@tiptap/extension-table";
-import { NodeSelection, Selection, type Transaction } from "@tiptap/pm/state";
+import {
+  NodeSelection,
+  Selection,
+  TextSelection,
+  type Transaction,
+} from "@tiptap/pm/state";
+import type { EditorView } from "@tiptap/pm/view";
 import { upload } from "../../lib/api";
 import { errorToast } from "../../lib/store";
 import { layout, imageStyle, type ImageLayout } from "./imageLayout";
@@ -60,6 +66,61 @@ function currentMarkdown(editor: Editor) {
     return markdown.replace(/\n\n$/, "");
   }
   return markdown;
+}
+
+function syncNativeTextSelection(view: EditorView) {
+  if (view.isDestroyed || view.composing || !view.hasFocus()) return;
+  const range = view.dom.ownerDocument.getSelection();
+  if (
+    !range?.anchorNode ||
+    !range.focusNode ||
+    !view.dom.contains(range.anchorNode) ||
+    !view.dom.contains(range.focusNode)
+  )
+    return;
+  const anchor = view.posAtDOM(range.anchorNode, range.anchorOffset);
+  const head = view.posAtDOM(range.focusNode, range.focusOffset);
+  const selection = TextSelection.between(
+    view.state.doc.resolve(anchor),
+    view.state.doc.resolve(head),
+  );
+  if (!selection.eq(view.state.selection))
+    view.dispatch(view.state.tr.setSelection(selection));
+}
+
+type NativeSelection = Selection & {
+  modify?: (
+    alter: "move" | "extend",
+    direction: "backward" | "forward",
+    granularity: "lineboundary" | "documentboundary",
+  ) => void;
+};
+
+// Use the browser's own visual-line geometry, then commit that native caret
+// before ProseMirror's short post-focus recovery can restore the old range.
+function moveNativeBoundary(view: EditorView, event: KeyboardEvent) {
+  if (view.isDestroyed || view.composing || event.isComposing) return false;
+  const selection = view.dom.ownerDocument.getSelection() as NativeSelection | null;
+  if (
+    !selection?.modify ||
+    !selection.anchorNode ||
+    !selection.focusNode ||
+    !view.dom.contains(selection.anchorNode) ||
+    !view.dom.contains(selection.focusNode)
+  )
+    return false;
+  try {
+    selection.modify(
+      event.shiftKey ? "extend" : "move",
+      event.key === "Home" ? "backward" : "forward",
+      event.ctrlKey || event.metaKey ? "documentboundary" : "lineboundary",
+    );
+  } catch {
+    return false;
+  }
+  event.preventDefault();
+  syncNativeTextSelection(view);
+  return true;
 }
 
 export default function DocumentEditor(
@@ -132,6 +193,12 @@ function RichDocument({
     },
     editorProps: {
       attributes: { class: "markdown v3-document", "aria-label": "文档正文" },
+      handleDOMEvents: {
+        keydown: (view, event) => {
+          if (event.key !== "Home" && event.key !== "End") return false;
+          return moveNativeBoundary(view, event);
+        },
+      },
       handleKeyDown: (_, e) => {
         if (e.isComposing) return false;
         if (

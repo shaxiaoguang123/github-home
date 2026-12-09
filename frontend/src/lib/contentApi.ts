@@ -17,14 +17,18 @@ export interface CollectionFilters {
   page: number;
   page_size: number;
   favorite?: boolean;
-  wrong?: boolean;question_state?:string;
+  wrong?: boolean;
+  question_state?: string;
   deleted: boolean;
 }
 export function collectionQuery(filters: CollectionFilters) {
   return {
     queryKey: ["content", filters],
     queryFn: ({ signal }: QueryFunctionContext) =>
-      api<PageResult<Content>>("/content?" + params(filters), { signal }),
+      api<PageResult<Content>>(
+        "/content?" + params({ ...filters, view: "summary" }),
+        { signal },
+      ),
   };
 }
 export function contentQuery(id: string | undefined) {
@@ -39,7 +43,10 @@ export function contentQuery(id: string | undefined) {
 // and private search history have independent lifecycles.
 const contentViews = new Set([
   "content",
-  "overview","notebooks","question","article-index",
+  "overview",
+  "notebooks",
+  "question",
+  "article-index",
   "content-detail",
   "related-content",
   "revisions",
@@ -62,6 +69,7 @@ const contentViews = new Set([
   "link-candidates",
   "knowledge-links",
   "files",
+  "publication-check",
   "audit",
   "project-links",
   "answer-library",
@@ -75,7 +83,10 @@ export function invalidateContent(client: QueryClient) {
 }
 const personalViews = new Set([
   "content",
-  "overview","notebooks","question","article-index",
+  "overview",
+  "notebooks",
+  "question",
+  "article-index",
   "content-detail",
   "reviews",
   "analytics",

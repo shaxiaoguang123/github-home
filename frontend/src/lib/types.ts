@@ -116,7 +116,7 @@ export const kindLabels: Record<Kind, string> = {
   note: "技术笔记",
   question: "八股知识",
   algorithm: "算法笔记",
-  interview: "面试总结",
+  interview: "面试回顾",
   project: "项目展示",
   page: "自定义页面",
 };

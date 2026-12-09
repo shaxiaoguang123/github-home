@@ -213,9 +213,16 @@ test("an image finishes uploading at its original position and can be dragged", 
     await editor.getByText("图片插入点", { exact: true }).click();
     for (let i = 0; i < 20; i++) await page.keyboard.press("ArrowLeft");
     await page.keyboard.insertText("附注 ");
+    await expect(editor.getByText("附注 图片插入点", { exact: true })).toBeVisible();
     await editor.getByText("另一个位置", { exact: true }).click();
     for (let i = 0; i < 20; i++) await page.keyboard.press("ArrowRight");
     await page.keyboard.insertText("继续写");
+    await expect(
+      editor.getByText("附注 图片插入点", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      editor.getByText("另一个位置继续写", { exact: true }),
+    ).toBeVisible();
     const editedText = await editor.innerText();
     expect(editedText).toContain("附注 图片插入点");
     expect(editedText).toContain("另一个位置继续写");

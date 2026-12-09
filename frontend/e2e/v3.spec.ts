@@ -286,6 +286,7 @@ test("existing question formatting is local, previewed and versioned", async ({
     answer: "ReadonlyArray<T>",
   });
   await page.goto("/workspace/questions/" + q.id);
+  await page.locator(".question-more > summary").click();
   await page.getByRole("button", { name: "整理排版" }).click();
   const dialog = page.getByRole("dialog", { name: "整理已有题目" });
   await expect(dialog).toContainText("仅依据现存正文");

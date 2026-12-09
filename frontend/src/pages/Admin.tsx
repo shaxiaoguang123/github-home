@@ -1752,19 +1752,24 @@ export function FilesPage() {
           }
         />
       ) : (
-        <div className="data-table-wrap">
-          <table className="data-table">
+        <div className="data-table-wrap files-manager-table">
+          <table className="data-table" aria-label="附件列表">
             <thead>
               <tr>
                 <th>
-                  <input
-                    type="checkbox"
-                    aria-label="选择全部文件"
-                    checked={selected.length === list.length && !!list.length}
-                    onChange={(e) =>
-                      setSelected(e.target.checked ? list.map((f) => f.id) : [])
-                    }
-                  />
+                  <label className="files-manager-select-all">
+                    <input
+                      type="checkbox"
+                      aria-label="选择全部文件"
+                      checked={selected.length === list.length && !!list.length}
+                      onChange={(e) =>
+                        setSelected(
+                          e.target.checked ? list.map((f) => f.id) : [],
+                        )
+                      }
+                    />
+                    <span className="files-manager-mobile-label">全选本页</span>
+                  </label>
                 </th>
                 <th>文件</th>
                 <th>大小</th>
@@ -1777,21 +1782,23 @@ export function FilesPage() {
             <tbody>
               {list.map((f) => (
                 <tr key={f.id}>
-                  <td>
-                    <input
-                      type="checkbox"
-                      aria-label={`选择文件${f.name}`}
-                      checked={selected.includes(f.id)}
-                      onChange={(e) =>
-                        setSelected((s) =>
-                          e.target.checked
-                            ? [...s, f.id]
-                            : s.filter((id) => id !== f.id),
-                        )
-                      }
-                    />
+                  <td className="files-manager-select">
+                    <label>
+                      <input
+                        type="checkbox"
+                        aria-label={`选择文件${f.name}`}
+                        checked={selected.includes(f.id)}
+                        onChange={(e) =>
+                          setSelected((s) =>
+                            e.target.checked
+                              ? [...s, f.id]
+                              : s.filter((id) => id !== f.id),
+                          )
+                        }
+                      />
+                    </label>
                   </td>
-                  <td>
+                  <td className="files-manager-name">
                     <button
                       className="file-name"
                       onClick={() => void inspect(f)}
@@ -1807,15 +1814,19 @@ export function FilesPage() {
                       </span>
                     </button>
                   </td>
-                  <td>{(f.size / 1024).toFixed(1)} KB</td>
-                  <td>
+                  <td className="files-manager-size">
+                    <span className="files-manager-mobile-label">大小</span>
+                    {(f.size / 1024).toFixed(1)} KB
+                  </td>
+                  <td className="files-manager-references">
+                    <span className="files-manager-mobile-label">引用</span>
                     {f.references.length +
                       f.import_count +
                       f.revision_count +
                       f.profile_fields.length}{" "}
                     处
                   </td>
-                  <td>
+                  <td className="files-manager-privacy">
                     <label className="checkbox-field">
                       <input
                         aria-label={`公开附件${f.name}`}
@@ -1833,17 +1844,23 @@ export function FilesPage() {
                           }
                         }}
                       />
-                      {f.public_reusable
-                        ? "允许在公开内容中复用"
-                        : f.is_public
-                          ? "仅授权既有引用"
-                          : "私有（可授权公开复用）"}
+                      <span>
+                        {f.public_reusable
+                          ? "允许在公开内容中复用"
+                          : f.is_public
+                            ? "仅授权既有引用"
+                            : "私有（可授权公开复用）"}
+                      </span>
                     </label>
                   </td>
-                  <td>{dateLabel(f.created_at)}</td>
-                  <td>
+                  <td className="files-manager-date">
+                    <span className="files-manager-mobile-label">上传于</span>
+                    {dateLabel(f.created_at)}
+                  </td>
+                  <td className="files-manager-actions">
                     <div className="row-actions">
                       <IconButton
+                        className="files-manager-action"
                         label={`下载${f.name}`}
                         onClick={() =>
                           download(`/files/${f.id}/download`, f.name).catch(
@@ -1852,8 +1869,10 @@ export function FilesPage() {
                         }
                       >
                         <Download size={16} />
+                        <span className="files-manager-mobile-label">下载</span>
                       </IconButton>
                       <IconButton
+                        className="files-manager-action"
                         label={`重命名${f.name}`}
                         onClick={() => {
                           setRenaming(f);
@@ -1861,12 +1880,17 @@ export function FilesPage() {
                         }}
                       >
                         <Edit3 size={16} />
+                        <span className="files-manager-mobile-label">
+                          重命名
+                        </span>
                       </IconButton>
                       <IconButton
+                        className="files-manager-action"
                         label={`删除附件${f.name}`}
                         onClick={() => setDeleteIds([f.id])}
                       >
                         <Trash2 size={16} />
+                        <span className="files-manager-mobile-label">删除</span>
                       </IconButton>
                     </div>
                   </td>

@@ -21,7 +21,7 @@ if (!fs.existsSync(credentialPath) && !process.env.E2E_PASSWORD)
   fs.writeFileSync(credentialPath, JSON.stringify(credentials), {
     mode: 0o600,
   });
-const unique = (label: string) => `原创验收 · ${label} · ${Date.now()}`;
+const unique = (label: string) => `原创验收 · ${label} · ${randomBytes(12).toString("hex")}`;
 const sampleMarkdown = `# 持久化与主动回忆\n\n这是一篇原创验收笔记，验证 C++、中文和 Markdown。\n\n| 机制 | 目的 |\n| --- | --- |\n| RAII | 资源生命周期 |\n\n\`\`\`cpp\nstd::unique_ptr<int> value = std::make_unique<int>(42);\n\`\`\`\n\n$$ E = mc^2 $$\n\n\`\`\`mermaid\nflowchart TD\n  A[学习] --> B[回忆]\n  B --> C[复习]\n\`\`\`\n`;
 
 async function login(page: Page) {
@@ -152,7 +152,7 @@ test("C · category UI and detailed question persistence/search/batch move", asy
   await fillEditor(page, "# 问题\n解释资源获取即初始化。");
   await page.getByRole("button", { name: "保存", exact: true }).click();
   await expect(page).toHaveURL(/\/workspace\/editor\/\d+/);
-  const id = Number(page.url().split("/").pop());
+  const id = Number(new URL(page.url()).pathname.split("/").pop());
   await mutate(page, `/content/${id}`, "PATCH", {
     answer: "对象生命周期管理资源。",
     oral_answer: "构造时获取，析构时释放。",
@@ -523,7 +523,7 @@ test("G · algorithm note multiple solutions, edit and export", async ({
   await fillEditor(page, "# 二分查找\n\n边界与不变量。");
   await page.getByRole("button", { name: "保存", exact: true }).click();
   await expect(page).toHaveURL(/\/editor\/\d+/);
-  const id = Number(page.url().split("/").pop());
+  const id = Number(new URL(page.url()).pathname.split("/").pop());
   await mutate(page, `/content/${id}`, "PATCH", {
     extra: {
       problem_number: "原创练习",
@@ -594,10 +594,10 @@ test("I · anonymous browser, original attachment and module privacy agree", asy
 }) => {
   await login(page);
   const settings = await (await page.request.get("/api/settings")).json();
-  async function setModuleVisibility(notes: boolean, questions: boolean) {
+  async function setModuleVisibility(articles: boolean, questions: boolean) {
     await page.goto("/workspace/settings");
     await page.getByRole("tab", { name: "公开权限", exact: true }).click();
-    await page.getByRole("checkbox", { name: "公开技术笔记", exact: true }).setChecked(notes);
+    await page.getByRole("checkbox", { name: "公开博客文章", exact: true }).setChecked(articles);
     await page.getByRole("checkbox", { name: "公开八股知识库", exact: true }).setChecked(questions);
     const saved = page.waitForResponse(r => r.url().endsWith("/api/settings") && r.request().method() === "PATCH");
     await page.getByRole("button", { name: "保存设置", exact: true }).click();
@@ -609,7 +609,7 @@ test("I · anonymous browser, original attachment and module privacy agree", asy
     headers: { "X-CSRF-Token": await csrf(page) },
     multipart: {
       file: {
-        name: `privacy-${Date.now()}.txt`,
+        name: `privacy-${randomBytes(12).toString("hex")}.txt`,
         mimeType: "text/plain",
         buffer: Buffer.from(attachmentText),
       },
@@ -617,7 +617,7 @@ test("I · anonymous browser, original attachment and module privacy agree", asy
   });
   expect(upload.ok()).toBeTruthy();
   const attachment = await upload.json();
-  const publicNote = await create(page, "note", {
+  const publicNote = await create(page, "article", {
     title: unique("允许公开"),
     visibility: "public",
     status: "published",
@@ -729,11 +729,11 @@ test("I · anonymous browser, original attachment and module privacy agree", asy
     const publicSettings = await (
       await visitor.request.get(origin + "/api/public/settings")
     ).json();
-    expect(publicSettings.nav_order).not.toContain("notes");
+    expect(publicSettings.nav_order).not.toContain("blog");
     await visitor.goto(origin + "/");
-    await expect(visitor.locator('a[href="/notes"]')).toHaveCount(0);
+    await expect(visitor.locator('a[href="/blog"]')).toHaveCount(0);
   } finally {
-    await setModuleVisibility(Boolean(settings.modules.notes), Boolean(settings.modules.questions));
+    await setModuleVisibility(Boolean(settings.modules.articles), Boolean(settings.modules.questions));
     await anon.close();
   }
 });
@@ -804,7 +804,7 @@ test("search · Chinese/English/C++ fields and Ctrl+K ArrowDown Enter navigation
     (await options.nth(1).getAttribute("id")) as string,
   );
   await input.press("Enter");
-  await expect(page).toHaveURL(new RegExp(`/workspace/editor/${selected.id}$`));
+  await expect(page).toHaveURL((url) => url.pathname === `/workspace/editor/${selected.id}`);
   await expect(page.getByLabel("标题", { exact: true })).toHaveValue(
     selected.title,
   );
@@ -854,7 +854,7 @@ test("K · browser backup, integrity validation, actual restore and reauthentica
     headers: { "X-CSRF-Token": await csrf(page) },
     multipart: {
       file: {
-        name: `snapshot-${Date.now()}.txt`,
+        name: `snapshot-${randomBytes(12).toString("hex")}.txt`,
         mimeType: "text/plain",
         buffer: Buffer.from(attachmentText),
       },
@@ -915,7 +915,7 @@ test("K · browser backup, integrity validation, actual restore and reauthentica
     category_id: null,
   });
   await mutate(page, `/files/${attachment.id}`, "PATCH", {
-    name: `changed-${Date.now()}.txt`,
+    name: `changed-${randomBytes(12).toString("hex")}.txt`,
   });
   await mutate(page, `/tasks/${task.id}`, "PATCH", { status: "todo" });
   await mutate(page, "/settings", "PATCH", {

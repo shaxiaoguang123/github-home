@@ -5,6 +5,7 @@ import io
 import uuid
 import zipfile
 from pathlib import Path
+from typing import Literal
 from xml.etree.ElementTree import ParseError
 
 from defusedxml.common import DefusedXmlException
@@ -146,7 +147,13 @@ def store_bytes(db, name, raw, *, created_paths=None):
             if suffix not in expected[im.format]:
                 raise ValueError("扩展名与图片格式不一致")
             im.verify()
-        except (UnidentifiedImageError, ValueError, OSError, Image.DecompressionBombError) as exc:
+        except (
+            UnidentifiedImageError,
+            ValueError,
+            OSError,
+            SyntaxError,
+            Image.DecompressionBombError,
+        ) as exc:
             raise HTTPException(422, f"图片无法读取：{str(exc)[:120]}") from exc
     else:
         try:
@@ -184,6 +191,7 @@ async def upload_file(
 def list_files(
     q: str = "",
     orphaned: bool = False,
+    kind: Literal["image"] | None = None,
     page: int = Query(1, ge=1),
     page_size: int = Query(40, ge=1, le=200),
     user=Depends(require_admin),
@@ -192,6 +200,8 @@ def list_files(
     stmt = select(Attachment)
     if q:
         stmt = stmt.where(Attachment.name.contains(q, autoescape=True))
+    if kind == "image":
+        stmt = stmt.where(Attachment.mime_type.startswith("image/"))
     if orphaned:
         stmt = stmt.where(
             ~Attachment.id.in_(select(AttachmentReference.attachment_id)),

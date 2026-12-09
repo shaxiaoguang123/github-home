@@ -31,6 +31,9 @@ test("校对跨页题干、恢复选择、核对批次并只练本次入库题�
     .first()
     .getByRole("button", { name: "校对与拆分" })
     .click();
+  await page
+    .getByRole("button", { name: "智能拆题与复核", exact: true })
+    .click();
   await page.getByRole("button", { name: "手动分配原文" }).click();
   const unassigned = page.getByRole("combobox", { name: /未归属原文/ });
   await unassigned.selectOption({ index: 1 });
@@ -110,8 +113,23 @@ test("校对跨页题干、恢复选择、核对批次并只练本次入库题�
   await page
     .getByLabel("题目", { exact: true })
     .fill("How can my note be recovered after closing?");
+  // Moving between views of this document must retain the local review draft
+  // without presenting the guard for leaving a different document.
+  await page.getByRole("button", { name: "文字校对", exact: true }).click();
+  await expect(
+    page.getByRole("dialog", { name: "离开编辑页面？" }),
+  ).toHaveCount(0);
+  await expect(page).toHaveURL(/[?&]tab=correct(?:&|$)/);
+  await page
+    .getByRole("button", { name: "智能拆题与复核", exact: true })
+    .click();
+  await expect(page.getByLabel("题目", { exact: true })).toHaveValue(
+    "How can my note be recovered after closing?",
+  );
   page.once("dialog", (d) => d.accept());
+  await expect(page).toHaveURL(/[?&]tab=smart(?:&|$)/);
   await page.reload();
+  await expect(page).toHaveURL(/[?&]tab=smart(?:&|$)/);
   await expect(page.getByLabel("题目", { exact: true })).toHaveValue(
     "How can my note be recovered after closing?",
   );
@@ -218,6 +236,9 @@ test("合并误拆的题时保留双方的题干和答案归属", async ({ page 
     )
     .toBe("ready");
   await page.goto("/workspace/import/" + id);
+  await page
+    .getByRole("button", { name: "智能拆题与复核", exact: true })
+    .click();
   await page.getByRole("button", { name: "手动分配原文" }).click();
   const free = page.getByRole("combobox", { name: /未归属原文/ });
   for (let i = 0; i < 2; i++) {

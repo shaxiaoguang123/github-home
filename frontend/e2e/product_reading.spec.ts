@@ -81,7 +81,6 @@ test("six reading workflows use published fields, private evidence and distinct 
     },
   });
   const note = await create(page, "note", {
-    ...pub,
     title: "演示 · 线程同步笔记",
     body: "## 等待条件\n\n检查谓词后再处理事件。\n\n## 示例\n\n```cpp\nwhile (!ready) wait();\n```\n\n| 情况 | 动作 |\n| --- | --- |\n| 就绪 | 继续 |",
   });
@@ -144,7 +143,7 @@ test("six reading workflows use published fields, private evidence and distinct 
   const routes = [
     ["project", `/projects/${project.id}`, "项目档案"],
     ["blog", `/blog/${essay.id}`, "提出问题"],
-    ["note", `/notes/${note.id}`, "等待条件"],
+    ["note", `/workspace/editor/${note.id}?view=read`, "等待条件"],
     ["algorithm", `/algorithms/${algo.id}`, "题干"],
     ["interview", `/workspace/editor/${interview.id}?view=read`, "技术薄弱点"],
     [

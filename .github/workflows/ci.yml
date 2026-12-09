@@ -1,28 +1,20 @@
 name: Verify application
 on:
   push:
-    branches: [main, 'feature/margin-v2']
-    paths-ignore: ['docs/**', '**/*.md']
+    branches: [main, 'feature/margin-v2', 'codex/margin-import-engine', 'codex/margin-product-refinement']
+    paths-ignore: ['docs/**', '*.md']
   pull_request:
-    paths-ignore: ['docs/**', '**/*.md']
+    paths-ignore: ['docs/**', '*.md']
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: verification-${{ github.ref }}
+  group: verification-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  verify:
+  quality:
     runs-on: ubuntu-latest
-    timeout-minutes: 35
-    strategy:
-      fail-fast: false
-      matrix:
-        suite: [flows, visual]
-    env:
-      WORKSPACE_DATA_DIR: ${{ github.workspace }}/data/ci
-      OCR_WORKER_ENABLED: '0'
-      PYTHONPATH: backend
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
@@ -31,62 +23,124 @@ jobs:
           python-version: '3.12'
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version-file: '.nvmrc'
       - uses: pnpm/action-setup@v4
         with:
           version: '10.11.0'
+      - name: Install fixture fonts
+        run: sudo apt-get update && sudo apt-get install -y fonts-noto-cjk libgl1
       - name: Install locked dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y fonts-noto-cjk
           uv sync --locked
           pnpm --dir frontend install --frozen-lockfile
-          pnpm --dir frontend exec playwright install --with-deps chromium
-      - name: Backend lint and tests
+      - name: Backend lint and non-OCR tests
         run: |
-          .venv/bin/ruff check backend
-          .venv/bin/pytest backend/tests -q --junitxml=backend-results.xml
-      - name: Frontend lint, types, unit tests and production build
+          uv run --locked ruff check backend
+          uv run --locked pytest backend/tests -m 'not ocr' -q --junitxml=backend-results.xml
+      - name: Frontend types, lint, unit tests and production build
         run: |
           pnpm --dir frontend typecheck
           pnpm --dir frontend lint
           pnpm --dir frontend test
           pnpm --dir frontend build
-      - name: Migrate and start real service
-        env:
-          OCR_WORKER_ENABLED: '1'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: production-frontend
+          path: frontend/dist/
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: backend-quality-results
+          path: backend-results.xml
+          retention-days: 14
+  ocr:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: '.nvmrc'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: '10.11.0'
+      - name: Install OCR runtime and fixture fonts
+        run: sudo apt-get update && sudo apt-get install -y fonts-noto-cjk libgl1
+      - name: Install locked backend and renderer dependencies
         run: |
-          .venv/bin/alembic -c backend/alembic.ini upgrade head
-          .venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 > /tmp/workspace-api.log 2>&1 &
-          .venv/bin/python scripts/e2e_server.py --legacy-research > /tmp/workspace-legacy-api.log 2>&1 &
-          for attempt in $(seq 1 60); do
-            curl --fail --silent http://127.0.0.1:8000/api/health && break
-            sleep 1
-          done
-          curl --fail http://127.0.0.1:8000/api/health
-          for attempt in $(seq 1 60); do
-            curl --fail --silent http://127.0.0.1:8141/api/health && break
-            sleep 1
-          done
-          curl --fail http://127.0.0.1:8141/api/health
-      - name: Real browser core workflows
+          uv sync --locked
+          pnpm --dir frontend install --frozen-lockfile
+      - name: Verify import Markdown renderer
         env:
-          E2E_BASE_URL: http://127.0.0.1:8000
-          E2E_LEGACY_BASE_URL: http://127.0.0.1:8141
+          PYTHONPATH: backend
+          WORKSPACE_DATA_DIR: ${{ runner.temp }}/margin-renderer-preflight
+        run: |
+          uv run --locked python - <<'PYTHON'
+          from app.markdown_checks import render
+          result = render([{"value": "**Renderer check** $x = 1$", "allowed": [], "normalize": False}])
+          assert len(result) == 1 and not result[0]["issues"], result
+          print("Import Markdown renderer ready")
+          PYTHON
+      - name: Genuine CPU OCR integration
+        run: uv run --locked pytest backend/tests -m ocr -q --junitxml=ocr-results.xml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: genuine-ocr-results
+          path: ocr-results.xml
+          retention-days: 14
+  browser:
+    needs: quality
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [flows, visual]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: '.nvmrc'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: '10.11.0'
+      - name: Install locked browser dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y fonts-noto-cjk libgl1
+          uv sync --locked
+          pnpm --dir frontend install --frozen-lockfile
+          pnpm --dir frontend exec playwright install --with-deps chromium
+      - uses: actions/download-artifact@v4
+        with:
+          name: production-frontend
+          path: frontend/dist/
+      - name: Real services and isolated SQLite workflows
+        env:
           E2E_SUITE: ${{ matrix.suite }}
         run: |
+          # Playwright starts fresh primary and legacy SQLite services.
           if [ "$E2E_SUITE" = "visual" ]; then
             pnpm --dir frontend exec playwright test e2e/visual.spec.ts
           else
             pnpm --dir frontend exec playwright test
           fi
-      - name: Preserve test evidence
+      - name: Preserve browser evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: verification-evidence-${{ matrix.suite }}
+          name: browser-evidence-${{ matrix.suite }}
           path: |
-            backend-results.xml
             docs/testing/playwright-results.json
             docs/testing/screenshots/
             docs/testing/accessibility-results.json
